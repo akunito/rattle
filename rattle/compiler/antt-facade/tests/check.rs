@@ -672,6 +672,31 @@ fn finds_a_binder_out_of_place() {
     assert!(is_misplaced("f\n× g λ (x : ℕ). x"));
 }
 
+#[test]
+fn counts_on_through_a_lambda_that_is_a_whole_body() {
+    let is_misplaced = |text| antt_facade::binds_elsewhere(text, "x", 2);
+
+    for text in [
+        "λ a b x. x",
+        "λ a b. λ x. x",
+        "λ a. λ b. λ x y. x",
+        "λ a. ((λ (b x : ℕ). x))",
+        "λ a {b}. λ x. x",
+    ] {
+        assert!(!is_misplaced(text), "{text}");
+    }
+    for text in [
+        "λ a. λ x. x",
+        "λ a b. λ c x. x",
+        "λ a. (λ b c x. x)",
+        // These start over, since they are only a part of the body.
+        "λ a b. f λ x. x",
+        "λ a b. (λ x. x) b",
+    ] {
+        assert!(is_misplaced(text), "{text}");
+    }
+}
+
 fn strings(names: antt_facade::Names) -> Vec<String> {
     Vec::from_iter((0..names.count()).map(|index| names.get(index).trim().to_string()))
 }
