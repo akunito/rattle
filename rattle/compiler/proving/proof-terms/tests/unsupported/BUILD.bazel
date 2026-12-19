@@ -32,3 +32,13 @@ sh_test(
         "cpu:8",
     ],
 )
+
+sh_test(
+    name = "check_status_test",
+    size = "small",
+    srcs = ["check_status_test.sh"],
+    data = [
+        "check.sh",
+        "compare.awk",
+    ],
+)
