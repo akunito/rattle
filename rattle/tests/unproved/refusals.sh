@@ -131,6 +131,13 @@ rm app.object
 refuses 'would overwrite' object -O3 --profile core.rtc --output core.rtc app.rt
 cmp core.rtc core.codegen-interface
 
+# The AnTT and logic inputs count too, even when their paths have no `.antt` to give them away.
+refuses 'would overwrite' theorem --spec app=specfile --output specfile app.rt
+refuses 'would overwrite' theorem --antt app=proofsfile --output proofsfile app.rt
+refuses 'would overwrite' logic --logic-hashes hashes --logic app=logdir --output logdir
+refuses 'would overwrite' theorem --checked-logic checkeddir --output checkeddir app.rt
+refuses 'would overwrite' verdict --image app.image --axiom axiomfile --output axiomfile app.rt
+
 # The first crate with an error is the one that is reported, on any number of threads.
 echo 'pub fn f() -> u8 { in_a_body }' > a.rt
 echo 'pub fn g() -> InAnInterface { 2 }' > b.rt

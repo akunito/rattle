@@ -755,6 +755,11 @@ impl<'a> Arguments<'a> {
             || has_name(&self.contracts, path)
             || has_name(&self.records, path)
             || has_name(&self.bodies, path)
+            || has_value_of(&self.spec_files, path)
+            || has_value_of(&self.antt_files, path)
+            || has_value_of(&self.logic, path)
+            || has_name(&self.axioms, path)
+            || matches!(self.checked_logic, Some(it) if it == path)
             || matches!(self.image, Some(it) if it == path)
             || matches!(self.logic_hashes, Some(it) if it == path)
             || matches!(self.profile, Some(it) if it == path)
@@ -997,6 +1002,16 @@ fn parse_names(word: &str) -> Result<Vec<&str>, String> {
 pub fn has_name(names: &[&str], name: &str) -> bool {
     for &it in names {
         if it == name {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `path` is the file of a `NAME=PATH` word, as `--spec`, `--antt` and `--logic` take.
+fn has_value_of(names: &[&str], path: &str) -> bool {
+    for &word in names {
+        if matches!(word.split_once('='), Some((_, value)) if value == path) {
             return true;
         }
     }
