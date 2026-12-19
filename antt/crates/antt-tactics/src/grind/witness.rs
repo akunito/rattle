@@ -16,7 +16,7 @@ use super::{Search, Stop, Try, plain};
 use crate::int::Int;
 use crate::omega::kit::K;
 use antt_values::cube::FIELDS;
-use antt_values::{Map, Set, Val, View};
+use antt_values::{Map, Node, Set, Val, View};
 use std::rc::Rc;
 
 /// The steps for values before lemmas are taken, before the first split, and for the rest after a constant such as `0` or `[]`.
@@ -130,6 +130,8 @@ pub struct Kept {
     pub pairs_owed: Map<St, u64>,
     /// the same as `owed` where a later one may be taken, of which a note then tells
     passed: Map<(St, Vec<Val>), N>,
+    /// the records for whose first field its own fields have been sought in its place
+    spread: Set<St>,
 }
 
 /// What a part of the goal holds, through records and the ends of functions.
@@ -302,11 +304,112 @@ impl Search<'_, '_, '_> {
         if at > Moment::AtADeadEnd && self.see_what_is_fixed(it, &begun) {
             return self.close(goal).map(Some);
         }
-        match self.a_try(share, |s| s.fill(it, begun, Some(at))) {
-            Ok(done) => Ok(done.ok()),
-            Err(Stop::Count(count)) if share == u64::MAX => Err(Stop::Count(count)),
-            Err(_) => Ok(None),
+        let done = match self.a_try(share, |s| s.fill(it, begun, Some(at))) {
+            Ok(done) => done.ok(),
+            Err(Stop::Count(count)) if share == u64::MAX => return Err(Stop::Count(count)),
+            Err(_) => None,
+        };
+        match done {
+            None if at == Moment::AtADeadEnd => self.by_the_fields_of_a_field(it),
+            done => Ok(done),
         }
+    }
+
+    /// A record with a field that later fields name and whose type is a declared record, for which no value was found: that
+    /// record's own fields stand in its place, each sought as any field of the goal is, and it is built of what is found.
+    /// So `(r : R) × P r` is proved as `(x : A) × (y : B) × P (record { a = x; b = y })` is.
+    fn by_the_fields_of_a_field(&mut self, it: St) -> Try<Option<P>> {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        let (head, holes) = (self.former(it), self.holes(it));
+        if !self.of_witnesses.spread.insert(it) {
+            return Ok(None);
+        }
+        let whole = self.tc.m.quote(self.cx, self.ty(it));
+        let Node::RecTy(_, fields) = self.tc.m.node(whole) else {
+            return Ok(None);
+        };
+        let fields = fields.to_vec();
+        // The first such field whose type names no earlier field, and is a record that can be built and whose fields are plain:
+        // none names another, so each has its type in the goal's own context.
+        let mut at = None;
+        for k in (0..fields.len()).filter(|&k| holes[k] != Val::NONE) {
+            let before = k as u32;
+            if self.tc.m.terms.mentions(fields[k], 0, before) {
+                continue;
+            }
+            let t = self
+                .tc
+                .m
+                .substitute(fields[k], &|m, x| m.out().var(x - before));
+            let first = self.tc.m.eval_in(self.cx.env, t);
+            let (of, own) = (self.force(first), self.stated(first));
+            if !matches!(self.view(of), View::Record(..)) || self.is_shut(own) {
+                continue;
+            }
+            let inner = self.tc.m.tele(of, FIELDS);
+            if !inner.is_empty() && !self.tc.m.named_later(inner).contains(&true) {
+                at = Some((k, first, of));
+                break;
+            }
+        }
+        let Some((k, first, of)) = at else {
+            return Ok(None);
+        };
+        let (outer, its) = (self.tc.m.labels(head), self.tc.m.labels(of));
+        let outer_names = self.tc.m.terms.labels(outer).to_vec();
+        let its_names = self.tc.m.terms.labels(its).to_vec();
+        let (before, after) = (&outer_names[..k], &outer_names[k + 1..]);
+        let names = Vec::from_iter(before.iter().chain(&its_names).chain(after).copied());
+        if (1..names.len()).any(|j| names[..j].contains(&names[j])) {
+            return Ok(None);
+        }
+        let (k, m) = (k as u32, its_names.len() as u32);
+        let mut all = fields[..k as usize].to_vec();
+        for i in 0..m {
+            let ty = self
+                .tc
+                .m
+                .entry_type(of, FIELDS, i as usize, |_, _| Val::NONE);
+            let t = self.tc.m.quote(self.cx, ty);
+            all.push(self.tc.m.shift(t, k + i));
+        }
+        // A later field stood under that field and those between; it stands under the record's fields and those between.
+        for (j, &t) in (0u32..).zip(&fields).skip(k as usize + 1) {
+            let d = j - 1 - k;
+            let vars = Vec::from_iter((0..m).map(|i| self.tc.m.out().var(d + m - 1 - i)));
+            let built = self.tc.mk(Node::Rec(its, &vars));
+            all.push(self.tc.m.substitute(t, &|m_, x| match x.cmp(&d) {
+                Less => m_.out().var(x),
+                Equal => built,
+                Greater => m_.out().var(x + m - 1),
+            }));
+        }
+        let labels = self.tc.m.out().labels(&names);
+        let spread = self.tc.mk(Node::RecTy(labels, &all));
+        let ty = self.tc.m.eval_in(self.cx.env, spread);
+        let goal = self.stated(ty);
+        let half = self.until.saturating_sub(self.steps()) / 2;
+        let Ok(p) = self.a_try(half, |s| s.prove(goal)) else {
+            return Ok(None);
+        };
+        let found = self.as_value(p, ty);
+        let (mut values, mut proofs) = (Vec::new(), Vec::new());
+        for (j, &l) in outer_names.iter().enumerate() {
+            let (v, ty) = match j == k as usize {
+                true => {
+                    let parts = Vec::from_iter(its_names.iter().map(|&l| self.tc.m.proj(found, l)));
+                    (self.tc.m.record_value(its, &parts), first)
+                }
+                false => {
+                    let ty = self.tc.m.entry_type(head, FIELDS, j, |_, i| values[i]);
+                    (self.tc.m.proj(found, l), ty)
+                }
+            };
+            proofs.push(self.val(v, ty));
+            values.push(v);
+        }
+        let ty = self.ty(it);
+        Ok(Some(self.pf(Pf::Rec(outer, proofs.into()), Of::Type(ty))))
     }
 
     /// Brings into sight the calls in later fields that name no field to come; at a choice, those alone of an equation that

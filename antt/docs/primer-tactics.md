@@ -652,6 +652,7 @@ That does not hold yet in each case (a known fault): where a value matters, writ
 There it also reads further before it gives up, and a computation that runs on ends the search.
 Elsewhere it goes on, and a note shows the term if it then took a later value.
 Any other value is yours to write: `(v, grind)`, with a call for each later part of a flat tuple.
+A value of a declared record that later fields name, where none is at hand, is sought by the record's own fields, as the parts of a tuple are: `(r : R) × P r` as `(x : A) × (y : B) × P (record { a = x; b = y })`. The fields have to be plain, none naming another.
 It does not take `(a ≤ b) ⊎ Err` apart, with `Err` data. As a goal, write the side, `inl grind`. As a hypothesis, split it by `elim`, unless a term names it.
 Inside a goal that has other fields a last try may make up any field that nothing tells, an error or a result, even where the other side holds or such a value is at hand. As a rule a note says so.
 It does so as an early entry of a `first_of` too. Write the fields, `(a, refl, inl grind)`, or put first the call that you mean.

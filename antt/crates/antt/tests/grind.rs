@@ -13577,3 +13577,45 @@ by_steps = refl
         assert_eq!(said[name].0, "admitted", "{name}: {}", said[name].2);
     }
 }
+
+/// A goal that asks for a value of a declared record, of which a later field speaks, is proved by its fields: they are sought one by one, as the parts of a tuple are, and the record is built of them. It may stand first or later, and inside another record. Where no value serves, the goal is refused as before.
+#[test]
+fn a_record_is_found_by_its_fields() {
+    let said = report(
+        "record-by-fields",
+        "record Request : Type 0 where
+  force : Bool
+  dry : Bool
+  hard : Bool
+
+record Tagged : Type 0 where
+  one : Request
+  colour : Color
+
+abbrev fires : Request → Bool
+fires r = r.force && not r.dry
+
+a_field : (r : Request) × (r.hard ≡ true)
+a_field = grind
+
+a_rule : (r : Request) × (fires r ≡ true)
+a_rule = grind
+
+later : (b : Bool) × (r : Request) × ((b && fires r) ≡ true)
+later = grind
+
+inside : (p : Tagged) × ((fires p.one) ≡ true) × (code p.colour ≡ 2)
+inside = grind
+
+either_way : ((r : Request) × (fires r ≡ true)) ⊎ ((r : Request) → fires r ≡ false)
+either_way = grind
+
+no_such : (r : Request) × ((r.force && not r.force) ≡ true)
+no_such = grind
+",
+    );
+    for name in ["a_field", "a_rule", "later", "inside", "either_way"] {
+        assert_eq!(said[name].0, "admitted", "{name}: {}", said[name].2);
+    }
+    assert_eq!(said["no_such"].0, "rejected", "{}", said["no_such"].2);
+}
