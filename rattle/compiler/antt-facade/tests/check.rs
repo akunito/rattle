@@ -735,6 +735,13 @@ fn lists_an_argument_at_each_use() {
     assert_eq!(second("m.f {0} a b"), ["b"]);
     assert_eq!(second("(m.f a) b"), [""]);
     assert_eq!(second("outer.m.f a b × mm.f c d"), ["b"]);
+    assert_eq!(second("m.f a × m.f b c"), ["", "c"]);
+    assert_eq!(second("m.f × g"), [""]);
+    assert_eq!(second("m.f a (b × c)"), ["(b × c)"]);
+    assert_eq!(second("m.f a + m.f b c"), ["", "c"]);
+    assert_eq!(second("m.f a ≡ b"), [""]);
+    assert_eq!(second("m.f + g"), [""]);
+    assert_eq!(second("m.f a ∙ b"), [""]);
 }
 
 #[test]

@@ -14,6 +14,7 @@ use antt_elab::cst::LamBinder;
 use antt_elab::layout::layout;
 use antt_elab::parse::parse;
 use antt_elab::token::TokIx;
+use antt_elab::token::Tokens;
 use antt_elab::token::lex;
 use antt_terms::StackBudget;
 
@@ -101,6 +102,21 @@ fn read_binders(file: &str, stack: StackBudget) -> Option<Vec<String>> {
     Some(names.map(String::from).collect())
 }
 
+/// Whether an item may be an operator that ends an application, like `Reader::may_be_operator`.
+fn may_be_operator(tokens: &Tokens, file: &str, item: &Item) -> bool {
+    match item {
+        Item::Name(name) | Item::QName(name) => {
+            let last = tokens.text(file, *name).rsplit('.').next().unwrap_or("");
+            !last.starts_with(|it: char| it.is_alphanumeric() || matches!(it, '_' | '$'))
+                && !["⊤", "⊥", "[]"].contains(&last)
+        }
+        _ => matches!(
+            item,
+            Item::Times(_) | Item::SigmaBinder { .. } | Item::Sys(_)
+        ),
+    }
+}
+
 fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> Option<Vec<String>> {
     let tokens = layout(file, lex(file).ok()?).ok()?;
     let tree = parse(file, &tokens, stack).ok()?;
@@ -155,8 +171,10 @@ fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> O
                     let mark = if ends_a_pattern(*name, end) { "↦" } else { "" };
                     found.extend([tokens.text(file, *name), mark].map(String::from));
                 }
+                // Both sides of an operator share one sequence, but the application ends there.
                 found.push(
                     rest.clone()
+                        .take_while(|item| !may_be_operator(&tokens, file, item))
                         .nth(index)
                         .and_then(text_of)
                         .unwrap_or_default(),
