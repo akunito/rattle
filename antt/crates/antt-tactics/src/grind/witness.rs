@@ -16,7 +16,7 @@ use super::{Search, Stop, Try, plain};
 use crate::int::Int;
 use crate::omega::kit::K;
 use antt_values::cube::FIELDS;
-use antt_values::{Map, Node, Set, Val, View};
+use antt_values::{Binder, Map, Node, Set, Val, View};
 use std::rc::Rc;
 
 /// The steps for values before lemmas are taken, before the first split, and for the rest after a constant such as `0` or `[]`.
@@ -1183,6 +1183,11 @@ impl Search<'_, '_, '_> {
         }
         let mut all = Vec::from_iter(all.into_iter().map(|n| (n, false)));
         all.extend(self.constants(field));
+        all.extend(
+            self.constant_functions(field)
+                .into_iter()
+                .map(|n| (n, false)),
+        );
         let mut seen = Set::default();
         all.retain(|it| seen.insert(it.0));
         Ok(all)
@@ -1199,6 +1204,34 @@ impl Search<'_, '_, '_> {
                 (true, Head::Lit(_)) => all.push(n),
                 (true, _) => todo.extend(self.kids(n).iter().rev()),
             }
+        }
+        all
+    }
+
+    /// For a field that is a function, which has no constant to try either: the constant functions at the constants of what it
+    /// gives, where that names no argument. (A function that only the goal names is not taken: nothing is made up of that.)
+    fn constant_functions(&mut self, field: St) -> Vec<N> {
+        let (ty, head) = (self.ty(field), self.former(field));
+        if self.ground || !matches!(self.view(head), View::Pi(..)) {
+            return Vec::new();
+        }
+        let whole = self.tc.m.quote(self.cx, ty);
+        let Node::Pi(_, gives) = self.tc.m.node(whole) else {
+            return Vec::new();
+        };
+        if self.tc.m.terms.mentions(gives, 0, 1) {
+            return Vec::new();
+        }
+        let gives = self.tc.m.substitute(gives, &|m, x| m.out().var(x - 1));
+        let gives = self.tc.m.eval_in(self.cx.env, gives);
+        let gives = self.stated(gives);
+        let mut all = Vec::new();
+        for (c, _) in self.constants(gives) {
+            let body = self.tc.m.quote(self.cx, self.shown(c));
+            let body = self.tc.m.shift(body, 1);
+            let f = self.tc.mk(Node::Lam(Binder::Term, body));
+            let f = self.tc.m.eval_in(self.cx.env, f);
+            all.push(self.read(f, ty));
         }
         all
     }

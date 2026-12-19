@@ -11,3 +11,6 @@ files:
   - {"path": "antt/crates/antt-tactics/src/grind/witness.rs", "change": "edited", "why": "fix(antt): grind tries the literals that later fields name for a text (anthropics/rattle#217)"}
   - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "fix(antt): grind tries the literals that later fields name for a text (anthropics/rattle#217)"}
   - {"path": "antt/docs/primer-tactics.md", "change": "edited", "why": "fix(antt): grind tries the literals that later fields name for a text (anthropics/rattle#217)"}
+  - {"path": "antt/crates/antt-tactics/src/grind/witness.rs", "change": "edited", "why": "fix(antt): grind tries constant functions for a field that is a function (anthropics/rattle#216)"}
+  - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "fix(antt): grind tries constant functions for a field that is a function (anthropics/rattle#216)"}
+  - {"path": "antt/docs/primer-tactics.md", "change": "edited", "why": "fix(antt): grind tries constant functions for a field that is a function (anthropics/rattle#216)"}

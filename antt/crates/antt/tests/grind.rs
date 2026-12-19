@@ -7444,6 +7444,32 @@ at-its-limit a = search arith
     );
 }
 
+/// A field that is a function has no constant to try: the constant functions at the constants of what it gives are proposed. Another function is still the author's to write, and one that only the goal names is not taken (`no_value_is_made_up_from_what_only_the_goal_names`).
+#[test]
+fn a_function_is_proposed_for_a_field() {
+    let said = report(
+        "a-function",
+        "constant : (f : Bool → Bool) × (f true ≡ true)
+constant = grind
+
+any : (f : Bool → Bool) × (b : Bool) × (b ≡ true)
+any = grind
+
+only_named : (g : Bool → Bool) → (f : Bool → Bool) × (f true ≡ g true)
+only_named g = grind
+
+of_two_values : (f : Bool → Bool) × ((f true && not (f false)) ≡ true)
+of_two_values = grind
+",
+    );
+    for name in ["constant", "any"] {
+        assert_eq!(said[name].0, "admitted", "{name}: {}", said[name].2);
+    }
+    for name in ["only_named", "of_two_values"] {
+        assert_eq!(said[name].0, "rejected", "{name}: {}", said[name].2);
+    }
+}
+
 /// No option moves that ceiling, so a module with such a refusal has its checked file.
 #[test]
 fn a_refusal_at_a_last_trys_ceiling_leaves_a_file() {
