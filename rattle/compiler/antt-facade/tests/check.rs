@@ -592,6 +592,22 @@ mod _ (x : Unit) where
 }
 
 #[test]
+fn a_public_block_makes_nothing_in_it_public() {
+    let names = antt_facade::public_functions(
+        "pub mod Inner where
+  private : Unit
+  private = tt
+
+  pub shown : Unit
+  shown = tt
+",
+    );
+
+    let found = Vec::from_iter((0..names.count()).map(|index| names.get(index)));
+    assert_eq!(found, ["shown"]);
+}
+
+#[test]
 fn lists_the_fields_that_a_function_gives() {
     let names = antt_facade::given_fields(
         "abbrev pub f : (g : _) → f-given g
