@@ -2099,6 +2099,47 @@ u : (f : ℕ → ℕ) ({names} : ℕ) → 5 ≤ x13 → f ({sum}) + x0 ≡ {sum}
     );
 }
 
+/// A refusal's words name twelve of the values at which the goal fails; the report has every one that the tactic handed over, so the one that decides is not lost with the rest.
+#[test]
+fn the_report_has_every_value_that_the_words_leave_out() {
+    let text = "record Request : Type 0 where
+  force : Bool
+  dry : Bool
+  mirror : Bool
+  hard : Bool
+  unread : Bool
+  skip : Bool
+  amend : Bool
+  pushed : Bool
+
+abbrev one_of : Bool → Bool → Bool
+one_of a b = not (not a && not b)
+
+abbrev old : Request → Bool
+old r = one_of (one_of (one_of (one_of (r.force && not r.dry) (r.mirror && not r.dry)) r.unread) r.skip) (r.amend && r.pushed)
+
+abbrev new : Request → Bool
+new r = one_of (one_of (one_of (one_of (r.force && not r.dry && r.hard) (r.mirror && not r.dry)) r.unread) r.skip) (r.amend && r.pushed)
+
+same : (r : Request) → new r ≡ false → old r ≡ false
+same r h = grind_qf
+";
+    let out = run("every-value", &[("Lib.antt", &format!("{HEAD}{text}"))]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout is JSON");
+    let declarations = doc["declarations"].as_array().expect("declarations");
+    let same = (declarations.iter())
+        .find(|d| d["name"] == "same")
+        .expect("same");
+    let (first, words) = (&same["errors"][0], same["errors"][0]["message"].to_string());
+    let at = &first["matter"]["found"]["at"];
+    let values = at["values"].as_array().expect("values").len();
+    let more = at["more"].as_u64().expect("more") as usize;
+    assert!(values > 13, "{values}: {words}");
+    let named = words.matches("` = `").count();
+    let left = common::num_before(&words, " more terms").expect("more terms");
+    assert_eq!((named, named + left), (12, values + more), "{words}");
+}
+
 /// A shut definition in the goal or in a hypothesis is tried on an `unfolding` line; in a signature, where no line serves, it is named.
 #[test]
 fn a_shut_definition_gets_a_trial_run() {
