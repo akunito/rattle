@@ -10346,6 +10346,46 @@ fn a_literal_is_not_taken_apart() {
     assert!(said.contains("6 declaration(s) admitted"), "{said}");
 }
 
+/// A text or a character has no constant to try: the literals of its type that the later fields name are proposed. Where none of them serves, the goal is refused as before.
+#[test]
+fn a_literal_that_later_fields_name_is_proposed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let project = format!(
+        r#"{{ "name": "scratch", "src": ".", "native-extensions": ["nat", "char", "string"],
+  "mounts": {{ "native": "{}", "std": "{}", "text": "{}" }} }}"#,
+        root.join("lib/native").display(),
+        root.join("lib").display(),
+        root.join("lib/native-text").display(),
+    );
+    let text = r#"from Prim.Native.String use String
+from std.Bool use false, true, ◌&&◌
+from std.Path use ◌≡◌
+from text.Text use ◌==◌
+
+a_text : (s : String) × ((s == "stash") ≡ true)
+a_text = grind
+
+the_second : (s : String) × ((s == "none") ≡ false) × ((s == "stash") ≡ true)
+the_second = grind
+
+no_such : (s : String) × (((s == "none") && (s == "stash")) ≡ true)
+no_such = grind
+"#;
+    let files = [("antt-project.json", project.as_str()), ("Lib.antt", text)];
+    let out = run_as("check", "a-literal", &files);
+    let said =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        said.contains("2 declaration(s) admitted, 1 rejected"),
+        "{said}"
+    );
+    assert!(said.contains("in `no_such`"), "{said}");
+}
+
 /// The closure in `search` goes ahead whatever its first turn has spent.
 #[test]
 fn search_follows_a_block_of_five_binds() {

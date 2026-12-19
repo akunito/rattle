@@ -651,6 +651,7 @@ Where others read the term, or the goal is closed or ends in data, it takes no l
 That does not hold yet in each case (a known fault): where a value matters, write it.
 There it also reads further before it gives up, and a computation that runs on ends the search.
 Elsewhere it goes on, and a note shows the term if it then took a later value.
+A text or a character has no constant to try: the literals of its type that the later fields name are tried, so `(s : String) × ((s == "stash") ≡ true)` gets `"stash"`.
 Any other value is yours to write: `(v, grind)`, with a call for each later part of a flat tuple.
 A value of a declared record that later fields name, where none is at hand, is sought by the record's own fields, as the parts of a tuple are: `(r : R) × P r` as `(x : A) × (y : B) × P (record { a = x; b = y })`. The fields have to be plain, none naming another.
 It does not take `(a ≤ b) ⊎ Err` apart, with `Err` data. As a goal, write the side, `inl grind`. As a hypothesis, split it by `elim`, unless a term names it.
