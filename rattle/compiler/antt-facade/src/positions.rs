@@ -123,11 +123,12 @@ fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> O
     let span = |token: TokIx| Some(tokens.toks.get(token.0 as usize)?.span);
 
     // Anything but a name keeps its column, so that its lines still line up.
-    let text_of = |item: &Item| {
-        if let Item::Name(name) | Item::Underscore(name) = item {
+    let text_of = |atom: &[Item]| {
+        if let [Item::Name(name) | Item::Underscore(name)] = atom {
             return Some(tokens.text(file, *name).to_string());
         }
-        let (first, last) = tree.item_toks(item);
+        let first = tree.item_toks(atom.first()?).0;
+        let last = tree.item_toks(atom.last()?).1;
         let (before, text) = file
             .get(..span(last)?.end as usize)?
             .split_at_checked(span(first)?.start as usize)?;
@@ -158,12 +159,13 @@ fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> O
             continue;
         };
 
-        // `f {l}` gives a level, and no argument.
+        // Keep postfix projections with their atom, as in Parsed. `f {l}` gives a
+        // level, and no argument.
         let mut rest = items
-            .iter()
-            .filter(|item| !matches!(item, Item::Levels { .. }));
-        while let Some(item) = rest.next() {
-            if let Item::Name(name) | Item::QName(name) = item
+            .chunk_by(|_, next| matches!(next, Item::Proj(_)))
+            .filter(|atom| !matches!(atom, [Item::Levels { .. }]));
+        while let Some(atom) = rest.next() {
+            if let [Item::Name(name) | Item::QName(name)] = atom
                 && is_head(tokens.text(file, *name))
             {
                 heads.insert(name.0);

@@ -745,6 +745,32 @@ fn lists_an_argument_at_each_use() {
 }
 
 #[test]
+fn keeps_postfix_projections_with_their_arguments() {
+    for (text, projected, following) in [
+        ("f (p).0 y", "(p).0", "y"),
+        (
+            "f (tables_of w).edges.entered l",
+            "(tables_of w).edges.entered",
+            "l",
+        ),
+    ] {
+        let at = |index| strings(antt_facade::arguments(text, "f", index));
+        assert_eq!(at(0), [projected]);
+        assert_eq!(at(1), [following]);
+        assert_eq!(at(2), [""]);
+    }
+    assert_eq!(antt_facade::arguments("f (p).0", "f", 0).get(0), "   (p).0");
+}
+
+#[test]
+fn keeps_lock_clause_binder_indices_after_a_projected_argument() {
+    let text = "λ run. acquiring (λ _ _. futexes) (G-Guard).debt (λ _ _. ⊥) run λ _ _ _. ⊤";
+    let at = |index| strings(antt_facade::arguments(text, "acquiring", index));
+    assert_eq!(at(2), ["(λ _ _. ⊥)"]);
+    assert_eq!(at(4), ["λ _ _ _. ⊤"]);
+}
+
+#[test]
 fn lists_each_name_that_ends_in_a_part() {
     let first = |text| strings(antt_facade::arguments(text, ".f", 0));
 
