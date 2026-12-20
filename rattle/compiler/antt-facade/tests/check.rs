@@ -790,6 +790,24 @@ fn finds_each_name_that_starts_with_a_part() {
 }
 
 #[test]
+fn a_term_wrappers_name_is_not_an_argument_use() {
+    assert_eq!(antt_facade::arguments("split a b", "it", 0).count(), 0);
+    assert_eq!(antt_facade::arguments("with a b", ".it", 0).count(), 0);
+    assert_eq!(antt_facade::arguments("f a b", "it.", 0).count(), 0);
+
+    // Genuine occurrences and binders inside the term remain visible.
+    assert_eq!(strings(antt_facade::arguments("it a b", "it", 1)), ["b"]);
+    assert_eq!(
+        strings(antt_facade::arguments("m.it a b", ".it", 0)),
+        ["m.it", "", "a"]
+    );
+    assert_eq!(
+        strings(antt_facade::arguments("λ it. a", ".it", 0)),
+        ["it", "", ""]
+    );
+}
+
+#[test]
 fn marks_a_use_that_ends_a_pattern() {
     let mark = |text| strings(antt_facade::arguments(text, ".f", 0)).swap_remove(1);
 

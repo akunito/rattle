@@ -152,9 +152,18 @@ fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> O
         })
     };
 
+    // The term is read as a definition body; its synthetic definition name is not a use in the term.
+    let own = match tree.file.first().map(|it| tree.decl(*it)) {
+        Some(Decl::Def { lhs, .. }) => Some(tree.expr_toks(*lhs).0.0),
+        _ => None,
+    };
+
     let (mut found, mut heads) = (Vec::new(), BTreeSet::new());
     for expr in tree.exprs() {
         let Expr::Seq(items) = expr else { continue };
+        if own.is_some() && items.first().map(|it| tree.item_toks(it).0.0) == own {
+            continue;
+        }
         let Some(end) = items.last().map(|it| tree.item_toks(it).1) else {
             continue;
         };
@@ -186,7 +195,7 @@ fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> O
     }
 
     let all = 0..tokens.toks.len() as u32;
-    let elsewhere = all.filter(|it| part.is_some() && !heads.contains(it));
+    let elsewhere = all.filter(|it| part.is_some() && !heads.contains(it) && Some(*it) != own);
     for name in elsewhere.map(|it| tokens.text(file, TokIx(it))) {
         if is_head(name) {
             found.extend([name, "", ""].map(String::from));
