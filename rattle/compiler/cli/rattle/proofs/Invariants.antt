@@ -16,7 +16,8 @@ pub from Rattle.rattle.crate.invariants.Axioms {𝓁} use axioms-check, axioms-d
 pub from Rattle.rattle.crate.invariants.Build.Crates {𝓁} use
     build-crates-parse, build-crates-parse_one
 pub from Rattle.rattle.crate.invariants.Build.Executable {𝓁} use
-    build-executable-impl-Executable-patch, build-executable-impl-Executable-take_patchable
+    build-executable-impl-Executable-patch, build-executable-impl-Executable-set_aside,
+    build-executable-impl-Executable-take_patchable
 pub from Rattle.rattle.crate.invariants.Build {𝓁} use
     build-impl-Build-add_at_once, build-impl-Build-add_in_turn
 pub from Rattle.rattle.crate.invariants.Build.Incremental {𝓁} use build-incremental-impl-Build-serve

@@ -10,6 +10,10 @@ abbrev pub build-executable-impl-Executable-patch :
     goal.build-executable-impl-Executable-patch-given
 build-executable-impl-Executable-patch = record { File-ghosts = record { allows = λ _ _. Unit } }
 
+abbrev pub build-executable-impl-Executable-set_aside :
+    goal.build-executable-impl-Executable-set_aside-given
+build-executable-impl-Executable-set_aside = record { File-ghosts = record { allows = λ _ _. Unit } }
+
 abbrev pub build-executable-impl-Executable-take_patchable :
     goal.build-executable-impl-Executable-take_patchable-given
 build-executable-impl-Executable-take_patchable = record {

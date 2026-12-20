@@ -39,7 +39,7 @@ allowances = [
   ("build::executable::impl-Executable::patch",
       calls_named [ "close", "openat", "pwrite64", "renameat2" ]),
   ("build::executable::impl-Executable::set_aside",
-      calls_named [ "newfstatat", "renameat2", "statx" ]),
+      calls_named [ "close", "newfstatat", "openat", "renameat2", "statx", "unlinkat" ]),
   ("build::executable::impl-Executable::take_patchable",
       calls_named [ "close", "lstat", "openat", "statx" ]),
   ("build::executable::impl-Executable::write",

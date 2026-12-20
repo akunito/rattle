@@ -159,3 +159,49 @@ for threads in 1 4; do
     refuses 'in_a_body' build --unproved --threads $threads "core=$core" a=a.rt,core b=b.rt,core c=c.rt,core app=app.rt,core,a,b,c
     refuses 'InAnInterface' build --unproved --threads $threads "core=$core" b=b.rt,core c=c.rt,core a=a.rt,core app=app.rt,core,a,b,c
 done
+
+# Names that are not spelled alike still name the same file.
+refuses 'would overwrite' object -O3 --profile ./core.rtc --output core.rtc app.rt
+refuses 'would overwrite' object -O3 --profile "$PWD/core.rtc" --output core.rtc app.rt
+refuses 'would overwrite' object -O3 --profile core.rtc --output ./core.rtc app.rt
+ln -s core.rtc link.rtc
+refuses 'would overwrite' object -O3 --profile core.rtc --output link.rtc app.rt
+ln core.rtc hard.rtc
+refuses 'would overwrite' object -O3 --profile core.rtc --output hard.rtc app.rt
+refuses 'would overwrite' object -O3 --profile ./missing.rtc --output missing.rtc app.rt
+refuses 'would overwrite' object -O3 --profile nope/../missing.rtc --output missing.rtc app.rt
+cmp core.rtc core.codegen-interface
+[[ $(cat link.rtc) == "$(cat core.codegen-interface)" ]]
+[[ $(cat hard.rtc) == "$(cat core.codegen-interface)" ]]
+
+# An image and an output with different spellings are one file too.
+mkdir -p build
+echo kept > build/rattle
+if "$rattle" link --unproved --crate-name app --library-crates core --image ./build/rattle --output build/rattle 2> errors; then
+    echo 'link should have refused to overwrite its image'
+    exit 1
+fi
+grep -qF 'writing build/rattle would overwrite an input' errors
+[[ $(cat build/rattle) == kept ]]
+
+# A verdict's list of axioms is an output, but no other step removes one.
+echo kept > foo.axioms
+if "$rattle" verdict --crate-name app --library-crates core --output foo --image foo.axioms app.rt 2> errors; then
+    echo 'verdict should have refused to overwrite its axiom list'
+    exit 1
+fi
+grep -qF 'writing foo.axioms would overwrite an input' errors
+[[ $(cat foo.axioms) == kept ]]
+echo kept > app.interface.axioms
+step interface app --interface core.interface --codegen-interface core.codegen-interface app.rt
+[[ $(cat app.interface.axioms) == kept ]]
+
+# A partial executable has a unique name, so a file at the old fixed name is left alone.
+"$rattle" build --unproved --crate-name app --library-crates core --output app "core=$core" app=app.rt,core
+echo kept > app.partial
+# The incremental loop builds once before reading input, and once per line.
+printf '\n' | "$rattle" build --unproved --incremental --crate-name app --library-crates core --output app \
+    "core=$core" app=app.rt,core > incremental.out 2> errors
+[[ $(grep -c '^ok$' incremental.out) == 2 ]]
+[[ $(cat app.partial) == kept ]]
+[[ -x app ]]

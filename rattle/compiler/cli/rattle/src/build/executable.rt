@@ -19,7 +19,7 @@ use std::sync::Arc;
 pub struct Executable {
     path: String,
     /// Its name during a build, and after one that fails.
-    partial: String,
+    partial: Option<String>,
     /// What the last link left.
     last: Option<(Program, Stamp)>,
     /// None of these needs an image.
@@ -31,7 +31,7 @@ impl Executable {
     pub fn new(path: &str) -> Self {
         Executable {
             path: String::from(path),
-            partial: disk::partial_path(path),
+            partial: None,
             last: None,
             standalone: Seen::new(),
         }
@@ -40,13 +40,22 @@ impl Executable {
     /// Call this first, so that the old executable can't pass for that of a build that fails or crashes.
     #[never_panics]
     #[unconfined]
-    pub fn set_aside(&self) -> Result<(), String> {
+    pub fn set_aside(&mut self) -> Result<(), String> {
         if !fs::metadata(&self.path).is_ok_and(|old| old.is_file()) {
             return Ok(());
         }
-        fs::rename(&self.path, &self.partial).map_err(|error| disk::cannot(
-            "move", &self.path, &error,
-        ))
+        let (file, partial) = disk::begin_executable(&self.path)?;
+        drop(file);
+        match fs::rename(&self.path, &partial) {
+            Ok(()) => {
+                self.partial = Some(partial);
+                Ok(())
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&partial);
+                Err(disk::cannot("move", &self.path, &error))
+            }
+        }
     }
 
     #[never_panics]
@@ -77,7 +86,10 @@ impl Executable {
     #[never_panics]
     #[unconfined]
     pub fn clean_up(&self) -> Result<(), String> {
-        disk::remove_old(&self.partial)
+        match &self.partial {
+            Some(partial) => disk::remove_old(partial),
+            None => Ok(()),
+        }
     }
 
     #[never_panics]
@@ -96,7 +108,10 @@ impl Executable {
     #[unconfined]
     fn take_patchable(&mut self) -> Option<Program> {
         let (program, stamp) = self.last.take()?;
-        if Stamp::of(fs::symlink_metadata(&self.partial))? == stamp && self.open().is_ok() {
+        let Some(partial) = &self.partial else {
+            return None;
+        };
+        if Stamp::of(fs::symlink_metadata(partial))? == stamp && self.open().is_ok() {
             Some(program)
         } else {
             None
@@ -106,7 +121,10 @@ impl Executable {
     #[never_panics]
     #[unconfined]
     fn open(&self) -> io::Result<File> {
-        OpenOptions::new().write(true).open(&self.partial)
+        match &self.partial {
+            Some(partial) => OpenOptions::new().write(true).open(partial),
+            None => Err(io::Error::from(io::ErrorKind::NotFound)),
+        }
     }
 
     #[never_panics]
@@ -126,8 +144,11 @@ impl Executable {
     #[never_panics]
     #[unconfined]
     fn patch(&self, patches: &[Patch]) -> io::Result<()> {
+        let Some(partial) = &self.partial else {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        };
         write_patches(&self.open()?, patches)?;
-        fs::rename(&self.partial, &self.path)
+        fs::rename(partial, &self.path)
     }
 }
 

@@ -3,11 +3,14 @@
 
 //! The command line.
 
-use crate::{host, paths};
+use crate::{disk, host, paths};
 use arm64_macos::{Arm64Cpu, Arm64Os};
 use driver::Tests;
 use limits::{CompilationConfig, EffortConfig};
 use runtime::RuntimeConfig;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, PathBuf};
 
 pub const USAGE: &str = "\
 usage: rattle STEP --crate-name NAME --output FILE [OPTION]... INPUT...
@@ -314,12 +317,14 @@ pub struct Arguments<'a> {
 }
 
 impl<'a> Arguments<'a> {
+    #[unconfined]
     pub fn parse(words: &'a [String]) -> Result<Self, String> {
         Arguments::parse_on(words, host::links_windows())
     }
 
     /// `links_windows` is whether the program that parses can write a Windows program, which only a `rattle`
     /// that runs on Windows can. A test passes it, to take every branch on one machine.
+    #[unconfined]
     pub fn parse_on(words: &'a [String], links_windows: bool) -> Result<Self, String> {
         let mut words = words.iter().enumerate();
         let step = parse_step(words.next().map_or("", |(_, word)| word.as_str()))?;
@@ -545,14 +550,34 @@ impl<'a> Arguments<'a> {
         ))
     }
 
+    #[unconfined]
     fn check_outputs(&self) -> Result<(), String> {
         let overwrites = |path: &str| format!("error: writing {path} would overwrite an input");
-        match self.codegen_output.or(self.export_output) {
-            _ if self.may_read(self.output) => Err(overwrites(self.output)),
-            Some(path) if self.may_read(path) => Err(overwrites(path)),
-            Some(path) if path == self.output => Err(format!("error: both outputs are {path}")),
-            _ => Ok(()),
+        if self.may_read(self.output) {
+            return Err(overwrites(self.output));
         }
+        let axioms = disk::axioms_beside(self.output);
+        let writes_axioms = matches!(self.step, Step::Verdict);
+        if writes_axioms {
+            if self.may_read(&axioms) {
+                return Err(overwrites(&axioms));
+            }
+            if same_file(self.output, &axioms) {
+                return Err(format!("error: both outputs are {axioms}"));
+            }
+        }
+        if let Some(path) = self.codegen_output.or(self.export_output) {
+            if self.may_read(path) {
+                return Err(overwrites(path));
+            }
+            if same_file(path, self.output) {
+                return Err(format!("error: both outputs are {path}"));
+            }
+            if writes_axioms && same_file(path, &axioms) {
+                return Err(format!("error: both outputs are {path}"));
+            }
+        }
+        Ok(())
     }
 
     fn check_incremental(&self) -> Result<(), String> {
@@ -857,21 +882,22 @@ impl<'a> Arguments<'a> {
     }
 
     /// A step also reads source files that no argument names.
+    #[unconfined]
     fn may_read(&self, path: &str) -> bool {
         path.ends_with(".rt")
             || (path.ends_with(".rs") && !matches!(self.step, Step::Shims))
             || path.ends_with(".antt")
             || (matches!(self.step, Step::Build) && is_of_a_built_crate(path))
-            || has_name(&self.inputs, path)
-            || has_name(&self.interfaces, path)
-            || has_name(&self.codegen_interfaces, path)
-            || has_name(&self.if_io_tests, path)
-            || has_name(&self.contracts, path)
-            || has_name(&self.records, path)
-            || has_name(&self.bodies, path)
-            || matches!(self.image, Some(it) if it == path)
-            || matches!(self.logic_hashes, Some(it) if it == path)
-            || matches!(self.profile, Some(it) if it == path)
+            || has_path(&self.inputs, path)
+            || has_path(&self.interfaces, path)
+            || has_path(&self.codegen_interfaces, path)
+            || has_path(&self.if_io_tests, path)
+            || has_path(&self.contracts, path)
+            || has_path(&self.records, path)
+            || has_path(&self.bodies, path)
+            || matches!(self.image, Some(it) if same_file(it, path))
+            || matches!(self.logic_hashes, Some(it) if same_file(it, path))
+            || matches!(self.profile, Some(it) if same_file(it, path))
     }
 
     pub fn level(&self) -> Level {
@@ -1122,6 +1148,58 @@ pub fn has_name(names: &[&str], name: &str) -> bool {
         }
     }
     false
+}
+
+#[unconfined]
+fn has_path(paths: &[&str], path: &str) -> bool {
+    for &it in paths {
+        if same_file(it, path) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether both paths name the same file, or would name the same file if they were created.
+#[unconfined]
+fn same_file(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    match (fs::metadata(left), fs::metadata(right)) {
+        (Ok(one), Ok(other)) => one.dev() == other.dev() && one.ino() == other.ino(),
+        _ => match (resolved(left), resolved(right)) {
+            (Some(one), Some(other)) => one == other,
+            _ => false,
+        },
+    }
+}
+
+/// Its absolute path, with links and `..` resolved where they exist.
+#[unconfined]
+fn resolved(path: &str) -> Option<PathBuf> {
+    if let Ok(whole) = fs::canonicalize(path) {
+        return Some(whole);
+    }
+    let absolute = std::path::absolute(path).ok()?;
+    if let Some(parent) = absolute.as_path().parent()
+        && let Some(name) = absolute.as_path().file_name()
+        && let Ok(mut whole) = fs::canonicalize(parent)
+    {
+        whole.push(name);
+        return Some(whole);
+    }
+    let mut whole = PathBuf::new();
+    for part in absolute.as_path().components() {
+        match part {
+            Component::ParentDir => {
+                let _ = whole.pop();
+            }
+            Component::CurDir => {}
+            _ => whole.push(part),
+        }
+    }
+    Some(whole)
 }
 
 pub(crate) fn parse_feature(word: &str) -> Result<(&str, &str), String> {
