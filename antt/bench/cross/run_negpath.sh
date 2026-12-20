@@ -17,7 +17,7 @@
 # merely checked; cctt_base; agda_base).
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-[[ $# -ge 4 ]] || { sed -n '2,12p' "$0"; exit 2; }
+[[ $# -ge 4 ]] || { sed -n '/^# Run the negPath/,/^set -u/{/^#/p;}' "$0"; exit 2; }
 # absolute, because the cctt and Agda runs cd into their directories before appending their row
 CASE_DIR=$(realpath -e "$1") || exit 2; CCTT_BENCH=$(realpath -e "$2") || exit 2; OUT=$(realpath -m "$3"); REPS=$4; shift 4
 TIMEOUT=${TIMEOUT:-600}

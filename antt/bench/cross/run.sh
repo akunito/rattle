@@ -29,7 +29,7 @@
 # than reloads a cached interface.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-[[ $# -ge 3 ]] || { sed -n '2,22p' "$0"; exit 2; }
+[[ $# -ge 3 ]] || { sed -n '/^# Run the cross-system/,/^set -u/{/^#/p;}' "$0"; exit 2; }
 # absolute, because the Agda runs cd into the case directory before appending their row
 CASE_DIR=$(realpath -e "$1") || exit 2; OUT=$(realpath -m "$2"); REPS=$3; shift 3
 TIMEOUT=${TIMEOUT:-600}
