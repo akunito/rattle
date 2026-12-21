@@ -75,6 +75,12 @@ def clear(folder):
         shutil.rmtree(folder)
 
 
+def init_worker(lib, base):
+    # The fork server can import this script before it has the parent's sys.argv.
+    global LIB, BASE
+    LIB, BASE = lib, base
+
+
 def draft(path):
     """The module's name, and its declarations in order."""
     with open(path, encoding="utf-8") as f:
@@ -525,7 +531,7 @@ def main(args):
     held = (work / "held.txt").read_text("utf-8") if OVER and whole else ""
     clear(work / "statements")
     (work / "left-out.tsv").unlink(missing_ok=True)
-    with ProcessPoolExecutor(JOBS) as pool:
+    with ProcessPoolExecutor(JOBS, initializer=init_worker, initargs=(LIB, BASE)) as pool:
         run = Run(work, antt, pool)
         run.load([] if ALONE else sorted((work / "out/draft").glob("*.jsonl")))
         if not (run.name or ALONE):
