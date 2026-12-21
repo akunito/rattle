@@ -178,6 +178,10 @@ impl Wire for u64 {
             return None;
         }
         let (its, rest) = from.bytes.split_at(last + 1);
+        // (a tenth byte holds bit 63 alone: above 1 it is a number past `u64::MAX`, which the shifts below would cut short)
+        if last == 9 && its[last] > 1 {
+            return None;
+        }
         from.bytes = rest;
         Some((its.iter().rev()).fold(0, |n, byte| n << 7 | u64::from(byte & 0x7f)))
     }
@@ -496,6 +500,28 @@ mod tests {
         // (no beginning of the bytes is a value, nor are they with one more)
         assert!((0..bytes.len()).all(|n| value_of::<Tree>(&bytes[..n]).is_none()));
         assert!(value_of::<Tree>(&[&bytes[..], &[0]].concat()).is_none());
+    }
+
+    #[test]
+    fn a_number_past_u64_max_is_not_read() {
+        // (ten bytes whose last holds more than bit 63 are a number past `u64::MAX`: no value, and not what is left of it)
+        let past = |last: u8| [&[0x80; 9][..], &[last]].concat();
+        for last in 0..=u8::MAX {
+            let fits = (last < 2).then(|| u64::from(last) << 63);
+            assert_eq!(value_of::<u64>(&past(last)), fits, "{last:#04x}");
+        }
+        // (2^64 + 5 would read as 5: the bytes before the tenth do not matter)
+        let five = [&[0x85][..], &[0x80; 8], &[0x02]].concat();
+        assert_eq!(value_of::<u64>(&five), None);
+        // (2^64 would read as 0, to a reader of fewer bits too, and 2^70 - 1 as `u64::MAX`)
+        assert_eq!(value_of::<u32>(&past(0x02)), None);
+        assert_eq!(value_of::<bool>(&past(0x02)), None);
+        let most = |last: u8| [&[0xff; 9][..], &[last]].concat();
+        assert_eq!(value_of::<u64>(&most(0x7f)), None);
+        assert_eq!(value_of(&most(0x01)), Some(u64::MAX));
+        // (the largest number of nine bytes ends in 7f: a tenth byte alone is held to 1)
+        let nine = [&[0xff; 8][..], &[0x7f]].concat();
+        assert_eq!(value_of(&nine), Some(u64::MAX >> 1));
     }
 
     #[test]
