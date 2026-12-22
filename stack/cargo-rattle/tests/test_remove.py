@@ -134,6 +134,32 @@ class RemoveTests(unittest.TestCase):
         self.assertIn("no listed package requires ascii any more", out)
         self.assertEqual(list(self.data()["packages"]), ["ascii"])
 
+    def test_only_dependencies_that_nothing_else_needs_are_suggested(self):
+        write_program(self.prog, {
+            "ascii": self.packed("ascii"),
+            "bytes": self.packed("bytes"),
+            "text": self.packed("text"),
+            "http": self.packed("http", {"ascii": "0.1.0", "bytes": "0.1.0", "text": "0.1.0"}),
+            "csv": self.packed("csv", {"ascii": "0.1.0"}),
+        }, requires={"bytes": "0.1.0", "http": "0.1.0", "csv": "0.1.0"})
+        code, out, err = self.remove("http", "--archives", str(self.cache))
+        self.assertEqual(code, 0, err)
+        self.assertIn("no listed package requires text any more", out)
+        self.assertEqual(sorted(self.data()["packages"]), ["ascii", "bytes", "csv", "text"])
+        self.assertEqual(self.data()["requires"], {"bytes": "0.1.0", "csv": "0.1.0"})
+
+    def test_an_unknown_package_prevents_a_suggestion_to_remove_more(self):
+        write_program(self.prog, {
+            "ascii": self.packed("ascii"),
+            "http": self.packed("http", {"ascii": "0.1.0"}),
+            "csv": entry("0.1.0", "ab" * 32, "csv"),
+        })
+        code, out, err = self.remove("http", "--archives", str(self.cache))
+        self.assertEqual(code, 0, err)
+        self.assertIn("what csv requires is not known", out)
+        self.assertNotIn("no listed package requires", out)
+        self.assertEqual(sorted(self.data()["packages"]), ["ascii", "csv"])
+
     def test_the_lock_file_says_what_an_absent_archive_requires(self):
         self.chain()
         self.assertEqual(self.run_in(self.prog, "lock", "--offline", "--archives",

@@ -138,7 +138,7 @@ let sheet = style::Sheet::new("card")?.rule("& > p, a:hover", &[("color", "red")
 Node::new("div")?.attr(style::SCOPE_ATTR, "card")?.child(sheet.attach())?
 ```
 
-A class value computed from a signal is just a new attribute, so the diff changes that one attribute. A sheet's rules only reach inside elements carrying `data-scope="card"` (`&` is that element), and every instance attaches the same head entry, written once. Values and selectors that could end a declaration, a rule or the `<style>` element are refused; style text is written raw only when it holds no `<`.
+A class value computed from a signal is just a new attribute, so the diff changes that one attribute. A sheet's rules only reach inside elements carrying `data-scope="card"` (`&` is that element), and every instance attaches the same head entry, written once. Values and selectors that could end a declaration, a rule or the `<style>` element are refused, as are ones that would run past their own end (an open string, an open bracket, a comment); style text is written raw only when it holds no `<`.
 
 ### Fonts and favicon
 

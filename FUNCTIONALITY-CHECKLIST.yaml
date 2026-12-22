@@ -218,7 +218,7 @@ rows:
     rust: "Reproducible rustc builds"
     openrattle: "No"
     issue: 233
-    reason: "Stage S0 of the roadmap: reproduce the bootstrap."
+    reason: "Two machines got the same bytes from source at 163b03906 (rattle/docs/bootstrap-linux.md). It stays No: no test repeats the bootstrap and compares its hash."
   - id: compiler-llvm-backend
     area: compiler
     feature: "Cross-compile to every Rust target through an LLVM backend (unproved)"
@@ -1484,7 +1484,7 @@ rows:
     rust: "quinn, h3"
     openrattle: "No"
     issue: 273
-    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), and finds lost packets and controls congestion (RFC 9002). Still missing: the connection (TLS handshake, streams) and the server's UDP socket."
+    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), and carries streams with every limit on them (RFC 9000 sections 2 to 4). Still missing: the connection (TLS handshake, closing) and the server's UDP socket."
   - id: server-websocket
     area: backend
     feature: "WebSockets"

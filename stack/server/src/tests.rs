@@ -7,9 +7,40 @@ use http::response::Response;
 use http::router::Router;
 use std::io::{Cursor, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// A loopback listener for a server that a test stops and then knocks at. Its port is below the ones the system hands
+/// out for port 0 (from 32768 on Linux, from 49152 on macOS and Windows) and is used once in a run, so after the
+/// server has closed it no other test's listener gets it: the knock would reach that one, and spoil both tests.
+fn own_listener() -> TcpListener {
+    const FIRST: u16 = 20_000;
+    const COUNT: u16 = 10_000;
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    // (Another run of these tests starts elsewhere.)
+    let start = (std::process::id().wrapping_mul(97) % u32::from(COUNT)) as u16;
+    for _ in 0..COUNT {
+        let port = FIRST + (start + NEXT.fetch_add(1, Ordering::Relaxed) % COUNT) % COUNT;
+        // The first bind fails if a program listens on this port of every address, which macOS lets the second share.
+        if TcpListener::bind(("0.0.0.0", port)).is_err() {
+            continue;
+        }
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
+            return listener;
+        }
+    }
+    panic!("no free port from {FIRST} on");
+}
+
+#[test]
+fn a_stopped_servers_port_is_given_to_no_other_test() {
+    let ports: Vec<u16> = (0..50).map(|_| own_listener().local_addr().unwrap().port()).collect();
+    // Dropped each time, and still never the same one, nor one that port 0 can give.
+    let different: std::collections::HashSet<_> = ports.iter().collect();
+    assert_eq!(different.len(), ports.len(), "{ports:?}");
+    assert!(ports.iter().all(|port| *port < 32_768), "{ports:?}");
+}
 
 /// An in-memory connection: reads from `input` at most `step` bytes at a
 /// time, collects what is written.
@@ -478,6 +509,95 @@ fn head_errors_send_no_body() {
     assert!(out.ends_with("\r\n\r\nhi"), "{out}");
 }
 
+/// A connection whose reads a signal interrupts: each read of `pipe` comes after one that fails with `Interrupted`,
+/// and when `pipe` has no more, every read does. After `limit` such reads in a row it sets `stopping`, if it has one.
+struct Signals<'a> {
+    pipe: Pipe,
+    ends: bool,
+    row: usize,
+    limit: usize,
+    stopping: Option<&'a AtomicBool>,
+}
+
+impl<'a> Signals<'a> {
+    /// The bytes of `input`, at most `step` at a time, and then the end of the connection, if it `ends`.
+    fn new(input: &[u8], step: usize, ends: bool) -> Signals<'a> {
+        Signals { pipe: Pipe { step, input: Cursor::new(input.to_vec()), output: Vec::new() }, ends, row: 0, limit: 0, stopping: None }
+    }
+}
+
+impl Read for Signals<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let over = self.pipe.input.position() == self.pipe.input.get_ref().len() as u64;
+        if self.row == 0 || (over && !self.ends) {
+            self.row += 1;
+            if let (Some(stopping), true) = (self.stopping, self.row >= self.limit) {
+                assert!(self.row < self.limit + 10, "read on after the stop");
+                stopping.store(true, Ordering::SeqCst);
+            }
+            assert!(self.row < 3000, "read on past the deadline");
+            if self.row > 1 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        self.row = 0;
+        self.pipe.read(buf)
+    }
+}
+
+impl Write for Signals<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.pipe.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// On Linux a read with a timeout fails with `Interrupted` when a signal comes, whatever the signal's handler asked for.
+#[test]
+fn a_read_that_a_signal_interrupts_is_made_again() {
+    let router = router(Arc::new(AtomicUsize::new(0)));
+    let requests = [
+        "GET /hi HTTP/1.1\r\nHost: a\r\n\r\n".repeat(2),
+        "POST /echo/b HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello".into(),
+        "POST /echo/c HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n".into(),
+    ];
+    for request in requests {
+        let expected = exchange(&router, request.as_bytes());
+        for step in [1, usize::MAX] {
+            let mut stream = Signals::new(request.as_bytes(), step, true);
+            handle(&mut stream, &router).unwrap();
+            assert_eq!(String::from_utf8(stream.pipe.output).unwrap(), expected, "{step}: {request}");
+        }
+    }
+}
+
+#[test]
+fn signals_that_never_end_keep_no_connection_past_a_stop_or_its_deadline() {
+    let router = router(Arc::new(AtomicUsize::new(0)));
+    for prior_knowledge in [true, false] {
+        // Idle: it waits on, until the server stops.
+        let stopping = AtomicBool::new(false);
+        let mut stream = Signals { limit: 5, stopping: Some(&stopping), ..Signals::new(b"", 1, false) };
+        let life = Life { stopping: &stopping, set_timeout: None, set_write_timeout: None, timeout: Duration::from_secs(10), peer: None, can_switch: false, prior_knowledge, reserve: None };
+        run(&mut stream, &router, &life).map(drop).unwrap();
+        assert!(stream.row >= 5 && stream.pipe.output.is_empty(), "{} reads", stream.row);
+        // A request that has begun: until its deadline.
+        let never = AtomicBool::new(false);
+        let life = Life { stopping: &never, timeout: Duration::from_millis(60), ..life };
+        let chunked = "POST /echo/c HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nh";
+        let length = "POST /echo/b HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhe";
+        for request in ["PRI * HT", "GET /hi", length, chunked] {
+            let began = Instant::now();
+            let error = run(&mut Signals::new(request.as_bytes(), usize::MAX, false), &router, &life).map(drop).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{request}");
+            assert!(began.elapsed() >= Duration::from_millis(60), "{request}: {:?}", began.elapsed());
+        }
+    }
+}
+
 #[test]
 fn the_last_allowed_request_is_answered_with_close_and_the_next_is_not() {
     let router = router(Arc::new(AtomicUsize::new(0)));
@@ -750,7 +870,7 @@ fn a_streamed_response_works_over_a_real_socket() {
 /// needs; only the test of the deadline itself ends by one, and it shortens
 /// it on purpose.
 mod shutdown {
-    use super::{read_answer, router, status};
+    use super::{own_listener, read_answer, router, status};
     use crate::{serve, Call, Handler, Report, Server, Shared, Stopper, MAX_CONNECTIONS, TIMEOUT, WAKE_TIMEOUT};
     use http::response::Response;
     use http::router::Router;
@@ -779,8 +899,7 @@ mod shutdown {
         (router, began, release)
     }
 
-    fn start_on(bind: &str, router: Router<Handler>) -> (SocketAddr, Stopper, Served) {
-        let listener = TcpListener::bind(bind).unwrap();
+    fn start_on(listener: TcpListener, router: Router<Handler>) -> (SocketAddr, Stopper, Served) {
         let address = listener.local_addr().unwrap();
         let server = Server::new(listener).unwrap();
         let stopper = server.stopper();
@@ -813,7 +932,12 @@ mod shutdown {
         match TcpStream::connect_timeout(&address, LONG) {
             Err(_) => {}
             Ok(mut stream) => {
-                stream.set_read_timeout(Some(LONG)).unwrap();
+                // (macOS says `InvalidInput` for a connection that is over: one that was still in the queue of the
+                // listener when that was closed.)
+                if let Err(e) = stream.set_read_timeout(Some(LONG)) {
+                    assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");
+                    return;
+                }
                 let _ = stream.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\n\r\n");
                 let mut out = Vec::new();
                 match stream.read_to_end(&mut out) {
@@ -842,7 +966,7 @@ mod shutdown {
 
     #[test]
     fn an_idle_server_stops_and_refuses_what_comes_after() {
-        let (address, stopper, served) = start_on("127.0.0.1:0", router(Arc::new(AtomicUsize::new(0))));
+        let (address, stopper, served) = start_on(own_listener(), router(Arc::new(AtomicUsize::new(0))));
         assert!(!stopper.is_stopping());
         assert_eq!(stopper.stop(LONG), Report { cut_off: 0, woken: true });
         assert!(stopper.is_stopping());
@@ -854,7 +978,7 @@ mod shutdown {
 
     #[test]
     fn a_stop_with_no_deadline_at_all_waits_and_does_not_overflow() {
-        let (_, stopper, served) = start_on("127.0.0.1:0", router(Arc::new(AtomicUsize::new(0))));
+        let (_, stopper, served) = start_on(own_listener(), router(Arc::new(AtomicUsize::new(0))));
         assert_eq!(stopper.stop(Duration::MAX), Report { cut_off: 0, woken: true });
         served.join().unwrap().unwrap();
     }
@@ -872,21 +996,25 @@ mod shutdown {
     }
 
     /// A server whose `stop` knocks at a port where nobody listens.
-    fn start_unreachable() -> (SocketAddr, Stopper, Served) {
-        // free-port-probe: the wake-up must knock at a port nobody listens on
-        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    /// The port is the local one of an open connection, which the third part holds: nobody listens there, and no
+    /// other test is given it (the port of a listener that was dropped is free for the next one that binds port 0).
+    fn start_unreachable() -> (SocketAddr, Stopper, (Served, TcpListener, TcpStream)) {
+        let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
+        let held = TcpStream::connect(quiet.local_addr().unwrap()).unwrap();
+        let closed = held.local_addr().unwrap();
+        let listener = own_listener();
         let address = listener.local_addr().unwrap();
         let Server { listener, shared, transport } = Server::new(listener).unwrap();
         let shared = Arc::into_inner(shared).unwrap();
         let server = Server { listener, shared: Arc::new(Shared { wake: vec![closed], ..shared }), transport };
         let stopper = server.stopper();
-        (address, stopper, std::thread::spawn(move || server.serve(router(Arc::new(AtomicUsize::new(0))))))
+        let served = std::thread::spawn(move || server.serve(router(Arc::new(AtomicUsize::new(0)))));
+        (address, stopper, (served, quiet, held))
     }
 
     #[test]
     fn a_client_that_comes_before_the_wake_up_ends_the_loop_as_well() {
-        let (address, stopper, served) = start_unreachable();
+        let (address, stopper, (served, _quiet, _held)) = start_unreachable();
         let stopped = stop_in_thread(&stopper, LONG);
         begun(&stopper);
         refused_not_hanging(address);
@@ -896,7 +1024,7 @@ mod shutdown {
 
     #[test]
     fn a_loop_that_nobody_wakes_is_told_and_ends_with_the_next_client() {
-        let (address, stopper, served) = start_unreachable();
+        let (address, stopper, (served, _quiet, _held)) = start_unreachable();
         let began = Instant::now();
         assert_eq!(stopper.stop(LONG), Report { cut_off: 0, woken: false });
         assert!(began.elapsed() >= WAKE_TIMEOUT && began.elapsed() < LONG / 2, "{:?}", began.elapsed());
@@ -906,7 +1034,7 @@ mod shutdown {
 
     #[test]
     fn a_listener_on_every_address_is_woken_through_loopback() {
-        let (address, stopper, served) = start_on("0.0.0.0:0", router(Arc::new(AtomicUsize::new(0))));
+        let (address, stopper, served) = start_on(TcpListener::bind("0.0.0.0:0").unwrap(), router(Arc::new(AtomicUsize::new(0))));
         assert!(address.ip().is_unspecified());
         assert_eq!(stopper.stop(LONG), Report { cut_off: 0, woken: true });
         served.join().unwrap().unwrap();
@@ -914,7 +1042,7 @@ mod shutdown {
 
     #[test]
     fn an_idle_kept_connection_is_closed_at_once_not_after_the_timeout() {
-        let (address, stopper, served) = start_on("127.0.0.1:0", router(Arc::new(AtomicUsize::new(0))));
+        let (address, stopper, served) = start_on(own_listener(), router(Arc::new(AtomicUsize::new(0))));
         let mut idle = connect(address);
         idle.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
         let first = read_answer(&mut idle);
@@ -931,7 +1059,7 @@ mod shutdown {
     #[test]
     fn a_request_in_flight_is_finished_and_closed_and_pipelined_ones_are_not_started() {
         let (router, began, release) = slow_router();
-        let (address, stopper, served) = start_on("127.0.0.1:0", router);
+        let (address, stopper, served) = start_on(own_listener(), router);
         let mut client = connect(address);
         client.write_all(b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\nGET /hi HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
         began.recv().unwrap();
@@ -950,7 +1078,7 @@ mod shutdown {
     #[test]
     fn what_never_ends_is_cut_off_at_the_deadline_and_counted() {
         let (router, began, release) = slow_router();
-        let (address, stopper, served) = start_on("127.0.0.1:0", router);
+        let (address, stopper, served) = start_on(own_listener(), router);
         let mut stuck = connect(address);
         stuck.write_all(b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
         began.recv().unwrap();
@@ -968,7 +1096,7 @@ mod shutdown {
     #[test]
     fn a_new_connection_while_the_last_request_drains_is_refused_not_left_hanging() {
         let (router, began, release) = slow_router();
-        let (address, stopper, served) = start_on("127.0.0.1:0", router);
+        let (address, stopper, served) = start_on(own_listener(), router);
         let mut busy = connect(address);
         busy.write_all(b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
         began.recv().unwrap();
@@ -996,7 +1124,7 @@ mod shutdown {
     #[test]
     fn a_full_connection_limit_does_not_stop_the_stop() {
         let _turn = super::heavy();
-        let (address, stopper, served) = start_on("127.0.0.1:0", router(Arc::new(AtomicUsize::new(0))));
+        let (address, stopper, served) = start_on(own_listener(), router(Arc::new(AtomicUsize::new(0))));
         let held: Vec<TcpStream> = (0..MAX_CONNECTIONS)
             .map(|_| {
                 let mut stream = connect(address);

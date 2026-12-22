@@ -935,6 +935,11 @@ pub(crate) mod harness {
         conn.also_allowed.push(kind);
     }
 
+    /// The `KeyUpdate` messages that came since the last data.
+    pub(crate) fn updates_since_data(conn: &ClientConnection) -> usize {
+        conn.updates_in_row
+    }
+
     pub(crate) fn retried(conn: &ClientConnection) -> bool {
         conn.retried
     }

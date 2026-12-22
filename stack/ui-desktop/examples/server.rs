@@ -59,6 +59,7 @@ fn main() -> Result<(), ui_desktop::Error> {
 mod desktop {
     use super::{Unknown, open_shop, price};
     use rpc::HttpTransport;
+    use std::net::{TcpListener, TcpStream};
     use std::time::Duration;
     use ui::element::{Element, Node};
     use ui_desktop::Config;
@@ -82,6 +83,8 @@ mod desktop {
         step: u32,
         beats: u32,
         opened: Option<Task<bool>>,
+        /// For the check: the connection whose near end is the port nobody answers at.
+        closed: Option<(TcpListener, TcpStream)>,
     }
 
     impl State {
@@ -99,9 +102,12 @@ mod desktop {
                 1 => self.ask(&base, "tea"),
                 2 => self.ask(&base, "gold"),
                 3 => {
-                    // free-port-probe: nobody answers at a port that was free a moment ago.
-                    let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap();
-                    self.ask(&format!("http://{free}"), "tea");
+                    // Nobody listens at the near end of a connection, and nobody else gets its port while it is held.
+                    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+                    let held = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                    let closed = held.local_addr().unwrap();
+                    self.closed = Some((listener, held));
+                    self.ask(&format!("http://{closed}"), "tea");
                 }
                 4 => self.asked = task::start("priced", || panic!("this message is part of the check")).ok(),
                 5 => {
@@ -208,6 +214,7 @@ setInterval(() => {
             step: 0,
             beats: 0,
             opened: None,
+            closed: None,
         })
     }
 }

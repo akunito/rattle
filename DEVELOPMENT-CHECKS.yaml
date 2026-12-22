@@ -17,6 +17,7 @@ scripts:
   crate_index_bot.py: The read-only bot of the package index.
   crate_site.py: Builds the static package website.
   first_proof.py: Keeps antt/docs/first-proof.md true.
+  flaky_tests.py: Refuses a stack test with a tight clock or a temporary folder shared by all tests of its process.
   floor_docs.py: Fails a floor document that is missing or a rule with no check.
   fork_changes.py: Checks FORK-CHANGES.yaml against the real diff from upstream.
   fork_table.py: Rebuilds the site's fork comparison table.

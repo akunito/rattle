@@ -5,9 +5,10 @@
 //! Bearer` field, the `401` answer with its `WWW-Authenticate` challenge,
 //! signed tokens (JSON Web Tokens, HS256 only), the check of a sign-in
 //! provider's ID token (OpenID Connect, RS256 and ES256), the settings of the
-//! well-known providers, the client side of OAuth 2.0 authorization code with
-//! PKCE (RFC 6749, RFC 7636, RFC 8707, RFC 9207), the one-time codes of a
-//! second factor (HOTP and TOTP), and the recovery codes of a lost one.
+//! well-known providers, the checks of a passkey's registration and sign-in
+//! (WebAuthn), the client side of OAuth 2.0 authorization code with PKCE
+//! (RFC 6749, RFC 7636, RFC 8707, RFC 9207), the one-time codes of a second
+//! factor (HOTP and TOTP), and the recovery codes of a lost one.
 //! Never absorbs: the clock, the storage of keys, hashes and secrets, and who
 //! a user is. The time (`now`, in seconds since 1970), the salt and the keys
 //! come in as arguments, so everything here is pure and can be proved. Salts
@@ -61,6 +62,13 @@
 //! - `discovery`: the settings of any OpenID Connect provider from its own
 //!   document (Discovery 1.0). `read` refuses a document about another issuer
 //!   and any address that is not plain `https`.
+//! - `passkey`: `register` and `sign_in` check a browser's WebAuthn answers
+//!   (Level 3, sections 7.1 and 7.2) for the ceremony, the challenge, the
+//!   exact origin, the RP ID, user presence, user verification unless it is
+//!   turned off, the backup flags and the signature, ES256 or RS256. A page in
+//!   another site's frame is refused unless that site is listed, and so is
+//!   every attestation but `none` and `packed` self attestation. A counter
+//!   that did not go up is told, not refused.
 //! - `otp`: HOTP (RFC 4226) with 6 to 8 digits and TOTP (RFC 6238) with SHA-1,
 //!   SHA-256 or SHA-512 and a step of 30 seconds unless told otherwise. `verify`
 //!   takes the code of the current step and of up to a given number of steps
@@ -94,11 +102,13 @@
 
 pub mod base32;
 pub mod bearer;
+mod cbor;
 pub mod discovery;
 pub mod id_token;
 pub mod jwk;
 pub mod oauth;
 pub mod otp;
+pub mod passkey;
 pub mod password;
 pub mod providers;
 pub mod recovery;

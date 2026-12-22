@@ -5,7 +5,7 @@
 //! pipe (which `exchange` checks one byte at a time and all at once) and to a server of this mode, and the two
 //! answers must be the same bytes.
 
-use super::{answers, dechunk, exchange, read_answer, router, sized, status, streams};
+use super::{answers, dechunk, exchange, own_listener, read_answer, router, sized, status, streams};
 use crate::{AsyncConfig, Call, Handler, Report, Server, Stopper, MAX_BODY, MAX_REQUESTS, MAX_UPGRADED};
 use http::response::Response;
 use http::router::Router;
@@ -40,7 +40,7 @@ struct Up {
 }
 
 fn up(router: Router<Handler>, config: AsyncConfig) -> Up {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = own_listener();
     let address = listener.local_addr().unwrap();
     let server = Server::new(listener).unwrap();
     let stopper = server.stopper();
@@ -85,6 +85,7 @@ fn read_all(stream: &mut TcpStream) -> String {
             Ok(0) => break,
             Ok(n) => out.extend_from_slice(&chunk[..n]),
             Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) => break,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e) => panic!("{e}"),
         }
     }
@@ -625,7 +626,12 @@ fn refused_not_hanging(address: SocketAddr) {
     match TcpStream::connect_timeout(&address, LONG) {
         Err(_) => {}
         Ok(mut stream) => {
-            stream.set_read_timeout(Some(LONG)).unwrap();
+            // (macOS says `InvalidInput` for a connection that is over. One can come about after the listener was
+            // closed: a process that another test starts at that moment may have inherited it.)
+            if let Err(e) = stream.set_read_timeout(Some(LONG)) {
+                assert_eq!(e.kind(), ErrorKind::InvalidInput, "{e}");
+                return;
+            }
             let _ = stream.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\n\r\n");
             let mut out = Vec::new();
             match stream.read_to_end(&mut out) {

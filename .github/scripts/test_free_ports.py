@@ -23,11 +23,38 @@ class FreePorts(unittest.TestCase):
                 'let port = listener.local_addr().unwrap().port();\n')
         self.assertEqual(free_ports.problems("a.rs", text), [])
 
-    def test_a_marked_probe_for_a_closed_port_passes(self):
+    def test_no_comment_excuses_a_probe_for_a_closed_port(self):
         text = ('// free-port-probe: nothing listens\n'
                 'let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();\n')
+        self.assertEqual(len(free_ports.problems("a.rs", text)), 1)
+
+    def test_bind_then_drop_on_later_lines_is_refused(self):
+        text = ('fn a() {\n'
+                '    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();\n'
+                '    let address = listener.local_addr().unwrap();\n'
+                '    drop(listener);\n'
+                '    assert!(TcpStream::connect(address).is_err());\n'
+                '}\n')
+        self.assertEqual([line.split(":")[1] for line in free_ports.problems("a.rs", text)], ["2"])
+
+    def test_a_block_whose_value_is_the_port_is_refused(self):
+        text = ('fn free_port() -> u16 {\n'
+                '    let listener = TcpListener::bind("127.0.0.1:0").unwrap();\n'
+                '    listener.local_addr().unwrap().port()\n'
+                '}\n')
+        self.assertEqual(len(free_ports.problems("a.rs", text)), 1)
+
+    def test_a_listener_dropped_when_its_port_is_done_with_passes(self):
+        text = ('fn a() {\n'
+                '    let listener = TcpListener::bind("127.0.0.1:0").unwrap();\n'
+                '    let port = listener.local_addr().unwrap().port();\n'
+                '    connect(port);\n'
+                '    drop(listener);\n'
+                '}\n'
+                'fn b(port: u16) {}\n')
         self.assertEqual(free_ports.problems("a.rs", text), [])
 
+    @unittest.skipUnless((free_ports.ROOT / ".git").exists(), "ci_controls.py runs a copy that git does not know")
     def test_the_tree_has_none(self):
         self.assertEqual(free_ports.main([]), 0)
 

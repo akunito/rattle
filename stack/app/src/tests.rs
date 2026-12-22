@@ -877,5 +877,8 @@ fn doctor_finds_the_compiler_that_built_this_test() {
     assert_eq!(finding(&findings, "native programs").state, State::Ready, "{findings:?}");
     let wasm = finding(&findings, "WebAssembly");
     assert!(wasm.state == State::Ready || wasm.detail.starts_with("error"), "{wasm:?}");
-    assert!(!std::env::temp_dir().join(format!("app-doctor-{}", std::process::id())).exists(), "left its folder behind");
+    // No other test calls run::doctor, so every folder of this process is from the call above.
+    let ours = format!("app-doctor-{}-", std::process::id());
+    let left: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().map(|entry| entry.unwrap().file_name()).filter(|name| name.to_string_lossy().starts_with(&ours)).collect();
+    assert!(left.is_empty(), "left its folder behind: {left:?}");
 }

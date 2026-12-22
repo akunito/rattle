@@ -22,6 +22,34 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+/// How long a server that holds a caller up does so at most, and the most that a caller with a deadline of half a
+/// second or less may take. A busy machine can stall any thread for hundreds of milliseconds, so the bound is
+/// many times the deadline and far below the hold.
+const HOLD: Duration = Duration::from_secs(10);
+const WELL_UNDER: Duration = Duration::from_secs(5);
+
+/// A loopback port that nobody listens on, and that nobody else is given while this lives: it is the local port of
+/// an open connection. A port read from a listener that was then dropped is free for the next test that binds port 0.
+struct ClosedPort {
+    port: u16,
+    _held: (TcpListener, TcpStream),
+}
+
+fn closed_port() -> ClosedPort {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    ClosedPort { port: held.local_addr().unwrap().port(), _held: (listener, held) }
+}
+
+#[test]
+fn a_closed_port_refuses_and_is_given_to_nobody_while_it_is_held() {
+    let closed = closed_port();
+    let refused = TcpStream::connect(("127.0.0.1", closed.port)).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+    let others: Vec<_> = (0..200).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+    assert!(others.iter().all(|other| other.local_addr().unwrap().port() != closed.port));
+}
+
 // ---- helpers for bytes ----
 
 fn frame(ty: u8, body: &[u8]) -> Vec<u8> {
@@ -1190,14 +1218,15 @@ fn a_server_that_goes_quiet_ends_in_a_timeout_and_the_connection_is_unusable() {
     let fake = Fake::start(|p| {
         p.trust_login();
         p.query();
-        std::thread::sleep(Duration::from_millis(1500));
+        assert!(p.closed(), "quiet until the client has gone");
     });
     let mut conn = Connection::connect(&fake.config(), &Options { timeout: Duration::from_millis(300), ..options() }).unwrap();
     let start = Instant::now();
     assert_eq!(conn.query("SELECT pg_sleep(100)", &[]), Err(Error::Timeout));
-    assert!(start.elapsed() < Duration::from_millis(1400), "{:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     assert!(!conn.is_usable());
     assert_eq!(conn.query("SELECT 1", &[]), Err(Error::Unusable));
+    drop(conn);
     fake.finish();
 }
 
@@ -1206,7 +1235,8 @@ fn a_server_that_trickles_bytes_cannot_hold_the_caller_past_the_deadline() {
     let fake = Fake::start(|p| {
         p.trust_login();
         p.query();
-        for _ in 0..40 {
+        // 10 s of it, unless the client goes.
+        for _ in 0..200 {
             if p.stream.write_all(&[b'1']).is_err() {
                 break;
             }
@@ -1216,7 +1246,7 @@ fn a_server_that_trickles_bytes_cannot_hold_the_caller_past_the_deadline() {
     let mut conn = Connection::connect(&fake.config(), &Options { timeout: Duration::from_millis(400), ..options() }).unwrap();
     let start = Instant::now();
     assert!(conn.query("SELECT 1", &[]).is_err());
-    assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     drop(conn);
     fake.finish();
 }
@@ -1224,7 +1254,7 @@ fn a_server_that_trickles_bytes_cannot_hold_the_caller_past_the_deadline() {
 #[test]
 fn a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline() {
     // A parameter far bigger than the socket buffers, and a server that
-    // takes 64 KiB every 5 ms and gives up after 3 s. Each `write` call
+    // takes 64 KiB every 10 ms and gives up after 6 s, before it has all. Each `write` call
     // makes some progress, so a timeout that is set once, before the
     // loop in `write_all`, never fires: the caller would wait for the
     // server to give up, and then see a broken connection, not a timeout.
@@ -1235,8 +1265,8 @@ fn a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline() {
         p.trust_login();
         let start = Instant::now();
         let mut buf = vec![0u8; 64 * 1024];
-        while start.elapsed() < Duration::from_secs(3) {
-            std::thread::sleep(Duration::from_millis(5));
+        while start.elapsed() < Duration::from_secs(6) {
+            std::thread::sleep(Duration::from_millis(10));
             if p.stream.read(&mut buf).unwrap_or(0) == 0 {
                 break;
             }
@@ -1247,7 +1277,7 @@ fn a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline() {
     let start = Instant::now();
     let result = conn.query("SELECT length($1::text)", &[&big]);
     assert_eq!(result, Err(Error::Timeout));
-    assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     assert!(!conn.is_usable());
     drop(conn);
     fake.finish();
@@ -1258,17 +1288,16 @@ fn connecting_has_a_deadline_too() {
     // Accepts and says nothing.
     let fake = Fake::start(|p| {
         p.startup();
-        std::thread::sleep(Duration::from_millis(1200));
+        assert!(p.closed(), "quiet until the client has gone");
     });
     let start = Instant::now();
     let result = Connection::connect(&fake.config(), &Options { connect_timeout: Duration::from_millis(300), ..options() });
     assert!(matches!(result, Err(Error::Timeout)), "{:?}", result.err());
-    assert!(start.elapsed() < Duration::from_millis(1100));
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     fake.finish();
-    // Nothing listens: refused, which is not a timeout. The probe is dropped on purpose, so the port is closed.
-    // free-port-probe: nothing listens here
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    assert!(matches!(Connection::connect(&Config::new("127.0.0.1", port, "u"), &options()), Err(Error::Connect(_))));
+    // Nothing listens: refused, which is not a timeout.
+    let closed = closed_port();
+    assert!(matches!(Connection::connect(&Config::new("127.0.0.1", closed.port, "u"), &options()), Err(Error::Connect(_))));
 }
 
 #[test]
@@ -1449,14 +1478,16 @@ fn a_session_is_ended_with_terminate_when_it_is_closed_or_dropped() {
 
 #[test]
 fn looking_up_a_host_has_the_connect_deadline_too() {
-    // A lookup that takes 1.5 s, against a deadline in 200 ms.
+    // A lookup that ends only after the caller, against a deadline in 200 ms.
+    let (gave_up, wait) = std::sync::mpsc::channel::<()>();
     let start = Instant::now();
-    let slow = resolve(start + Duration::from_millis(200), || {
-        std::thread::sleep(Duration::from_millis(1500));
+    let slow = resolve(start + Duration::from_millis(200), move || {
+        let _ = wait.recv_timeout(HOLD);
         Ok(Vec::new())
     });
     assert_eq!(slow, Err(Error::Timeout));
-    assert!(start.elapsed() < Duration::from_millis(1000), "{:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
+    drop(gave_up);
     // A quick one is found, and its failure is told as a failure to connect.
     let address: std::net::SocketAddr = "127.0.0.1:5432".parse().unwrap();
     assert_eq!(resolve(Instant::now() + Duration::from_secs(30), move || Ok(vec![address])), Ok(vec![address]));
@@ -1922,11 +1953,11 @@ fn get_as_a_whole_stays_inside_the_checkout_timeout_even_when_sign_in_hangs() {
         p.startup(); // and then says nothing
         assert!(p.closed());
     });
-    let slow = Options { connect_timeout: Duration::from_secs(5), ..options() };
+    let slow = Options { connect_timeout: HOLD, ..options() };
     let pool = Pool::new(&many.config(), &slow, &PoolOptions { max_size: 1, checkout_timeout: Duration::from_millis(300), ..pool_options() }).unwrap();
     let start = Instant::now();
     let error = pool.get().unwrap_err();
-    assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "took {:?}", start.elapsed());
     assert_eq!(error, PoolError::Connect(Error::Timeout));
     assert_eq!(pool.stats().open, 0);
     pool.close();
@@ -1956,10 +1987,8 @@ fn a_failed_sign_in_gives_the_place_back() {
     assert_eq!(pool.stats().open, 0, "the place is free again");
     one_row(&mut pool.get().unwrap()); // would wait for the whole timeout if the place were lost
     // A server that is not there: each failure gives its place back, so none waits.
-    let free = TcpListener::bind("127.0.0.1:0").unwrap();
-    let dead_port = free.local_addr().unwrap().port();
-    drop(free);
-    let refused = Pool::new(&Config::new("127.0.0.1", dead_port, "alice"), &options(), &PoolOptions { max_size: 1, ..pool_options() }).unwrap();
+    let closed = closed_port();
+    let refused = Pool::new(&Config::new("127.0.0.1", closed.port, "alice"), &options(), &PoolOptions { max_size: 1, ..pool_options() }).unwrap();
     for _ in 0..3 {
         let start = Instant::now();
         assert!(matches!(refused.get(), Err(PoolError::Connect(Error::Connect(_)))));
