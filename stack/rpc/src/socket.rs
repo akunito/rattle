@@ -20,7 +20,6 @@ use http::response::Response;
 use server::Call;
 use std::io::{self, ErrorKind};
 use std::marker::PhantomData;
-use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::Duration;
 use ws::blocking;
@@ -37,7 +36,11 @@ const DROP_WAIT: Duration = Duration::from_secs(1);
 
 /// The body of a socket function, given the raw socket once the handshake
 /// is done.
-pub(crate) type SocketRun = Arc<dyn Fn(blocking::Socket<TcpStream>) + Send + Sync>;
+pub(crate) type SocketRun = Arc<dyn Fn(blocking::Socket<Stream>) + Send + Sync>;
+
+/// The stream under a socket: the socket of plain HTTP, or the TLS stream of HTTPS (`http::response::Wire`, which
+/// is not the `Wire` of a message in this crate).
+pub type Stream = Box<dyn http::response::Wire>;
 
 /// What went wrong with a socket.
 #[derive(Debug)]
@@ -60,13 +63,13 @@ impl From<io::Error> for SocketError {
 /// One end of a socket function: it sends `Out` and receives `In`. The
 /// server's end of `Socket<A, B>` is the client's `Socket<B, A>`.
 pub struct Socket<In, Out> {
-    inner: blocking::Socket<TcpStream>,
+    inner: blocking::Socket<Stream>,
     types: PhantomData<fn(Out) -> In>,
 }
 
 impl<In: Wire, Out: Wire> Socket<In, Out> {
     /// Wraps a raw socket whose handshake is done (`Route::socket` gives one).
-    pub fn from_raw(inner: blocking::Socket<TcpStream>) -> Socket<In, Out> {
+    pub fn from_raw(inner: blocking::Socket<Stream>) -> Socket<In, Out> {
         Socket { inner, types: PhantomData }
     }
 
@@ -102,9 +105,9 @@ impl<In: Wire, Out: Wire> Socket<In, Out> {
         self.inner.close(CloseCode::NORMAL, "")
     }
 
-    /// The TCP stream, to set a read timeout, say.
-    pub fn stream(&self) -> &TcpStream {
-        self.inner.get_ref()
+    /// The stream, to set a read timeout, say.
+    pub fn stream(&self) -> &dyn http::response::Wire {
+        &**self.inner.get_ref()
     }
 
     /// Closes for a fault of the peer, without waiting long for its answer.
@@ -131,7 +134,7 @@ pub fn connect<In: Wire, Out: Wire>(transport: &HttpTransport, name: &str) -> Re
     let url = format!("{}{}", transport.base, crate::path(name));
     let cookie = transport.cookies().iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ");
     let headers: Vec<(&str, &str)> = if cookie.is_empty() { Vec::new() } else { vec![("cookie", cookie.as_str())] };
-    let options = client::Options { max_body: MAX_MESSAGE, ..transport.options };
+    let options = client::Options { max_body: MAX_MESSAGE, ..transport.options.clone() };
     let connected = client::websocket::connect_with(&url, &[], &headers, &options).map_err(|e| format!("{e:?}"))?;
     Ok(Socket::from_raw(connected.socket))
 }

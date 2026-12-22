@@ -28,6 +28,7 @@
 //! | `connection` | `ServerConnection`: the server side of a handshake and of the data after it, as bytes in and bytes out |
 //! | `client` | `ClientConnection`: the client side of a handshake and of the data after it, with a `CertVerifier` that the caller must pass in; no certificate checking of its own |
 //! | `negotiate` | what a server answers to a `ClientHello`: the choice, a retry or a refusal with its alert |
+//! | `stream` | `TlsStream`: `ClientConnection` over a socket as `Read + Write`: the handshake, `close_notify` on close, an end of the socket without one an error, a deadline for the socket |
 //! | `pem` | certificates and a P-256 private key from PEM text, and the public key that a certificate holds |
 //! | `recordlayer` | the record layer of one connection: sorting records by type before opening, joining messages, cutting output into records |
 //!
@@ -50,6 +51,7 @@ pub mod record;
 pub mod recordlayer;
 pub mod schedule;
 pub mod server;
+pub mod stream;
 
 pub use error::{Alert, AlertDescription, AlertLevel, Error, Result};
 
@@ -64,6 +66,8 @@ mod connection_openssl;
 mod client_openssl;
 #[cfg(test)]
 mod client_tests;
+#[cfg(test)]
+mod stream_tests;
 #[cfg(test)]
 mod connection_tests;
 #[cfg(test)]

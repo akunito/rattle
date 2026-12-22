@@ -3,12 +3,14 @@
 
 mod a11y;
 mod css_module;
+mod editor;
 mod format;
 mod html;
 mod i18n;
 mod lint;
 mod markup;
 mod page_assets;
+mod plural;
 mod props;
 mod registry;
 mod style;

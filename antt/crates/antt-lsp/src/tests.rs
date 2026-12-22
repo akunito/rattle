@@ -367,20 +367,44 @@ fn positions_convert_both_ways_in_utf16_units() {
 }
 
 #[test]
+fn editor_ranges_follow_mixed_line_endings() {
+    let (out, clean) = session(&[
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": URI, "languageId": "antt", "version": 1, "text": "def\r\nλ\rbad use\n"}}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
+            "textDocument": {"uri": URI}, "position": {"line": 2, "character": 4}}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}),
+        json!({"jsonrpc": "2.0", "method": "exit"}),
+    ]);
+    assert!(clean);
+    let published = out
+        .iter()
+        .find(|m| m["method"] == "textDocument/publishDiagnostics")
+        .expect("didOpen publishes");
+    assert_eq!(
+        published["params"]["diagnostics"][0]["range"],
+        json!({"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 3}})
+    );
+    let answer = out.iter().find(|m| m["id"] == 2).unwrap();
+    assert_eq!(
+        answer["result"][0]["range"],
+        json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}})
+    );
+}
+
+#[test]
 fn long_lines_match_a_utf16_walk_in_both_directions() {
     let long = "λ𝕀x".repeat(600);
     let text = format!("{long}\r\n\nshort\n{long}𝕀");
     let idx = LineIndex::new(&text);
     let (mut line, mut col) = (0, 0);
     for (at, c) in text.char_indices() {
+        let within_crlf = c == '\n' && text.as_bytes()[..at].ends_with(b"\r");
         for byte in at..at + c.len_utf8() {
-            assert_eq!(idx.position(byte), (line, col));
+            assert_eq!(idx.position(byte), (line, col - u32::from(within_crlf)));
         }
-        let line_end = if c == '\n' && text.as_bytes()[..at].ends_with(b"\r") {
-            at - 1
-        } else {
-            at
-        };
+        let line_end = at - usize::from(within_crlf);
         assert_eq!(idx.offset(line, col), line_end);
         if c.len_utf16() == 2 {
             assert_eq!(idx.offset(line, col + 1), at + c.len_utf8());

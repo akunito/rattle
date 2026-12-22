@@ -1,7 +1,8 @@
 //! The properties the crate doc claims: each answer through `handle` on an
 //! in-memory stream, and the whole server over a real loopback socket.
 
-use crate::{handle, run, serve, Call, Handler, Life, MAX_BODY, MAX_CONNECTIONS, MAX_REQUESTS, TIMEOUT, WRITE_SLICE};
+use crate::{fallible, handle, parse_more, run, serve, Call, Failure, Handler, Life, MAX_BODY, MAX_CONNECTIONS, MAX_REQUESTS, TIMEOUT, WRITE_SLICE};
+use http::request::{parse, Parsed, Refused, MAX_HEAD};
 use http::response::Response;
 use http::router::Router;
 use std::io::{Cursor, Read, Write};
@@ -47,13 +48,20 @@ fn router(calls: Arc<AtomicUsize>) -> Router<Handler> {
         .route("GET", "/nocontent", Box::new(|_: &Call| Response::text(204, "x")) as Handler)
         .route("GET", "/unchanged", Box::new(|_: &Call| Response::text(304, "x")) as Handler)
         .route("GET", "/panic", Box::new(|_: &Call| -> Response { panic!("handler bug") }) as Handler)
+        .route("GET", "/fails", fallible(|_: &Call| Err(Failure("constant reason"))))
+        .route("GET", "/works", fallible(|_: &Call| Ok(Response::text(200, "fine"))))
 }
 
 /// Answers `request` twice: arriving a byte at a time, the worst a socket
 /// can do, and all at once, so bytes past the head arrive with it. Both
 /// answers must be the same.
+///
+/// A request of a megabyte arrives in pieces of some bytes, so that it takes
+/// at most 50,000 reads: a million took longer than the server's own
+/// `TIMEOUT` on a busy machine, and the test failed with `TimedOut`.
 fn exchange(router: &Router<Handler>, request: &[u8]) -> String {
-    let answers: Vec<String> = [1, usize::MAX]
+    let small = request.len().div_ceil(50_000).max(1);
+    let answers: Vec<String> = [small, usize::MAX]
         .into_iter()
         .map(|step| {
             let mut pipe = Pipe { step, input: Cursor::new(request.to_vec()), output: Vec::new() };
@@ -74,9 +82,23 @@ fn answers(out: &str) -> usize {
     out.matches("HTTP/1.1 ").count()
 }
 
-/// The two tests that hold `MAX_CONNECTIONS` open take turns, so that
+/// The tests that hold hundreds of connections open take turns, so that
 /// together they stay under a limit of 1024 open files.
 static HEAVY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The turn of a test that holds hundreds of connections open. A test that
+/// ended before has closed its end at once, but the server's own ends are
+/// closed by threads that run on after the test: the turn begins when
+/// they are no more than a few, so that the files of one test are never
+/// added to those of the next (on Linux; elsewhere nothing is counted).
+fn heavy() -> std::sync::MutexGuard<'static, ()> {
+    let turn = HEAVY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::fs::read_dir("/proc/self/fd").is_ok_and(|open| open.count() > 150) && std::time::Instant::now() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    turn
+}
 
 fn start(router: Router<Handler>) -> std::net::SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -151,6 +173,33 @@ fn a_panicking_handler_gets_500() {
     assert_eq!(status(&out), "500");
 }
 
+/// No panic is involved, so this test runs the same under rustc and Rattle.
+#[test]
+fn a_failing_handler_gets_the_same_500_as_a_panic_and_the_connection_stays_open() {
+    let router = router(Arc::new(AtomicUsize::new(0)));
+    let out = exchange(&router, b"GET /fails HTTP/1.1\r\nHost: a\r\n\r\nGET /works HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+    let (first, second) = out.split_once("HTTP/1.1 200").expect("the second request is answered on the same connection");
+    assert_eq!(status(&out), "500");
+    assert!(first.ends_with("internal server error"), "{first}");
+    assert!(!first.to_ascii_lowercase().contains("connection: close"), "{first}");
+    assert!(!first.contains("constant reason"), "the reason is for the log, not the client: {first}");
+    assert!(second.ends_with("fine"), "{second}");
+}
+
+#[test]
+fn a_poisoned_lock_converts_into_a_failure_so_that_a_question_mark_works() {
+    // No thread panics here (a panic aborts under Rattle): the error is made by hand.
+    let lock_failed: Result<(), std::sync::PoisonError<u8>> = Err(std::sync::PoisonError::new(0));
+    let through = || -> Result<(), Failure> { Ok(lock_failed?) };
+    assert_eq!(through(), Err(Failure("a lock was poisoned")));
+}
+
+#[test]
+fn a_refused_header_converts_into_a_failure() {
+    let refused = Response::new(200).header("Bad Name", "x").map(|_| ()).map_err(Failure::from);
+    assert_eq!(refused, Err(Failure("a header was refused")));
+}
+
 #[test]
 fn the_server_answers_over_a_real_socket_and_survives_a_panic() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -186,7 +235,7 @@ fn the_server_answers_over_a_real_socket_and_survives_a_panic() {
 
 #[test]
 fn past_the_connection_limit_a_new_connection_gets_503() {
-    let _turn = HEAVY.lock().unwrap_or_else(|p| p.into_inner());
+    let _turn = heavy();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || serve(listener, router(Arc::new(AtomicUsize::new(0)))));
@@ -436,6 +485,27 @@ fn the_last_allowed_request_is_answered_with_close_and_the_next_is_not() {
     assert_eq!(answers(&out), MAX_REQUESTS, "{out}");
     assert_eq!(out.matches("Connection: close").count(), 1);
     assert!(out.ends_with("Connection: close\r\nContent-Length: 2\r\n\r\nhi"), "only the last answer closes");
+}
+
+/// A head that arrives in pieces is searched once, not again from its start for each piece: byte by byte, a head
+/// of 16 KiB would cost 134 million steps.
+#[test]
+fn a_head_that_arrives_in_pieces_is_looked_at_once() {
+    let head = b"GET /hi HTTP/1.1\r\nHost: a\r\n\r\n";
+    // Wherever the head is cut, the piece that ends it gives what `parse` gives for the whole.
+    for cut in 0..head.len() {
+        let mut seen = 0;
+        assert_eq!(parse_more(&head[..cut], &mut seen), Ok(Parsed::Incomplete), "{cut}");
+        assert_eq!(seen, cut);
+        assert_eq!(parse_more(head, &mut seen), parse(head), "{cut}");
+    }
+    // The part that was looked at is not looked at again: a blank line there is not found.
+    let more = [&head[..], b"more"].concat();
+    assert_eq!(parse_more(&more, &mut head.len()), Ok(Parsed::Incomplete));
+    // A head that never ends is refused at the limit, as `parse` does.
+    let long = vec![b'a'; MAX_HEAD];
+    assert_eq!(parse_more(&long[1..], &mut (MAX_HEAD - 2)), Ok(Parsed::Incomplete));
+    assert_eq!(parse_more(&long, &mut (MAX_HEAD - 1)), Err(Refused::TooLarge));
 }
 
 #[test]
@@ -925,7 +995,7 @@ mod shutdown {
 
     #[test]
     fn a_full_connection_limit_does_not_stop_the_stop() {
-        let _turn = super::HEAVY.lock().unwrap_or_else(|p| p.into_inner());
+        let _turn = super::heavy();
         let (address, stopper, served) = start_on("127.0.0.1:0", router(Arc::new(AtomicUsize::new(0))));
         let held: Vec<TcpStream> = (0..MAX_CONNECTIONS)
             .map(|_| {
@@ -953,9 +1023,7 @@ mod shortage {
     use std::sync::Arc;
     use std::time::Duration;
 
-    /// A client that has written `request` (nothing, if empty), and the server's end of it. A client that
-    /// wrote and is then refused would see a reset, not the answer, since the server closes with
-    /// the request unread; the refusal tests here send nothing.
+    /// A client that has written `request` (nothing, if empty), and the server's end of it.
     fn pair(listener: &TcpListener, request: &[u8]) -> (TcpStream, TcpStream) {
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         if !request.is_empty() {
@@ -1246,5 +1314,7 @@ fn a_handler_sees_the_client_address_over_a_socket_and_none_on_a_pipe() {
 mod h2;
 #[cfg(any(unix, windows))]
 mod asynch;
+#[cfg(any(unix, windows))]
+mod drain;
 mod switch;
 mod transport;

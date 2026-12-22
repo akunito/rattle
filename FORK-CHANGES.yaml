@@ -724,3 +724,5 @@ files:
   - {"path": "antt/crates/antt-elab/src/scope/paths.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator path keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/session/operators.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/decls.rs", "change": "edited", "why": "Refuse fixity lines in mutual blocks for late-brought operators not declared there (R89)"}
+  - {"path": "rattle/reference/mounts/syntax_types/src/Lib.antt", "change": "edited", "why": "The copy of the parser's item parts has `BeforeBound`, as the compiler does (#1061)"}
+  - {"path": "rattle/reference/mounts/generate.sh", "change": "edited", "why": "Runs with any awk and sed, so CI and a Mac can run its --check"}

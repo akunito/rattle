@@ -1,4 +1,4 @@
-use crate::{Error, crc32, deflate, gunzip, gzip, inflate};
+use crate::{Error, adler32, crc32, deflate, gunzip, gzip, inflate, unzlib, zlib};
 
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
@@ -222,4 +222,49 @@ fn gunzip_reads_several_members() {
 
     // Empty input is still refused.
     assert_eq!(gunzip(&[], 1_000), Err(Error::Truncated));
+}
+
+#[test]
+fn adler32_matches_the_check_values() {
+    assert_eq!(adler32(b""), 1);
+    assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
+    // Long enough that the sums must be reduced on the way: 0xFF bytes are
+    // the worst case for overflow.
+    let long = vec![0xFF; 100_000];
+    let (mut a, mut b) = (1u64, 0u64);
+    for &byte in &long {
+        a = (a + byte as u64) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    assert_eq!(adler32(&long) as u64, (b << 16) | a);
+    let (x, y) = long.split_at(7_777);
+    assert_eq!(crate::zlib::update(crate::zlib::update(1, x), y), adler32(&long));
+}
+
+#[test]
+fn unzlib_reads_zlib_streams_and_checks_them() {
+    // From Python's zlib.compress at level 9.
+    let stream = hex("78dacb48cdc9c957c8402701680308b1");
+    assert_eq!(unzlib(&stream, 100).as_deref(), Ok(&b"hello hello hello hello"[..]));
+    // Short inputs: what DEFLATE itself must get right is tested above.
+    for input in [&b""[..], b"a", b"some text, some text", &noise(200, 7)] {
+        assert_eq!(unzlib(&zlib(input), input.len()).as_deref(), Ok(input));
+    }
+    let n = stream.len();
+    let mut adler = stream.clone();
+    adler[n - 1] ^= 1;
+    assert_eq!(unzlib(&adler, 100), Err(Error::Check));
+    let mut trailing = stream.clone();
+    trailing.push(0);
+    assert_eq!(unzlib(&trailing, 100), Err(Error::Trailing));
+    for cut in 0..n {
+        assert_eq!(unzlib(&stream[..cut], 100), Err(Error::Truncated), "cut at {cut}");
+    }
+    // Check bits that do not make a multiple of 31, method 7, a window of
+    // 64 KiB, and a preset dictionary (0x78 0xBB is a multiple of 31).
+    for head in [[0x78, 0xDB], [0x77, 0x09], [0x88, 0x98], [0x78, 0xBB]] {
+        let mut bad = stream.clone();
+        bad[..2].copy_from_slice(&head);
+        assert_eq!(unzlib(&bad, 100), Err(Error::Header), "{head:02x?}");
+    }
 }

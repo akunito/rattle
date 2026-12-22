@@ -161,11 +161,11 @@ jobs:
     # no two jobs run the same part, and job-total is the number of parts.
     # One part for every 300 controls in scope: all of them on main, a pull
     # request only its crates' and their dependents' (.github/scripts/stack_scope.py).
-    # Two parts hold a machine at once (.github/ci-budget.yaml), so one push
+    # Four parts hold a machine at once (.github/ci-budget.yaml), so one push
     # never takes every machine there is.
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
@@ -217,6 +217,8 @@ jobs:
         run: python3 .github/scripts/windows_paths.py
       - name: No test picks a port by dropping its listener (MISTAKES.yaml test-port-picked-then-dropped)
         run: python3 -B .github/scripts/free_ports.py
+      - name: The reference semantics' copy of the compiler's types is up to date (MISTAKES.yaml reference-copy-stale)
+        run: bash rattle/reference/mounts/generate.sh --check
       - name: CODEOWNERS owners match MAINTAINERS
         run: python3 -B .github/scripts/codeowners.py --check
       - name: Names follow Rust, never invented ones (NAMING.yaml)

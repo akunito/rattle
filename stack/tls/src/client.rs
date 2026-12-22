@@ -150,8 +150,10 @@ impl ServerName {
 /// Why a certificate was refused. Each has the alert that goes with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CertError {
-    /// Malformed, or not for this name.
+    /// Malformed, or not usable (a CA rule broken, a wrong key usage, a chain too long).
     Bad,
+    /// A good certificate, but not for the name that the caller asked for.
+    NotForName,
     /// A kind of certificate or key that the verifier does not take.
     Unsupported,
     Expired,
@@ -167,7 +169,7 @@ impl CertError {
     /// The alert for the refusal (sections 4.4.2.4 and 6.2).
     pub fn alert(self) -> AlertDescription {
         match self {
-            CertError::Bad => AlertDescription::BadCertificate,
+            CertError::Bad | CertError::NotForName => AlertDescription::BadCertificate,
             CertError::Unsupported => AlertDescription::UnsupportedCertificate,
             CertError::Expired => AlertDescription::CertificateExpired,
             CertError::UnknownIssuer => AlertDescription::UnknownCa,
@@ -179,8 +181,9 @@ impl CertError {
     fn reason(self) -> &'static str {
         match self {
             CertError::Bad => "the verifier refused the certificate",
+            CertError::NotForName => "the certificate is not valid for the name that was asked for",
             CertError::Unsupported => "the verifier does not take this certificate",
-            CertError::Expired => "the certificate is not valid now",
+            CertError::Expired => "a certificate in the chain has expired or is not valid yet",
             CertError::UnknownIssuer => "the certificate has no path to a trusted root",
             CertError::BadSignature => "the CertificateVerify signature is wrong",
             CertError::Unknown => "the verifier refused the certificate for another reason",

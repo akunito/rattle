@@ -22,38 +22,53 @@ words:
   - {"word": "app", "meaning": "An application"}
   - {"word": "assets", "meaning": "Static files an app serves"}
   - {"word": "auth", "meaning": "Authentication"}
+  - {"word": "bindgen", "meaning": "Rust declarations from a C header, as Rust's bindgen makes"}
   - {"word": "cargo", "meaning": "Rust's package tool; ours is run through it"}
+  - {"word": "cbindgen", "meaning": "A C header from a crate's exports, as Rust's cbindgen makes"}
   - {"word": "checked", "meaning": "Checked by a proof or test"}
   - {"word": "choice", "meaning": "A choice between rules"}
   - {"word": "client", "meaning": "The side that sends requests"}
   - {"word": "cloud", "meaning": "Hosting in a cloud"}
   - {"word": "compress", "meaning": "Compression"}
+  - {"word": "core", "meaning": "The part that needs no system or device, as in Rust's core"}
   - {"word": "crates", "meaning": "Crates, as in Rust"}
   - {"word": "crypto", "meaning": "Cryptography"}
+  - {"word": "csv", "meaning": "Comma-separated values (RFC 4180), as in Rust's csv crate"}
   - {"word": "datetime", "meaning": "Dates and times"}
   - {"word": "db", "meaning": "Database"}
   - {"word": "deploy", "meaning": "Deployment"}
+  - {"word": "desktop", "meaning": "A desktop program"}
   - {"word": "dev", "meaning": "Development"}
   - {"word": "docs", "meaning": "Documentation"}
   - {"word": "files", "meaning": "Files served from a folder"}
   - {"word": "foreign", "meaning": "Code from another language"}
+  - {"word": "gpu", "meaning": "Graphics processing unit"}
   - {"word": "http", "meaning": "HTTP"}
   - {"word": "https", "meaning": "HTTP over TLS"}
+  - {"word": "image", "meaning": "A picture: its pixels, and the files that hold them"}
   - {"word": "jobs", "meaning": "Background jobs"}
   - {"word": "json", "meaning": "JSON"}
   - {"word": "limits", "meaning": "Limits"}
   - {"word": "live", "meaning": "Updated live from the server"}
   - {"word": "log", "meaning": "Logging"}
   - {"word": "logic", "meaning": "Logic (proofs)"}
+  - {"word": "lsp", "meaning": "The Language Server Protocol, which editors speak"}
+  - {"word": "mail", "meaning": "E-mail: messages and sending them"}
   - {"word": "malloc", "meaning": "Memory allocation"}
   - {"word": "metrics", "meaning": "Metrics"}
   - {"word": "middleware", "meaning": "Layers around request handlers"}
+  - {"word": "migrate", "meaning": "Schema migrations (the word sqlx and Diesel use for the command)"}
+  - {"word": "no", "meaning": "Not, as in `no-panic` (no panic)"}
   - {"word": "notes", "meaning": "The example notes app"}
+  - {"word": "panic", "meaning": "A panic, the abort of a program"}
+  - {"word": "object", "meaning": "An object in object storage, a named piece of data"}
+  - {"word": "store", "meaning": "A place that keeps data, as in Rust's object_store crate"}
   - {"word": "postgres", "meaning": "PostgreSQL"}
   - {"word": "primitives", "meaning": "Basic building blocks"}
   - {"word": "proofs", "meaning": "Proofs"}
   - {"word": "pwa", "meaning": "Progressive web app"}
   - {"word": "rattle", "meaning": "Rattle, the language"}
+  - {"word": "redis", "meaning": "The Redis key-value server, and clients for its protocol"}
   - {"word": "rpc", "meaning": "Remote procedure calls"}
   - {"word": "rules", "meaning": "Bazel rules"}
   - {"word": "runfiles", "meaning": "Bazel runfiles"}
@@ -65,9 +80,12 @@ words:
   - {"word": "session", "meaning": "User sessions and cookies"}
   - {"word": "src", "meaning": "Source"}
   - {"word": "state", "meaning": "App state"}
+  - {"word": "terminal", "meaning": "A text terminal"}
   - {"word": "tls", "meaning": "TLS"}
+  - {"word": "toml", "meaning": "TOML, a configuration file format"}
   - {"word": "trusted", "meaning": "Trusted code"}
   - {"word": "ui", "meaning": "User interface"}
+  - {"word": "uuid", "meaning": "Universally unique identifiers (RFC 9562), as in Rust's uuid crate"}
   - {"word": "web", "meaning": "The web and browsers"}
   - {"word": "ws", "meaning": "WebSockets"}
   - {"word": "x", "meaning": "X.509 certificates, as in TLS (the folder is `x509`; the script drops trailing digits, so its word is `x`)"}

@@ -1,6 +1,6 @@
 # http3
 
-HTTP/3 for the Rattle back end. So far its two ends: the packets of QUIC version 1 ([RFC 9000](https://www.rfc-editor.org/rfc/rfc9000), [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001)), and what HTTP/3 puts on QUIC's streams ([RFC 9114](https://www.rfc-editor.org/rfc/rfc9114), [RFC 9204](https://www.rfc-editor.org/rfc/rfc9204)). The connection between them is missing, so it serves nothing yet. Tracking: [#273](https://github.com/openrattleorg/rattle/issues/273).
+HTTP/3 for the Rattle back end. So far its two ends and one part between them: the packets of QUIC version 1 ([RFC 9000](https://www.rfc-editor.org/rfc/rfc9000), [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001)), what HTTP/3 puts on QUIC's streams ([RFC 9114](https://www.rfc-editor.org/rfc/rfc9114), [RFC 9204](https://www.rfc-editor.org/rfc/rfc9204)), and the recovery of lost packets ([RFC 9002](https://www.rfc-editor.org/rfc/rfc9002)). The connection that joins them is missing, so it serves nothing yet. Tracking: [#273](https://github.com/openrattleorg/rattle/issues/273).
 
 All code here is pure (no sockets, no clocks, no threads, no `unsafe`, only the standard library, [`crypto`](../crypto/README.md) and the Huffman code of [`http2`](../http2/README.md)) so it can be verified in AnTT when moved from `.rs` to `.rt`. Today it is tested, not proved.
 
@@ -15,6 +15,17 @@ All code here is pure (no sockets, no clocks, no threads, no `unsafe`, only the 
 | `quic::params` | Transport parameters, with their limits and defaults (section 18). Unknown ones are ignored; one sent twice, or a server's own from a client, is refused |
 | `quic::protect` | Keys from a secret, sealing and opening packets, header protection, key updates and the tag of a Retry packet (RFC 9001 section 5), with AES-128-GCM and ChaCha20-Poly1305 |
 
+## Current scope: lost packets
+
+| Module | What it does |
+|---|---|
+| `quic::recovery` | The round-trip time, which packets are lost (three later ones arrived, or 9/8 of a round trip passed), and when to send a probe, for the three packet number spaces and with one timer (RFC 9002 sections 5 and 6). An acknowledgment of a packet that was never sent is refused |
+| `quic::congestion` | How much may be in flight: NewReno with slow start, one cut for each round trip with losses or ECN marks, a new start after persistent congestion, and no growth while the program has nothing to send (section 7) |
+
+The caller gives each call the time, sets one timer to `timer()`, and asks `congestion.may_send` before it sends. In one place this does more than the RFC's pseudocode: a client whose only waiting packets are 0-RTT still gets a timer, as section 6.2.2.1 asks, so that it can't wait forever for a server that waits for it.
+
+Left to the caller: what to send again, sending the probes, pacing (`pace` tells the time between two packets), and whether the ECN counts are believable. The packet and time thresholds don't adapt to a path that reorders much.
+
 ## Current scope: HTTP/3 on streams
 
 | Module | What it does |
@@ -24,11 +35,21 @@ All code here is pure (no sockets, no clocks, no threads, no `unsafe`, only the 
 | `settings` | The SETTINGS frame. Unknown ones are ignored; one sent twice, or of HTTP/2 alone, is refused |
 | `message` | Requests, responses and trailers: which fields they must and may have, the order of their frames, `content-length` against the content, interim responses, HEAD and CONNECT. It is strict, against request smuggling. Extended CONNECT (RFC 9220) isn't here |
 
+### Example
+
+```rust
+let header = http3::qpack::Header::new(b":method", b"GET");
+let mut section = Vec::new();
+http3::qpack::Encoder::new(true).encode(0, &[header.clone()], &mut section);
+let mut decoder = http3::qpack::Decoder::new(0, 0, 10_000);
+assert_eq!(decoder.decode(0, &section).unwrap(), http3::qpack::Section::Fields(vec![header]));
+```
+
 ## Not here yet
 
 | Part | What it needs |
 |---|---|
-| A connection: TLS handshake, streams, acknowledgments, loss recovery, congestion control, limits on key use | The modules above and `tls`. The rules that take a connection's state (stream limits, flow control, connection IDs in use, push IDs) belong there |
+| A connection: TLS handshake, streams, when to acknowledge, limits on key use | The modules above and `tls`. The rules that take a connection's state (stream limits, flow control, connection IDs in use, push IDs) belong there |
 | A UDP socket in `server` | A connection |
 | AES-256-GCM packets | HKDF with SHA-384 in `crypto` |
 
@@ -39,6 +60,8 @@ stack/test.sh http3
 ```
 
 They check the examples of both RFCs byte for byte: the integers and packet numbers of RFC 9000 Appendix A, and from RFC 9001 Appendix A the client's and the server's Initial packets, the Retry packet, the ChaCha20-Poly1305 packet and the secret after a key update. Every frame type is compared with its bytes, read back, and refused when cut anywhere. Each limit is tested on both sides of its border, each frame in each kind of packet, and a packet with any one bit changed must not open. Random and damaged input must not make a reader panic.
+
+For recovery, each time and window is worked out by hand from RFC 9002, with the example of its section 7.6.3, and 200 simulated transfers over paths that drop up to 70% of the packets must end with each packet acknowledged or lost exactly once.
 
 For QPACK, the whole conversation of RFC 9204 Appendix B comes out the same byte for byte on both sides, and two peers whose streams arrive late and in any order must agree on every section. For HTTP/3, each frame is tried on each stream from each side, streams are cut at every byte, and lists of malformed requests, responses and fields are refused. One request goes through every layer, into a sealed packet and back.
 

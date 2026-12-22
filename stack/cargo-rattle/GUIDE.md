@@ -8,24 +8,28 @@ The outputs below are real, with long paths and hashes shortened. They come from
 
 | You want to | Command | Needs |
 |---|---|---|
+| Start a package, build it, run it | `new`, `init`, `build`, `run`, `check`, `clean` | Python, and a [compiler package](README.md#start-a-program) |
 | Make an archive of a package | `pack` | Python |
 | Use a package in a program | `add URL` | Python, and the network for an `https://` URL |
+| Use a folder in place of a package | `add --path DIR` | Python |
 | See the dependencies | `metadata`, `tree` | Python |
 | Pin and copy them | `lock`, `vendor` | Python |
 | Check a package against the index's rules | `publish`, `yank`, `unyank` | Python; `gh` only for `--submit` |
 | Find and update packages | `search`, `update` | Python and a [filled index](#what-is-not-there-yet) |
+| Use your own index, or short names for commands | [`.rattle/config.toml`](README.md#settings) | Python |
 | Run tests | `test` | Bazel (`--doc`: a compiler) |
 | Time programs | `bench` | A compiler |
 | Install a program | `install --path DIR`, `uninstall` | Bazel |
+| Keep and choose compilers | `toolchain` | Python; a compiler that you built or were given |
 | Show a `proved` mark | `proof-status` | A `rattle.toml` |
 
-There is **no `new` or `init`** and **no `build`**. A package is a folder that you write by hand (next section). Bazel builds and proves it ([Use a package](#use-a-package)), or `rattle build --unproved` builds it without proofs.
+`new` starts a package and `run` builds it with a downloaded compiler and runs it, with no proofs ([Start a program](README.md#start-a-program) says how; it never starts a compiler that lies in the current folder or above it, only one that you name or that is on `PATH`, beside the script or in `~/.rattle`, `~/Downloads` or `~`). The sections below write a package by hand, which is what `new` does for you, and publish it. Bazel builds and proves it ([Use a package](#use-a-package)).
 
 ## Install
 
 `cargo rattle` is the Python script [`cargo-rattle`](cargo-rattle) in this folder. It needs Python 3.11 or later and nothing else. Put it on `PATH` as `cargo-rattle`, and Cargo runs it as `cargo rattle`.
 
-On Windows, Cargo only finds `cargo-rattle.exe`, so run the script with Python instead. The first argument `rattle` that Cargo adds is optional:
+On Windows, Cargo only finds `cargo-rattle.exe`: [the README](README.md#install) says how to make one, or run the script with Python instead. The first argument `rattle` that Cargo adds is optional:
 
 ```console
 > python path\to\cargo-rattle pack
@@ -120,9 +124,9 @@ $ cargo rattle bench --compiler DIR         # the programs in benches/
 
       cargo rattle: no MODULE.bazel in ... or above it: run this inside a Bazel module with Rattle crates (the stack/ crates run with stack/rattle.sh instead)
 
-- Doc tests build each example with `rattle build --unproved`. `DIR` holds `rattle` and `std/`, and `$RATTLE_COMPILER` names it too. Without a compiler, the command refuses and exits 1:
+- Doc tests build each example with `rattle build --unproved`. `DIR` holds `rattle` and `std/`, and `$RATTLE_COMPILER` names it too. `cargo rattle toolchain link NAME DIR` and `toolchain default NAME` save typing it ([the README](README.md#toolchains)). Without a compiler, the command refuses and exits 1:
 
-      cargo rattle: 1 doc test in `tiny`, and no compiler to run them: name a compiler package (`rattle` and `std/`) with --compiler or $RATTLE_COMPILER, or leave them out with --no-doc
+      cargo rattle: 1 doc test in `tiny`, and no compiler to run them: name a compiler package (`rattle` and `std/`) with --compiler or $RATTLE_COMPILER, choose one with `cargo rattle toolchain`, or leave them out with --no-doc
 
 - `bench` times whole programs, `benches/NAME.rt` or `benches/NAME/main.rt`, with criterion's lines. Nothing is proved there. The README says what is measured and what is not.
 
@@ -153,7 +157,9 @@ cargo rattle: added tiny 0.1.0
 }
 ```
 
-That file is also the lock file: a build reads nothing else, and it checks the hash. A new release by someone else cannot change your build. While you work on a package and its user together, give a folder instead of a URL: `"tiny": {"version": "0.1.0", "path": "../tiny"}`.
+That file is also the lock file: a build reads nothing else, and it checks the hash. A new release by someone else cannot change your build. While you work on a package and its user together, give a folder instead of a URL. `cargo rattle add --path ../tiny` writes `"tiny": {"version": "0.1.0", "path": "../tiny"}`, in place of the entry that was there.
+
+`cargo rattle remove tiny` takes the entry out again, unless another listed package requires it.
 
 Tell Bazel about the file once in `MODULE.bazel`, and list each package you use:
 

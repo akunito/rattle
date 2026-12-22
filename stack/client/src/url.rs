@@ -1,8 +1,9 @@
-//! Reading an `http://` URL into the pieces a request needs.
+//! Reading an `http://` or `https://` URL into the pieces a request needs.
 //!
 //! Owns: `Url` and `Url::parse`.
 //! Never absorbs: resolving the host or opening a socket, which is `lib.rs`.
-//! The properties it keeps, tested in `tests.rs`: only `http://` is read;
+//! The properties it keeps, tested in `tests.rs`: only `http://` and `https://`
+//! are read, and `secure` says which (the port is 80 or 443 when absent);
 //! user info (`user@host`) is refused; a host is a name, an IPv4 address or
 //! an IPv6 address in brackets, and a number-like host that is not an IPv4
 //! address is refused; the port is 1 to 65535 (80 when absent); the
@@ -17,6 +18,8 @@ pub struct Url {
     /// A name or an address; an IPv6 address has no brackets here.
     pub host: String,
     pub port: u16,
+    /// `https`: the connection is TLS, and the host is the name that the certificate has to be for.
+    pub secure: bool,
     /// The path and query as sent: starts with `/`, has no fragment.
     pub target: String,
 }
@@ -24,13 +27,14 @@ pub struct Url {
 impl Url {
     pub fn parse(url: &str) -> Result<Url, Error> {
         let bad = Error::BadUrl;
-        let rest = match url.split_at_checked(7) {
-            Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http://") => rest,
-            _ if url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) => {
-                return Err(bad("https needs TLS, which this client does not have yet"));
-            }
-            _ => return Err(bad("only http:// URLs are read")),
+        let (rest, secure) = match url.split_at_checked(7) {
+            Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http://") => (rest, false),
+            _ => match url.split_at_checked(8) {
+                Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https://") => (rest, true),
+                _ => return Err(bad("only http:// and https:// URLs are read")),
+            },
         };
+        let default_port = if secure { 443 } else { 80 };
         let rest = rest.split('#').next().unwrap_or("");
         let (authority, target) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
         if authority.contains('@') {
@@ -54,8 +58,8 @@ impl Url {
             }
         };
         let port = match port.strip_prefix(':') {
-            None if port.is_empty() => 80,
-            Some("") => 80,
+            None if port.is_empty() => default_port,
+            Some("") => default_port,
             Some(digits) if digits.bytes().all(|b| b.is_ascii_digit()) => {
                 digits.parse::<u16>().ok().filter(|p| *p != 0).ok_or(bad("the port is 1 to 65535"))?
             }
@@ -65,12 +69,12 @@ impl Url {
         if !target.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
             return Err(bad("the path and query hold a space, control or non-ASCII byte"));
         }
-        Ok(Url { host: host.to_string(), port, target })
+        Ok(Url { host: host.to_string(), port, secure, target })
     }
 
-    /// The value of the `Host` header: the port only when it is not 80.
+    /// The value of the `Host` header: the port only when it is not the scheme's own (80 or 443).
     pub fn authority(&self) -> String {
         let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
-        if self.port == 80 { host } else { format!("{host}:{}", self.port) }
+        if self.port == if self.secure { 443 } else { 80 } { host } else { format!("{host}:{}", self.port) }
     }
 }

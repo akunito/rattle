@@ -139,11 +139,17 @@ CONTROLS = [
     # A run of main that got no machine is taken for a verdict, so main waits for the next merge.
     (S, 'verdict(jobs_of(newest["id"])) is not None or', 'verdict(jobs_of(newest["id"])) is None or',
      "test_ci_slots", "test_main_gets_a_run_when_its_newest_commit_has_no_verdict"),
+    # A run GitHub refuses to start keeps the slot (MISTAKES.yaml refused-rerun-holds-the-line).
+    (S, 'api(path, "-X", "POST", check=False) is None:', 'api(path, "-X", "POST", check=False) is False:',
+     "test_ci_slots", "test_a_run_github_refuses_to_start_takes_no_slot"),
+    # A pull request with conflicts keeps the first place, though GitHub starts nothing for it.
+    (S, '.get("mergeable") is False:', '.get("mergeable") is None:',
+     "test_ci_slots", "test_a_pull_request_with_conflicts_takes_no_slot"),
     # The alarm forgets to look at when main last moved (MISTAKES.yaml stalled-merging-unnoticed).
     (S, "    if now - last_merge < limit:\n        return []\n", "    if not prs:\n        return []\n",
      "test_ci_slots", ("test_green_pull_requests_and_no_merge_is_a_stall", "test_the_alarm_is_one_issue_that_opens_and_closes")),
     # A matrix takes a machine for every part at once again.
-    (ANTT, "      max-parallel: 2\n", "",
+    (ANTT, "      max-parallel: 4\n", "",
      "test_ci_slots", "test_the_tree_keeps_to_its_budget"),
     # The repo checks start beside the slot step, on a run that is sent back.
     (ANTT, "    needs: changes\n    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}\n", "",

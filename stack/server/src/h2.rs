@@ -171,9 +171,9 @@ struct Session<'a, S> {
 }
 
 /// Serves the connection to its end. `early` are the bytes already read,
-/// which start with the preface. This is the whole of HTTP/2 for a stream
-/// that is known to speak it, however that was found out: the sniff of
-/// `run` today, ALPN `h2` on a TLS connection later.
+/// which start with the preface (none: the stream gives it). This is the whole
+/// of HTTP/2 for a stream that is known to speak it, however that was found
+/// out: the sniff of `run`, or `Transport::speaks_http2` (ALPN `h2`).
 pub(crate) fn serve(stream: &mut (impl Read + Write), router: &Router<Handler>, life: &Life, early: Vec<u8>) -> io::Result<()> {
     let config = Config { max_concurrent_streams: MAX_STREAMS, ..Config::default() };
     let conn = Connection::new(config).expect("the config is in range");

@@ -49,10 +49,10 @@ meta:
   areas: [language, compiler, proofs, library, tooling, frontend, backend, cloud, platform, compute]
   columns: id / area / feature / rust / openrattle / origin / evidence / test_file / test_name / issue / reason / owner_decision / achieved_at
   checker: python3 -B .github/scripts/functionality_checklist.py --check
-  row_count: 351
+  row_count: 523
   openrattle_state_counts:
-    "Yes": 242
-    "No": 100
+    "Yes": 266
+    "No": 248
     "Owner don't need it": 7
     "Owner added function": 1
     "Owner override": 0
@@ -430,7 +430,7 @@ rows:
     test_file: stack/crypto/src/hmac.rs
     test_name: hmac_known_answers
     issue: 243
-    reason: "stack/crypto has SHA-256/512 (FIPS 180-4 vectors), HMAC-SHA-256 (RFC 4231), HKDF, PBKDF2 and ct::eq, tested (PR #385 by Zdgsd); its SHA-256 and HMAC-SHA-256 are proved equal to FIPS 180-4 and FIPS 198-1, the rest is not proved (#1037)."
+    reason: "stack/crypto has SHA-256/512 (FIPS 180-4 vectors), HMAC-SHA-256 (RFC 4231), HKDF, PBKDF2 and ct::eq, all tested (PR #385 by Zdgsd). SHA-256, SHA-384, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, ChaCha20 and Poly1305 are proved equal to FIPS 180-4, FIPS 198-1, RFC 5869, RFC 8018 and RFC 8439 (#1037); the rest is not proved."
     achieved_at: 2026-12-20
 
   # ------------------------------------------------------------------
@@ -455,8 +455,8 @@ rows:
     feature: "A language server for Rattle source in editors"
     rust: "rust-analyzer"
     openrattle: "No"
-    issue: 45
-    reason: "antt-lsp serves AnTT files; Rattle source has no server yet."
+    issue: 1163
+    reason: "stack/lsp shows the compiler's errors as you type and answers hover, go to definition and completion by name and scope. It knows no types, so it does not resolve methods, and it has no rename, references or code actions. antt-lsp serves AnTT files."
   - id: tool-antt-lsp
     area: tooling
     feature: "A language server for AnTT proofs"
@@ -710,6 +710,7 @@ rows:
     rust: "Rust UI libraries: desktop renderers"
     openrattle: "No"
     issue: 261
+    reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows and Linux are missing."
   - id: ui-mobile-renderer
     area: frontend
     feature: "A mobile renderer for iOS and Android"
@@ -885,7 +886,7 @@ rows:
     openrattle: "Yes"
     issue: 316
     origin: fork
-    evidence: [stack/ui-state/src/events.rs, stack/ui-state/src/events/data.rs]
+    evidence: [stack/ui-state/src/events.rs, stack/ui-state/src/events/data.rs, stack/ui-state/src/gestures.rs, stack/ui-web/src/typed.rs, stack/ui-web/src/ui.js]
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-20
@@ -952,7 +953,7 @@ rows:
     rust: "Rust UI libraries: compile-time asset pipelines"
     openrattle: "No"
     issue: 323
-    reason: "stack/assets names files by their content hash at build time, rewrites style sheet references to match, minifies style sheets and scripts, and gives an import map for modules (stack/assets/test.py loads a built site in Chrome, checks minified sheets read the same there and minified scripts parse to the same syntax trees in Node); the compile-time check waits for build scripts (#232), and images are not built yet."
+    reason: "stack/assets names files by their content hash at build time, rewrites style sheet references to match, minifies style sheets and scripts, and gives an import map for modules (stack/assets/test.py loads a built site in Chrome, checks minified sheets read the same there and minified scripts parse to the same syntax trees in Node); with stack/image it writes each PNG and JPEG at the widths asked for, resized in linear light, with a srcset (test.py has Chrome pick the right copy; stack/image/test.py reads random files as Pillow does); the compile-time check waits for build scripts (#232), and AVIF is not built yet."
   - id: ui-css-modules
     area: frontend
     feature: "Scoped CSS modules with typed class names"
@@ -1191,7 +1192,7 @@ rows:
     rust: "Rust UI libraries: embedding in engines"
     openrattle: "No"
     issue: 346
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "Part done, macOS only: ui_desktop::offscreen draws an app into memory that a host program owns and takes the host's clicks and keys; stack/ui-desktop/test.py clicks a button that way and reads the pixels. A texture of the graphics card, see-through panels, and Windows and Linux are missing."
   - id: ui-desktop-windows
     area: frontend
     feature: "Multiple windows, popups, zoom and window events"
@@ -1201,14 +1202,14 @@ rows:
     reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
   - id: ui-desktop-tray-menu
     area: frontend
-    feature: "System tray icon and native menus"
+    feature: "Icon in the system tray or menu bar"
     rust: "Rust UI libraries: tray icons and native menus"
     openrattle: "No"
     issue: 348
     reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
   - id: ui-global-shortcuts
     area: frontend
-    feature: "Global keyboard shortcuts"
+    feature: "Global keyboard shortcuts, while another app is in front"
     rust: "Rust UI libraries: global shortcuts"
     openrattle: "No"
     issue: 349
@@ -1219,7 +1220,7 @@ rows:
     rust: "Rust UI libraries: native platform calls"
     openrattle: "No"
     issue: 350
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "On macOS a component calls the Dock label, the panels for opening and saving files (stack/ui-desktop/test.py) and the camera and microphone permissions through ui_desktop::native, with reasons declared in app.json (stack/ui-desktop/native.py); iOS, Android, other platform calls and adding a plugin's permissions by itself are missing."
   - id: ui-web-components
     area: frontend
     feature: "Use custom elements and web components"
@@ -1269,7 +1270,7 @@ rows:
     rust: "Rust UI libraries: app bundlers"
     openrattle: "No"
     issue: 355
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "app package makes a signed macOS .app and a .dmg from a built program (stack/app/src/package.rs, stack/app/package.py), and an unsigned .deb and .rpm (stack/app/src/deb.rs, stack/app/src/rpm.rs, stack/app/deb.py, stack/app/rpm.py); .msi, .apk, .ipa and notarising are missing."
   - id: ui-formatter
     area: frontend
     feature: "Formatter for markup inside the macro"
@@ -1483,7 +1484,7 @@ rows:
     rust: "quinn, h3"
     openrattle: "No"
     issue: 273
-    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), and reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114). Still missing: the connection (TLS handshake, streams, loss recovery, congestion control) and the server's UDP socket."
+    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), and finds lost packets and controls congestion (RFC 9002). Still missing: the connection (TLS handshake, streams) and the server's UDP socket."
   - id: server-websocket
     area: backend
     feature: "WebSockets"
@@ -1685,11 +1686,11 @@ rows:
     reason: "The Lambda runtime works (cloud-serverless); no request signing or S3 client yet."
   - id: infra-azure
     area: cloud
-    feature: "Azure: a Container Apps deploy file, and read and write Blob Storage"
+    feature: "Azure: a deploy file for Container Apps"
     rust: "azure-sdk-for-rust"
     openrattle: "No"
     issue: 70
-    reason: "No Azure deploy file or storage client yet."
+    reason: "No Azure deploy file yet."
   - id: infra-oracle
     area: cloud
     feature: "Oracle Cloud: read and write Object Storage"
@@ -2539,14 +2540,14 @@ rows:
     rust: "Rust UI libraries: window-size and media-query hooks"
     openrattle: "No"
     issue: 882
-    reason: "stack/ui-state provides window-size and media-query signals, but no renderer feeds them browser or OS window changes."
+    reason: "Part done, macOS desktop only: stack/ui-desktop feeds the window's size, dark or light and reduced motion to stack/ui-state's signals. In a browser, on Windows and on Linux nothing does yet."
   - id: ui-translations
     area: frontend
     feature: "Translations for apps in several languages"
     rust: "Rust UI libraries: i18n helpers"
     openrattle: "No"
     issue: 882
-    reason: "Catalog lookup, key fallback and reactive locale changes are implemented and tested; browser locale negotiation, pluralization and interpolation remain."
+    reason: "Catalog lookup, key fallback, values in named placeholders, plural forms, the choice of a locale from the browser's list of languages and reactive locale changes are implemented and tested; filling the placeholders of a plural form remains."
   - id: lang-inline-format-args
     area: language
     feature: "Variables named inside format strings"
@@ -2830,7 +2831,7 @@ rows:
     rust: "Rust UI libraries: terminal renderers"
     openrattle: "No"
     issue: 885
-    reason: "A minimal text terminal renderer exists; layout and interactive drawing remain absent."
+    reason: "stack/ui-terminal draws and drives ui-state apps in a terminal, with tests. Open: turning this row to Yes, which also redraws the support grids in README.md and site/."
   - id: ui-async-handlers
     area: frontend
     feature: "Async closures as event handlers"
@@ -3000,3 +3001,1284 @@ rows:
     openrattle: "No"
     issue: 897
     reason: "stack/cargo-rattle has no metadata command."
+
+  # ------------------------------------------------------------------
+  # frontend, cloud and compute in detail: one row per input, control and
+  # service, for the tables on the site and in the README
+  # ------------------------------------------------------------------
+  - id: ui-left-click
+    area: frontend
+    feature: "Left click"
+    rust: "Rust UI libraries: click events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/events.rs
+    test_name: a_click_bubbles_from_the_button_unless_stopped
+    achieved_at: 2026-12-22
+  - id: ui-right-click
+    area: frontend
+    feature: "Right click (contextmenu event)"
+    rust: "Rust UI libraries: context menu events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-middle-click
+    area: frontend
+    feature: "Middle click and extra mouse buttons"
+    rust: "Rust UI libraries: auxiliary click events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-double-click
+    area: frontend
+    feature: "Double click"
+    rust: "Rust UI libraries: double click events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-hover
+    area: frontend
+    feature: "Mouse hover: enter, move and leave"
+    rust: "Rust UI libraries: mouse enter and leave events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-mouse-wheel
+    area: frontend
+    feature: "Mouse wheel and trackpad scrolling"
+    rust: "Rust UI libraries: wheel events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-touch
+    area: frontend
+    feature: "Touch: start, move, end and cancel"
+    rust: "Rust UI libraries: touch events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-pen
+    area: frontend
+    feature: "Pen and stylus, through pointer events"
+    rust: "Rust UI libraries: pointer events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-key-release
+    area: frontend
+    feature: "Key press and key release"
+    rust: "Rust UI libraries: key up events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-focus-events
+    area: frontend
+    feature: "Focus and blur of a field"
+    rust: "Rust UI libraries: focus events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-clipboard-events
+    area: frontend
+    feature: "Copy, cut and paste"
+    rust: "Rust UI libraries: clipboard events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-text-selection
+    area: frontend
+    feature: "Text selection"
+    rust: "Rust UI libraries: selection events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-scroll-events
+    area: frontend
+    feature: "Scroll position events"
+    rust: "Rust UI libraries: scroll events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-media-events
+    area: frontend
+    feature: "Audio and video events: play, pause, time, ended"
+    rust: "Rust UI libraries: media events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-animation-events
+    area: frontend
+    feature: "CSS animation and transition events"
+    rust: "Rust UI libraries: animation events"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/events.rs]
+    test_file: stack/ui-state/src/tests/event_data.rs
+    test_name: every_event_type_reaches_its_handler_with_typed_data
+    achieved_at: 2026-12-22
+  - id: ui-app-shortcuts
+    area: frontend
+    feature: "Keyboard shortcuts inside the app"
+    rust: "Rust UI libraries: keyboard shortcut hooks"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/shortcuts.rs]
+    test_file: stack/ui-state/src/tests/shortcuts.rs
+    test_name: a_registered_shortcut_can_be_triggered_and_unregistered
+    achieved_at: 2026-12-22
+  - id: ui-text-box
+    area: frontend
+    feature: "Text box"
+    rust: "Rust UI libraries: controlled inputs"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/forms.rs]
+    test_file: stack/ui-state/src/tests/forms.rs
+    test_name: editing_then_submitting_collects_all_five_controls_by_name
+    achieved_at: 2026-12-22
+  - id: ui-text-area
+    area: frontend
+    feature: "Text area (several lines)"
+    rust: "Rust UI libraries: controlled inputs"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/forms.rs]
+    test_file: stack/ui-state/src/tests/forms.rs
+    test_name: editing_then_submitting_collects_all_five_controls_by_name
+    achieved_at: 2026-12-22
+  - id: ui-checkbox
+    area: frontend
+    feature: "Checkbox"
+    rust: "Rust UI libraries: controlled inputs"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/forms.rs]
+    test_file: stack/ui-state/src/tests/forms.rs
+    test_name: editing_then_submitting_collects_all_five_controls_by_name
+    achieved_at: 2026-12-22
+  - id: ui-radio
+    area: frontend
+    feature: "Radio buttons"
+    rust: "Rust UI libraries: controlled inputs"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/forms.rs]
+    test_file: stack/ui-state/src/tests/forms.rs
+    test_name: editing_then_submitting_collects_all_five_controls_by_name
+    achieved_at: 2026-12-22
+  - id: ui-native-select
+    area: frontend
+    feature: "Drop-down list (the platform's own)"
+    rust: "Rust UI libraries: controlled inputs"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/forms.rs]
+    test_file: stack/ui-state/src/tests/forms.rs
+    test_name: editing_then_submitting_collects_all_five_controls_by_name
+    achieved_at: 2026-12-22
+  - id: ui-dialog
+    area: frontend
+    feature: "Dialog (modal window) that keeps the focus inside"
+    rust: "Rust UI libraries: dialog component"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/dialog.rs]
+    test_file: stack/ui-primitives/src/tests/dialog.rs
+    test_name: focus_is_trapped_inside_and_returned_on_close
+    achieved_at: 2026-12-22
+  - id: ui-style-states
+    area: frontend
+    feature: "Styles for hover, focus and screen width"
+    rust: "Rust UI libraries: style variants"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui/src/utility.rs]
+    test_file: stack/ui/src/tests/utility.rs
+    test_name: a_variant_reaches_only_its_state_or_width
+    achieved_at: 2026-12-22
+  - id: ui-scroll-bar
+    area: frontend
+    feature: "Styled scroll bar and scroll area"
+    rust: "Rust UI libraries: scroll area component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-virtual-list
+    area: frontend
+    feature: "Virtual list: only the visible rows are built"
+    rust: "Rust UI libraries: virtual lists"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-pull-to-refresh
+    area: frontend
+    feature: "Pull to refresh"
+    rust: "Rust UI libraries: pull to refresh"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-resizable-panels
+    area: frontend
+    feature: "Split panels the user can resize"
+    rust: "Rust UI libraries: resizable panels"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-context-menu
+    area: frontend
+    feature: "Right-click menu"
+    rust: "Rust UI libraries: context menu component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-combobox
+    area: frontend
+    feature: "Drop-down with search (combobox)"
+    rust: "Rust UI libraries: combobox component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-number-field
+    area: frontend
+    feature: "Number field with step buttons"
+    rust: "Rust UI libraries: number inputs"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-date-picker
+    area: frontend
+    feature: "Date picker and calendar"
+    rust: "Rust UI libraries: calendar component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-color-picker
+    area: frontend
+    feature: "Colour picker"
+    rust: "Rust UI libraries: colour picker component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-alert-dialog
+    area: frontend
+    feature: "Alert dialog that must be answered"
+    rust: "Rust UI libraries: alert dialog component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-hover-card
+    area: frontend
+    feature: "Hover card"
+    rust: "Rust UI libraries: hover card component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-progress-bar
+    area: frontend
+    feature: "Progress bar"
+    rust: "Rust UI libraries: progress component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-spinner
+    area: frontend
+    feature: "Loading spinner and skeleton"
+    rust: "Rust UI libraries: skeleton component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-avatar-badge
+    area: frontend
+    feature: "Avatar and badge"
+    rust: "Rust UI libraries: avatar component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-breadcrumb
+    area: frontend
+    feature: "Breadcrumb"
+    rust: "Rust UI libraries: breadcrumb component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-pagination
+    area: frontend
+    feature: "Pagination"
+    rust: "Rust UI libraries: pagination component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-navigation-menu
+    area: frontend
+    feature: "Navigation menu and sidebar"
+    rust: "Rust UI libraries: navigation menu component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-toolbar
+    area: frontend
+    feature: "Toolbar and toggle group"
+    rust: "Rust UI libraries: toolbar component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-data-table
+    area: frontend
+    feature: "Table with sorting and filters"
+    rust: "Rust UI libraries: data table component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-tree-view
+    area: frontend
+    feature: "Tree view"
+    rust: "Rust UI libraries: tree view component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-carousel
+    area: frontend
+    feature: "Carousel"
+    rust: "Rust UI libraries: carousel component"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-rich-text
+    area: frontend
+    feature: "Rich text editor"
+    rust: "Rust UI libraries: rich text editing"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-charts
+    area: frontend
+    feature: "Chart components"
+    rust: "Rust UI libraries: chart libraries"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-dark-mode
+    area: frontend
+    feature: "Dark mode that follows the system"
+    rust: "Rust UI libraries: system theme hooks"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-right-to-left
+    area: frontend
+    feature: "Right-to-left languages"
+    rust: "Rust UI libraries: right-to-left layout"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-motion
+    area: frontend
+    feature: "Spring and keyframe animations from code"
+    rust: "Rust UI libraries: animation libraries"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-gestures
+    area: frontend
+    feature: "Swipe with a finger"
+    rust: "Rust UI libraries: gesture libraries"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-camera-microphone
+    area: frontend
+    feature: "Camera and microphone"
+    rust: "Rust UI libraries: media device hooks"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-haptics
+    area: frontend
+    feature: "Vibration and haptics"
+    rust: "Rust UI libraries: haptics plugins"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-share-sheet
+    area: frontend
+    feature: "Share sheet"
+    rust: "Rust UI libraries: share plugins"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-push-notifications
+    area: frontend
+    feature: "Push notifications"
+    rust: "Rust UI libraries: push notification plugins"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-biometrics
+    area: frontend
+    feature: "Fingerprint and face sign-in"
+    rust: "Rust UI libraries: biometric plugins"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-safe-area
+    area: frontend
+    feature: "Safe areas and the on-screen keyboard"
+    rust: "Rust UI libraries: safe area insets"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-deep-links
+    area: frontend
+    feature: "Links that open the app"
+    rust: "Rust UI libraries: deep link plugins"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-print
+    area: frontend
+    feature: "Print a page"
+    rust: "Rust UI libraries: print support"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: infra-azure-blob
+    area: cloud
+    feature: "Azure: read and write Blob Storage"
+    rust: "azure_storage_blob"
+    openrattle: "No"
+    issue: 70
+    reason: "No Azure storage client yet."
+  - id: infra-aws-containers
+    area: cloud
+    feature: "AWS: a deploy file for containers on ECS"
+    rust: "community templates"
+    openrattle: "No"
+    issue: 70
+    reason: "No ECS deploy file yet."
+  - id: infra-oracle-containers
+    area: cloud
+    feature: "Oracle Cloud: a deploy file for Container Instances"
+    rust: "community templates"
+    openrattle: "No"
+    issue: 70
+    reason: "No Oracle Cloud deploy file yet."
+  - id: infra-kubernetes-managed
+    area: cloud
+    feature: "The Kubernetes deploy file run on GKE, EKS, AKS and OKE"
+    rust: "kube, community templates"
+    openrattle: "No"
+    issue: 70
+    reason: "The deploy file is made and tested as text (cloud-deploy-templates); no managed cluster has run it."
+  - id: infra-functions-google
+    area: cloud
+    feature: "Google Cloud: serverless functions"
+    rust: "community runtimes"
+    openrattle: "No"
+    issue: 70
+    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+  - id: infra-functions-azure
+    area: cloud
+    feature: "Azure: serverless functions"
+    rust: "community runtimes"
+    openrattle: "No"
+    issue: 70
+    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+  - id: infra-functions-oracle
+    area: cloud
+    feature: "Oracle Cloud: serverless functions"
+    rust: "community runtimes"
+    openrattle: "No"
+    issue: 70
+    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+  - id: infra-postgres-managed
+    area: cloud
+    feature: "Managed Postgres on each cloud, over TLS"
+    rust: "sqlx or tokio-postgres with rustls"
+    openrattle: "No"
+    issue: 70
+    reason: "stack/postgres works without TLS, so only on a private network; managed databases want TLS."
+  - id: infra-registry-clouds
+    area: cloud
+    feature: "Push images to each cloud's own registry"
+    rust: "docker push from CI"
+    openrattle: "No"
+    issue: 70
+    reason: "Nothing is pushed today, see cloud-registry."
+  - id: infra-secrets
+    area: cloud
+    feature: "Read secrets from each cloud's secret store"
+    rust: "the cloud SDKs"
+    openrattle: "No"
+    issue: 70
+    reason: "Configuration comes from the environment only (backend-config-env)."
+  - id: infra-queues
+    area: cloud
+    feature: "Message queues: send and receive jobs"
+    rust: "the cloud SDKs"
+    openrattle: "No"
+    issue: 70
+    reason: "Background jobs run inside one server (backend-jobs); no queue client yet."
+  - id: infra-scheduler
+    area: cloud
+    feature: "Run a job on a schedule from the cloud"
+    rust: "cloud schedulers"
+    openrattle: "No"
+    issue: 70
+    reason: "Schedules run inside one server only (backend-jobs)."
+  - id: infra-static-cdn
+    area: cloud
+    feature: "Publish a static site to storage behind a CDN"
+    rust: "community tools"
+    openrattle: "No"
+    issue: 70
+    reason: "Static pages build (ui-ssg); no command publishes them."
+  - id: infra-metrics-export
+    area: cloud
+    feature: "Send logs and metrics to each cloud's monitoring"
+    rust: "opentelemetry"
+    openrattle: "No"
+    issue: 70
+    reason: "Logs are JSON lines and a metrics endpoint exists (cloud-health-metrics); nothing sends them on."
+  - id: infra-deploy-action
+    area: cloud
+    feature: "Deploy from GitHub Actions to each cloud"
+    rust: "community actions"
+    openrattle: "No"
+    issue: 70
+    reason: "CI builds and tests the image (cloud-multi-arch-ci); no step deploys it."
+  - id: infra-as-code
+    area: cloud
+    feature: "Describe the whole setup as code"
+    rust: "Terraform, Pulumi"
+    openrattle: "No"
+    issue: 70
+    reason: "No templates yet."
+  - id: compute-launch-nvidia
+    area: compute
+    feature: "NVIDIA: load a kernel, copy memory and launch it"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "rattle/examples/ptx-host does it from a Rust host; a Rattle host is not built yet."
+  - id: compute-launch-amd
+    area: compute
+    feature: "AMD: load a kernel, copy memory and launch it"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-launch-vulkan
+    area: compute
+    feature: "Vulkan and OpenCL: load a kernel, copy memory and launch it"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-launch-metal
+    area: compute
+    feature: "Apple Metal: load a kernel, copy memory and launch it"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-launch-tpu
+    area: compute
+    feature: "TPU and Trainium: hand a program to the runtime and run it"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 24
+    reason: "Not built yet."
+  - id: compute-blas-nvidia
+    area: compute
+    feature: "NVIDIA: call cuBLAS"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "rattle/examples/ptx-host calls cuBLAS from a Rust host; a Rattle host is not built yet."
+  - id: compute-blas-amd
+    area: compute
+    feature: "AMD: call rocBLAS"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-blas-metal
+    area: compute
+    feature: "Apple: call Metal Performance Shaders"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: python-arrays
+    area: compute
+    feature: "Share arrays with Python without copying (NumPy, DLPack)"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 26
+    reason: "Not built yet."
+  - id: compute-multi-device
+    area: compute
+    feature: "Use several devices at once"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-multi-tpu
+    area: compute
+    feature: "Use several TPU or Trainium chips at once"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 24
+    reason: "Not built yet."
+  - id: compute-hardware-ci
+    area: compute
+    feature: "Test on real GPUs in CI"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "CI has no GPU runner; the hardware test of rattle/examples/ptx-host is run by hand."
+  - id: compute-hardware-ci-tpu
+    area: compute
+    feature: "Test on real TPU and Trainium in CI"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 24
+    reason: "CI has no such runner."
+  - id: compute-model-ptx
+    area: compute
+    feature: "A formal model of PTX, for proofs about kernels"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not finished."
+  - id: compute-model-spirv
+    area: compute
+    feature: "A formal model of SPIR-V, for proofs about kernels"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-model-stablehlo
+    area: compute
+    feature: "A formal model of StableHLO, for proofs about programs"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 24
+    reason: "Not built yet."
+  - id: ui-tap
+    area: frontend
+    feature: "Tap with a finger"
+    rust: "Rust UI libraries: gesture libraries"
+    openrattle: "No"
+    issue: 56
+    reason: "A browser turns a tap into a click, which works; nothing tests it with touch, and no phone app exists yet."
+  - id: ui-double-tap
+    area: frontend
+    feature: "Double tap"
+    rust: "Rust UI libraries: gesture libraries"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-long-press
+    area: frontend
+    feature: "Long press (tap and hold)"
+    rust: "Rust UI libraries: gesture libraries"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-pinch
+    area: frontend
+    feature: "Pinch to zoom and rotate with two fingers"
+    rust: "Rust UI libraries: gesture libraries"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-touch-scroll
+    area: frontend
+    feature: "Scroll and fling with a finger"
+    rust: "Rust UI libraries: gesture libraries"
+    openrattle: "No"
+    issue: 56
+    reason: "A browser scrolls the page by itself; no scroll area of ours is tested with touch yet."
+  - id: ui-long-press-menu
+    area: frontend
+    feature: "Long-press menu"
+    rust: "Rust UI libraries: gesture libraries"
+    openrattle: "No"
+    issue: 56
+    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+  - id: ui-app-menu-bar
+    area: frontend
+    feature: "App menu bar with your own menus"
+    rust: "Rust UI libraries: native menus"
+    openrattle: "No"
+    issue: 348
+    reason: "Not built yet: there is no way to give an app its own menus."
+  - id: ui-trackpad-gestures
+    area: frontend
+    feature: "Trackpad gestures: pinch, rotate and swipe"
+    rust: "Rust UI libraries: gesture libraries"
+    openrattle: "No"
+    issue: 261
+    reason: "Not built yet: the desktop window passes no trackpad gesture on."
+  - id: infra-document-db
+    area: cloud
+    feature: "Document and key-value databases of the clouds"
+    rust: "the cloud SDKs"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: infra-warehouse
+    area: cloud
+    feature: "Data warehouses: load rows and run queries"
+    rust: "the cloud SDKs"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: infra-ai-models
+    area: cloud
+    feature: "AI models hosted by a cloud, called from a server"
+    rust: "the cloud SDKs"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: infra-spanner
+    area: cloud
+    feature: "Google Cloud: Spanner database"
+    rust: "the cloud SDKs"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: infra-aurora-dsql
+    area: cloud
+    feature: "AWS: Aurora DSQL database"
+    rust: "the cloud SDKs"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet, and no signed sign-in tokens for it."
+  - id: infra-edge-functions
+    area: cloud
+    feature: "AWS: Lambda@Edge functions beside the CDN"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "The Lambda runtime works (cloud-serverless); nothing handles its CDN events yet."
+  - id: infra-entra-sign-in
+    area: cloud
+    feature: "Azure: sign in with Entra ID"
+    rust: "the cloud SDKs"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: infra-oracle-autonomous
+    area: cloud
+    feature: "Oracle Cloud: Autonomous Database"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No Oracle Database driver yet."
+  - id: infra-b2-native
+    area: cloud
+    feature: "Backblaze: the native B2 API, beside the S3 one"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: infra-github-sign-in
+    area: cloud
+    feature: "GitHub: sign in with GitHub"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: infra-github-releases
+    area: cloud
+    feature: "GitHub: publish built programs as a release"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No action or command publishes an app yet."
+  - id: compute-launch-intel
+    area: compute
+    feature: "Intel: load a kernel, copy memory and launch it"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-one-source
+    area: compute
+    feature: "Write a kernel once and compile it for every GPU"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-custom-kernels
+    area: compute
+    feature: "Hand-tuned kernels in each chip maker's own kernel language"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Only hand-written PTX exists, in rattle/examples/ptx."
+  - id: compute-copy
+    area: compute
+    feature: "Copy data to a chip and back"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "rattle/examples/ptx-host does it for NVIDIA from a Rust host."
+  - id: compute-shared-memory
+    area: compute
+    feature: "Memory shared by the processor and the GPU, with no copy"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-pinned-memory
+    area: compute
+    feature: "Pinned host memory, for faster copies to a GPU"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "rattle/examples/ptx-host uses it for NVIDIA from a Rust host."
+  - id: compute-async-launch
+    area: compute
+    feature: "Start work on a chip and go on without waiting for it"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "rattle/examples/ptx-host uses CUDA streams from a Rust host."
+  - id: compute-events
+    area: compute
+    feature: "Wait for work on a chip to finish, and time it"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "rattle/examples/ptx-host uses CUDA events from a Rust host."
+  - id: compute-group-memory
+    area: compute
+    feature: "Memory and barriers shared by a group of GPU threads"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "The kernels of rattle/examples/ptx-host use both; Rattle code cannot yet."
+  - id: compute-atomics
+    area: compute
+    feature: "Atomic operations inside a kernel"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "ptx-model covers one of them, atom.add; Rattle kernels do not exist yet."
+  - id: compute-errors
+    area: compute
+    feature: "A failed launch or copy comes back as a Rattle error"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-float32
+    area: compute
+    feature: "32-bit float maths in kernels"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "The kernels of rattle/examples/ptx-host use it; Rattle code cannot yet."
+  - id: compute-float16
+    area: compute
+    feature: "16-bit float maths in kernels (FP16 and BF16)"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "rattle/examples/ptx-host has FP16 matrix products through cuBLAS, from a Rust host."
+  - id: compute-int8
+    area: compute
+    feature: "8-bit integer maths in kernels"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-matrix-units
+    area: compute
+    feature: "Use the matrix units of a chip"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "rattle/examples/ptx-host reaches NVIDIA's tensor cores from a Rust host."
+  - id: compute-blas-intel
+    area: compute
+    feature: "Intel: call oneMKL"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-neural-libraries
+    area: compute
+    feature: "Call the chip makers' neural network libraries"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-reductions
+    area: compute
+    feature: "Reductions: one result from a whole array"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "rattle/examples/ptx-host has a sum for NVIDIA; Rattle code cannot yet."
+  - id: compute-exported-models
+    area: compute
+    feature: "Read a model as StableHLO, check facts about it and run it"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 24
+    reason: "Not built yet."
+  - id: compute-multi-machine
+    area: compute
+    feature: "Use the chips of several machines together"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-package
+    area: compute
+    feature: "A ready-made package for GPUs and accelerators"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Planned as stack/gpu; see rfcs/0000-ptx-backend.md."
+  - id: compute-profilers
+    area: compute
+    feature: "Rattle kernels show up in the chip maker's profiler"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-debuggers
+    area: compute
+    feature: "Step through a Rattle kernel in the chip maker's debugger"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-test-without-chip
+    area: compute
+    feature: "Test a kernel on a computer without the chip"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "ptx-model runs a small part of PTX; nothing for the others yet."
+  - id: compute-hardware-ci-riscv
+    area: compute
+    feature: "Test on real RISC-V hardware in CI"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 14
+    reason: "CI has no such runner."
+  - id: compute-race-check
+    area: compute
+    feature: "A kernel is checked to have no data races"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "ptx-model checks small launches; no Rattle kernel exists yet."
+  - id: compute-kernel-proof
+    area: compute
+    feature: "A proof that a kernel or operator gives the right result"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 22
+    reason: "Not built yet."
+  - id: compute-model-riscv
+    area: compute
+    feature: "A formal model of RISC-V, for proofs about its machine code"
+    rust: "Rust GPU and Python crates"
+    openrattle: "No"
+    issue: 14
+    reason: "Not finished."
+  - id: signin-google
+    area: cloud
+    feature: "Sign in with Google on a website"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-apple
+    area: cloud
+    feature: "Sign in with Apple on a website"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-facebook
+    area: cloud
+    feature: "Sign in with Facebook"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-amazon
+    area: cloud
+    feature: "Sign in with Amazon"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-x
+    area: cloud
+    feature: "Sign in with X"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-discord
+    area: cloud
+    feature: "Sign in with Discord"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-linkedin
+    area: cloud
+    feature: "Sign in with LinkedIn"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-gitlab
+    area: cloud
+    feature: "Sign in with GitLab"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-steam
+    area: cloud
+    feature: "Sign in with Steam: website, session tickets, player name"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-openid
+    area: cloud
+    feature: "Sign in with any OpenID Connect provider"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-apps
+    area: cloud
+    feature: "Sign in from an app through the system's browser"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-apps-google
+    area: cloud
+    feature: "Sign in with Google from an app"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-apps-apple
+    area: cloud
+    feature: "Sign in with Apple from an app, with the system's own sheet"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-id-token
+    area: cloud
+    feature: "Check a provider's ID token (RS256 and ES256 signatures)"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "The signatures these tokens use, RS256 and ES256, are not checked yet; HS256 is."
+  - id: signin-profile
+    area: cloud
+    feature: "Read the signed-in person's name and email from the provider"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-refresh
+    area: cloud
+    feature: "Stay signed in: renew a provider's token"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-revoke
+    area: cloud
+    feature: "Sign out at the provider: revoke its token"
+    rust: "oauth2, openidconnect"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: signin-passkeys
+    area: cloud
+    feature: "Sign in with a passkey (WebAuthn)"
+    rust: "webauthn-rs"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: cloud-save-google
+    area: cloud
+    feature: "Cloud save: Google Drive app folder and Play Games"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: cloud-save-apple
+    area: cloud
+    feature: "Cloud save: iCloud and Game Center"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: cloud-save-microsoft
+    area: cloud
+    feature: "Cloud save: OneDrive app folder and Xbox"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: cloud-save-steam
+    area: cloud
+    feature: "Cloud save: Steam Cloud"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: cloud-save-own
+    area: cloud
+    feature: "Cloud save on your own server"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: games-google
+    area: cloud
+    feature: "Scores and achievements: Google Play Games"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: games-apple
+    area: cloud
+    feature: "Scores and achievements: Game Center"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: games-microsoft
+    area: cloud
+    feature: "Scores and achievements: Xbox"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: games-steam
+    area: cloud
+    feature: "Scores and achievements: Steam"
+    rust: "community crates"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: server-one-time-codes
+    area: backend
+    feature: "One-time codes from an authenticator app (TOTP and HOTP)"
+    rust: "totp-rs"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/auth/src/otp.rs, stack/auth/README.md]
+    test_file: stack/auth/src/tests.rs
+    test_name: totp_gives_the_values_of_rfc_6238_appendix_b_for_the_three_hashes
+    achieved_at: 2026-12-21
+  - id: infra-cloudflare-r2
+    area: cloud
+    feature: "Cloudflare: read and write R2 storage"
+    rust: "object_store (S3-compatible API)"
+    openrattle: "No"
+    issue: 70
+    reason: "The S3 client (stack/object-store) has no TLS yet, and R2 is reached over https only."
+  - id: infra-cloudflare-containers
+    area: cloud
+    feature: "Cloudflare: a deploy file for Containers"
+    rust: "community tools"
+    openrattle: "No"
+    issue: 70
+    reason: "No Cloudflare deploy file yet; a container there is started by a Worker."
+  - id: infra-functions-cloudflare
+    area: cloud
+    feature: "Cloudflare: serverless functions (Workers)"
+    rust: "workers-rs"
+    openrattle: "No"
+    issue: 70
+    reason: "Only the AWS Lambda loop exists (cloud-serverless); a Worker is a Wasm module."
+  - id: infra-edge-functions-google
+    area: cloud
+    feature: "Google Cloud: Service Extensions plugins beside the CDN"
+    rust: "proxy-wasm"
+    openrattle: "No"
+    issue: 70
+    reason: "Nothing builds a Proxy-Wasm plugin yet."
+  - id: infra-edge-functions-cloudflare
+    area: cloud
+    feature: "Cloudflare: Workers in front of the CDN cache"
+    rust: "workers-rs"
+    openrattle: "No"
+    issue: 70
+    reason: "Needs infra-functions-cloudflare first."
+  - id: infra-cloudflare-d1
+    area: cloud
+    feature: "Cloudflare: D1, SQLite as a service"
+    rust: "workers-rs"
+    openrattle: "No"
+    issue: 70
+    reason: "No client yet."
+  - id: infra-cloudflare-durable-objects
+    area: cloud
+    feature: "Cloudflare: Durable Objects, state kept beside the code"
+    rust: "workers-rs"
+    openrattle: "No"
+    issue: 70
+    reason: "Needs infra-functions-cloudflare first."

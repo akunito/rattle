@@ -5,6 +5,10 @@ enforcement:
   a-clean-merge-broke-the-macos-build:
   - test:.github/scripts/test_macos_port.py::test_a_crate_lists_every_target_of_the_crates_that_use_it
   - workflow:.github/workflows/macos.yml
+  reference-copy-stale:
+  - test:.github/scripts/test_reference_mounts.py::test_a_new_parser_case_without_its_copy_is_refused
+  - gate:rattle/reference/mounts/generate.sh
+  - workflow:.github/workflows/antt.yml
   workflow-lint-only-in-ci:
   - workflow:.github/workflows/antt.yml
   - gate:tools/hooks/pre-commit
@@ -24,6 +28,9 @@ enforcement:
   - test:.github/scripts/test_platform_lanes.py::test_the_lanes_wait_for_the_gate
   - test:.github/scripts/test_platform_lanes.py::test_the_macos_job_waits_for_the_gate
   - gate:.github/scripts/platform_lanes.py
+  refused-rerun-holds-the-line:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_github_refuses_to_start_takes_no_slot
+  - test:.github/scripts/test_ci_slots.py::test_a_pull_request_with_conflicts_takes_no_slot
   sweep-waits-in-the-queue-it-sweeps:
   - test:.github/scripts/test_ci_queue.py::test_every_rule_names_a_test_that_exists
   - test:.github/scripts/test_ci_queue.py::test_every_limit_is_read_by_the_collector
@@ -124,6 +131,31 @@ enforcement:
   - gate:tools/hooks/pre-commit
   - test:.github/scripts/test_no_secrets.py::test_a_key_added_then_deleted_is_still_refused
   site-grid-turned-into-cards:
+  - test:.github/scripts/test_support_matrix.py::test_the_site_table_stays_a_grid_on_a_phone
+  readme-table-scrolls-sideways:
+  - gate:.github/scripts/support_matrix.py
+  - test:.github/scripts/test_support_matrix.py::test_the_site_has_text_and_the_readme_only_drawings
+  - test:.github/scripts/test_support_matrix.py::test_a_drawing_shrinks_with_the_page_and_holds_its_words
+  table-hidden-behind-a-click:
+  - test:.github/scripts/test_support_matrix.py::test_no_table_is_hidden_behind_a_click
+  full-count-not-green:
+  - test:.github/scripts/test_support_matrix.py::test_a_full_count_is_green_and_part_of_one_is_not
+  readme-and-site-tables-differ:
+  - test:.github/scripts/test_support_matrix.py::test_the_readme_and_the_site_show_the_same_tables
+  - test:.github/scripts/test_support_matrix.py::test_a_finished_row_reaches_both_without_a_change_to_the_readme
+  common-feature-shown-as-only-one-has-it:
+  - test:.github/scripts/test_support_matrix.py::test_sign_in_is_its_own_table_with_a_row_for_each_provider
+  chip-table-mixes-its-columns:
+  - test:.github/scripts/test_support_matrix.py::test_the_chip_tables_compare_the_same_columns_row_by_row
+  readme-table-replaced-by-links:
+  - test:.github/scripts/test_fork_table.py::test_the_list_of_numbers_is_whole_and_the_readme_types_no_count
+  - test:.github/scripts/test_site_stats.py::test_it_shows_every_row_of_the_file_in_order_with_its_date
+  site-grid-without-the-features:
+  - test:.github/scripts/test_support_matrix.py::test_every_feature_has_its_own_row_and_no_grid_is_one_line
+  - test:.github/scripts/test_support_matrix.py::test_a_cell_follows_its_checklist_row_by_itself
+  - test:.github/scripts/test_support_matrix.py::test_a_row_with_the_wrong_width_or_an_unknown_status_is_refused
+  - test:.github/scripts/test_support_matrix.py::test_a_checklist_cell_counts_its_areas_open_rows
+  - test:.github/scripts/test_support_matrix.py::test_every_cell_shows_n_of_m_and_m_grows_with_the_checklist
   - test:.github/scripts/test_support_matrix.py::test_the_site_table_stays_a_grid_on_a_phone
   site-grid-cells-without-progress:
   - test:.github/scripts/test_support_matrix.py::test_every_cell_shows_n_of_m_and_m_grows_with_the_checklist
@@ -301,8 +333,36 @@ lessons:
     guards: [.github/scripts/no_secrets.py in trusted-base.yml (a required check), tools/hooks/pre-commit]
   site-grid-turned-into-cards:
     cause: To keep words whole on phones, the support tables on openrattle.org were turned into stacked cards below 900px (4f1e8b281); the owner wants the row-and-column grid, like a spreadsheet, at every width, with small text on phones being fine. Repeated on 22 Dec 2026: each grid was split into two-column tables below 960px and in the README to make the text bigger, which read as bullet lists, and the test was rewritten to demand the split
-    prevention: Keep table.support a grid at every width; on narrow screens shrink the text and padding, never change the table's display, hide its header, or split a grid into several tables; the README gets one table per grid too
+    prevention: Keep table.support a grid at every width; on narrow screens shrink the text and padding, never change the table's display, hide its header, or split a grid into several tables; the README gets one drawing per table (readme-table-scrolls-sideways)
     guards: [.github/scripts/test_support_matrix.py test_the_site_table_stays_a_grid_on_a_phone]
+  readme-table-replaced-by-links:
+    cause: To stop typed counts going stale, the fork table on the GitHub front page was taken out and three links put in its place (#1204), and a test was written that forbade a picture; the owner found the comparison gone from the page
+    prevention: Never trade content for a link to it; a table whose numbers change is drawn by the stats job as an SVG that shrinks with the page, with the text version one click away
+    guards: [.github/scripts/test_fork_table.py asks for the drawn table between the forks markers]
+  readme-table-scrolls-sideways:
+    cause: The README's support tables were wide Markdown tables, and GitHub gives any table wider than its page a sideways scroll bar (46 of 50 on a phone, two on a desktop); a test forbade the drawings that would have fitted
+    prevention: Every generated README table is an SVG that shrinks with the page and links to its text on the site; the site keeps the text, and its own tables fit the width
+    guards: [.github/scripts/test_support_matrix.py text-or-drawing and shrinks tests in the repo checks job, support_matrix.py --check]
+  table-hidden-behind-a-click:
+    cause: The long feature lists were folded into click-to-open blocks on the site and in the README to keep the pages short; the owner wants every table in plain sight (22 Dec 2026)
+    prevention: No details or summary element around a table, on the site or in the README, however long the page gets
+    guards: [.github/scripts/test_support_matrix.py test_no_table_is_hidden_behind_a_click]
+  full-count-not-green:
+    cause: The colour of a counted cell was typed by hand next to its count, so "5 of 5 checks" stood yellow on Linux x86-64 and "2 of 5 checks" green on macOS (the owner, 22 Dec 2026)
+    prevention: The count decides the colour of a counted cell in support_matrix.py; all of it is green and part of it never is
+    guards: [.github/scripts/test_support_matrix.py test_a_full_count_is_green_and_part_of_one_is_not]
+  readme-and-site-tables-differ:
+    cause: The README's drawings turned wide tables on their side, listed counts in their names and were committed by hand, so GitHub and the site showed the same data in another arrangement and at another age (the owner, 22 Dec 2026)
+    prevention: One script makes both from the checklist on main and the stats job publishes both in one commit; a test compares every table's title, columns, rows, order, words and states, and a finished checklist row changes both without a commit to the README or the site
+    guards: [.github/scripts/test_support_matrix.py test_the_readme_and_the_site_show_the_same_tables]
+  common-feature-shown-as-only-one-has-it:
+    cause: Signing in with GitHub and with Entra ID were listed under "only one provider has it", though nearly every provider offers sign-in (the owner, 22 Dec 2026)
+    prevention: Sign-in has its own table with a row for each provider; a feature that several providers offer is compared across them and never goes in the table of things only one has
+    guards: [.github/scripts/test_support_matrix.py test_sign_in_is_its_own_table_with_a_row_for_each_provider]
+  chip-table-mixes-its-columns:
+    cause: One table of six short rows held every GPU, accelerator and language, most TPU and Trainium cells said the same word, and the README turned it on its side, so nothing could be compared (the owner, 22 Dec 2026)
+    prevention: Several topic tables share the same columns, one for each chip and language, stay upright in the README, and name in each cell what that maker calls the feature
+    guards: [.github/scripts/test_support_matrix.py test_the_chip_tables_compare_the_same_columns_row_by_row]
   site-grid-cells-without-progress:
     cause: After #806 the phone grid still split headers letter by letter (the generic 14px uppercase th rule overrode the small table font), and cells showed bare words and proof-level codes such as A2 instead of how far each one is
     prevention: Every cell is generated with an "N of M features" or "N of M checks" count from FUNCTIONALITY-CHECKLIST.yaml, so M grows as rows are added; proof-level codes stay in the roadmap; on a phone the whole table, headers included, scales with the screen width like a zoomed-out desktop grid
@@ -379,3 +439,15 @@ lessons:
     cause: '#998 merged main with no conflict, but main had given note_unproved an argument and crates a #![targets] list, so Stage 2 no longer compiled on Apple Silicon; the macOS job had been cancelled before it reached Stage 2, and a contributor''s from-source build found it (22 Dec 2026)'
     prevention: 'a seconds-long test compares the #![targets] of every crate of the compiler with those of the crates that use it; after each merge of main into a port, the compiler is rebuilt on that platform until two stages match, before the push'
     guards: [.github/scripts/test_macos_port.py in the repo checks job, macOS port workflow]
+  reference-copy-stale:
+    cause: '#1061 gave the parser a new case, BeforeBound, but not its copy in rattle/reference/mounts, which generate.sh writes; nothing in CI ran generate.sh --check or built Stage 1 from source, so main could not be built from source for a day, and the macOS port''s first real run found it (22 Dec 2026)'
+    prevention: After changing a token, an instruction, a limit or the parser's item parts, run rattle/reference/mounts/generate.sh and commit what it writes; the repo checks job and tools/check.py run it with --check
+    guards: [generate.sh --check in the repo checks job, .github/scripts/test_reference_mounts.py]
+  refused-rerun-holds-the-line:
+    cause: ci_slots.py pump gave the free slot to the longest wait and never looked whether its run started; for a pull request with conflicts GitHub answers 403, or 201 and starts nothing, so every pass picked the same one again, logged it as started, and no other maintainer's tests began while slots stood empty (22 Dec 2026)
+    prevention: the pump starts a run while it hands out the slots; a pull request with conflicts, or a run that GitHub refuses, takes none, so the next in line starts in the same pass, and the log says which one was passed over
+    guards: [.github/scripts/test_ci_slots.py test_a_pull_request_with_conflicts_takes_no_slot and test_a_run_github_refuses_to_start_takes_no_slot in the repo checks job, ci_controls.py controls on ci_slots.py]
+  site-grid-without-the-features:
+    cause: The UI, cloud and accelerator tables on openrattle.org had one row and cells such as "86 of 120 features", so nobody could see which features work, on which platform, and which are still being built (the owner, 22 Dec 2026)
+    prevention: Every checklist row gets its own row in a table made from the checklist, the UI table has a column for each platform, a grid has at least five rows, a cell that disagrees with its checklist row is refused, and a long grid is one table for each topic, never one table in a box that scrolls
+    guards: [.github/scripts/test_support_matrix.py every-feature and cannot-disagree tests in the repo checks job, support_matrix.py --check]

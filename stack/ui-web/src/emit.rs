@@ -6,11 +6,12 @@
 //! Owns the queue and the name rule. Never absorbs dispatching DOM events,
 //! which stays in JavaScript.
 
-use json::Value;
+use json::{Value, encode, quote};
 use std::cell::RefCell;
 
 thread_local! {
-    static QUEUE: RefCell<Vec<(String, Value)>> = const { RefCell::new(Vec::new()) };
+    // Each as the frame carries it, `["name",detail]`.
+    static QUEUE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Why an event was not queued.
@@ -27,7 +28,12 @@ pub fn emit(name: &str, detail: Value) -> Result<(), EmitError> {
     if !is_event_name(name) {
         return Err(EmitError::BadName(name.to_owned()));
     }
-    QUEUE.with_borrow_mut(|queue| queue.push((name.to_owned(), detail)));
+    let mut pair = String::from("[");
+    quote(name, &mut pair);
+    pair.push(',');
+    pair.push_str(&encode(&detail));
+    pair.push(']');
+    QUEUE.with_borrow_mut(|queue| queue.push(pair));
     Ok(())
 }
 
@@ -37,6 +43,6 @@ pub fn is_event_name(name: &str) -> bool {
 }
 
 /// Every queued event, oldest first, emptying the queue.
-pub(crate) fn take() -> Vec<(String, Value)> {
+pub(crate) fn take() -> Vec<String> {
     QUEUE.take()
 }

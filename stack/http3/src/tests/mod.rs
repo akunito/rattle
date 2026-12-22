@@ -3,6 +3,7 @@ use crate::quic::header::{self, Packet, Protected};
 mod http;
 mod protect;
 mod qpack;
+mod recovery;
 mod wire;
 
 fn unhex(text: &str) -> Vec<u8> {

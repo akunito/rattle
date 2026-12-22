@@ -35,7 +35,8 @@ scripts:
   site_faq.py: Keeps the FAQ markup and the visible questions equal.
   skill_models.py: Checks that the shipped skills keep their specialist step.
   stack_scope.py: Picks the stack crates whose negative controls a pull request runs, and on how many parts (main runs all).
-  support_matrix.py: Renders the support grid into the site and the README.
+  support_matrix.py: Renders the support grid into the site as text and into the README as drawings.
+  table_svg.py: Draws one table as an SVG that shrinks with the page (support_matrix.py uses it).
   tracked_binaries.py: Refuses an executable build output or a file over 8 MB in the index.
   trusted_base.py: Fails a trusted-base change with no soundness section.
   windows_paths.py: Refuses paths Git for Windows cannot check out.

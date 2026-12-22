@@ -9,6 +9,7 @@ use http::response::Response;
 use http::router::Router;
 use http2::frame::{self, setting, ErrorCode, Frame};
 use http2::hpack::{Decoder, Encoder, Header};
+use crate::Transport;
 use std::io::{Cursor, Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -870,4 +871,90 @@ fn http_1_and_http_2_clients_share_a_port() {
     let mut rest = String::new();
     one.read_to_string(&mut rest).unwrap();
     assert!(rest.ends_with("hi"), "{rest}");
+}
+
+/// A transport that sets nothing up and says, as ALPN does for TLS, whether its connections speak HTTP/2.
+struct Agreed(bool);
+
+impl Transport for Agreed {
+    type Stream = crate::PlainStream;
+    const RAW: bool = false;
+
+    fn accept(&self, socket: &Arc<TcpStream>, deadline: Instant) -> std::io::Result<crate::PlainStream> {
+        crate::Plain.accept(socket, deadline)
+    }
+
+    fn is_secure(&self) -> bool {
+        true
+    }
+
+    fn speaks_http2(&self, _stream: &crate::PlainStream) -> bool {
+        self.0
+    }
+}
+
+fn start_agreed(agreed: bool, router: Router<Handler>) -> std::net::SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = crate::Server::with_transport(listener, Agreed(agreed)).unwrap();
+    std::thread::spawn(move || server.serve(router));
+    address
+}
+
+#[test]
+fn a_transport_that_agreed_on_http2_is_served_it_with_the_same_handlers() {
+    let (_, router) = counted();
+    let address = start_agreed(true, router);
+    let mut wire = Wire::open(address);
+    wire.client.get(1, "/hi");
+    wire.send();
+    assert_eq!(wire.status(1), 200);
+    // (the transport is not raw: the server did not look at the first bytes to know it)
+    loop {
+        if let Frame::Data { data, end_stream, .. } = wire.frame() {
+            assert_eq!(data, b"hi");
+            assert!(end_stream);
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_transport_that_agreed_on_http2_does_not_take_an_http_1_request_for_one() {
+    let (_, router) = counted();
+    let address = start_agreed(true, router);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(LONG)).unwrap();
+    stream.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+    // The 24 bytes of the preface are not there: not HTTP/1.1 answers, and the connection ends.
+    let mut out = Vec::new();
+    let _ = stream.read_to_end(&mut out);
+    assert!(!String::from_utf8_lossy(&out).contains("HTTP/1.1"), "{}", String::from_utf8_lossy(&out));
+}
+
+#[test]
+fn a_transport_that_did_not_agree_on_http2_serves_http_1() {
+    let (_, router) = counted();
+    let address = start_agreed(false, router);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(LONG)).unwrap();
+    stream.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+    let mut out = String::new();
+    stream.read_to_string(&mut out).unwrap();
+    assert!(out.starts_with("HTTP/1.1 200 OK") && out.ends_with("hi"), "{out}");
+}
+
+/// The end of HTTP/2 on a transport that is not raw is the end of any other connection: drained, not reset.
+#[test]
+fn a_connection_that_agreed_on_http2_and_is_given_up_reads_the_last_frames_and_a_clean_end() {
+    let (_, router) = counted();
+    let address = start_agreed(true, router);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(LONG)).unwrap();
+    // No preface, so the server gives the connection up at once, while more comes than the socket holds.
+    let sent = stream.write_all(&vec![b'x'; 1024 * 1024]);
+    assert!(sent.is_ok(), "{sent:?}");
+    let mut out = Vec::new();
+    let end = stream.read_to_end(&mut out);
+    assert!(end.is_ok() && !out.is_empty(), "{end:?} after {} bytes", out.len());
 }

@@ -7,9 +7,10 @@
 //! Owns: the hashed name of each file, the rewriting of the references in a
 //! style sheet to the hashed names, taking out of a sheet what a browser does
 //! not need (`css::minify`, when asked) and the same for a script
-//! (`js::minify`), the manifest from each name to its
-//! hashed one, the import map that sends JavaScript modules to theirs, and
-//! writing it all into a folder. Never absorbs: serving the folder (`files`,
+//! (`js::minify`), smaller copies of each picture at the widths a site
+//! asks for (`Options::image_widths`, with `image`), the manifest from each
+//! name to its hashed one, the `srcset` of a picture, the import map that
+//! sends JavaScript modules to theirs, and writing it all into a folder. Never absorbs: serving the folder (`files`,
 //! whose `immutable(true)` says the names never change), the pages that link
 //! to the files.
 //!
@@ -28,6 +29,12 @@
 //! - a minified script has the same tokens as the script it came from,
 //!   and keeps every line end where a semicolon could be inserted; a script
 //!   that cannot be read with certainty is left as it is;
+//! - a PNG or JPEG is written again at each width asked for that is less
+//!   than its own, as `photo.800w.jpg`, and its own width names the file
+//!   itself, so `srcset` lists every width; a picture this cannot read the
+//!   same as a browser (`image::Error::Unsupported`) is left as it is, and
+//!   one that is damaged, or a copy whose name another file has, is an
+//!   error;
 //! - sheets that import each other in a circle are an error, since no order
 //!   of hashing exists for them;
 //! - a name that needs escaping in a URL, or that could reach outside the
@@ -40,6 +47,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use image::Format;
 use json::Value;
 
 pub mod css;
@@ -78,6 +86,11 @@ pub enum AssetError {
     Circle { sheets: Vec<String> },
     /// A manifest that is not an object from plain paths to plain paths.
     BadManifest { reason: String },
+    /// A PNG or JPEG that is damaged, so it could not be made smaller.
+    Image { path: String, reason: String },
+    /// A file whose name is also the name of a picture at a width, such as
+    /// `photo.800w.jpg` beside `photo.jpg` when 800 is asked for.
+    Clash { path: String },
 }
 
 /// Whether `path` names a file inside a folder that needs no escaping in a
@@ -146,6 +159,36 @@ impl Manifest {
             return None;
         }
         self.get(name).map(|hashed| format!("{prefix}/{hashed}"))
+    }
+
+    /// The `srcset` of the picture `name` when the output folder is served
+    /// at `prefix`: the URL of each width it was written at, its own
+    /// included, smallest first, such as `/assets/photo.480w.HASH.jpg 480w,
+    /// /assets/photo.HASH.jpg 1200w`. `None` if the folder had no such
+    /// picture, it was built with no `image_widths`, or the prefix is not
+    /// plain.
+    pub fn srcset(&self, prefix: &str, name: &str) -> Option<String> {
+        if !plain_prefix(prefix) || !self.names.contains_key(name) {
+            return None;
+        }
+        let file = name.rfind('/').map_or(0, |i| i + 1);
+        let dot = file + name[file..].rfind('.').filter(|&dot| dot > 0)?;
+        let (stem, ext) = (&name[..dot + 1], &name[dot..]);
+        let mut widths: Vec<(u32, &str)> = self
+            .names
+            .range(stem.to_owned()..)
+            .take_while(|(key, _)| key.starts_with(stem))
+            .filter_map(|(key, hashed)| {
+                let digits = key[stem.len()..].strip_suffix(ext)?.strip_suffix('w')?;
+                let plain = !digits.is_empty() && !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit());
+                Some((digits.parse().ok().filter(|_| plain)?, hashed.as_str()))
+            })
+            .collect();
+        if widths.is_empty() {
+            return None;
+        }
+        widths.sort();
+        Some(widths.iter().map(|(w, hashed)| format!("{prefix}/{hashed} {w}w")).collect::<Vec<_>>().join(", "))
     }
 
     /// An import map (the text of a `<script type="importmap">`) that sends
@@ -359,8 +402,12 @@ fn sheet_targets(
     Ok(out)
 }
 
+/// The JPEG quality smaller copies of pictures are written at, unless
+/// `Options::jpeg_quality` says otherwise.
+pub const JPEG_QUALITY: u8 = 82;
+
 /// What `build_with` does beyond naming files by their content.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
     /// Take out of each style sheet what a browser does not need
     /// (`css::minify`), before it is hashed.
@@ -368,11 +415,92 @@ pub struct Options {
     /// Take out of each script (`.js`, `.mjs`, `.cjs`) what an engine does
     /// not need (`js::minify`), before it is hashed.
     pub minify_js: bool,
+    /// The widths, in pixels, to write each PNG and JPEG at too, besides
+    /// itself: `img/photo.jpg` 1200 pixels wide, with 480 and 960 asked
+    /// for, also gives `img/photo.480w.jpg` and `img/photo.960w.jpg`, each
+    /// hashed like any file, for `Manifest::srcset`. A picture is never made
+    /// larger. None by default.
+    pub image_widths: Vec<u32>,
+    /// The quality, 1 to 100, of the smaller JPEG copies.
+    pub jpeg_quality: u8,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { minify_css: false, minify_js: false, image_widths: Vec::new(), jpeg_quality: JPEG_QUALITY }
+    }
+}
+
+/// `path` with `.{width}w` before the extension of its last name:
+/// `img/photo.jpg` at 800 becomes `img/photo.800w.jpg`.
+pub fn width_name(path: &str, width: u32) -> String {
+    hashed_name(path, &format!("{width}w"))
+}
+
+/// The format a picture's extension says it is in, if one this resizes.
+fn picture_format(path: &str) -> Option<Format> {
+    let (_, ext) = path.rsplit_once('.')?;
+    match ext.to_ascii_lowercase().as_str() {
+        "png" => Some(Format::Png),
+        "jpg" | "jpeg" => Some(Format::Jpeg),
+        _ => None,
+    }
+}
+
+/// The smaller copies of the pictures among `files`, by their names, and
+/// the name of each picture at its own width with the file it names.
+fn resized(
+    files: &BTreeMap<String, Vec<u8>>,
+    options: &Options,
+) -> Result<(BTreeMap<String, Vec<u8>>, BTreeMap<String, String>), AssetError> {
+    let mut copies = BTreeMap::new();
+    let mut own = BTreeMap::new();
+    let mut widths: Vec<u32> = options.image_widths.iter().copied().filter(|&w| w > 0).collect();
+    widths.sort_unstable();
+    widths.dedup();
+    if widths.is_empty() {
+        return Ok((copies, own));
+    }
+    for (path, bytes) in files {
+        let Some(format) = picture_format(path) else { continue };
+        let picture = match image::decode(bytes) {
+            Ok((read, picture)) if read == format => picture,
+            // A file a browser may show otherwise than this reads it, or
+            // whose content is not what its name says: left as it is.
+            Ok(_) | Err(image::Error::Unsupported(_)) => continue,
+            Err(e) => return Err(AssetError::Image { path: path.clone(), reason: format!("{e:?}") }),
+        };
+        let taken = |name: &String, copies: &BTreeMap<String, Vec<u8>>, own: &BTreeMap<String, String>| {
+            files.contains_key(name) || copies.contains_key(name) || own.contains_key(name)
+        };
+        let failed = |reason: &str| AssetError::Image { path: path.clone(), reason: reason.to_owned() };
+        let name = width_name(path, picture.width());
+        if taken(&name, &copies, &own) {
+            return Err(AssetError::Clash { path: name });
+        }
+        own.insert(name, path.clone());
+        for &width in widths.iter().filter(|&&w| w < picture.width()) {
+            let name = width_name(path, width);
+            if taken(&name, &copies, &own) {
+                return Err(AssetError::Clash { path: name });
+            }
+            let height = image::resize::height_for(&picture, width);
+            let small = image::resize(&picture, width, height).ok_or_else(|| failed("no smaller size"))?;
+            let written = match format {
+                Format::Png => image::png::encode(&small),
+                Format::Jpeg => {
+                    image::jpeg::encode(&small, options.jpeg_quality).ok_or_else(|| failed("too large for JPEG"))?
+                }
+            };
+            copies.insert(name, written);
+        }
+    }
+    Ok((copies, own))
 }
 
 /// The hashed paths of all files, sheets after the files they name, and the
 /// bytes to write for each.
-fn hash_all(files: &BTreeMap<String, Vec<u8>>, options: Options) -> Result<BTreeMap<String, (String, Vec<u8>)>, AssetError> {
+fn hash_all(files: &BTreeMap<String, Vec<u8>>, options: &Options) -> Result<BTreeMap<String, (String, Vec<u8>)>, AssetError> {
     let mut targets = BTreeMap::new();
     for (path, bytes) in files.iter().filter(|(path, _)| is_sheet(path)) {
         targets.insert(path.clone(), sheet_targets(path, bytes, files)?);
@@ -395,7 +523,7 @@ fn visit(
     sheet: &str,
     files: &BTreeMap<String, Vec<u8>>,
     targets: &BTreeMap<String, Vec<(css::Reference, String, String)>>,
-    options: Options,
+    options: &Options,
     done: &mut BTreeMap<String, (String, Vec<u8>)>,
     way: &mut Vec<String>,
 ) -> Result<(), AssetError> {
@@ -474,12 +602,18 @@ pub fn build_with(source: &Path, output: &Path, options: Options) -> Result<Mani
     if source.starts_with(&output) || output.starts_with(&source) {
         return Err(AssetError::Overlap);
     }
-    let files = gather(&source)?;
-    let hashed = hash_all(&files, options)?;
+    let mut files = gather(&source)?;
+    let (copies, own) = resized(&files, &options)?;
+    files.extend(copies);
+    let hashed = hash_all(&files, &options)?;
     for (hashed_path, bytes) in hashed.values() {
         put(&output.join(hashed_path), bytes)?;
     }
-    let manifest = Manifest { names: hashed.into_iter().map(|(name, (hashed, _))| (name, hashed)).collect() };
+    let mut names: BTreeMap<String, String> = hashed.into_iter().map(|(name, (hashed, _))| (name, hashed)).collect();
+    for (name, picture) in own {
+        names.insert(name, names[&picture].clone());
+    }
+    let manifest = Manifest { names };
     put(&output.join(MANIFEST), manifest.to_json().as_bytes())?;
     Ok(manifest)
 }

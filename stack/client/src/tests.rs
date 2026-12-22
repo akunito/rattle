@@ -33,19 +33,32 @@ fn urls_split_into_host_port_and_target() {
         ("http://h#only-a-fragment", "h", 80, "/", "h"),
         ("http://[::1]:9/p", "::1", 9, "/p", "[::1]:9"),
         ("http://[2001:db8::1]", "2001:db8::1", 80, "/", "[2001:db8::1]"),
+        ("https://example.com", "example.com", 443, "/", "example.com"),
+        ("HTTPS://Example.com:8443/a?x=1#f", "Example.com", 8443, "/a?x=1", "Example.com:8443"),
+        ("https://example.com:80/", "example.com", 80, "/", "example.com:80"),
+        ("http://example.com:443/", "example.com", 443, "/", "example.com:443"),
+        ("https://[::1]/p", "::1", 443, "/p", "[::1]"),
+        ("https://h:/", "h", 443, "/", "h"),
     ];
     for (text, host, port, target, authority) in cases {
         let parsed = url(text);
         assert_eq!((parsed.host.as_str(), parsed.port, parsed.target.as_str()), (host, port, target), "{text}");
         assert_eq!(parsed.authority(), authority, "{text}");
+        assert_eq!(parsed.secure, text.to_ascii_lowercase().starts_with("https:"), "{text}");
     }
 }
 
 #[test]
-fn urls_that_are_not_plain_http_are_refused() {
+fn urls_that_are_not_http_or_https_are_refused() {
     let bad = [
-        "https://example.com/",
         "ftp://example.com/",
+        "wss://example.com/",
+        "https:/example.com",
+        "https://",
+        "https://user@example.com/",
+        "https://h:0/",
+        "https://h/a b",
+        "httpss://example.com/",
         "example.com/",
         "http:/example.com",
         "http://",
@@ -202,11 +215,11 @@ fn heads_over_the_limits_are_too_large() {
     assert_eq!(fits.len(), 31);
     assert!(matches!(parse_head(fits.as_bytes(), &small), Ok(Parsed::Done(..))));
     let many = "HTTP/1.1 200 OK\r\nA: 1\r\nB: 2\r\nC: 3\r\n\r\n";
-    assert!(matches!(parse_head(many.as_bytes(), &Options { max_head: 100, ..small }), Err(Error::TooLarge(_))));
+    assert!(matches!(parse_head(many.as_bytes(), &Options { max_head: 100, ..small.clone() }), Err(Error::TooLarge(_))));
     // Exactly max_head is accepted, one more is refused, with or without the blank line.
-    let exact = Options { max_head: fits.len(), ..small };
+    let exact = Options { max_head: fits.len(), ..small.clone() };
     assert!(matches!(parse_head(fits.as_bytes(), &exact), Ok(Parsed::Done(..))));
-    assert!(matches!(parse_head(fits.as_bytes(), &Options { max_head: fits.len() - 1, ..small }), Err(Error::TooLarge(_))));
+    assert!(matches!(parse_head(fits.as_bytes(), &Options { max_head: fits.len() - 1, ..small.clone() }), Err(Error::TooLarge(_))));
     let long = format!("HTTP/1.1 200 OK\r\nX: {}", "y".repeat(100));
     assert!(matches!(parse_head(long.as_bytes(), &small), Err(Error::TooLarge(_))));
     assert_eq!(parse_head(&long.as_bytes()[..30], &small), Ok(Parsed::Incomplete));
@@ -344,7 +357,7 @@ fn bad_chunked_bodies_are_refused() {
         }
     }
     // A size too big for a number, with nothing else to stop it.
-    let big = Options { max_body: usize::MAX, ..small };
+    let big = Options { max_body: usize::MAX, ..small.clone() };
     for wire in [&b"10000000000000000\r\n"[..], b"FFFFFFFFFFFFFFFFF\r\n"] {
         assert!(matches!(decode(wire, &big, 1), Err(Error::TooLarge(_))), "{:?}", String::from_utf8_lossy(wire));
     }
@@ -639,7 +652,8 @@ fn refusals_timeouts_and_a_trickling_peer_are_told_apart() {
     let (listener, address) = bind();
     drop(listener);
     assert!(matches!(send(&get(&format!("http://{address}/")), &options()), Err(Error::Connect(_))));
-    assert!(matches!(Request::new("GET", "https://h/"), Err(Error::BadUrl(_))));
+    // An https URL is read; whether it may be used depends on `Options.tls` (see `tests/tls.rs`).
+    assert!(Request::new("GET", "https://h/").is_ok());
     assert!(matches!(Request::new("GET", "http://u@h/"), Err(Error::BadUrl(_))));
     assert!(matches!(get("http://h/").header("Host", "x"), Err(Error::BadRequest(_))));
 
@@ -752,5 +766,13 @@ fn looking_up_a_host_has_the_deadline_too() {
     let refused = resolve(Instant::now() + Duration::from_secs(30), || Err(std::io::ErrorKind::NotFound.into()));
     assert_eq!(refused, Err(Error::Connect(std::io::ErrorKind::NotFound)));
 }
+mod secure;
+// The live tests start `openssl`, and Rattle's std has no `process::Child`: they are built where a panic unwinds.
+// Their server listens on a Unix socket.
+#[cfg(all(unix, panic = "unwind"))]
+mod tls;
+mod expect100;
+mod cookie;
 mod websocket;
 mod pool;
+mod pooled_tls;

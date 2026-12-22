@@ -463,3 +463,18 @@ fn the_endpoints_work_over_a_real_socket() {
     assert!(head.contains("Cache-Control: no-store\r\n"));
     assert_eq!(get(address, "/livez").0, 200, "alive does not follow ready");
 }
+
+#[test]
+fn no_part_of_the_metrics_code_can_panic_by_construction() {
+    // A program built with Rattle aborts on a panic, and `observe` runs on every request, so it must not have a way to one.
+    for (file, source) in [
+        ("expose.rs", include_str!("expose.rs")),
+        ("health.rs", include_str!("health.rs")),
+        ("instrument.rs", include_str!("instrument.rs")),
+        ("lib.rs", include_str!("lib.rs")),
+        ("registry.rs", include_str!("registry.rs")),
+    ] {
+        let found = no_panic::sites(source);
+        assert!(found.is_empty(), "{file} can panic here: {found:?}");
+    }
+}

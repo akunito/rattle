@@ -305,9 +305,9 @@ fn each_message_is_decoded_to_what_the_docs_say() {
         (frame(b'I', &[]), Backend::EmptyQuery),
         (frame(b's', &[]), Backend::PortalSuspended),
         (frame(b'v', &[0, 3, 0, 0, 0, 0, 0, 0]), Backend::NegotiateProtocolVersion),
-        (frame(b'G', &[0, 0, 1, 0, 0]), Backend::Copy),
-        (frame(b'H', &[0, 0, 1, 0, 0]), Backend::Copy),
-        (frame(b'W', &[0, 0, 1, 0, 0]), Backend::Copy),
+        (frame(b'G', &[0, 0, 1, 0, 0]), Backend::CopyIn(vec![0, 0, 1, 0, 0])),
+        (frame(b'H', &[0, 0, 1, 0, 0]), Backend::CopyOut(vec![0, 0, 1, 0, 0])),
+        (frame(b'W', &[0, 0, 1, 0, 0]), Backend::CopyBoth(vec![0, 0, 1, 0, 0])),
     ];
     let mut all = Vec::new();
     for (bytes, expected) in &cases {
@@ -737,7 +737,7 @@ fn an_answer_out_of_order_is_a_protocol_error() {
         assert!(matches!(result, Err(Error::Protocol(_))), "{messages:?} gave {result:?}");
     }
     let mut e = Exchange::new(limits());
-    assert!(matches!(e.on_message(Backend::Copy), Err(Error::Unsupported(_))));
+    assert!(matches!(e.on_message(Backend::CopyIn(vec![])), Err(Error::Unsupported(_))));
 }
 
 #[test]
@@ -846,11 +846,34 @@ fn the_password_stays_out_of_debug() {
     assert!(!shown.contains("hunter2") && shown.contains("\"u\""), "{shown}");
 }
 
+mod secure;
+
 // ---- the fake server ----
 
 /// The server side of one connection, run by a script on its own thread.
 struct Peer {
-    stream: TcpStream,
+    stream: Box<dyn Channel>,
+}
+
+/// What the script needs of the server's end: bytes both ways and a read timeout. A plain socket is one; so is a
+/// TLS connection (`tests/tls.rs`).
+trait Channel: Read + Write + Send {
+    fn set_timeout(&mut self, timeout: Duration);
+    fn nodelay(&mut self);
+    /// Cuts the connection at once, as a server that vanishes does.
+    fn cut(&mut self);
+}
+
+impl Channel for TcpStream {
+    fn set_timeout(&mut self, timeout: Duration) {
+        self.set_read_timeout(Some(timeout)).unwrap();
+    }
+    fn nodelay(&mut self) {
+        self.set_nodelay(true).unwrap();
+    }
+    fn cut(&mut self) {
+        TcpStream::shutdown(self, std::net::Shutdown::Both).unwrap();
+    }
 }
 
 impl Peer {
@@ -879,7 +902,7 @@ impl Peer {
 
     /// Whether the client closed the connection without sending more.
     fn closed(&mut self) -> bool {
-        self.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        self.stream.set_timeout(Duration::from_secs(5));
         let mut one = [0u8; 1];
         matches!(self.stream.read(&mut one), Ok(0) | Err(_))
     }
@@ -999,7 +1022,19 @@ impl Fake {
         let thread = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-            script(&mut Peer { stream });
+            script(&mut Peer { stream: Box::new(stream) });
+        });
+        Fake { port, thread }
+    }
+
+    /// The script gets the socket as it is, to speak `SSLRequest` and TLS itself.
+    fn raw(script: impl FnOnce(TcpStream) + Send + 'static) -> Fake {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let thread = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            script(stream);
         });
         Fake { port, thread }
     }
@@ -1305,7 +1340,7 @@ fn the_answer_is_the_same_when_it_arrives_a_byte_at_a_time() {
         }
         out.extend(frame(b'C', &cstr("SELECT 20")));
         out.extend(ready(b'I'));
-        p.stream.set_nodelay(true).unwrap();
+        p.stream.nodelay();
         for b in out {
             p.send(&[b]);
         }
@@ -1596,7 +1631,7 @@ impl Many {
                 let script = script.clone();
                 scripts.push(std::thread::spawn(move || {
                     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-                    script(n, &mut Peer { stream });
+                    script(n, &mut Peer { stream: Box::new(stream) });
                 }));
             }
         });
@@ -1787,7 +1822,7 @@ fn a_session_that_failed_is_replaced(first: fn(&mut Peer), timeout: Duration) {
 #[test]
 fn a_connection_that_failed_is_closed_and_never_handed_out_again() {
     // A server that vanishes in the middle of an answer, one that goes quiet (a timeout), one that sends a fatal error, and one that sends rubbish.
-    a_session_that_failed_is_replaced(|p| p.stream.shutdown(std::net::Shutdown::Both).unwrap(), Duration::from_secs(5));
+    a_session_that_failed_is_replaced(|p| p.stream.cut(), Duration::from_secs(5));
     a_session_that_failed_is_replaced(|p| assert!(p.closed()), Duration::from_millis(300));
     a_session_that_failed_is_replaced(|p| p.send(&frame(b'E', &error_body(&[(b'S', "FATAL"), (b'V', "FATAL"), (b'C', "57P01"), (b'M', "terminating connection")]))), Duration::from_secs(5));
     a_session_that_failed_is_replaced(|p| p.send(&frame(b'?', b"junk")), Duration::from_secs(5));
@@ -2059,3 +2094,7 @@ fn a_pool_against_a_real_server_shares_few_sessions_and_drops_bad_ones() {
 fn one_real(db: &mut Connection) {
     assert_eq!(db.query("SELECT 1", &[]).unwrap().get(0).unwrap().get_i32(0).unwrap(), Some(1));
 }
+
+// ---- COPY: the tests live beside the fake server they use ----
+
+mod copy_tests;

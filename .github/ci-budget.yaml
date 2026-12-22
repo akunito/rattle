@@ -8,25 +8,27 @@
 # start soon is to keep the line short: few test runs are let in at once, the
 # rest wait without a machine and are started in a fair order.
 
-# Jobs GitHub really runs for us at once (the plan says 20; measured 7).
-slots: 7
+# Linux and Windows jobs we use at once. GitHub Support raised the limit of the
+# whole organization to 40 on 22 Dec 2026 (macOS keeps its own, smaller one);
+# the other 4 are for the organization's other repositories.
+slots: 36
 
 # Test runs of pull requests (antt.yml) that may be waiting or running at
 # once. Each holds at most matrix_parallel stack parts and two more jobs.
-pr_runs: 3
+pr_runs: 6
 # How many of those are kept for people who are not maintainers: a
 # maintainer's pull requests, our own agents' included, never take them.
-contributor_runs: 1
+contributor_runs: 2
 # How many of those one pusher may start by pushing. The pump gives a pusher
 # more only when nobody with fewer is waiting.
-author_runs: 2
+author_runs: 4
 # Parts of one matrix that may hold a machine at once.
-matrix_parallel: 2
+matrix_parallel: 4
 
-# Long jobs (over long_minutes) of pull requests at once: one while test runs
-# wait, two when none does. They start only once the tests passed on the head.
-long_jobs: 1
-long_jobs_idle: 2
+# Long jobs (over long_minutes) of pull requests at once: long_jobs while test
+# runs wait, long_jobs_idle when none does. They start only once the tests passed on the head.
+long_jobs: 2
+long_jobs_idle: 4
 long_minutes: 120
 # The longest job a workflow may run on every push of a pull request without
 # asking for a slot.

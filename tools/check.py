@@ -48,6 +48,14 @@ def script(name, *args):
     return PY + [f"{SCRIPTS}/{name}", *args]
 
 
+def new_enough_bash():
+    if not shutil.which("bash"):
+        return False
+    said = subprocess.run(["bash", "--version"], capture_output=True, text=True).stdout
+    version = re.search(r"version (\d+)\.(\d+)", said)
+    return bool(version) and (int(version[1]), int(version[2])) >= (4, 4)
+
+
 def repo_steps(base, upstream):
     """The `repo` job of antt.yml; test_check.py fails when the two differ."""
     lint = None if shutil.which("actionlint") else "actionlint is not installed (github.com/rhysd/actionlint)"
@@ -55,6 +63,8 @@ def repo_steps(base, upstream):
         Step("workflow files (actionlint)", ["actionlint"], missing=lint),
         Step("paths Windows can check out", script("windows_paths.py")),
         Step("test ports", script("free_ports.py")),
+        Step("reference copy of the compiler's types", ["bash", "rattle/reference/mounts/generate.sh", "--check"],
+             missing=None if new_enough_bash() else "generate.sh needs bash 4.4 (on macOS: brew install bash)"),
         Step("CODEOWNERS matches MAINTAINERS", script("codeowners.py", "--check")),
         Step("names follow Rust", script("naming.py", "--check")),
         Step("workflow time limits", script("workflow_limits.py", "--check")),

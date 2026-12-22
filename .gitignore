@@ -8,4 +8,7 @@ __pycache__/
 /build/
 
 # macOS Finder metadata
+# IDE / editor
+.vscode/
+.idea/
 .DS_Store

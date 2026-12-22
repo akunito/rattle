@@ -239,8 +239,9 @@ def waiting(prs: list[dict], runs: list[dict], limits: dict) -> list[dict]:
     return out
 
 
-def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, confirm, reads: int) -> list[dict]:
-    """The waiting runs to start now, in order.
+def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, confirm, reads: int,
+         start=lambda c: True) -> list[dict]:
+    """The waiting runs started now, in order.
 
     Free slots are pr_runs less the test runs going. Maintainers' pull
     requests never take the last contributor_runs slots. Among the rest: a
@@ -250,7 +251,9 @@ def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, conf
     pull requests. confirm(run) reads a failed run's jobs and says
     whether it may start; at most `reads` are read, and when more wait than
     that the start of the line turns with the clock so nobody is passed over
-    for ever.
+    for ever. start(candidate) starts one and says whether it could: a run
+    that can't start takes no slot, or it would be picked again on every pass and
+    keep everybody behind it waiting.
     """
     going = [r for r in runs if is_active(r) and r.get("event") == "pull_request"]
     count = collections.Counter(pusher(r) for r in going)
@@ -272,6 +275,8 @@ def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, conf
             reads -= 1
             if not confirm(pick["run"]):
                 continue
+        if not start(pick):
+            continue
         out.append(pick)
         count[pick["who"]] += 1
         core_going += pick["core"]
@@ -366,13 +371,25 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         turn = int(now.timestamp() // 600) % len(cands)
         cands = cands[turn:] + cands[:turn]
     core_shas = {p["head"]["sha"] for p in prs if p.get("author_association") in CORE}
+
+    def start(c):
+        """False when the run cannot be started again. For a pull request with conflicts GitHub answers 403, or
+        201 and starts nothing, so that is asked first."""
+        name = f"the tests of #{c['pr']} ({c['who']}), run {c['run']['id']}"
+        if (api(f"repos/{repo}/pulls/{c['pr']}", check=False) or {}).get("mergeable") is False:
+            log(f"pump: skipping {name}: it has conflicts with main")
+            return False
+        path = f"repos/{repo}/actions/runs/{c['run']['id']}/rerun-failed-jobs"
+        if not dry_run and api(path, "-X", "POST", check=False) is None:
+            log(f"pump: GitHub refuses to start {name}")
+            return False
+        log(f"pump: starting {name}")
+        return True
+
     starts = fair(cands, tests, core_shas, limits, lambda run: why_stopped(jobs_of(run["id"])) != "real",
-                  limits["max_job_reads"])
+                  limits["max_job_reads"], start)
     log(f"pump: {sum(map(is_active, tests))} test run(s) going, {len(cands)} ended without a verdict or failed, "
-        f"starting {len(starts)}")
-    for c in starts:
-        log(f"pump: starting the tests of #{c['pr']} ({c['who']}), run {c['run']['id']}")
-        post(f"repos/{repo}/actions/runs/{c['run']['id']}/rerun-failed-jobs")
+        f"started {len(starts)}")
     for c in lanes(prs, tests, long_runs, len(cands) > len(starts), limits):
         log(f"pump: starting the long job of #{c['pr']} ({c['who']}), run {c['run']['id']}")
         post(f"repos/{repo}/actions/runs/{c['run']['id']}/rerun")
