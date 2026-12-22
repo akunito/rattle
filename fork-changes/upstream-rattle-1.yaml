@@ -16,3 +16,8 @@ files:
   - {"path": "x86-model/x86-user/lean/X86User/Linux/External/Marshal.lean", "change": "edited", "why": "x86-user: guard iovec Param.buffer by UIO_MAXIOV to match importIovec (anthropics/rattle#346)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "Refuse an output that overwrites the AnTT and logic inputs (anthropics/rattle#115)"}
   - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "Refuse an output that overwrites the AnTT and logic inputs (anthropics/rattle#115)"}
+  - {"path": "rattle/compiler/syntax/expand/src/fragment.rt", "change": "edited", "why": "test(syntax): a rule that takes a fragment skips a `<=` or a `<<=` (anthropics/rattle#1667)"}
+  - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "test(syntax): a rule that takes a fragment skips a `<=` or a `<<=` (anthropics/rattle#1667)"}
+  - {"path": "rattle/compiler/syntax/specs/Grammar/Words.antt", "change": "edited", "why": "test(syntax): a rule that takes a fragment skips a `<=` or a `<<=` (anthropics/rattle#1667)"}
+  - {"path": "rattle/compiler/syntax/specs/Internal/Tests.antt", "change": "edited", "why": "test(syntax): a rule that takes a fragment skips a `<=` or a `<<=` (anthropics/rattle#1667)"}
+  - {"path": "rattle/compiler/syntax/src/parser/types.rt", "change": "edited", "why": "test(syntax): a rule that takes a fragment skips a `<=` or a `<<=` (anthropics/rattle#1667)"}
