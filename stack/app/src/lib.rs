@@ -59,7 +59,9 @@
 //! - `completions` offers every command and option that `args` takes, and no
 //!   other: one table makes all three scripts, and a test reads it back;
 //! - `doctor` tries the compiler rather than trust its version alone, names
-//!   a way to get each missing tool, and fails only for a tool a build needs.
+//!   a way to get each missing tool, and fails only for a tool a build needs;
+//!   for a platform it says that a tool is missing only when a tool would help,
+//!   not when the app is built on another system or can't be made yet.
 
 pub mod args;
 pub mod complete;

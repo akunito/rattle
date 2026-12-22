@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `app new NAME`, `app serve [DIR] [--port N]`, `app bundle [DIR] [--out
 //! OUT]`: creates, serves and bundles a web app; `app package PROGRAM` makes a
-//! macOS app, or with `--deb` or `--rpm` a Linux package; `app doctor` looks
-//! for the tools a build needs (the library explains each). `app completions
+//! macOS app, or with `--deb` or `--rpm` a Linux package; `app doctor
+//! [PLATFORM]` looks for the tools a build needs, and says for which platforms
+//! this machine can build (the library explains each). `app completions
 //! SHELL` prints the script that completes these in a shell.
 
 use std::path::Path;
@@ -25,10 +26,11 @@ fn main() {
     match command {
         Command::Help => println!("{}", args::USAGE),
         Command::Completions { shell } => print!("{}", app::complete::script(shell)),
-        Command::Doctor => {
-            let findings = app::run::doctor().unwrap_or_else(|e| fail(e));
-            print!("{}", app::doctor::report(&findings));
-            if !app::doctor::healthy(&findings) {
+        Command::Doctor { platform } => {
+            let (system, findings) = app::run::doctor().unwrap_or_else(|e| fail(e));
+            let (text, good) = app::doctor::answer(platform, system, &findings);
+            print!("{text}");
+            if !good {
                 std::process::exit(1);
             }
         }

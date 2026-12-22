@@ -16,6 +16,7 @@ app package target/shop --deb   # writes dist/com.example.shop_1.0_amd64.deb
 app package target/shop --rpm   # writes dist/com.example.shop-1.0-1.x86_64.rpm
 app completions zsh         # the script that completes all this in a shell
 app doctor                  # looks for the tools a build with ui needs
+app doctor macos            # the same for one platform
 ```
 
 An app's folder has its pages at the top (`index.html` and any other
@@ -50,7 +51,18 @@ An app's folder has its pages at the top (`index.html` and any other
   Under each missing tool is the way to get it; it installs nothing itself.
   Chrome, which only the browser tests use, may be missing. The exit status
   is 1 when a needed tool is missing. An app of plain pages needs none of
-  them. `doctor` itself has to be built with rustc: a program built with
+  them. After the tools comes a line for each platform:
+
+  | It says | Which means |
+  |---|---|
+  | `ready` | An app for it can be built here |
+  | `missing` | It could be, once you have the tools it names |
+  | `not here` | A macOS app is built on a Mac, a Linux app on Linux |
+  | `not yet` | The stack can't make an app for it (Windows, iOS and Android), and no tool changes that |
+
+  `doctor PLATFORM` (`browser`, `macos`, `linux`, `windows`, `ios` or
+  `android`) shows only what that one needs, and the exit status is 1 unless
+  it is `ready`. `doctor` itself has to be built with rustc: a program built with
   Rattle can't start others yet, and says so.
 
 ## A macOS app

@@ -7,7 +7,7 @@ use std::io::{self, Cursor, Read, Write};
 use std::path::PathBuf;
 
 use crate::args::{self, Command};
-use crate::doctor::{self, Answer, Ask, State, System};
+use crate::doctor::{self, Answer, Ask, Platform, State, System, Verdict};
 use crate::{complete, package, page, run, template, watch};
 
 mod deb;
@@ -30,7 +30,8 @@ fn parsed(line: &str) -> Result<Command, String> {
 fn a_command_line_means_one_command_or_is_refused() {
     assert_eq!(parsed(""), Ok(Command::Help));
     assert_eq!(parsed("help"), Ok(Command::Help));
-    assert_eq!(parsed("doctor"), Ok(Command::Doctor));
+    assert_eq!(parsed("doctor"), Ok(Command::Doctor { platform: None }));
+    assert_eq!(parsed("doctor ios"), Ok(Command::Doctor { platform: Some(Platform::Ios) }));
     assert_eq!(parsed("new shop"), Ok(Command::New { name: "shop".into() }));
     assert_eq!(parsed("serve"), Ok(Command::Serve { dir: ".".into(), port: args::DEFAULT_PORT }));
     assert_eq!(parsed("serve shop --port 9000"), Ok(Command::Serve { dir: "shop".into(), port: 9000 }));
@@ -47,6 +48,7 @@ fn a_command_line_means_one_command_or_is_refused() {
         "help me",
         "doctor shop",
         "doctor --fix",
+        "doctor macos linux",
         "new",
         "new --force",
         "new shop extra",
@@ -563,6 +565,7 @@ fn the_completions_offer_just_what_the_command_line_takes() {
             line.push_str(match command.takes {
                 complete::Value::Nothing => "",
                 complete::Value::Shell => " bash",
+                complete::Value::Platform => " macos",
                 _ => " shop",
             });
             let mut here = 0;
@@ -635,7 +638,8 @@ fn bash_completes_commands_options_folders_and_shells() {
         ("package shop --dmg ''", "shop|show room|shot.txt|"),
         ("completions ''", "bash|zsh|fish|"),
         ("completions z", "zsh|"),
-        ("doctor ''", ""),
+        ("doctor ''", "browser|macos|linux|windows|ios|android|"),
+        ("doctor i", "ios|"),
         ("help ''", ""),
     ] {
         // Outside a completion compopt fails, as it does in the bash that lacks it.
@@ -666,7 +670,7 @@ fn zsh_is_asked_for_the_right_words() {
         ("package ''", "package\n2\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n1:file:_files\n"),
         ("package --dmg ''", "package\n3\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n1:file:_files\n"),
         ("completions ''", "completions\n2\n1:shell:(bash zsh fish)\n"),
-        ("doctor ''", ""),
+        ("doctor ''", "doctor\n2\n1:platform:(browser macos linux windows ios android)\n"),
         ("help ''", ""),
     ] {
         let script = format!("{start}{}\nwords=(app {words}); CURRENT=${{#words}}; _app", complete::script(complete::Shell::Zsh));
@@ -695,6 +699,7 @@ fn fish_offers_commands_options_folders_and_shells() {
         ("package sh", "shop/|show room/|shot.txt"),
         ("completions ", "bash|zsh|fish"),
         ("completions z", "zsh"),
+        ("doctor ", "browser|macos|linux|windows|ios|android"),
         ("help ", ""),
     ] {
         let script = format!("{}\ncomplete -C 'app {line}'", complete::script(complete::Shell::Fish));
@@ -730,7 +735,7 @@ fn is_missing(finding: &doctor::Finding) -> bool {
 
 #[test]
 fn doctor_passes_a_machine_with_every_tool() {
-    for system in [System::Mac, System::Windows, System::Other] {
+    for system in [System::Mac, System::Linux, System::Windows, System::Other] {
         let findings = machine(system, None, |_| None);
         assert!(doctor::healthy(&findings), "{findings:?}");
         assert!(findings.iter().all(|f| f.state == State::Ready), "{findings:?}");
@@ -775,6 +780,53 @@ fn doctor_says_how_to_get_what_is_missing() {
 }
 
 #[test]
+fn doctor_says_what_is_in_the_way_for_each_platform() {
+    let all = |system, findings: &[doctor::Finding]| doctor::PLATFORMS.iter().map(|&(_, platform)| doctor::verdict(platform, system, findings)).collect::<Vec<_>>();
+    let (ready, not_here, not_yet) = (Verdict::Ready, Verdict::NotHere, Verdict::NotYet);
+    // Browser, macOS, Linux, Windows, iOS and Android, on a machine with every tool.
+    for (system, mac, linux) in [
+        (System::Mac, &ready, &not_here),
+        (System::Linux, &not_here, &ready),
+        (System::Windows, &not_here, &not_here),
+        (System::Other, &not_here, &not_here),
+    ] {
+        let wanted = [&ready, mac, linux, &not_yet, &not_yet, &not_yet].map(Clone::clone);
+        assert_eq!(all(system, &machine(system, None, |_| None)), wanted, "{system:?}");
+    }
+
+    // One tool less stops only what needs it, and Chrome stops nothing.
+    let without = |system, gone: fn(&Ask) -> bool| machine(system, None, move |ask| gone(ask).then_some(Answer::Absent));
+    let python = without(System::Mac, |ask| ask.program == "python3");
+    assert_eq!(all(System::Mac, &python)[..2], [Verdict::Missing(vec!["Python"]), Verdict::Ready]);
+    let linker = without(System::Linux, |ask| ask.source.starts_with("fn main"));
+    assert_eq!(all(System::Linux, &linker)[..3], [Verdict::Ready, Verdict::NotHere, Verdict::Missing(vec!["native programs"])]);
+    let rustc = without(System::Mac, |ask| ask.program == "rustc");
+    assert_eq!(all(System::Mac, &rustc)[..2], [Verdict::Missing(vec!["rustc", "WebAssembly"]), Verdict::Missing(vec!["rustc", "native programs"])]);
+    let chrome = without(System::Linux, |ask| !["rustc", "python3"].contains(&ask.program));
+    assert_eq!(all(System::Linux, &chrome)[0], Verdict::Ready);
+
+    // Asked about one platform, it shows that one's tools, and is content when that one can be built.
+    let (text, good) = doctor::answer(Some(Platform::Mac), System::Mac, &python);
+    assert!(good && text.contains("native programs") && !text.contains("Python") && text.contains("\nready     macos    an app with a window"), "{text}");
+    let (text, good) = doctor::answer(Some(Platform::Browser), System::Mac, &python);
+    assert!(!good && text.contains("https://www.python.org") && !text.contains("native programs"), "{text}");
+    assert!(text.ends_with("\nmissing   browser  first get what is missing above: Python\n"), "{text}");
+    // No tool helps with these, so none is named.
+    for (platform, said) in [
+        (Platform::Mac, "not here  macos    build it on a Mac\n"),
+        (Platform::Android, "not yet   android  the stack can't make an app for it yet, and no tool changes that\n"),
+    ] {
+        assert_eq!(doctor::answer(Some(platform), System::Linux, &linker), (said.to_string(), false));
+    }
+    // Asked about none, it lists all six after the tools, and another system's app is no fault of this machine.
+    let findings = machine(System::Linux, None, |_| None);
+    let (text, good) = doctor::answer(None, System::Linux, &findings);
+    assert!(good && text.starts_with(&doctor::report(&findings)) && text.contains("\nnot here  macos    build it on a Mac\n"), "{text}");
+    assert_eq!(text.split("\n\n").nth(1).unwrap().lines().count(), doctor::PLATFORMS.len(), "{text}");
+    assert!(!doctor::answer(None, System::Mac, &python).1);
+}
+
+#[test]
 fn doctor_refuses_a_tool_that_is_too_old_or_has_no_version() {
     for (said, good) in [
         ("rustc 1.85.0 (4d91de4e4 2025-02-17)", true),
@@ -816,7 +868,11 @@ fn doctor_can_do_without_chrome_and_takes_the_one_it_is_given() {
 #[cfg(panic = "unwind")]
 #[test]
 fn doctor_finds_the_compiler_that_built_this_test() {
-    let findings = run::doctor().unwrap();
+    let (system, findings) = run::doctor().unwrap();
+    let own = if cfg!(target_os = "macos") { Some(Platform::Mac) } else if cfg!(target_os = "linux") { Some(Platform::Linux) } else { None };
+    if let Some(own) = own {
+        assert_eq!(doctor::verdict(own, system, &findings), Verdict::Ready, "{findings:?}");
+    }
     assert_eq!(finding(&findings, "rustc").state, State::Ready, "{findings:?}");
     assert_eq!(finding(&findings, "native programs").state, State::Ready, "{findings:?}");
     let wasm = finding(&findings, "WebAssembly");

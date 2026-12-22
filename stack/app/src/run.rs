@@ -519,11 +519,13 @@ fn tool(program: &str, args: &[&OsStr]) -> Result<(), String> {
     Err(format!("{program}: {}", String::from_utf8_lossy(&done.stderr).trim()))
 }
 
-/// Looks for the tools a build needs, on this machine.
+/// Looks for the tools a build needs, on this machine, and says which system it is.
 #[cfg(panic = "unwind")]
-pub fn doctor() -> Result<Vec<doctor::Finding>, String> {
+pub fn doctor() -> Result<(doctor::System, Vec<doctor::Finding>), String> {
     let system = if cfg!(target_os = "macos") {
         doctor::System::Mac
+    } else if cfg!(target_os = "linux") {
+        doctor::System::Linux
     } else if cfg!(windows) {
         doctor::System::Windows
     } else {
@@ -535,12 +537,12 @@ pub fn doctor() -> Result<Vec<doctor::Finding>, String> {
     let chrome = std::env::var("CHROME").ok();
     let findings = doctor::examine(system, chrome.as_deref(), &mut |ask| start(ask, &scratch));
     let _ = fs::remove_dir_all(&scratch);
-    Ok(findings)
+    Ok((system, findings))
 }
 
 /// Rattle's standard library, whose panics abort, can't start a program.
 #[cfg(not(panic = "unwind"))]
-pub fn doctor() -> Result<Vec<doctor::Finding>, String> {
+pub fn doctor() -> Result<(doctor::System, Vec<doctor::Finding>), String> {
     Err("doctor starts other programs, which an app command built with Rattle can't do yet: build it with rustc".into())
 }
 

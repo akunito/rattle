@@ -4,6 +4,8 @@
 //! The scripts that let a shell complete the command line (issue #1161). All
 //! three come from COMMANDS, which the tests hold against `args::parse`. Pure.
 
+use crate::doctor::PLATFORMS;
+
 /// A shell that has a script.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shell {
@@ -26,6 +28,8 @@ pub enum Value {
     /// A file or a folder.
     File,
     Shell,
+    /// One that `app doctor` knows.
+    Platform,
 }
 
 pub struct Command {
@@ -71,7 +75,7 @@ pub const COMMANDS: &[Command] = &[
         takes: Value::Shell,
         options: &[],
     },
-    Command { name: "doctor", about: "look for the tools a build needs", takes: Value::Nothing, options: &[] },
+    Command { name: "doctor", about: "look for the tools a build needs", takes: Value::Platform, options: &[] },
     Command { name: "help", about: "say how to call this", takes: Value::Nothing, options: &[] },
 ];
 
@@ -90,6 +94,10 @@ fn joined(words: impl Iterator<Item = &'static str>) -> String {
 
 fn shells() -> String {
     joined(SHELLS.iter().map(|&(name, _)| name))
+}
+
+fn platforms() -> String {
+    joined(PLATFORMS.iter().map(|&(name, _)| name))
 }
 
 /// It runs in bash 3.2 too, which macOS has. That one has no `compopt`, so a folder's name is quoted here.
@@ -152,6 +160,7 @@ fn bash_value(value: Value) -> String {
         Value::Folder => "_app_folders".into(),
         Value::File => "_app_files".into(),
         Value::Shell => format!("_app_words '{}'", shells()),
+        Value::Platform => format!("_app_words '{}'", platforms()),
     }
 }
 
@@ -202,6 +211,7 @@ fn zsh_value(value: Value) -> String {
         Value::Folder => ":folder:_files -/".into(),
         Value::File => ":file:_files".into(),
         Value::Shell => format!(":shell:({})", shells()),
+        Value::Platform => format!(":platform:({})", platforms()),
     }
 }
 
@@ -230,5 +240,6 @@ fn fish_value(value: Value) -> Option<String> {
         Value::Folder => Some("(__fish_complete_directories)".into()),
         Value::File => Some("(__fish_complete_path)".into()),
         Value::Shell => Some(shells()),
+        Value::Platform => Some(platforms()),
     }
 }

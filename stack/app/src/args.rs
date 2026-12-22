@@ -4,6 +4,7 @@
 //! The command line, as a `Command`. Pure: no disk, no socket.
 
 use crate::complete::{SHELLS, Shell};
+use crate::doctor::{PLATFORMS, Platform};
 
 /// The port `serve` listens on when none is given.
 pub const DEFAULT_PORT: u16 = 8000;
@@ -11,7 +12,7 @@ pub const DEFAULT_PORT: u16 = 8000;
 /// The folder `bundle` writes into, inside the app's folder, when no `--out` is given.
 pub const DEFAULT_OUT: &str = "dist";
 
-pub const USAGE: &str = "usage: app new NAME\n       app serve [DIR] [--port N]\n       app bundle [DIR] [--out OUT]\n       app package PROGRAM [--config FILE] [--out OUT] [--sign IDENTITY] [--dmg]\n       app package PROGRAM --deb|--rpm [--config FILE] [--out OUT]\n       app completions bash|zsh|fish\n       app doctor\n       app help";
+pub const USAGE: &str = "usage: app new NAME\n       app serve [DIR] [--port N]\n       app bundle [DIR] [--out OUT]\n       app package PROGRAM [--config FILE] [--out OUT] [--sign IDENTITY] [--dmg]\n       app package PROGRAM --deb|--rpm [--config FILE] [--out OUT]\n       app completions bash|zsh|fish\n       app doctor [browser|macos|linux|windows|ios|android]\n       app help";
 
 /// What the command line asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +24,8 @@ pub enum Command {
     Deb { program: String, config: String, out: String },
     Rpm { program: String, config: String, out: String },
     Completions { shell: Shell },
-    Doctor,
+    /// Without a platform, about all of them.
+    Doctor { platform: Option<Platform> },
     Help,
 }
 
@@ -36,8 +38,12 @@ pub fn parse(args: &[&str]) -> Result<Command, String> {
             [extra, ..] => Err(format!("unexpected {extra:?}")),
         },
         "doctor" => match rest {
-            [] => Ok(Command::Doctor),
-            [extra, ..] => Err(format!("unexpected {extra:?}")),
+            [] => Ok(Command::Doctor { platform: None }),
+            [name] => match PLATFORMS.iter().find(|(known, _)| known == name) {
+                Some(&(_, platform)) => Ok(Command::Doctor { platform: Some(platform) }),
+                None => Err(format!("doctor knows no platform {name:?}")),
+            },
+            [_, extra, ..] => Err(format!("unexpected {extra:?}")),
         },
         "new" => match rest {
             [name] if !name.starts_with('-') => Ok(Command::New { name: name.to_string() }),
