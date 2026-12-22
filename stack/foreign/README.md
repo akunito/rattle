@@ -12,6 +12,7 @@ in `test.sh`, uses no other crate, and has no dependency.
 | `webview::offscreen` (macOS only) | `Offscreen::open(app, size, program) -> Result<Offscreen, Error>`, `draw(&mut [u8])`, `press`, `release`, `move_to`, `key`, `wait` | The same for a host program that has its own window and loop: no window is shown, `draw` writes the pixels of the program's first window into the caller's memory, and the mouse and the keys come from the caller |
 | `platform` (macOS only) | `badge(label)`, `declared(key)`, `media_status(media)`, `ask_media(media)` | The Dock icon's label, whether `Info.plist` has a reason, and the permission for the camera and the microphone. `ask_media` is refused without that reason |
 | `panel` (macOS only) | `show(window, panel, answer) -> Result<(), NotShown>`, `dismiss(window)` | A panel for opening or saving a file, over a window of `webview`. `answer` is called once with the paths, none if the user cancelled, or dropped by `dismiss` |
+| `exchange` (macOS, and Linux with glibc) | `exchange(a, b) -> io::Result<()>` | Two files or folders change places in one step, with `renamex_np` or `renameat2`. After an error both are as they were. [`update`](../update/README.md) replaces an app with it |
 
 On any other system the crate is empty.
 
@@ -32,4 +33,5 @@ set. That last check finds a broken source (zeros, a pattern), nothing finer. On
 `stack/test.sh foreign`: a window off the main thread is refused, and what it was given is dropped, and a picture of an
 impossible size is refused; the window itself is tested by `stack/ui-desktop/test.py`. Outside an app `platform` finds no
 reason and asks nothing, and leaves the Dock icon alone without a window; `stack/ui-desktop/native.py` uses it in an app.
-On Linux the crate has no code, so its test binary has no tests. Nothing here is proved.
+On Linux only `exchange` has code: two folders change places, and a
+missing one changes nothing. Nothing here is proved.
