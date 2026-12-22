@@ -478,6 +478,95 @@ fn head_errors_send_no_body() {
     assert!(out.ends_with("\r\n\r\nhi"), "{out}");
 }
 
+/// A connection whose reads a signal interrupts: each read of `pipe` comes after one that fails with `Interrupted`,
+/// and when `pipe` has no more, every read does. After `limit` such reads in a row it sets `stopping`, if it has one.
+struct Signals<'a> {
+    pipe: Pipe,
+    ends: bool,
+    row: usize,
+    limit: usize,
+    stopping: Option<&'a AtomicBool>,
+}
+
+impl<'a> Signals<'a> {
+    /// The bytes of `input`, at most `step` at a time, and then the end of the connection, if it `ends`.
+    fn new(input: &[u8], step: usize, ends: bool) -> Signals<'a> {
+        Signals { pipe: Pipe { step, input: Cursor::new(input.to_vec()), output: Vec::new() }, ends, row: 0, limit: 0, stopping: None }
+    }
+}
+
+impl Read for Signals<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let over = self.pipe.input.position() == self.pipe.input.get_ref().len() as u64;
+        if self.row == 0 || (over && !self.ends) {
+            self.row += 1;
+            if let (Some(stopping), true) = (self.stopping, self.row >= self.limit) {
+                assert!(self.row < self.limit + 10, "read on after the stop");
+                stopping.store(true, Ordering::SeqCst);
+            }
+            assert!(self.row < 3000, "read on past the deadline");
+            if self.row > 1 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        self.row = 0;
+        self.pipe.read(buf)
+    }
+}
+
+impl Write for Signals<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.pipe.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// On Linux a read with a timeout fails with `Interrupted` when a signal comes, whatever the signal's handler asked for.
+#[test]
+fn a_read_that_a_signal_interrupts_is_made_again() {
+    let router = router(Arc::new(AtomicUsize::new(0)));
+    let requests = [
+        "GET /hi HTTP/1.1\r\nHost: a\r\n\r\n".repeat(2),
+        "POST /echo/b HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello".into(),
+        "POST /echo/c HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n".into(),
+    ];
+    for request in requests {
+        let expected = exchange(&router, request.as_bytes());
+        for step in [1, usize::MAX] {
+            let mut stream = Signals::new(request.as_bytes(), step, true);
+            handle(&mut stream, &router).unwrap();
+            assert_eq!(String::from_utf8(stream.pipe.output).unwrap(), expected, "{step}: {request}");
+        }
+    }
+}
+
+#[test]
+fn signals_that_never_end_keep_no_connection_past_a_stop_or_its_deadline() {
+    let router = router(Arc::new(AtomicUsize::new(0)));
+    for prior_knowledge in [true, false] {
+        // Idle: it waits on, until the server stops.
+        let stopping = AtomicBool::new(false);
+        let mut stream = Signals { limit: 5, stopping: Some(&stopping), ..Signals::new(b"", 1, false) };
+        let life = Life { stopping: &stopping, set_timeout: None, set_write_timeout: None, timeout: Duration::from_secs(10), peer: None, can_switch: false, prior_knowledge, reserve: None };
+        run(&mut stream, &router, &life).map(drop).unwrap();
+        assert!(stream.row >= 5 && stream.pipe.output.is_empty(), "{} reads", stream.row);
+        // A request that has begun: until its deadline.
+        let never = AtomicBool::new(false);
+        let life = Life { stopping: &never, timeout: Duration::from_millis(60), ..life };
+        let chunked = "POST /echo/c HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nh";
+        let length = "POST /echo/b HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhe";
+        for request in ["PRI * HT", "GET /hi", length, chunked] {
+            let began = Instant::now();
+            let error = run(&mut Signals::new(request.as_bytes(), usize::MAX, false), &router, &life).map(drop).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{request}");
+            assert!(began.elapsed() >= Duration::from_millis(60), "{request}: {:?}", began.elapsed());
+        }
+    }
+}
+
 #[test]
 fn the_last_allowed_request_is_answered_with_close_and_the_next_is_not() {
     let router = router(Arc::new(AtomicUsize::new(0)));
@@ -813,7 +902,12 @@ mod shutdown {
         match TcpStream::connect_timeout(&address, LONG) {
             Err(_) => {}
             Ok(mut stream) => {
-                stream.set_read_timeout(Some(LONG)).unwrap();
+                // (macOS says `InvalidInput` for a connection that is over: one that was still in the queue of the
+                // listener when that was closed.)
+                if let Err(e) = stream.set_read_timeout(Some(LONG)) {
+                    assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");
+                    return;
+                }
                 let _ = stream.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\n\r\n");
                 let mut out = Vec::new();
                 match stream.read_to_end(&mut out) {

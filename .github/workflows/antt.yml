@@ -288,8 +288,17 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Every needed job passed or skipped on purpose
+        shell: python
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          echo "$RESULTS"
-          if echo "$RESULTS" | grep -qE '"(failure|cancelled)"'; then exit 1; fi
+          import json
+          import os
+
+          results = json.loads(os.environ["RESULTS"])
+          print(results)
+          if not isinstance(results, list) or not results:
+              raise SystemExit("Expected a non-empty list of job results")
+          # GitHub can report "abandoned" when a runner never acquires a job.
+          if any(result not in ("success", "skipped") for result in results):
+              raise SystemExit("Every needed job must report success or skipped")

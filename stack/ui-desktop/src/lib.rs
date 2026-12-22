@@ -3,10 +3,10 @@
 //!
 //! Owns `Config`, `run`, `picture` and `quit`, in `windows` the list of windows, in `menu` the menus, in `shortcuts`
 //! those for the whole system, in `host` what each window is answered, in `native` the features of the system that a
-//! component calls, in `dialog` the panels for files, in `offscreen` an app inside another program's picture, and in
-//! `environment` a window's size and the user's preferences. The page is drawn by `ui-web`'s own `ui.js`, so events,
-//! forms, focus and scripts behave as in a browser. Never absorbs a call to the system, which `foreign::webview`
-//! makes; this crate has no `unsafe`.
+//! component calls, in `dialog` the panels for files, in `task` work on another thread, in `offscreen` an app inside
+//! another program's picture, and in `environment` a window's size and the user's preferences. The page is drawn by
+//! `ui-web`'s own `ui.js`, so events, forms, focus and scripts behave as in a browser. Never absorbs a call to the
+//! system, which `foreign::webview` makes; this crate has no `unsafe`.
 
 pub mod dialog;
 mod environment;
@@ -18,6 +18,7 @@ pub mod native;
 pub mod offscreen;
 mod picture;
 pub mod shortcuts;
+pub mod task;
 pub mod windows;
 
 pub use environment::{environment, report};

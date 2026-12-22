@@ -9,7 +9,10 @@ use std::ffi::{c_int, c_ulong, c_void};
 use std::ptr::{null_mut, without_provenance_mut};
 
 use crate::platform::pooled;
-use crate::webview::{Id, Sel, class, sel, send, send_bool, send_for_int, send_id, send_int, shown, string, text};
+use crate::webview::{
+    Id, Sel, _dispatch_main_q, class, dispatch_async_f, sel, send, send_bool, send_for_int, send_id, send_int, shown,
+    string, text,
+};
 
 /// What the panel looks like and what can be chosen in it.
 pub struct Panel<'a> {
@@ -79,8 +82,6 @@ unsafe extern "C" {
     fn send_id_block(to: Id, sel: Sel, a: Id, block: *const Block) -> Id;
     #[link_name = "objc_msgSend"]
     fn send_f64(to: Id, sel: Sel, a: f64) -> Id;
-    fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
-    static _dispatch_main_q: c_void;
     static _NSConcreteStackBlock: c_void;
 }
 

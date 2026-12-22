@@ -155,6 +155,36 @@ whose app asked. A panel closes without an answer when that window's page starts
 | macOS | iOS and Android, Windows and Linux: every permission is `Unsupported` |
 | A plugin's `NEEDS`, checked when it is called | Copying `NEEDS` into `app.json` by itself: you write the reason there |
 
+## Work that takes a while, and calls to a server
+
+A handler that waits holds up its page. `task::start` runs the work on a thread of its own and returns; when it is
+done, the app gets an event with the name you give, on its root element, and takes the answer. That is how an app calls
+a server function of [`rpc`](../rpc/README.md), which blocks until the server answered
+([#1160](https://github.com/openrattleorg/rattle/issues/1160)):
+
+```rust
+("ask", _) => {
+    let transport = HttpTransport::new("http://127.0.0.1:8080");
+    state.asked = task::start("priced", move || price::call(&transport, "tea".to_owned())).ok();
+}
+// On the root element: "data-on-priced", naming this.
+("priced", _) => if let Some(answer) = state.asked.as_ref().and_then(Task::take) { state.price = answer },
+```
+
+| | What |
+|---|---|
+| `task::start(event, work)` | From a handler, or while the app makes its first state. A `Task`, or `NotStarted`: `NoWindow`, `BadEvent` or `NoThread` |
+| `task.take()` | The answer, once; `None` while the work goes on; `Err(Panicked)` if it panicked |
+| Dropping the `Task` | Nobody waits any more: no event comes. The work itself goes on |
+
+The event goes to the window whose app asked. The crate knows nothing of servers: the work can be anything, such as
+reading a large file. Each piece of work has a thread, so start few at a time. What is not done when the program ends is
+cut off, and `picture` does not wait for it.
+
+[examples/server.rs](examples/server.rs) is an app and its server from one source: the body of a function is only in
+the program built with `--cfg rpc_server`. Over the internet the app needs `https://`, for which `HttpTransport` takes
+the certificates to trust in `options.tls`; it keeps no `Secure` cookies, so a sign-in that uses them does not work yet.
+
 ## Pictures
 
 `picture` takes an app and a state as `run` does, shows no window, and returns what the page looks like, for a test
@@ -297,8 +327,8 @@ frameworks, the Objective-C runtime and the declarations in that module are trus
 
 Windows and Linux; a texture of the graphics card as the target
 ([#346](https://github.com/openrattleorg/rattle/issues/346)). A file input, `alert` and a link with
-`target="_blank"` to one of the app's own pages do nothing. The app only changes in answer to an event: a thread can't
-yet update the page by itself.
+`target="_blank"` to one of the app's own pages do nothing. Work on another thread tells the app once, when it is done:
+it can't yet report how far it is, and it can't be stopped.
 
 ## Tests
 
@@ -317,11 +347,14 @@ and gives back a shortcut, asks for one that another program holds, opens a seco
 site, goes to another page and back, and then has the app quit. Then it runs
 [examples/dialog.rs](examples/dialog.rs) twice: a stand-in for the user chooses two files and cancels a save, and real
 panels are made, unseen, and cancelled by the program, also in a second window that closes with its panel. A program
-can't press a panel's Open button, so an answer with a file from a real panel is not tested. Last it takes pictures with
+can't press a panel's Open button, so an answer with a file from a real panel is not tested. Then it takes pictures with
 [examples/picture.rs](examples/picture.rs), one of them larger than most screens, and reads the files back with Python's
-zlib and with macOS's own image reader. Last, [examples/offscreen.rs](examples/offscreen.rs) is a host program: it draws
-an app into its own memory, moves over a button, clicks it, types in a field and reads the pixels. CI does not run it
-yet.
+zlib and with macOS's own image reader. Then [examples/offscreen.rs](examples/offscreen.rs) is a host program: it draws
+an app into its own memory, moves over a button, clicks it, types in a field and reads the pixels. After that it builds
+[examples/server.rs](examples/server.rs) as a server and as an app, on this Mac and over plain `http://`: the server
+holds its first answer back until the page has called three more times, and then come an answer, the function's own error,
+a server that is not there, work that panics and a task that was dropped. CI does not run `test.py` yet; the unit tests
+of `task`, which it does run, stand in for the page but not for the wake-up of the main thread.
 
 `native.py` packages [examples/native.rs](examples/native.rs) with `app package` and runs it off the screen: a component
 puts a label on the Dock icon and takes it away, and the camera is declared where the microphone is not. It never asks

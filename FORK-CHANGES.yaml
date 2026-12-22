@@ -74,9 +74,9 @@ files:
   - {"path": "antt/crates/antt-elab/build.rs", "change": "edited", "why": "Stamp the source state, so the cache can tell builds apart; on Windows as on macOS"}
   - {"path": "antt/crates/antt-elab/src/artifact.rs", "change": "edited", "why": "Use the Mach-O `LC_UUID` as the build id on macOS, and the hash of `/Brepro` on Windows (trusted base: the cache identity)"}
   - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "No `..` in the URI of a definition (#43)"}
-  - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "URIs of paths with a drive letter (#289); semantic tokens reject unopened documents"}
+  - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "URIs of paths with a drive letter (#289). Semantic tokens reject unopened documents. Use the editor's preferred hover format (anthropics/rattle#378)"}
   - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "Tests for the changes to `server.rs`"}
-  - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "Test for the URIs of paths with a drive letter (#289); test semantic tokens rejection for unopened documents"}
+  - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "Test drive-letter URIs (#289), semantic tokens for unopened documents and the choice of plain text or Markdown for hovers"}
   - {"path": "antt/crates/antt-refiner/src/call.rs", "change": "edited", "why": "Follows the rename of `con.rs` (#33)"}
   - {"path": "antt/kernels/judge/miri-checked", "change": "edited", "why": "The record of the Miri run over the changed `raw.rs` (#16)"}
   - {"path": "antt/kernels/judge/src/conv.rs", "change": "edited", "why": "Windows: a test of a heap larger than the kernel ever takes there is ignored (#16)"}
@@ -335,6 +335,8 @@ files:
   - {"path": "antt/fixtures/surface/reject/opaque/UnfoldInAroundARecursiveCall.antt", "change": "edited", "why": "A call under a binder of the form, which is still refused (#31)"}
   - {"path": "antt/crates/antt/tests/descent_second_reading/strikes.rs", "change": "edited", "why": "Mutual blocks cut by call components (#488): the renamed reject fixture `ACallOfABlockToAFunctionOnAnotherTypeDoesNotGetSmaller` is one more fixture pinned NotStructural whose calls descend as written (38)"}
   - {"path": "rattle/tests/ffi/callbacks/callers.c", "change": "edited", "why": "A C function of the test was named `call_once`, which `stdlib.h` declares in C23 (glibc 2.43; C23 is the default of gcc 15), so the file did not compile there: renamed; `call_here` checks ARM64's registers on ARM64 (#295)"}
+  - {"path": "rattle/tests/ffi/threads/BUILD.bazel", "change": "edited", "why": "`access`, for a thread local of the test"}
+  - {"path": "rattle/tests/ffi/threads/src/main.rt", "change": "edited", "why": "Each thread has new thread locals of ours, though its region may have been another's (anthropics/rattle#1449)"}
   - {"path": "antt/crates/antt-elab/src/matter/tests.rs", "change": "edited", "why": "Windows: file names found by the source scans are told with `/` (#16)"}
   - {"path": "antt/crates/antt-elab/src/project.rs", "change": "edited", "why": "Windows: a test (in `mod tests`) makes its link through `try_link`; a folder is resolved by itself and not by the real path of the folder above it, since its name can be spelled as an 8.3 short name or in another case (#16); a test spells a folder with its real 8.3 short name. Allow the editor to reuse module path lookups within one poll (#832)"}
   - {"path": "antt/crates/antt-elab/src/project/file/tests.rs", "change": "edited", "why": "Windows: links through `try_link`, refusal texts told with `/`, one test ignored there (#16)"}
@@ -385,6 +387,7 @@ files:
   - {"path": "rattle/library/std/generate-linux.sh", "change": "edited", "why": "After it writes `src/os/linux.rt`, run the seam generator, so that the Windows twins `os/linux.windows.rt` and `intrinsics.windows.rt` are written in the same step (#294)"}
   - {"path": "rattle/compiler/backend/codegen/src/lib.rt", "change": "edited", "why": "Modules `fills`, `program` and `system_calls` are public, for `compiler/backend/windows` (#294); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/routines.rt", "change": "edited", "why": "A thread that ends leaves its region and guard for the next spawn, in the slots that the standalone runtime uses (anthropics/rattle#1449)"}
   - {"path": "rattle/compiler/backend/bodies/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/backend/build/assembled/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/backend/build/beside/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
@@ -410,7 +413,7 @@ files:
   - {"path": "rattle/compiler/backend/codegen/src/system_calls.rt", "change": "edited", "why": "`in_objects` is public, for `compiler/backend/windows` (#294)"}
   - {"path": "rattle/compiler/backend/link/src/lib.rt", "change": "edited", "why": "Modules `contents`, `elf`, `layout`, `parts`, `reach`, `section` and `stubs` are public, for `compiler/backend/windows` (#294); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/backend/link/src/parts.rt", "change": "edited", "why": "The fields of `Parts` are public, for `compiler/backend/windows` (#294)"}
-  - {"path": "rattle/compiler/backend/runtime/src/lib.rt", "change": "edited", "why": "Module `inputs`, and `at`, `routine`, `settings`, `table_bytes`, `breakpoint`, `ud2` and the thread helpers `fill_in_pointers`, `load_locals_size` and `record_settings` are public, for `compiler/backend/windows` (#294); it lists `x86_64-windows` beside `x86_64-linux` (#291); `with_start_unproved` for `--unproved` builds (macOS port, from xymoxy/rattle)"}
+  - {"path": "rattle/compiler/backend/runtime/src/lib.rt", "change": "edited", "why": "Module `inputs`, and `at`, `routine`, `settings`, `table_bytes`, `breakpoint`, `ud2` and the thread helpers `fill_in_pointers`, `load_locals_size` and `record_settings` are public, for `compiler/backend/windows` (#294); it lists `x86_64-windows` beside `x86_64-linux` (#291); module `slots` is public, for `compiler/backend/abi/ffi/hosted`; `with_start_unproved` for `--unproved` builds (macOS port, from xymoxy/rattle)"}
   - {"path": "rattle/compiler/backend/runtime/src/fills.rt", "change": "edited", "why": "`make_tables` is public, for `compiler/backend/windows` (#294)"}
   - {"path": "rattle/compiler/backend/runtime/src/wanted.rt", "change": "edited", "why": "`Calls::has` is public, for `compiler/backend/windows` (#294)"}
   - {"path": "rattle/compiler/cli/src/stored.rt", "change": "edited", "why": "`load_crossings`, `load_reached` and `load_whole` are public, for `compiler/cli/link_windows` (#294)"}
@@ -725,4 +728,5 @@ files:
   - {"path": "antt/crates/antt-elab/src/session/operators.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/decls.rs", "change": "edited", "why": "Refuse fixity lines in mutual blocks for late-brought operators not declared there (R89)"}
   - {"path": "rattle/reference/mounts/syntax_types/src/Lib.antt", "change": "edited", "why": "The copy of the parser's item parts has `BeforeBound`, as the compiler does (#1061)"}
+  - {"path": "rattle/reference/src/Encoding/Lang.antt", "change": "edited", "why": "The system call `getcwd`, which the compiler makes for the line tables of `-g` (#1261)"}
   - {"path": "rattle/reference/mounts/generate.sh", "change": "edited", "why": "Runs with any awk and sed, so CI and a Mac can run its --check"}

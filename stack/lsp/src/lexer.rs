@@ -57,8 +57,8 @@ pub fn lex(text: &str) -> Lexed {
         } else if let Some(end) = string_end(bytes, at) {
             at = end;
             Kind::Literal
-        } else if c == '\'' {
-            let (end, kind) = quote(text, at);
+        } else if c == '\'' || (c == 'b' && byte(at + 1) == b'\'') {
+            let (end, kind) = quote(text, if c == 'b' { at + 1 } else { at });
             at = end;
             kind
         } else if c.is_ascii_digit() {

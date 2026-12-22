@@ -6,8 +6,9 @@
 //! made anew: all else is a link to the workspace.
 
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs, process};
 
@@ -22,8 +23,11 @@ impl Shadow {
     /// Copies the workspace at `root`, given the text of its open files.
     pub fn new(root: &Path, texts: &HashMap<PathBuf, String>) -> io::Result<Shadow> {
         let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        // The clock can give two copies the same time.
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
         // `create` refuses a folder that exists, so nobody else can have made it.
-        let folder = env::temp_dir().join(format!("rattle-lsp-{}-{}", process::id(), time.as_nanos()));
+        let folder = env::temp_dir().join(format!("rattle-lsp-{}-{}-{count}", process::id(), time.as_nanos()));
         create(&folder)?;
         // From here on, a failure drops it, which deletes the folder.
         let shadow = Shadow { folder: folder.canonicalize()? };
@@ -64,9 +68,6 @@ fn fill(real: &Path, copy: &Path, texts: &HashMap<PathBuf, String>) -> io::Resul
     for entry in fs::read_dir(real)? {
         let entry = entry?;
         let (path, to) = (entry.path(), copy.join(entry.file_name()));
-        if texts.contains_key(&path) {
-            continue;
-        }
         if below(&path) && path.is_dir() {
             fill(&path, &to, texts)?;
         } else {
@@ -76,10 +77,20 @@ fn fill(real: &Path, copy: &Path, texts: &HashMap<PathBuf, String>) -> io::Resul
     // Those that are open and not on the disk yet are here too, if their folder is.
     for (path, text) in texts.iter().filter(|(path, _)| path.parent() == Some(real)) {
         if let Some(name) = path.file_name() {
-            fs::write(copy.join(name), text)?;
+            place(&copy.join(name), text)?;
         }
     }
     Ok(())
+}
+
+/// Makes a file of the copy in place of its link, as writing through that would
+/// change the workspace. The link can have the name in other letters, if the disk
+/// takes capitals and small ones for the same.
+fn place(file: &Path, text: &str) -> io::Result<()> {
+    if file.symlink_metadata().is_ok() {
+        fs::remove_file(file)?;
+    }
+    fs::File::create_new(file)?.write_all(text.as_bytes())
 }
 
 /// Makes a folder that only this user can read, as unsaved text goes there.

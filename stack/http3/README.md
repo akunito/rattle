@@ -1,6 +1,6 @@
 # http3
 
-HTTP/3 for the Rattle back end. So far its two ends and one part between them: the packets of QUIC version 1 ([RFC 9000](https://www.rfc-editor.org/rfc/rfc9000), [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001)), what HTTP/3 puts on QUIC's streams ([RFC 9114](https://www.rfc-editor.org/rfc/rfc9114), [RFC 9204](https://www.rfc-editor.org/rfc/rfc9204)), and the recovery of lost packets ([RFC 9002](https://www.rfc-editor.org/rfc/rfc9002)). The connection that joins them is missing, so it serves nothing yet. Tracking: [#273](https://github.com/openrattleorg/rattle/issues/273).
+HTTP/3 for the Rattle back end. So far its two ends and two parts between them: the packets of QUIC version 1 ([RFC 9000](https://www.rfc-editor.org/rfc/rfc9000), [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001)), what HTTP/3 puts on QUIC's streams ([RFC 9114](https://www.rfc-editor.org/rfc/rfc9114), [RFC 9204](https://www.rfc-editor.org/rfc/rfc9204)), the recovery of lost packets ([RFC 9002](https://www.rfc-editor.org/rfc/rfc9002)), and the streams with their limits (RFC 9000 sections 2 to 4). The connection that joins them is missing, so it serves nothing yet. Tracking: [#273](https://github.com/openrattleorg/rattle/issues/273).
 
 All code here is pure (no sockets, no clocks, no threads, no `unsafe`, only the standard library, [`crypto`](../crypto/README.md) and the Huffman code of [`http2`](../http2/README.md)) so it can be verified in AnTT when moved from `.rs` to `.rt`. Today it is tested, not proved.
 
@@ -26,6 +26,21 @@ The caller gives each call the time, sets one timer to `timer()`, and asks `cong
 
 Left to the caller: what to send again, sending the probes, pacing (`pace` tells the time between two packets), and whether the ECN counts are believable. The packet and time thresholds don't adapt to a path that reorders much.
 
+## Current scope: streams and flow control
+
+| Module | What it does |
+|---|---|
+| `quic::streams` | All streams of a connection: opening and accepting them, reading, writing, finishing, giving up, asking the peer to stop, and every limit on both sides: bytes on a stream, bytes on all of them, and how many streams of each kind. It refuses a frame for a stream or a part that doesn't exist, tells the peer higher limits as the program reads, and says when the peer's limits are in the way |
+| `quic::receive` | One stream coming in: bytes in any order, twice or with gaps, put back in order. Its final size never changes (section 4.5), and bytes that differ from those that came before close the connection |
+| `quic::send` | One stream going out: kept until the peer has it, and what was lost sent again before anything new. Only what is still true is repeated (section 13.3) |
+| `quic::marks` | One bit for each byte of a stream, behind the other two |
+
+The caller gives `on_frame` the frames of each opened packet, fills packets with `next_frame`, and tells `on_acked` or `on_lost` what became of each frame it sent, as `quic::recovery` finds out. Streams take turns; there are no priorities.
+
+A hostile peer can't make it use more memory than this side allows: unread bytes are limited by `initial_max_data`, streams by the limits on their number, and bytes on their way by a send buffer for each stream. A stream cut into single bytes with gaps between them costs one bit for each byte, not an entry for each piece.
+
+The limits don't adapt to a fast path: a window stays as large as the transport parameters say. Bytes that the program has already read are gone, so a peer that sends others in their place isn't noticed. RFC 9000 allows that (section 2.2).
+
 ## Current scope: HTTP/3 on streams
 
 | Module | What it does |
@@ -49,7 +64,7 @@ assert_eq!(decoder.decode(0, &section).unwrap(), http3::qpack::Section::Fields(v
 
 | Part | What it needs |
 |---|---|
-| A connection: TLS handshake, streams, when to acknowledge, limits on key use | The modules above and `tls`. The rules that take a connection's state (stream limits, flow control, connection IDs in use, push IDs) belong there |
+| A connection: TLS handshake, when to acknowledge, closing, limits on key use | The modules above and `tls`. The rules that take a connection's state (connection IDs in use, push IDs) belong there |
 | A UDP socket in `server` | A connection |
 | AES-256-GCM packets | HKDF with SHA-384 in `crypto` |
 
@@ -62,6 +77,8 @@ stack/test.sh http3
 They check the examples of both RFCs byte for byte: the integers and packet numbers of RFC 9000 Appendix A, and from RFC 9001 Appendix A the client's and the server's Initial packets, the Retry packet, the ChaCha20-Poly1305 packet and the secret after a key update. Every frame type is compared with its bytes, read back, and refused when cut anywhere. Each limit is tested on both sides of its border, each frame in each kind of packet, and a packet with any one bit changed must not open. Random and damaged input must not make a reader panic.
 
 For recovery, each time and window is worked out by hand from RFC 9002, with the example of its section 7.6.3, and 200 simulated transfers over paths that drop up to 70% of the packets must end with each packet acknowledged or lost exactly once.
+
+For streams, each limit is tried on both sides of its border and each frame on each kind of stream. Bytes come reordered, overlapping and changed, two sides send each other 24 streams over paths that drop, repeat and reorder packets, and 50,000 random frames must be taken only within the limits that were told.
 
 For QPACK, the whole conversation of RFC 9204 Appendix B comes out the same byte for byte on both sides, and two peers whose streams arrive late and in any order must agree on every section. For HTTP/3, each frame is tried on each stream from each side, streams are cut at every byte, and lists of malformed requests, responses and fields are refused. One request goes through every layer, into a sealed packet and back.
 

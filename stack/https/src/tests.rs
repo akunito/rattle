@@ -177,7 +177,8 @@ fn s_client(pki: &Pki, port: u16, args: &[&str], input: &[u8]) -> (bool, String)
     (success, String::from_utf8_lossy(&out).into_owned())
 }
 
-/// `curl` with the CA of `pki`, `localhost` taken to be 127.0.0.1, HTTP/1.1 over TLS 1.3.
+/// `curl` with the CA of `pki`, `localhost` taken to be 127.0.0.1, HTTP/1.1 over TLS 1.3. (The server speaks no other
+/// version; the option `--tlsv1.3` is not given, since the curl of macOS speaks 1.3 and yet refuses that option.)
 fn curl(pki: &Pki, port: u16, args: &[&str]) -> (bool, Vec<u8>) {
     curl_as(pki, port, "--http1.1", args)
 }
@@ -185,7 +186,7 @@ fn curl(pki: &Pki, port: u16, args: &[&str]) -> (bool, Vec<u8>) {
 /// The same with the HTTP version that `version` (`--http1.1` or `--http2`) asks for.
 fn curl_as(pki: &Pki, port: u16, version: &str, args: &[&str]) -> (bool, Vec<u8>) {
     let child = Command::new("curl")
-        .args(["-sS", "--max-time", "60", version, "--tlsv1.3", "--cacert"])
+        .args(["-sS", "--max-time", "60", version, "--cacert"])
         .arg(&pki.ca)
         .arg("--resolve")
         .arg(format!("localhost:{port}:127.0.0.1"))
@@ -507,6 +508,9 @@ fn a_body_that_ends_with_the_connection_is_ended_by_a_close_notify_so_that_it_is
     let want: Vec<u8> = (0..3u8).flat_map(|i| vec![b'a' + i; 5000]).collect();
     assert!(ok, "curl: {}", String::from_utf8_lossy(&body));
     assert!(body == want, "{} bytes", body.len());
+    // (the curl of macOS does not say that the `close_notify` is missing; `s_client` does, by its exit status)
+    let (ok, out) = s_client(&pki, port, &[], b"GET /stream HTTP/1.0\r\nHost: localhost\r\n\r\n");
+    assert!(ok && out.contains(std::str::from_utf8(&want).unwrap()), "{out}");
     running.stop();
 }
 

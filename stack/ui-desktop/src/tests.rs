@@ -1131,3 +1131,176 @@ mod keys {
         assert_eq!(say(&mut windows, 1, "f").len(), 1, "only the window's own event");
     }
 }
+
+mod tasks {
+    use super::several::{ask, scripts};
+    use super::*;
+    use crate::task::{DONE, NotStarted, Panicked, Task, start};
+    use crate::windows::{Happened, Windows};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// An app that asks for something slow. A typed word is what to do.
+    struct Asker;
+
+    #[derive(Default)]
+    struct Asked {
+        /// The work can't end while a test holds this.
+        gate: Arc<Mutex<()>>,
+        task: Option<Task<String>>,
+        answer: Option<Result<String, Panicked>>,
+    }
+
+    impl Asked {
+        fn ask(&mut self, word: &str) {
+            let (gate, word) = (self.gate.clone(), word.to_owned());
+            let work = move || {
+                drop(gate.lock());
+                assert_ne!(word, "panic", "this message is part of the test");
+                format!("done: {word}")
+            };
+            self.task = Some(start("answered", work).unwrap());
+        }
+    }
+
+    impl App for Asker {
+        type State = Asked;
+        type Msg = ();
+        fn update(_: &mut Asked, _: (), _: &mut Outbox<()>) {}
+        fn on_event(state: &mut Asked, name: &str, event: Event<'_>, _: &mut Control, _: &mut Outbox<()>) {
+            match (name, event) {
+                ("done", _) => state.answer = state.task.as_ref().and_then(Task::take),
+                (_, Event::Input { value: "forget" }) => state.task = None,
+                (_, Event::Input { value: "open" }) => _ = open::<Asker>(&Config::new("Other"), Asked::default).unwrap(),
+                (_, Event::Input { value }) => state.ask(value),
+                _ => {}
+            }
+        }
+        fn view(state: &Asked) -> Element {
+            let main = Node::new("main").unwrap().attr("data-on-input", "do").unwrap();
+            let main = main.attr("data-on-answered", "done").unwrap();
+            Element::node(main.child(Element::text(&format!("{:?}", state.answer))).unwrap())
+        }
+        fn message(_: &str) -> Option<()> {
+            None
+        }
+    }
+
+    /// An asker in window 1, whose first state `first` changes, and what holds up its work.
+    fn asker(first: fn(&mut Asked)) -> (Windows, Arc<Mutex<()>>) {
+        let config = Config::new("Asker");
+        let gate = Arc::new(Mutex::new(()));
+        let held = gate.clone();
+        let state = move || {
+            let mut state = Asked { gate: held.clone(), ..Asked::default() };
+            first(&mut state);
+            state
+        };
+        let mut windows = Windows::new(&config, Host::new::<Asker>(&config, state));
+        several::acts(&mut windows);
+        (windows, gate)
+    }
+
+    /// Types `word` in the window and gives the answer of its app.
+    fn say(windows: &mut Windows, window: u64, word: &str) -> String {
+        let body = [[1, 0].map(u32::to_le_bytes).as_flattened(), word.as_bytes()].concat();
+        let (status, answer) = ask(windows, window, "event", &body);
+        assert_eq!(status, 200, "{word}");
+        answer
+    }
+
+    /// Waits until this many pieces of work are done that no app has heard of.
+    fn wait_for(count: usize) {
+        let (done, end) = (DONE.with_borrow(Arc::clone), Instant::now() + Duration::from_secs(5));
+        while done.lock().unwrap().len() < count {
+            assert!(Instant::now() < end, "the work is not done");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn told(window: u64) -> Vec<(u64, String)> {
+        vec![(window, r#"("answered", {}, false)"#.to_owned())]
+    }
+
+    /// What the page sends when it is told, and what the app then shows.
+    fn hear(windows: &mut Windows, window: u64) -> String {
+        let words = [4, 0, "answered".len() as u32].map(u32::to_le_bytes);
+        ask(windows, window, "event", &[words.as_flattened(), b"answered", b"{}"].concat()).1
+    }
+
+    #[test]
+    fn a_handler_returns_while_the_work_goes_on_and_the_app_hears_when_it_is_done() {
+        let (mut windows, gate) = asker(|_| {});
+        ask(&mut windows, 1, "start", b"");
+        let held = gate.lock().unwrap();
+        say(&mut windows, 1, "slow");
+        assert_eq!(scripts(&mut windows), []);
+        hear(&mut windows, 1);
+        drop(held);
+        wait_for(1);
+        assert_eq!(scripts(&mut windows), told(1));
+        assert_eq!(scripts(&mut windows), [], "once");
+        let answer = hear(&mut windows, 1);
+        assert!(answer.contains("done: slow"), "{answer}");
+        assert!(!hear(&mut windows, 1).contains("done: slow"), "an answer is taken once");
+    }
+
+    #[test]
+    fn the_window_that_asked_is_told_and_no_other() {
+        let (mut windows, _gate) = asker(|_| {});
+        ask(&mut windows, 1, "start", b"");
+        say(&mut windows, 1, "open");
+        ask(&mut windows, 2, "start", b"");
+        several::acts(&mut windows);
+        for window in [2, 1] {
+            say(&mut windows, window, "x");
+            wait_for(1);
+            assert_eq!(scripts(&mut windows), told(window));
+        }
+        say(&mut windows, 2, "x");
+        wait_for(1);
+        windows.happened(2, Happened::Closed);
+        assert_eq!(scripts(&mut windows), [(1, r#"("window-closed", {"window":2}, false)"#.to_owned())]);
+    }
+
+    #[test]
+    fn work_from_the_first_state_is_told_once_the_app_has_started() {
+        let (mut windows, _gate) = asker(|state| state.ask("early"));
+        ask(&mut windows, 1, "start", b"");
+        wait_for(1);
+        assert_eq!(scripts(&mut windows), told(1));
+        let answer = hear(&mut windows, 1);
+        assert!(answer.contains("done: early"), "{answer}");
+    }
+
+    #[test]
+    fn work_that_panics_is_an_answer() {
+        let (mut windows, _gate) = asker(|_| {});
+        ask(&mut windows, 1, "start", b"");
+        say(&mut windows, 1, "panic");
+        wait_for(1);
+        assert_eq!(scripts(&mut windows), told(1));
+        let answer = hear(&mut windows, 1);
+        assert!(answer.contains("Err(Panicked)"), "{answer}");
+    }
+
+    #[test]
+    fn nobody_is_told_of_a_task_that_was_dropped() {
+        let (mut windows, gate) = asker(|_| {});
+        ask(&mut windows, 1, "start", b"");
+        let held = gate.lock().unwrap();
+        say(&mut windows, 1, "x");
+        say(&mut windows, 1, "forget");
+        drop(held);
+        wait_for(1);
+        assert_eq!(scripts(&mut windows), []);
+    }
+
+    #[test]
+    fn a_task_needs_a_window_and_an_event_of_the_apps_own() {
+        assert_eq!(start("answered", || ()).unwrap_err(), NotStarted::NoWindow);
+        for event in ["click", "Answered", "", "a\"b"] {
+            assert_eq!(start(event, || ()).unwrap_err(), NotStarted::BadEvent, "{event}");
+        }
+    }
+}

@@ -4,6 +4,7 @@ mod http;
 mod protect;
 mod qpack;
 mod recovery;
+mod streams;
 mod wire;
 
 fn unhex(text: &str) -> Vec<u8> {

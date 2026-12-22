@@ -62,6 +62,7 @@ workflows:
   antt.yml: tests
   landing.yml: long
   slow-kernel.yml: paths
+  codegen-bench.yml: paths
   platforms.yml: gated
   macos.yml: gated
   windows-tests.yml: own-file

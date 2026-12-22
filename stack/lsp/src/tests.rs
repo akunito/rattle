@@ -15,6 +15,9 @@ use crate::lookup::{completions, definitions, Found};
 use crate::place::{path_of, uri_of, Lines};
 use crate::report::{problems, Place};
 use crate::shadow::Shadow;
+use crate::source::Source;
+use crate::symbols::{symbols, Symbol};
+use crate::uses::{references, rename};
 use crate::workspace::Workspace;
 use crate::{frame, run, Server};
 
@@ -156,13 +159,178 @@ fn a_variable_is_the_closest_one_that_is_live() {
         ("fn f(x: u8) {\nmatch y {\nA(x)\nif <|>x > 1 => 1,\n}\n}", 3),
         ("fn f(x: u8) {\ng(|x| 1,\n<|>x);\n}", 1),
         ("fn f(x: u8) {\ng(\n|x: B<C, D>| <|>x);\n}", 3),
+        // The end of one closure's parameters is not the start of another.
+        ("fn f(x: u8) {\ng(|y: B<C>| z,\n<|>x);\n}", 1),
         ("fn f(x: u8) {}\nfn g(\nx: u8) { <|>x }", 3),
         ("fn f() {\nlet (a, Point { x: b, .. }): C =\nd;\n<|>b }", 2),
         // The name itself.
         ("fn f(x: u8) {\nlet <|>x = 1;\n}", 2),
+        // The braces of a contract are not the body, and it can name parameters.
+        ("fn f(x: u8)\nrequires { a }\nensures* same { b }\n{\n<|>x }", 1),
+        ("fn f(x: u8)\nrequires { a }\nghost g: { b } = { <|>x.now }\nspec { c }\n{}", 1),
+        ("fn f(x: u8) {\nprove! { let x = 1 in x };\n<|>x }", 1),
+        ("fn f(spec: u8) {\nmatch spec {\nx => <|>x }}", 3),
     ] {
         assert_eq!(line_of(text), line, "{text}");
     }
+}
+
+#[test]
+fn a_name_of_antt_is_not_taken_for_one_of_the_program() {
+    for text in [
+        "fn f(x: u8) requires { <|>x-new } {}",
+        "fn f(x: u8) requires { specs.<|>x } {}",
+        "fn x() {} fn f() requires { <|>x } {}",
+        "fn x() {} ghost { from A use <|>x };",
+        "fn x() {} macro_rules! m { ($<|>x:expr) => {} }",
+    ] {
+        assert_eq!(found(&[("src/lib.rt", text)]), [], "{text}");
+    }
+}
+
+/// The lines, from 1, of each place that the cursor's name has, with `!` at a declaration.
+fn used(files: &[(&str, &str)]) -> Vec<String> {
+    at_cursor(files, |workspace, path, offset| {
+        let line = |workspace: &mut Workspace, path: &Path, at| {
+            let source = workspace.source(path).unwrap();
+            source.lines.place(&source.text, at).0 + 1
+        };
+        let uses = references(workspace, path, offset);
+        let shown = uses.iter().map(|u| {
+            let name = u.path.strip_prefix(&workspace.root).unwrap().display().to_string();
+            format!("{name}:{}{}", line(workspace, &u.path, u.at.start), if u.is_declaration { "!" } else { "" })
+        });
+        shown.collect()
+    })
+}
+
+#[test]
+fn references_are_the_places_that_mean_the_same() {
+    let text = "fn f(<|>x: u8)\nensures { x }\n{\nx;\nlet x = x + 1;\nx; }\nfn g(x: u8) { x; }";
+    assert_eq!(used(&[("src/lib.rt", text)]), ["src/lib.rt:1!", "src/lib.rt:2", "src/lib.rt:4", "src/lib.rt:5"]);
+    let files = [
+        ("a/src/lib.rt", "mod part;\nuse part::{\n<|>go, stay};\nfn f() { go(); \"go\"; }\n// go"),
+        ("a/src/part.rt", "pub fn go() {}\nfn stay() { go(); }\nmod other { fn f(go: u8) {\ngo; } }"),
+        ("b/src/lib.rt", "fn f() {\ngo(); }"),
+        ("c/src/lib.rt", "fn go() {\ngo(); }"),
+    ];
+    let all = ["a/src/lib.rt:3", "a/src/lib.rt:4", "a/src/part.rt:1!", "a/src/part.rt:2", "b/src/lib.rt:2"];
+    assert_eq!(used(&files), all);
+    // What is not public is looked for in its crate only.
+    let mut private = files;
+    private[1].1 = "pub(crate) fn go() {}\nfn stay() { go(); }";
+    assert_eq!(used(&private), all[..4]);
+    let own = "struct P;\nimpl P {\nfn new() -> <|>Self { P }\n}";
+    assert_eq!(used(&[("src/lib.rt", own)]), ["src/lib.rt:1!", "src/lib.rt:2", "src/lib.rt:3"]);
+}
+
+/// The files after the cursor's name is changed to `new`, or why it is not.
+fn renamed(files: &[(&str, &str)], new: &str) -> Result<Vec<String>, String> {
+    at_cursor(files, |workspace, path, offset| {
+        let edits = rename(workspace, path, offset, Some(new))?;
+        let mut texts = Vec::new();
+        for (path, _) in files.iter().filter(|(path, _)| !path.ends_with(".antt")) {
+            let path = workspace.root.join(path);
+            let mut text = workspace.source(&path).unwrap().text.clone();
+            for at in edits.iter().filter(|(of, _)| *of == path).flat_map(|(_, places)| places.iter().rev()) {
+                text.replace_range(at.clone(), new);
+            }
+            texts.push(text);
+        }
+        Ok(texts)
+    })
+}
+
+#[test]
+fn a_rename_changes_each_place_and_no_other() {
+    for (old, new) in [
+        ("fn f(<|>x: u8) requires { x.now } { x; let x = x; x }", "fn f(n: u8) requires { n.now } { n; let x = n; x }"),
+        ("fn f(x: u8) { P { x: <|>x }; a.x; x::y; }", "fn f(n: u8) { P { x: n }; a.x; x::y; }"),
+        ("fn f(<|>b: u8) { b == b'b' && b != b'\\''; b }", "fn f(n: u8) { n == b'b' && n != b'\\''; n }"),
+        ("struct <|>P; use std::a::{P as Q}; fn f(p: std::a::P) { P; }", "struct n; use std::a::{P as Q}; fn f(p: std::a::P) { n; }"),
+        ("struct P; impl P { fn <|>go() { std::a::P::go(); P::go(); } }", "struct P; impl P { fn n() { std::a::P::go(); P::n(); } }"),
+        ("mod std { pub fn <|>go() {} } fn f() { std::go(); }", "mod std { pub fn n() {} } fn f() { std::n(); }"),
+        ("struct <|>P { x: u8 } impl P { fn f(p: P) -> P { P { x: 1 } } }", "struct n { x: u8 } impl n { fn f(p: n) -> n { n { x: 1 } } }"),
+        ("struct P { <|>x: u8 } impl P { fn f(&self, x: u8) { self.x; P { x: x } } }", "struct P { n: u8 } impl P { fn f(&self, x: u8) { self.n; P { n: x } } }"),
+        ("enum E { <|>A, B } fn f() { E::A; B; }", "enum E { n, B } fn f() { E::n; B; }"),
+        ("struct P; impl P { fn <|>go(&self) { self.go(); P::go(&P); go(); } }", "struct P; impl P { fn n(&self) { self.n(); P::n(&P); go(); } }"),
+        ("macro_rules! <|>m { () => {} } fn m() { m!(); m(); }", "macro_rules! n { () => {} } fn m() { n!(); m(); }"),
+    ] {
+        assert_eq!(renamed(&[("src/lib.rt", old)], "n").as_deref(), Ok([new.to_owned()].as_slice()), "{old}");
+    }
+    let files = [("src/lib.rt", "mod part; use part::{<|>go}; fn f() { go(); part::go(); }"), ("src/part.rt", "pub fn go() {}")];
+    let new = ["mod part; use part::{n}; fn f() { n(); part::n(); }", "pub fn n() {}"];
+    assert_eq!(renamed(&files, "n").unwrap(), new);
+}
+
+#[test]
+fn a_rename_that_is_not_sure_is_refused() {
+    for (text, why) in [
+        ("fn f(<|>x: u8) { let n = 1; x }", "already used"),
+        ("fn <|>f() { let n = 1; }", "already used"),
+        ("fn f(<|>x: u8) { P { x } }", "a field's name"),
+        ("struct P { <|>x: u8 } fn f(p: P) { let P { x } = p; }", "a field's name"),
+        ("struct P { <|>x: u8 } fn f(p: P) { p.x; }", "only the types"),
+        ("fn f(<|>x: u8) { p!(\"{x:?}\"); }", "a string"),
+        ("const <|>X: u8 = 1; fn f() { p!(\"{X}\"); }", "a string"),
+        ("fn f() { match a { A(<|>x) | B(x) => x } }", "a second pattern"),
+        ("fn f(<|>x: u8) ensures { (x : Nat) } {}", "of its own"),
+        ("fn f(<|>x: u8) ensures { x-new } {}", "a contract"),
+        ("fn <|>go() {} fn f() ensures { go } {}", "a contract"),
+        ("fn <|>go() {} #[a(go)] fn f() {}", "an attribute"),
+        ("trait T { fn <|>go(); }", "a trait"),
+        ("impl T for P { fn <|>go() {} }", "a trait"),
+        ("impl T for () { fn <|>go() {} }", "a trait"),
+        ("struct P; impl P { fn <|>go() {} } m! { a(go) }", "not clear"),
+        ("fn <|>tt() {} macro_rules! m { ($a:tt) => {} }", "a macro"),
+        ("fn <|>go() {} mod a { fn go() {} } fn f() { go(); }", "may mean something else"),
+        ("fn go() {} mod a { fn go() {} } fn f() { <|>go(); }", "2 places"),
+        ("struct P; impl P { fn <|>go() {} } type Q = P; fn f() { Q::go(); }", "not clear"),
+        ("<|>go();", "not declared"),
+        ("<|>fn f() {}", "word of the language"),
+        ("use a::go as <|>x;", "not a name of the program"),
+    ] {
+        let error = renamed(&[("src/lib.rt", text)], "n").expect_err(text);
+        assert!(error.contains(why), "{text}: {error}");
+    }
+    for new in ["", "_", "1a", "a b", "a-b", "fn", "Self"] {
+        assert!(renamed(&[("src/lib.rt", "fn <|>f() {}")], new).unwrap_err().contains("can't be a name"), "{new}");
+    }
+
+    let go = ("a/src/part.rt", "pub fn <|>go() {}");
+    for (path, text, why) in [
+        ("a/src/lib.rt", "fn f() {\ngo(); }", "a/src/lib.rt:2 it may mean something else"),
+        ("a/src/lib.rt", "fn f() { b::go(); }", "not clear"),
+        ("b/src/lib.rt", "fn f() { go(); }", "another crate"),
+        ("a/src/part/go.rt", "fn f() { part::go(); let n = 1; }", "already used"),
+        ("a/specs/Lib.antt", "a = go-always", "a/specs/Lib.antt:1 a proof or spec has it"),
+        ("a/specs/Lib.antt", "a = Go", "a proof or spec has it"),
+    ] {
+        let lib = ("a/src/lib.rt", "mod part;");
+        let error = renamed(&[go, lib, (path, text)], "n").expect_err(text);
+        assert!(error.contains(why), "{text}: {error}");
+    }
+    let proof = |text| renamed(&[("src/lib.rt", "fn f(<|>x: u8) {}"), ("specs/Lib.antt", text)], "n");
+    assert!(proof("a = known.x").unwrap_err().contains("a proof or spec"));
+    assert_eq!(proof("a = x + go_x").unwrap(), ["fn f(n: u8) {}"]);
+    // A file of another crate can't stop it.
+    let files = [("a/src/lib.rt", "fn <|>go() {}"), ("b/specs/Lib.antt", "go"), ("b/src/lib.rt", "")];
+    assert_eq!(renamed(&files, "n").unwrap()[0], "fn n() {}");
+}
+
+#[test]
+fn symbols_are_inside_what_declares_them() {
+    fn shown(symbols: &[Symbol]) -> String {
+        let each = symbols.iter().map(|s| if s.inside.is_empty() { s.name.clone() } else { format!("{}({})", s.name, shown(&s.inside)) });
+        each.collect::<Vec<_>>().join(" ")
+    }
+    let text = "#[a]\npub struct P {\nx: u8,\nghost g: { b },\ny: u8 }\nimpl<T>\n  Go for P {\nfn go() ensures { a } { fn deep() {} } }\n\
+                enum E { A { z: u8 }, B }\nmod m { const C: u8 = 1; }\nmod far;\nfn last() {}";
+    let source = Source::new(text.to_owned());
+    let all = symbols(&source);
+    assert_eq!(shown(&all), "P(x y) impl<T> Go for P(go(deep)) E(A(z) B) m(C) far last");
+    assert_eq!(&text[all[0].whole.clone()], &text[..text.find("\nimpl").unwrap()]);
+    assert!(all[1].inside[0].is_method && !all[1].inside[0].inside[0].is_method);
 }
 
 #[test]
@@ -475,11 +643,268 @@ fn a_session_answers_each_request() {
     assert!(answer.contains(r#"{"label":"go","kind":3,"sortText":"1go","detail":"fn go()"}"#), "{answer}");
 
     assert!(editor.ask("textDocument/hover", "{}").contains(r#""result":null"#));
-    assert!(editor.ask("textDocument/rename", "{}").contains("-32601"));
+    let asked = |more: &str| format!("{},{more}}}", place.strip_suffix('}').unwrap());
+    let used = r#""range":{"start":{"line":2,"character":9},"end":{"line":2,"character":11}}"#;
+    let answer = editor.ask("textDocument/references", &place);
+    assert!(answer.contains(range) && answer.contains(used), "{answer}");
+    let answer = editor.ask("textDocument/references", &asked(r#""context":{"includeDeclaration":false}"#));
+    assert!(!answer.contains(range) && answer.contains(used), "{answer}");
+    let answer = editor.ask("textDocument/prepareRename", &place);
+    assert!(answer.contains(&used.replace("\"range\"", "\"result\"")), "{answer}");
+    let answer = editor.ask("textDocument/rename", &asked(r#""newName":"r#run""#));
+    let edits = format!(r#""result":{{"changes":{{"{uri}":[{{{range},"newText":"run"}},{{{used},"newText":"run"}}]}}}}"#);
+    assert!(answer.contains(&edits), "{answer}");
+    for more in [r#""newName":"f""#, r#""newName":1"#] {
+        let answer = editor.ask("textDocument/rename", &asked(more));
+        assert!(answer.contains("-32803"), "{answer}");
+    }
+    // This editor has not said that it knows trees.
+    let answer = editor.ask("textDocument/documentSymbol", &place);
+    let whole = r#""range":{"start":{"line":1,"character":0},"end":{"line":1,"character":10}}"#;
+    assert!(answer.contains(&format!(r#"{{"name":"go","kind":12,"location":{{"uri":"{uri}",{whole}}}}}"#)), "{answer}");
+    let tree = r#"{"capabilities":{"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":true}}}}"#;
+    let mut other = Editor { server: Server::new(Vec::new()), folder: Folder::new(&[]), now: Instant::now() };
+    other.ask("initialize", tree);
+    other.open("a.rt", text);
+    let answer = other.ask("textDocument/documentSymbol", &format!(r#"{{"textDocument":{{"uri":"{}"}}}}"#, other.folder.uri("a.rt")));
+    let selection = range.replace("\"range\"", "\"selectionRange\"");
+    assert!(answer.contains(&format!(r#"{{"name":"go","kind":12,{whole},{selection},"children":[]}}"#)), "{answer}");
+
+    assert!(editor.ask("textDocument/foldingRange", "{}").contains("-32601"));
     let answer = json::encode(&editor.server.read(b"{")[0]);
     assert!(answer.contains("-32700") && answer.contains(r#""id":null"#), "{answer}");
     assert!(editor.ask("shutdown", "null").contains(r#""result":null"#));
     assert!(editor.ask("textDocument/hover", &place).contains("-32600"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_never_writes_to_the_workspace() {
+    let folder = Folder::new(&[("src/lib.rt", "old")]);
+    // The second is the same file where the disk takes capitals and small letters
+    // for the same.
+    for name in ["src/lib.rt", "src/LIB.rt"] {
+        let texts = HashMap::from([(folder.0.join(name), "new".to_owned())]);
+        let shadow = Shadow::new(&folder.0, &texts).unwrap();
+        assert_eq!(fs::read_to_string(shadow.root().join(name)).unwrap(), "new");
+        assert_eq!(fs::read_to_string(folder.0.join("src/lib.rt")).unwrap(), "old");
+        // Many at once each get a folder of their own.
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| (0..50).for_each(|_| drop(Shadow::new(&folder.0, &texts).unwrap())));
+            }
+        });
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_outside_the_workspace_is_read_for_a_request() {
+    use std::os::unix::fs::symlink;
+    let other = Folder::new(&[("a.rt", "fn go() {}"), ("b/c.rt", "fn stay() {}")]);
+    let mut editor = Editor::new(&[], &[("src/lib.rt", "fn go() {}")]);
+    symlink(&other.0, editor.folder.0.join("linked")).unwrap();
+    symlink(other.0.join("a.rt"), editor.folder.0.join("src/a.rt")).unwrap();
+    let inside = editor.folder.uri("src/lib.rt");
+    let out = [other.uri("a.rt"), editor.folder.uri("linked/a.rt"), editor.folder.uri("src/a.rt"), format!("{inside}/../../../{}", other.0.join("a.rt").display())];
+    let ask = |editor: &mut Editor, method: &str, uri: &str| {
+        editor.ask(&format!("textDocument/{method}"), &format!(r#"{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":0,"character":3}}}}"#))
+    };
+    for method in ["hover", "definition", "references", "completion", "documentSymbol"] {
+        assert!(!ask(&mut editor, method, &inside).contains(r#""result":null"#), "{method}");
+        for uri in &out {
+            assert!(ask(&mut editor, method, uri).contains(r#""result":null"#), "{method} {uri}");
+        }
+    }
+    // The editor has given the text of an open one, but not of what is beside it.
+    let text = "fn go() { stay(); }";
+    let open = format!(r#"{{"method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","text":"{text}"}}}}}}"#, out[0]);
+    editor.server.read(open.as_bytes());
+    assert!(ask(&mut editor, "hover", &out[0]).contains("fn go()"));
+    let of_stay = format!(r#"{{"textDocument":{{"uri":"{}"}},"position":{{"line":0,"character":12}}}}"#, out[0]);
+    assert!(editor.ask("textDocument/definition", &of_stay).contains(r#""result":null"#));
+}
+
+/// Asks for a rename to `new` of the name at the start of a line's column.
+fn ask_rename(editor: &mut Editor, uri: &str, character: usize) -> String {
+    let place = format!(r#"{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":0,"character":{character}}},"newName":"new"}}"#);
+    let first = editor.ask("textDocument/prepareRename", &place);
+    let answer = editor.ask("textDocument/rename", &place);
+    // The editor hears of a refusal before the user has typed a name.
+    assert_eq!(first.contains("-32803"), answer.contains("-32803"), "{first} {answer}");
+    answer
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rename_stays_in_the_workspace_and_off_unsaved_text() {
+    use std::os::unix::fs::symlink;
+    let refused = |answer: String, why: &str| assert!(answer.contains("-32803") && answer.contains(why), "{answer}");
+    // An open file outside, whose folder has another one with the name.
+    let other = Folder::new(&[("lib.rt", "fn go() {}"), ("b.rt", "fn f() { crate::go(); }")]);
+    let mut editor = Editor::new(&[], &[("src/lib.rt", "")]);
+    let open = |editor: &mut Editor, uri: &str, text: &str| {
+        let open = format!(r#"{{"method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{uri}","text":"{text}"}}}}}}"#);
+        editor.server.read(open.as_bytes());
+    };
+    open(&mut editor, &other.uri("lib.rt"), "fn go() {}");
+    refused(ask_rename(&mut editor, &other.uri("lib.rt"), 3), "not a file of the workspace");
+    // A variable too, which is only ever in one file.
+    open(&mut editor, &other.uri("lib.rt"), "fn go(x: u8) {}");
+    refused(ask_rename(&mut editor, &other.uri("lib.rt"), 6), "not a file of the workspace");
+
+    // The same through a link in the workspace.
+    symlink(&other.0, editor.folder.0.join("linked")).unwrap();
+    let linked = editor.folder.uri("linked/lib.rt");
+    open(&mut editor, &linked, "fn go() {}");
+    refused(ask_rename(&mut editor, &linked, 3), "not a file of the workspace");
+
+    // An open file that the editor reached by a link, here one in a hidden folder,
+    // which is not searched: its text is not the disk's.
+    let mut editor = Editor::new(&[], &[("src/lib.rt", "pub fn go() {}"), ("src/a.rt", "")]);
+    symlink(editor.folder.0.join("src"), editor.folder.0.join(".other")).unwrap();
+    editor.open(".other/a.rt", "fn f() { crate::go(); }");
+    let lib = editor.folder.uri("src/lib.rt");
+    refused(ask_rename(&mut editor, &lib, 7), ".other/a.rt");
+    // Also when the unsaved text no longer has the name.
+    editor.open(".other/a.rt", "");
+    fs::write(editor.folder.0.join("src/a.rt"), "fn f() { crate::go(); }").unwrap();
+    refused(ask_rename(&mut editor, &lib, 7), ".other/a.rt");
+    editor.tell("textDocument/didClose", ".other/a.rt", "}");
+    fs::remove_file(editor.folder.0.join(".other")).unwrap();
+    assert!(ask_rename(&mut editor, &lib, 7).contains(&editor.folder.uri("src/a.rt")));
+    // Where the disk takes capitals and small letters for the same.
+    if editor.folder.0.join("SRC").exists() {
+        editor.open("SRC/a.rt", "");
+        refused(ask_rename(&mut editor, &lib, 7), "SRC/a.rt");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rename_is_refused_if_a_file_could_not_be_looked_at() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let other = Folder::new(&[("go.rt", "fn f() { go(); }"), ("no.rt", "fn f() {}"), ("go.antt", "a = go")]);
+    let mut editor = Editor::new(&[], &[("src/lib.rt", "pub fn go() {}"), ("specs/Lib.antt", ""), ("src/deep/a.rt", "")]);
+    let (root, lib) = (editor.folder.0.clone(), editor.folder.uri("src/lib.rt"));
+    let mut check = |why: Option<&str>| {
+        let answer = ask_rename(&mut editor, &lib, 7);
+        match why {
+            Some(why) => assert!(answer.contains("-32803") && answer.contains(why), "{why}: {answer}"),
+            None => assert!(answer.contains(r#""newText":"new""#), "{answer}"),
+        }
+    };
+    check(None);
+    fs::write(root.join("src/b.rt"), b"// \xff\nfn f() { go(); }").unwrap();
+    check(Some("src/b.rt"));
+    // Without the name in it, it does not matter.
+    fs::write(root.join("src/b.rt"), b"// \xff").unwrap();
+    check(None);
+    fs::File::create(root.join("src/b.rt")).unwrap().set_len((8 << 20) + 1).unwrap();
+    check(Some("src/b.rt"));
+    fs::remove_file(root.join("src/b.rt")).unwrap();
+
+    symlink(other.0.join("no.rt"), root.join("src/b.rt")).unwrap();
+    check(None);
+    symlink(other.0.join("go.rt"), root.join("src/c.rt")).unwrap();
+    check(Some("src/c.rt"));
+    fs::remove_file(root.join("src/c.rt")).unwrap();
+    symlink(other.0.join("go.antt"), root.join("specs/C.antt")).unwrap();
+    check(Some("specs/C.antt"));
+    fs::remove_file(root.join("specs/C.antt")).unwrap();
+    symlink(&other.0, root.join("src/more")).unwrap();
+    check(Some("src/more/go"));
+    fs::remove_file(root.join("src/more")).unwrap();
+    // A link that leads around, and one that leads nowhere.
+    symlink(&root, root.join("src/around")).unwrap();
+    symlink(root.join("gone.rt"), root.join("src/gone.rt")).unwrap();
+    check(Some("src/around"));
+    fs::remove_file(root.join("src/around")).unwrap();
+    check(None);
+
+    let deep = root.join("src/deep");
+    fs::set_permissions(&deep, fs::Permissions::from_mode(0)).unwrap();
+    // The superuser can read it all the same.
+    let is_closed = fs::read_dir(&deep).is_err();
+    if is_closed {
+        check(Some("src/deep"));
+    }
+    fs::set_permissions(&deep, fs::Permissions::from_mode(0o700)).unwrap();
+    check(None);
+}
+
+#[test]
+fn a_rename_goes_by_the_unsaved_text_of_a_proof() {
+    let mut editor = Editor::new(&[], &[("src/lib.rt", "fn go() {}"), ("specs/Lib.antt", "a = go")]);
+    let lib = editor.folder.uri("src/lib.rt");
+    assert!(ask_rename(&mut editor, &lib, 3).contains("a proof or spec has it"));
+    editor.open("specs/Lib.antt", "a = b");
+    assert!(ask_rename(&mut editor, &lib, 3).contains(r#""newText":"new""#));
+    fs::write(editor.folder.0.join("specs/Lib.antt"), "a = b").unwrap();
+    editor.open("specs/Lib.antt", "a = b\nb = go");
+    assert!(ask_rename(&mut editor, &lib, 3).contains("specs/Lib.antt:2 a proof or spec has it"));
+}
+
+#[test]
+fn a_rename_says_which_text_it_is_for() {
+    let files = [("src/lib.rt", "pub fn go() {}"), ("src/a.rt", "fn f() { crate::go(); }"), ("src/b.rt", "fn f() { crate::go(); }")];
+    let mut editor = Editor { server: Server::new(Vec::new()), folder: Folder::new(&files), now: Instant::now() };
+    let root = uri_of(&editor.folder.0).unwrap();
+    let can = r#"{"workspace":{"workspaceEdit":{"documentChanges":true}}}"#;
+    editor.ask("initialize", &format!(r#"{{"rootUri":"{root}","capabilities":{can}}}"#));
+    editor.tell("textDocument/didOpen", "src/lib.rt", r#","version":3,"text":"pub fn go() {}"}"#);
+    // An editor that gives no version gets none back.
+    editor.open("src/a.rt", "fn f() { crate::go(); }");
+    let of = |editor: &Editor, path: &str, version: &str| format!(r#"{{"textDocument":{{"uri":"{}","version":{version}}},"edits":[{{"#, editor.folder.uri(path));
+    let lib = editor.folder.uri("src/lib.rt");
+    let answer = ask_rename(&mut editor, &lib, 7);
+    for (path, version) in [("src/lib.rt", "3"), ("src/a.rt", "null"), ("src/b.rt", "null")] {
+        assert!(answer.contains(&of(&editor, path, version)), "{path}: {answer}");
+    }
+    assert!(answer.contains(r#""result":{"documentChanges":[{"#) && !answer.contains(r#""changes""#), "{answer}");
+    editor.tell("textDocument/didChange", "src/lib.rt", r#","version":4},"contentChanges":[{"text":"pub fn go() { }"}]"#);
+    assert!(ask_rename(&mut editor, &lib, 7).contains(&of(&editor, "src/lib.rt", "4")));
+}
+
+/// Runs editor/tests.js in a folder.
+#[cfg(unix)]
+fn node(folder: &Path, words: &[&str]) {
+    // This file is lsp/src/tests.rs; the extension is in lsp/editor.
+    let script = Path::new(file!()).ancestors().nth(2).unwrap().join("editor/tests.js").canonicalize().unwrap();
+    let mut node = process::Command::new("node");
+    let out = node.arg(script).args(words).current_dir(folder).output().expect("node runs (the stack tests need Node.js)");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_editor_extension_shows_what_the_server_says() {
+    let folder = Folder::new(&[("src/lib.rt", "")]);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    // The extension starts a script that passes its input and output on to here.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let stream = stream.unwrap();
+            let input = io::BufReader::new(stream.try_clone().unwrap());
+            let server = Server::new(COMPILER.iter().map(|w| (*w).to_owned()).collect());
+            sender.send(run(input, stream, server).unwrap()).unwrap();
+        }
+    });
+    node(&folder.0, &["session", &port]);
+    // It started two servers, and each was shut down as the protocol asks.
+    for _ in 0..2 {
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(10)), Ok(true));
+    }
+    assert!(receiver.try_recv().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_editor_grammar_knows_the_words_of_the_language() {
+    let words: Vec<&str> = ["grammar"].into_iter().chain(crate::source::KEYWORDS).collect();
+    node(Path::new("."), &words);
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! with a client's HPACK decoder. Most cases run over an in-memory stream;
 //! flow control and the shared port run over real loopback sockets.
 
-use super::{start, Pipe};
+use super::{start, Pipe, Signals};
 use crate::{handle, run, Call, Handler, Life, MAX_BODY, MAX_STREAMS};
 use http::response::Response;
 use http::router::Router;
@@ -241,6 +241,20 @@ fn counted() -> (Arc<AtomicUsize>, Router<Handler>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let router = router(Arc::clone(&calls));
     (calls, router)
+}
+
+#[test]
+fn a_read_that_a_signal_interrupts_is_made_again_in_http2() {
+    let (_, router) = counted();
+    let mut client = Client::new();
+    client.get(1, "/hi").post(3, "/echo/n", &[]).data(3, b"hel", false).data(3, b"lo", true);
+    let expected = client.answer(&router);
+    assert_eq!((expected.on(1).text(), expected.on(3).text()), ("hi".into(), "n hello".into()));
+    for step in [7, usize::MAX] {
+        let mut stream = Signals::new(&client.sent, step, true);
+        handle(&mut stream, &router).unwrap();
+        assert_eq!(format!("{:?}", Out::new(&stream.pipe.output).replies), format!("{:?}", expected.replies), "{step}");
+    }
 }
 
 #[test]
