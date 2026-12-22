@@ -74,9 +74,9 @@ files:
   - {"path": "antt/crates/antt-elab/build.rs", "change": "edited", "why": "Stamp the source state, so the cache can tell builds apart; on Windows as on macOS"}
   - {"path": "antt/crates/antt-elab/src/artifact.rs", "change": "edited", "why": "Use the Mach-O `LC_UUID` as the build id on macOS, and the hash of `/Brepro` on Windows (trusted base: the cache identity)"}
   - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "No `..` in the URI of a definition (#43)"}
-  - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "URIs of paths with a drive letter (#289); semantic tokens reject unopened documents"}
+  - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "URIs of paths with a drive letter (#289). Semantic tokens reject unopened documents. Use the editor's preferred hover format (anthropics/rattle#378)"}
   - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "Tests for the changes to `server.rs`"}
-  - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "Test for the URIs of paths with a drive letter (#289); test semantic tokens rejection for unopened documents"}
+  - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "Test drive-letter URIs (#289), semantic tokens for unopened documents and the choice of plain text or Markdown for hovers"}
   - {"path": "antt/crates/antt-refiner/src/call.rs", "change": "edited", "why": "Follows the rename of `con.rs` (#33)"}
   - {"path": "antt/kernels/judge/miri-checked", "change": "edited", "why": "The record of the Miri run over the changed `raw.rs` (#16)"}
   - {"path": "antt/kernels/judge/src/conv.rs", "change": "edited", "why": "Windows: a test of a heap larger than the kernel ever takes there is ignored (#16)"}
@@ -716,3 +716,5 @@ files:
   - {"path": "antt/crates/antt-elab/src/scope/paths.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator path keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/session/operators.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/decls.rs", "change": "edited", "why": "Refuse fixity lines in mutual blocks for late-brought operators not declared there (R89)"}
+  - {"path": "rattle/reference/mounts/syntax_types/src/Lib.antt", "change": "edited", "why": "The copy of the parser's item parts has `BeforeBound`, as the compiler does (#1061)"}
+  - {"path": "rattle/reference/mounts/generate.sh", "change": "edited", "why": "Runs with any awk and sed, so CI and a Mac can run its --check"}

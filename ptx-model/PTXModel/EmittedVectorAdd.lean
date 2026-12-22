@@ -9,6 +9,9 @@ meta import PTXModel.Emitted
 
 namespace PTXModel.Emitted.VectorAdd
 
+/-- The bytes of `values`, as `emitted/vector_add.ptx` declares it. -/
+def valuesBytes : Nat := 24
+
 /-- The body of `vector_add` in `emitted/vector_add.ptx`. -/
 def code : List Instr :=
   [ .ldParam64 0 0, .movValues 1, .cvtaLocal 1 1, .st64 1 0,
@@ -25,3 +28,5 @@ def code : List Instr :=
 
 -- The theorems below are about the file: the build fails if `code` is not what it says.
 #guard read (include_str "../emitted/vector_add.ptx") "vector_add" = some code
+#guard valuesSize (include_str "../emitted/vector_add.ptx") "vector_add" = some valuesBytes
+#guard parameterTypes (include_str "../emitted/vector_add.ptx") "vector_add" = ["u64", "u64", "u64", "u32"]

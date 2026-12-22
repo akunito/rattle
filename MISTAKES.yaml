@@ -2,6 +2,10 @@ schema: mistakes
 document: MISTAKES
 # key -> the checks that fail if the mistake returns (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH, RT-/OPT- id)
 enforcement:
+  reference-copy-stale:
+  - test:.github/scripts/test_reference_mounts.py::test_a_new_parser_case_without_its_copy_is_refused
+  - gate:rattle/reference/mounts/generate.sh
+  - workflow:.github/workflows/antt.yml
   workflow-lint-only-in-ci:
   - workflow:.github/workflows/antt.yml
   - gate:tools/hooks/pre-commit
@@ -427,6 +431,10 @@ lessons:
     cause: The only sweep ran as an Actions job, so when 110 runs piled up it waited in the same queue it was meant to clear, and core maintainers could not merge for hours while the owner cleared runs by hand (21 Dec 2026); code scanning's default-setup runs needed a force-cancel the sweep never gave them
     prevention: GC.yaml is the policy, one rule per thing collected, each with a test; ci_queue.py is the one collector and reads its limits from GC.yaml; any core maintainer's desktop runs the same collector every five minutes (tools/gc/gc.py install: launchd, systemd or Task Scheduler) with a fine-grained token limited to the repository's Actions, so the sweep never needs a free runner and never rests on one machine
     guards: [.github/scripts/test_ci_queue.py GcYaml in the repo checks job, ci-sweep workflow, tools/gc/gc.py on maintainer desktops, .github/scripts/test_gc_desktop.py]
+  reference-copy-stale:
+    cause: '#1061 gave the parser a new case, BeforeBound, but not its copy in rattle/reference/mounts, which generate.sh writes; nothing in CI ran generate.sh --check or built Stage 1 from source, so main could not be built from source for a day, and the macOS port''s first real run found it (22 Dec 2026)'
+    prevention: After changing a token, an instruction, a limit or the parser's item parts, run rattle/reference/mounts/generate.sh and commit what it writes; the repo checks job and tools/check.py run it with --check
+    guards: [generate.sh --check in the repo checks job, .github/scripts/test_reference_mounts.py]
   refused-rerun-holds-the-line:
     cause: ci_slots.py pump gave the free slot to the longest wait and never looked whether its run started; for a pull request with conflicts GitHub answers 403, or 201 and starts nothing, so every pass picked the same one again, logged it as started, and no other maintainer's tests began while slots stood empty (22 Dec 2026)
     prevention: the pump starts a run while it hands out the slots; a pull request with conflicts, or a run that GitHub refuses, takes none, so the next in line starts in the same pass, and the log says which one was passed over

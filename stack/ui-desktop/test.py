@@ -3,7 +3,8 @@
 """Open a real window with examples/check.rs on macOS, off the screen, and let its page check itself. Then ask
 for files with examples/dialog.rs: a stand-in for the user answers and cancels, and real panels are made, never seen,
 and cancelled. Then take pictures with examples/picture.rs and read them with Python's zlib and macOS's own image
-reader. Last, let the host program examples/offscreen.rs draw an app into its own memory, and click and type in it.
+reader. Then let the host program examples/offscreen.rs draw an app into its own memory, and click and type in it.
+Last, run examples/server.rs as a server and as an app that calls it.
 
     python3 -B stack/ui-desktop/test.py          # nothing appears
     python3 -B stack/ui-desktop/test.py --show   # the window comes up for a second
@@ -23,17 +24,29 @@ HERE = Path(__file__).resolve().parent
 # (folder, crate name), each built on the ones before it.
 CRATES = [("foreign", "foreign"), ("ui", "ui"), ("ui-state", "ui_state"), ("json", "json"), ("ui-web", "ui_web"),
           ("compress", "compress"), ("ui-desktop", "ui_desktop")]
+# What examples/server.rs needs besides, for `rpc`.
+SERVER_CRATES = [("no-panic", "no_panic"), ("http", "http"), ("http2", "http2"), ("crypto", "crypto"), ("ws", "ws"),
+                 ("runtime", "runtime"), ("server", "server"), ("tls", "tls"), ("x509", "x509"), ("client", "client"),
+                 ("session", "session"), ("rpc", "rpc")]
 
 
 def build(directory):
     flags = ["rustc", "--edition=2024", "-Dwarnings", "-L", str(directory)]
-    for folder, name in CRATES:
-        target = directory / f"lib{name}.rlib"
-        subprocess.run([*flags, "--crate-type=rlib", "--crate-name", name, HERE.parent / folder / "src/lib.rs",
-                        "-o", target], check=True)
-        flags.extend(["--extern", f"{name}={target}"])
+
+    def crates(them):
+        for folder, name in them:
+            target = directory / f"lib{name}.rlib"
+            subprocess.run([*flags, "--crate-type=rlib", "--crate-name", name, HERE.parent / folder / "src/lib.rs",
+                            "-o", target], check=True)
+            flags.extend(["--extern", f"{name}={target}"])
+
+    crates(CRATES)
     for example in ("counter", "check", "native", "dialog", "picture", "offscreen", "window"):
         subprocess.run([*flags, HERE / f"examples/{example}.rs", "-o", directory / example], check=True)
+    crates(SERVER_CRATES)
+    source = HERE / "examples/server.rs"
+    subprocess.run([*flags, source, "-o", directory / "shop"], check=True)
+    subprocess.run([*flags, "--cfg", "rpc_server", source, "-o", directory / "shop-server"], check=True)
     return directory
 
 
@@ -103,6 +116,32 @@ def offscreen(work, home):
     print("off-screen app: drawn into the host's memory, clicked and typed in")
 
 
+def calls(work, home):
+    """An app calls functions of its server on another thread, and its page goes on meanwhile."""
+    app, server = work / "shop", work / "shop-server"
+    body = b"the shop has no such thing"
+    if body not in server.read_bytes() or body in app.read_bytes():
+        raise SystemExit("the body of a server function belongs in the server and not in the app")
+    with subprocess.Popen([server], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as running:
+        late = threading.Timer(60, running.kill)
+        late.start()
+        try:
+            base = running.stdout.readline().strip()
+            done = subprocess.run([app, base, "--check"], capture_output=True, text=True, timeout=50, env=home)
+        finally:
+            late.cancel()
+            running.kill()
+    lines = done.stdout.splitlines()
+    # The shop opens at the same time as the first answer comes, so its line may be before or after that one.
+    opened = [line for line in lines if line.startswith("opened")]
+    rest = [line for line in lines if not line.startswith("opened")]
+    wanted = ["ready", "the page goes on", "tea: 3 coins", "no gold here", "no server", "the work panicked",
+              "tea: 3 coins"]
+    if done.returncode or opened != ["opened: Some(Ok(true))"] or rest != wanted:
+        raise SystemExit(f"server: exit {done.returncode}\n{done.stdout}{done.stderr}")
+    print("desktop app and its server: answers, errors, no server and a panic, and the page never waited")
+
+
 def pictures(work, home):
     red, blue, white = (200, 40, 0), (0, 0, 255), (255, 255, 255)
     folder = work / "pictures"
@@ -165,6 +204,7 @@ def main():
             dialogs(Path(work), home)
             pictures(Path(work), home)
             offscreen(Path(work), home)
+            calls(Path(work), home)
         except subprocess.TimeoutExpired as late:
             raise SystemExit(f"no result within 60 seconds: {late.stdout} {late.stderr}")
     lines = done.stdout.splitlines()

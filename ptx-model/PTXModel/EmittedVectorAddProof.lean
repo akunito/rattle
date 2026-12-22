@@ -38,9 +38,6 @@ def Launch.index (l : Launch) (g t : Nat) : BitVec 32 :=
 def cell (p : BitVec 64) (i : BitVec 32) : BitVec 64 :=
   p + i.setWidth 64 * 4#64
 
-/-- The bytes of `values`, as the kernel declares it: `.local .align 8 .b8 values[24]`. -/
-def valuesBytes : Nat := 24
-
 def action (l : Launch) (g t : Nat) (s : Thread) : Option Act :=
   code[s.pc]? >>= exec valuesBytes (l.env g t) s
 

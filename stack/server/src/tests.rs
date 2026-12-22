@@ -55,8 +55,13 @@ fn router(calls: Arc<AtomicUsize>) -> Router<Handler> {
 /// Answers `request` twice: arriving a byte at a time, the worst a socket
 /// can do, and all at once, so bytes past the head arrive with it. Both
 /// answers must be the same.
+///
+/// A request of a megabyte arrives in pieces of some bytes, so that it takes
+/// at most 50,000 reads: a million took longer than the server's own
+/// `TIMEOUT` on a busy machine, and the test failed with `TimedOut`.
 fn exchange(router: &Router<Handler>, request: &[u8]) -> String {
-    let answers: Vec<String> = [1, usize::MAX]
+    let small = request.len().div_ceil(50_000).max(1);
+    let answers: Vec<String> = [small, usize::MAX]
         .into_iter()
         .map(|step| {
             let mut pipe = Pipe { step, input: Cursor::new(request.to_vec()), output: Vec::new() };

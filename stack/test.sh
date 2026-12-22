@@ -47,7 +47,6 @@ CRATES=(
   "csv:csv:"
   "toml:toml:"
   "ui-web:ui_web:ui,ui_state,json"
-  "compress:compress:"
   "ui-desktop:ui_desktop:foreign,ui,ui_state,json,ui_web,compress"
   "crypto:crypto:foreign"
   "uuid:uuid:crypto"
@@ -86,6 +85,8 @@ CRATES=(
   "deploy:deploy:"
   "cbindgen:cbindgen:"
   "serverless:serverless:http,json,server,client"
+  "gpu-core:gpu_core:"
+  "gpu:gpu:gpu_core"
 )
 
 # A typo must not report success without running any tests. Check the

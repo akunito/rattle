@@ -6,7 +6,7 @@ mod webview {
     use crate::webview::offscreen::Offscreen;
     use crate::webview::{
         Act, App, Error, Follow, Happened, MAX_SIDE, Program, Request, Response, hotkey, picture, quit, run,
-        within,
+        wake, within,
     };
 
     struct Owner(#[allow(dead_code)] std::sync::Arc<()>);
@@ -36,6 +36,7 @@ mod webview {
         let kept = owned.clone();
         let result = std::thread::spawn(move || {
             quit(); // with no window, nothing
+            wake(); // the same
             run(&app(), Box::new(Owner(kept)))
         });
         assert_eq!(result.join().unwrap(), Err(Error::NotMainThread));

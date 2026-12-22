@@ -531,8 +531,11 @@ impl Windows {
         }
     }
 
-    /// The next thing to do to a real window.
+    /// The next thing to do to a real window. Work that apps started and that is done is told here.
     pub fn next(&mut self) -> Option<(u64, Act)> {
+        for (window, event) in crate::task::done() {
+            self.tell(window, &event, vec![], false);
+        }
         self.acts.pop_front()
     }
 }

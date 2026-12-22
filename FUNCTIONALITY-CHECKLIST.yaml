@@ -456,7 +456,7 @@ rows:
     rust: "rust-analyzer"
     openrattle: "No"
     issue: 1163
-    reason: "stack/lsp shows the compiler's errors as you type and answers hover, go to definition and completion by name and scope. It knows no types, so it does not resolve methods, and it has no rename, references or code actions. antt-lsp serves AnTT files."
+    reason: "stack/lsp shows the compiler's errors as you type and answers hover, go to definition, completion, references and document symbols by name and scope. It knows no types, so it does not resolve methods, it refuses a rename that needs them, and it has no code actions. antt-lsp serves AnTT files."
   - id: tool-antt-lsp
     area: tooling
     feature: "A language server for AnTT proofs"

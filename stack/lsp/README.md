@@ -13,6 +13,9 @@ with it over standard input and output. AnTT files have
 | Go to definition | The text of the crate, by names and scopes |
 | Hover: the declaration and its doc comment | The same |
 | Completion: variables, items, fields, methods, variants, keywords | The same |
+| Find references | The same, over the workspace if the name is public |
+| Document symbols: fields in their type, methods in their `impl` | The text of the file |
+| Rename | The same as references, and only where no place is in doubt |
 
 ## Errors
 
@@ -35,6 +38,37 @@ lsp -- rattle mir src/lib.rt --crate-name hello --output {out} --interface /path
 
 Without a command, everything else still works.
 
+## What it reads
+
+The files below the workspace's folder, and what the editor has open. A request
+about any other path gets no answer, also if a link in the workspace leads
+there. Of an open file outside the workspace, the files beside it are not read.
+Hidden folders, `target`, `node_modules` and links are not searched.
+
+## Rename
+
+A rename changes the text of one crate, so it must not guess. It is refused, with
+the place and the reason, as soon as one place is in doubt:
+
+- a field or method of a value, as in `p.x`, whose type only the compiler knows;
+- a name with several declarations, or one that belongs to a trait;
+- `P { x }`, which is a field and a variable at once, and `"{x}"` in a string;
+- a name that a contract, a proof, a spec, an attribute or a macro's rule has;
+- a name that another crate of the workspace has;
+- a new name that is already used in one of the files that would change;
+- a file that has the name, but is not UTF-8 or behind a link, which can make it
+  part of another crate too;
+- a file longer than 8 MiB, a folder that can't be opened, or more than 20,000
+  files, as nobody can tell whether the name is there;
+- a file outside the workspace, or one that the editor has open by another path
+  (through a link, or with other capitals), as its unsaved text could be lost.
+
+The answer has the version of each open file, so that the editor can refuse it if
+you have typed since. An editor that can't take versions gets the changes alone.
+
+Expect a refusal for most fields and for many methods. A name that only a macro's output has is not seen, so build the
+crate after a rename.
+
 ## What it does not know
 
 It has no types. `x.len` therefore leads to every field and method `len` of the
@@ -44,12 +78,79 @@ and generic parameters are not found. When the crate has no such name, the rest
 of the workspace is searched. The check needs symbolic links, so it runs on
 macOS and Linux only.
 
+For the same reason references show each place that has the name and could mean
+it, which can be too many. Better answers need three things that no step of
+`rattle` prints today: where each name was declared, the type of each
+expression, and which name of AnTT each name in a contract or proof stands for.
+
 ## Use it in an editor
 
-Build it with `stack/test.sh lsp`; with `STACK_OUT=DIR` the program is
-`DIR/lsp`. Give an editor's generic language client that path, `--` and the
-command as arguments, for files that end in `.rt`, and the folder that the
-command's paths start from as the workspace.
+Build it: `STACK_OUT=DIR stack/test.sh lsp` leaves the program at `DIR/lsp`. Open
+the folder that the check command's paths start from. The settings below run a
+program, so they belong in your own settings and not in a project's.
+
+### VS Code
+
+[editor/](editor) is an extension without dependencies. It gives `.rt` files
+highlighting, and starts the program for errors, hover, go to definition and
+completion. It is not published anywhere; start the editor with it:
+
+```
+code --extensionDevelopmentPath=/path/to/rattle/stack/lsp/editor /path/to/project
+```
+
+In your user settings:
+
+```json
+"rattle-lsp.path": "/path/to/DIR/lsp",
+"rattle-lsp.check": ["rattle", "mir", "src/lib.rt", "--crate-name", "hello", "--output", "{out}", "--interface", "/path/to/core.interface"]
+```
+
+A workspace's settings can't change these two, and the program doesn't start in
+a workspace that you have not trusted. Without a path there is only
+highlighting. The command **Rattle language server: Restart** starts the program
+again after you have built it, and its messages are in the output **Rattle
+language server**. With more than one folder in a window, the first is the
+workspace. A contract's AnTT gets a few colors only.
+
+### Editors that take a command
+
+To see errors, add `--` and the check command to the program's arguments.
+
+Neovim 0.11, in `init.lua`:
+
+```lua
+vim.filetype.add({ extension = { rt = "rattle" } })
+vim.lsp.config("rattle", { cmd = { "/path/to/DIR/lsp" }, filetypes = { "rattle" }, root_markers = { ".git" } })
+vim.lsp.enable("rattle")
+```
+
+Helix, in `languages.toml`:
+
+```toml
+[language-server.rattle]
+command = "/path/to/DIR/lsp"
+
+[[language]]
+name = "rattle"
+scope = "source.rattle"
+file-types = ["rt"]
+roots = [".git"]
+comment-token = "//"
+language-servers = ["rattle"]
+```
+
+Emacs, with Eglot:
+
+```elisp
+(define-derived-mode rattle-mode prog-mode "Rattle")
+(add-to-list 'auto-mode-alist '("\\.rt\\'" . rattle-mode))
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs '(rattle-mode "/path/to/DIR/lsp")))
+```
+
+Any other editor needs the same three things: the path, the ending `.rt` and the
+folder.
 
 Nothing here is proved. Tests: `stack/test.sh lsp`. Negative controls:
 `stack/controls.py lsp`.

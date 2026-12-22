@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -19,6 +20,8 @@ use crate::lookup::{self, Found};
 use crate::place::{path_of, plain, units, uri_of};
 use crate::report::{self, Problem};
 use crate::source::{Source, What};
+use crate::symbols::{symbols, Symbol};
+use crate::uses;
 use crate::workspace::{Open, Workspace};
 
 /// How often a check that runs, or is about to, is looked at.
@@ -34,6 +37,7 @@ const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
 const UNKNOWN_METHOD: i32 = -32601;
 const NOT_INITIALIZED: i32 = -32002;
+const REQUEST_FAILED: i32 = -32803;
 
 #[derive(PartialEq)]
 enum State {
@@ -50,6 +54,10 @@ pub struct Server {
     check: Check,
     /// The files whose problems the editor shows now.
     shown: HashSet<String>,
+    /// Whether the editor can show symbols inside one another.
+    has_tree: bool,
+    /// Whether it can take changes for one version of a file.
+    has_versions: bool,
 }
 
 /// Serves until the editor says to exit or closes the input. Gives whether it
@@ -90,7 +98,8 @@ pub fn run(mut input: impl BufRead + Send + 'static, mut output: impl Write, mut
 impl Server {
     /// `check` is the command that finds errors, or empty for none.
     pub fn new(check: Vec<String>) -> Server {
-        Server { state: State::New, workspace: Workspace::default(), check: Check::new(check), shown: HashSet::new() }
+        let (workspace, check) = (Workspace::default(), Check::new(check));
+        Server { state: State::New, workspace, check, shown: HashSet::new(), has_tree: false, has_versions: false }
     }
 
     /// Answers one message.
@@ -119,6 +128,12 @@ impl Server {
         match (&self.state, method) {
             (State::New, "initialize") => {
                 self.workspace.root = root(asked);
+                let can = |path: [&str; 3]| {
+                    let all = asked.get("capabilities");
+                    path.iter().try_fold(all?, |value, name| value.get(name)).map(|value| *value == Value::Bool(true))
+                };
+                self.has_tree = can(["textDocument", "documentSymbol", "hierarchicalDocumentSymbolSupport"]) == Some(true);
+                self.has_versions = can(["workspace", "workspaceEdit", "documentChanges"]) == Some(true);
                 self.state = State::Ready;
                 Ok(abilities())
             }
@@ -131,6 +146,10 @@ impl Server {
             (State::Ready, "textDocument/hover") => Ok(self.hover(asked).unwrap_or(Value::Null)),
             (State::Ready, "textDocument/definition") => Ok(self.definition(asked).unwrap_or(Value::Null)),
             (State::Ready, "textDocument/completion") => Ok(self.completion(asked).unwrap_or(Value::Null)),
+            (State::Ready, "textDocument/references") => Ok(self.references(asked).unwrap_or(Value::Null)),
+            (State::Ready, "textDocument/documentSymbol") => Ok(self.symbols(asked).unwrap_or(Value::Null)),
+            (State::Ready, "textDocument/prepareRename") => self.rename(asked, false),
+            (State::Ready, "textDocument/rename") => self.rename(asked, true),
             (State::Ready, _) => Err((UNKNOWN_METHOD, format!("`{method}` is not supported"))),
         }
     }
@@ -149,12 +168,13 @@ impl Server {
         let Some(path) = path_of(uri) else {
             return;
         };
+        let version = document.and_then(|d| d.get("version")).cloned().unwrap_or(Value::Null);
         match method {
             "textDocument/didOpen" => {
                 let Some(text) = document.and_then(|d| d.get("text")).and_then(Value::as_str) else {
                     return;
                 };
-                self.put(path, uri, text);
+                self.put(path, uri, version, text);
             }
             "textDocument/didChange" => {
                 // Each change holds the whole text, as `abilities` asks, so the last one counts.
@@ -164,7 +184,7 @@ impl Server {
                 let Some(text) = changes.last().and_then(|c| c.get("text")).and_then(Value::as_str) else {
                     return;
                 };
-                self.put(path, uri, text);
+                self.put(path, uri, version, text);
             }
             "textDocument/didClose" => {
                 self.workspace.open.remove(&path);
@@ -175,9 +195,9 @@ impl Server {
         self.check.change(Instant::now());
     }
 
-    fn put(&mut self, path: PathBuf, uri: &str, text: &str) {
+    fn put(&mut self, path: PathBuf, uri: &str, version: Value, text: &str) {
         let source = Rc::new(Source::new(text.to_owned()));
-        self.workspace.open.insert(path, Open { uri: uri.to_owned(), source });
+        self.workspace.open.insert(path, Open { uri: uri.to_owned(), version, source });
     }
 
     /// Starts or ends a check if it is time, and gives what to tell the editor.
@@ -280,13 +300,20 @@ impl Server {
         }
     }
 
+    /// The file that a request names, which can be any path: only an open file or
+    /// one of the workspace is read.
+    fn asked(&mut self, path: &Path) -> Option<Rc<Source>> {
+        let is_ours = self.workspace.open.contains_key(path) || self.workspace.holds(path);
+        if is_ours { self.workspace.source(path) } else { None }
+    }
+
     /// The file and the byte that a request is about.
     fn place(&mut self, asked: &Value) -> Option<(PathBuf, usize)> {
         let path = path_of(asked.get("textDocument")?.get("uri")?.as_str()?)?;
         let position = asked.get("position")?;
         let count = |name| Some(position.get(name)?.as_f64()?.max(0.0) as usize);
         let (line, column) = (count("line")?, count("character")?);
-        let source = self.workspace.source(&path)?;
+        let source = self.asked(&path)?;
         Some((path, source.lines.offset(&source.text, line, column)))
     }
 
@@ -299,12 +326,75 @@ impl Server {
     fn definition(&mut self, asked: &Value) -> Option<Value> {
         let mut places = Vec::new();
         for found in self.found(asked)? {
-            let source = self.workspace.source(&found.path)?;
-            let place = |offset| <[usize; 2]>::from(source.lines.place(&source.text, offset));
-            let range = range(place(found.at.start), place(found.at.end));
-            places.push(object([("uri", Value::String(self.uri(&found.path)?)), ("range", range)]));
+            places.push(self.location(&found.path, &found.at)?);
         }
         Some(Value::Array(places))
+    }
+
+    fn location(&mut self, path: &Path, at: &Range<usize>) -> Option<Value> {
+        let source = self.workspace.source(path)?;
+        Some(object([("uri", Value::String(self.uri(path)?)), ("range", range_of(&source, at))]))
+    }
+
+    fn references(&mut self, asked: &Value) -> Option<Value> {
+        let (path, offset) = self.place(asked)?;
+        let with_declaration = asked.get("context").and_then(|c| c.get("includeDeclaration")) != Some(&Value::Bool(false));
+        let mut places = Vec::new();
+        for one in uses::references(&mut self.workspace, &path, offset) {
+            if with_declaration || !one.is_declaration {
+                places.push(self.location(&one.path, &one.at)?);
+            }
+        }
+        Some(Value::Array(places))
+    }
+
+    fn symbols(&mut self, asked: &Value) -> Option<Value> {
+        let path = path_of(asked.get("textDocument")?.get("uri")?.as_str()?)?;
+        let source = self.asked(&path)?;
+        let tree = symbols(&source);
+        if self.has_tree {
+            return Some(Value::Array(tree.iter().map(|s| nested(&source, s)).collect()));
+        }
+        let mut list = Vec::new();
+        flat(&source, &self.uri(&path)?, &tree, None, &mut list);
+        Some(Value::Array(list))
+    }
+
+    /// The changes of a rename, or only whether there can be one.
+    fn rename(&mut self, asked: &Value, is_final: bool) -> Result<Value, (i32, String)> {
+        let failed = |why: String| (REQUEST_FAILED, why);
+        let (path, offset) = self.place(asked).ok_or_else(|| failed("there is no such place".to_owned()))?;
+        let new = asked.get("newName").and_then(Value::as_str);
+        if is_final && new.is_none() {
+            return Err(failed("there is no new name".to_owned()));
+        }
+        let new = new.filter(|_| is_final).map(|n| n.strip_prefix("r#").unwrap_or(n));
+        let edits = uses::rename(&mut self.workspace, &path, offset, new).map_err(failed)?;
+        let Some(new) = new else {
+            let source = self.workspace.source(&path);
+            let (source, touched) = source.zip(edits.iter().find(|(p, _)| *p == path)).ok_or_else(|| failed("there is no name here".to_owned()))?;
+            let here = touched.1.iter().find(|r| r.start <= offset && offset <= r.end);
+            return Ok(here.map_or(Value::Null, |at| range_of(&source, at)));
+        };
+        let mut changes = Vec::new();
+        for (path, places) in edits {
+            let (Some(source), Some(uri)) = (self.workspace.source(&path), self.uri(&path)) else {
+                return Err(failed(format!("{} can't be read", path.display())));
+            };
+            let change = |at: &Range<usize>| object([("range", range_of(&source, at)), ("newText", string(new))]);
+            // The editor refuses it if the text has changed since.
+            let version = self.workspace.open.get(&path).map_or(Value::Null, |open| open.version.clone());
+            changes.push((uri, version, Value::Array(places.iter().map(change).collect())));
+        }
+        if !self.has_versions {
+            let changes = changes.into_iter().map(|(uri, _, edits)| (uri, edits));
+            return Ok(object([("changes", Value::Object(changes.collect()))]));
+        }
+        let changes = changes.into_iter().map(|(uri, version, edits)| {
+            let document = object([("uri", Value::String(uri)), ("version", version)]);
+            object([("textDocument", document), ("edits", edits)])
+        });
+        Ok(object([("documentChanges", Value::Array(changes.collect()))]))
     }
 
     fn hover(&mut self, asked: &Value) -> Option<Value> {
@@ -369,6 +459,9 @@ fn abilities() -> Value {
         ("textDocumentSync", sync),
         ("hoverProvider", Value::Bool(true)),
         ("definitionProvider", Value::Bool(true)),
+        ("referencesProvider", Value::Bool(true)),
+        ("documentSymbolProvider", Value::Bool(true)),
+        ("renameProvider", object([("prepareProvider", Value::Bool(true))])),
         ("completionProvider", object([("triggerCharacters", triggers)])),
     ]);
     object([("capabilities", abilities), ("serverInfo", object([("name", string("rattle-lsp"))]))])
@@ -388,10 +481,56 @@ fn completion_kind(what: What) -> i32 {
     }
 }
 
+/// The protocol's number for each kind of symbol, which are not those of completion.
+fn symbol_kind(symbol: &Symbol) -> i32 {
+    match symbol.what {
+        None => 19,
+        Some(What::Mod) => 2,
+        Some(What::Fn) if symbol.is_method => 6,
+        Some(What::Fn | What::Macro) => 12,
+        Some(What::Field) => 8,
+        Some(What::Enum) => 10,
+        Some(What::Trait) => 11,
+        Some(What::Const | What::Static) => 14,
+        Some(What::Variant) => 22,
+        Some(What::Struct | What::Union | What::Type) => 23,
+    }
+}
+
+fn nested(source: &Source, symbol: &Symbol) -> Value {
+    object([
+        ("name", string(&symbol.name)),
+        ("kind", number(symbol_kind(symbol))),
+        ("range", range_of(source, &symbol.whole)),
+        ("selectionRange", range_of(source, &symbol.at)),
+        ("children", Value::Array(symbol.inside.iter().map(|s| nested(source, s)).collect())),
+    ])
+}
+
+/// For an editor that knows no tree: each symbol with the name of the one around it.
+fn flat(source: &Source, uri: &str, symbols: &[Symbol], around: Option<&str>, list: &mut Vec<Value>) {
+    for symbol in symbols {
+        let location = object([("uri", string(uri)), ("range", range_of(source, &symbol.whole))]);
+        let mut entries = vec![
+            ("name", string(&symbol.name)),
+            ("kind", number(symbol_kind(symbol))),
+            ("location", location),
+        ];
+        entries.extend(around.map(|name| ("containerName", string(name))));
+        list.push(object(entries));
+        flat(source, uri, &symbol.inside, Some(&symbol.name), list);
+    }
+}
+
 /// Backticks that do not occur in the code, as many as it takes.
 fn fence(code: &str) -> String {
     let longest = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     "`".repeat(longest.max(2) + 1)
+}
+
+fn range_of(source: &Source, at: &Range<usize>) -> Value {
+    let place = |offset| <[usize; 2]>::from(source.lines.place(&source.text, offset));
+    range(place(at.start), place(at.end))
 }
 
 fn range(start: [usize; 2], end: [usize; 2]) -> Value {

@@ -8,11 +8,14 @@ import contextlib
 import datetime as dt
 import io
 import json
+import os
 import sys
 import tempfile
+import textwrap
 import unittest
 from unittest import mock
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import automerge_gate as G  # noqa: E402
@@ -489,13 +492,36 @@ class Wiring(unittest.TestCase):
         self.assertIn("      actions: read", changes)
         self.assertEqual(KINDS["antt.yml"], "tests")
 
-    def test_the_required_check_reports_a_run_that_waits_as_not_passed(self):
-        # `changes` failed and the rest skipped: ci-ok must still run and fail,
-        # never skip (a skipped required check reads as passed).
+    def test_the_required_check_accepts_only_success_and_skipped(self):
         ci_ok = self.job("antt.yml", "ci-ok")
+        # A skipped required check reads as passed, so it must always run.
         self.assertIn("    if: always()\n", ci_ok)
         self.assertIn("changes", S.job_needs(ci_ok))
-        self.assertIn("""grep -qE '"(failure|cancelled)"'""", ci_ok)
+        self.assertIn("        shell: python\n", ci_ok)
+        self.assertIn("RESULTS: ${{ toJSON(needs.*.result) }}", ci_ok)
+        script = compile(textwrap.dedent(ci_ok.split("        run: |\n", 1)[1]), "ci-ok", "exec")
+        cases = (
+            ('["success", "success", "success", "success"]', True),
+            ('["success", "skipped", "skipped", "success"]', True),
+            ('["failure", "skipped", "skipped", "skipped"]', False),  # `changes` denied a slot
+            ('["success", "abandoned", "skipped", "success"]', False),
+            ('["success", "cancelled", "skipped", "success"]', False),
+            ('["success", null, "skipped", "success"]', False),
+            ('[]', False),
+            ('{"macos": "success"}', False),
+            ('invalid JSON', False),
+        )
+        for results, accepted in cases:
+            with self.subTest(results=results), mock.patch.dict(os.environ, RESULTS=results), contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    exec(script, {})
+                except SystemExit as error:
+                    self.assertFalse(accepted)
+                    self.assertNotIn(error.code, (None, 0))
+                except json.JSONDecodeError:
+                    self.assertFalse(accepted)
+                else:
+                    self.assertTrue(accepted)
 
     def test_the_landing_gate_is_the_long_job_the_bot_waits_for(self):
         landing = self.job("landing.yml", "landing")

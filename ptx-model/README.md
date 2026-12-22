@@ -91,17 +91,30 @@ is about that text:
 > covers, and no cell outside the result changes.
 
 - `PTXModel/Emitted.lean` has the instructions of that file, what each does to one thread, and a reader of the text.
-- `PTXModel/EmittedVectorAdd.lean` has the kernel's instructions, and a `#guard` that they are what the reader gets
-  from the file.
+- `PTXModel/EmittedVectorAdd.lean` has the kernel's instructions, the size of its `values` and the types of its
+  parameters, each with a `#guard` that it is what the reader gets from the file.
 - `PTXModel/EmittedVectorAddTests.lean` runs a small launch in the model.
 
-`lake` doesn't watch the `.ptx` file, so build from clean after changing it. Nothing yet checks that the file is still
-what `emit_ptx` writes: that kernel is not on `main`.
+`emitted/saxpy.ptx` is what it wrote for `saxpy`, which reads the number it then writes, so doing an item twice would
+give another result. The theorem `saxpy` of `PTXModel/EmittedSaxpyProof.lean`:
 
-What the theorem does not say:
+> For every memory and every launch of at most 2³² threads, on arrays `x` and `y` that start at multiples of 4 and are
+> the same or share no cell, and for every order of the threads' instructions that gives each thread 50 turns or more:
+> nothing but the two arrays is touched, every thread returns, `y[i]` becomes `a * x[i] + y[i]` at each `i` below `n`
+> that the grid covers, and no other cell changes.
 
-- It is about this file, not about `emit_ptx`: another kernel, or another output for this one, needs its own proof.
-- What each instruction does is written by hand. `add.rn.f32` is taken to be Lean's addition of `Float32`.
+`PTXModel/Elementwise.lean` has what does not depend on the kernel: a kernel whose thread `i` reads at `i` and writes
+one number at `i` only has to show what one thread does alone, and `Elementwise.runs` says what the launch does under
+every interleaving. `EmittedSaxpy.lean` and `EmittedSaxpyTests.lean` are as for `vector_add`.
+
+`lake` doesn't watch the `.ptx` file, so build from clean after changing it. Nothing yet checks that the files are still
+what `emit_ptx` writes: those kernels are not on `main`.
+
+What the theorems do not say:
+
+- Each is about its file, not about `emit_ptx`: another kernel, or another output for this one, needs its own proof.
+- What each instruction does is written by hand. `add.rn.f32` and `mul.rn.f32` are taken to be Lean's addition and
+  multiplication of `Float32`.
 - Memory is one cell of 4 bytes after another, and one instruction happens at a time. PTX's weaker order of memory is
   not modeled, though no thread reads a cell that another writes.
 - The addresses of a thread's own memory are taken to be apart from every global address.

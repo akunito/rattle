@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use crate::lexer::{lex, Kind, Token};
+use crate::lexer::{lex, Kind, Lexed, Token};
 use crate::place::Lines;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +34,8 @@ pub struct Decl {
     pub at: Range<usize>,
     /// The part that hover shows.
     pub shown: Range<usize>,
+    /// All of it, from its attributes to its last brace.
+    pub whole: Range<usize>,
     pub docs: String,
     /// The type, trait or module whose braces it is in.
     pub owner: Option<String>,
@@ -51,6 +53,15 @@ pub struct Bind {
     pub live: Range<usize>,
 }
 
+/// An `impl` with braces.
+#[derive(Debug)]
+pub struct Impl {
+    /// Its text before the braces.
+    pub head: Range<usize>,
+    pub whole: Range<usize>,
+    pub is_of_trait: bool,
+}
+
 #[derive(Debug)]
 pub struct Source {
     pub text: String,
@@ -61,6 +72,11 @@ pub struct Source {
     pub binds: Vec<Bind>,
     /// The braces of each impl, trait and module, with its name.
     pub owners: Vec<(String, Range<usize>)>,
+    pub impls: Vec<Impl>,
+    imports: Vec<Range<usize>>,
+    attributes: Vec<Range<usize>>,
+    clauses: Vec<Range<usize>>,
+    pairs: Vec<usize>,
 }
 
 /// How deeply modules and impls are read inside one another.
@@ -79,19 +95,61 @@ impl Source {
     pub fn new(text: String) -> Source {
         let lexed = lex(&text);
         let pairs = pairs(&lexed.tokens);
+        let clauses = clauses(&text, &lexed.tokens, &pairs);
         let mut reader = Reader {
             text: &text,
             tokens: &lexed.tokens,
             pairs: &pairs,
+            clauses: &clauses,
             docs: &lexed.docs,
             decls: Vec::new(),
             owners: Vec::new(),
             binds: Vec::new(),
+            impls: Vec::new(),
+            imports: Vec::new(),
+            attributes: Vec::new(),
         };
         reader.items(0, lexed.tokens.len(), None, 0);
         reader.variables();
-        let Reader { decls, owners, binds, .. } = reader;
-        Source { lines: Lines::new(&text), text, tokens: lexed.tokens, comments: lexed.comments, decls, binds, owners }
+        let Reader { decls, owners, binds, impls, imports, attributes, .. } = reader;
+        let places = |tokens: (usize, &usize)| lexed.tokens[tokens.0].start..lexed.tokens[*tokens.1].end;
+        let clauses = clauses.iter().enumerate().filter(|(from, to)| from < to).map(places).collect();
+        let lines = Lines::new(&text);
+        let Lexed { tokens, comments, .. } = lexed;
+        Source { text, lines, tokens, comments, decls, binds, owners, impls, imports, attributes, clauses, pairs }
+    }
+
+    /// Whether a place is in a contract, a ghost or a `prove!`, which hold AnTT.
+    pub fn in_clause(&self, offset: usize) -> bool {
+        self.clauses.iter().any(|r| r.contains(&offset))
+    }
+
+    pub fn in_import(&self, offset: usize) -> bool {
+        self.imports.iter().any(|r| r.contains(&offset))
+    }
+
+    pub fn in_attribute(&self, offset: usize) -> bool {
+        self.attributes.iter().any(|r| r.contains(&offset))
+    }
+
+    /// Whether a trait has it, or an `impl` of one.
+    pub fn is_of_trait(&self, decl: &Decl) -> bool {
+        let at = decl.at.start;
+        let is_member = decl.member && matches!(decl.what, What::Fn | What::Const | What::Type);
+        let in_trait = self.decls.iter().any(|d| d.what == What::Trait && d.at != decl.at && d.whole.contains(&at));
+        is_member && (in_trait || self.impls.iter().any(|i| i.is_of_trait && i.whole.contains(&at)))
+    }
+
+    /// The closest bracket that is open where a token starts.
+    pub fn opening(&self, token: usize) -> Option<usize> {
+        let mut at = token;
+        while let Some(before) = at.checked_sub(1) {
+            if self.pairs[before] > before {
+                return Some(before);
+            }
+            at = self.pairs[before];
+        }
+        None
     }
 
     pub fn word(&self, token: usize) -> Option<&str> {
@@ -160,14 +218,79 @@ fn pairs(tokens: &[Token]) -> Vec<usize> {
     pairs
 }
 
+/// For each token that starts a clause, such as `ensures same { .. }`, its last
+/// one, and for any other the token itself. As the compiler's own search
+/// (compiler/syntax/expand/src/antt_text.rt), it goes by the tokens alone.
+fn clauses(text: &str, tokens: &[Token], pairs: &[usize]) -> Vec<usize> {
+    let mut ends: Vec<usize> = (0..tokens.len()).collect();
+    let word = |at| word(text, tokens, at);
+    let is = |at, marks: &str| is(tokens, at, marks);
+    let clause = |at: usize, in_header: bool| {
+        let mut open = at + 1;
+        match word(at)? {
+            "ensures" | "requires" => {}
+            "always" | "canceled" | "panics_only_if" | "spec" | "total_if" if in_header => {}
+            "for" if in_header && tokens.get(open).is_some_and(|t| t.kind == Kind::Literal) => open += 1,
+            "logic" if in_header && word(open).is_some() => return Some(open),
+            "prove" if is(open, "!") => open += 1,
+            "ghost" if word(open).is_some() && (is(open + 1, ":") || is(open + 1, "=")) => open += 2,
+            "ghost" => {}
+            _ => return None,
+        }
+        if is(open, "*") {
+            open += 1;
+        }
+        if word(open).is_some() {
+            open += 1;
+        }
+        if !is(open, "{") {
+            return None;
+        }
+        // `ghost x: { TYPE } = { VALUE }`.
+        while is(pairs[open] + 1, "=") && is(pairs[open] + 2, "{") {
+            open = pairs[open] + 2;
+        }
+        Some(pairs[open].min(tokens.len() - 1))
+    };
+    let mut at = 0;
+    while at < tokens.len() {
+        if let Some(end) = clause(at, false) {
+            ends[at] = end;
+            at = end;
+        } else if word(at) == Some("fn") && word(at + 1).is_some() {
+            // Its header, up to its body.
+            let mut next = at + 2;
+            while next < tokens.len() && !["{", ";", "}", ")", "]"].iter().any(|m| is(next, m)) {
+                if let Some(end) = clause(next, true) {
+                    ends[next] = end;
+                    next = end;
+                } else {
+                    next = pairs[next].max(next);
+                }
+                next += 1;
+            }
+        }
+        // A clause of the header is known by now.
+        at = ends[at].max(at) + 1;
+        while at < tokens.len() && ends[at] > at {
+            at = ends[at] + 1;
+        }
+    }
+    ends
+}
+
 struct Reader<'a> {
     text: &'a str,
     tokens: &'a [Token],
     pairs: &'a [usize],
+    clauses: &'a [usize],
     docs: &'a [(usize, String)],
     decls: Vec<Decl>,
     owners: Vec<(String, Range<usize>)>,
     binds: Vec<Bind>,
+    impls: Vec<Impl>,
+    imports: Vec<Range<usize>>,
+    attributes: Vec<Range<usize>>,
 }
 
 /// The owner of the items that are being read, and whether it is a type or trait.
@@ -182,8 +305,11 @@ impl<'a> Reader<'a> {
         is(self.tokens, at, marks)
     }
 
-    /// The token after this one, or after its group if it opens one.
+    /// The token after this one, or after its group or clause if it starts one.
     fn after(&self, at: usize) -> usize {
+        if let Some(&end) = self.clauses.get(at).filter(|&&end| end > at) {
+            return end + 1;
+        }
         if self.is(at, "(") || self.is(at, "[") || self.is(at, "{") { self.pairs[at].max(at) + 1 } else { at + 1 }
     }
 
@@ -206,7 +332,8 @@ impl<'a> Reader<'a> {
 
     /// The declaration whose attributes start at `first`, whose own text starts
     /// at `start` and ends before the token `end`, and whose name is at `name`.
-    fn declare(&mut self, what: What, [first, start, name, end]: [usize; 4], owner: Owner) {
+    /// Its last brace, if it has more than that, is before `all`.
+    fn declare(&mut self, what: What, [first, start, name, end, all]: [usize; 5], owner: Owner) {
         let Some(token) = self.tokens.get(name).filter(|t| t.kind == Kind::Word) else {
             return;
         };
@@ -220,6 +347,7 @@ impl<'a> Reader<'a> {
             what,
             at: token.start..token.end,
             shown: self.start(start)..last,
+            whole: self.start(first)..self.end(all.saturating_sub(1).max(name)).max(last),
             docs: docs.join("\n"),
             owner: owner.map(|(name, _)| name.to_owned()),
             member: owner.is_some_and(|(_, member)| member),
@@ -239,7 +367,7 @@ impl<'a> Reader<'a> {
 
     /// Reads one item, and gives the token after it.
     fn item(&mut self, first: usize, end: usize, owner: Owner, depth: usize) -> usize {
-        let start = self.after_attributes(first, end);
+        let start = self.attributes(first, end);
         let mut at = start;
         if self.word(at) == Some("pub") {
             at += 1;
@@ -268,16 +396,21 @@ impl<'a> Reader<'a> {
             Some("static") => {
                 let name = if self.word(name) == Some("mut") { name + 1 } else { name };
                 let stop = self.find(name, end, &[";"]);
-                self.declare(What::Static, [first, start, name, stop], owner);
+                self.declare(What::Static, [first, start, name, stop, stop + 1], owner);
                 return stop + 1;
             }
             Some("mod") => What::Mod,
             Some("macro_rules") if self.is(name, "!") => {
-                self.declare(What::Macro, [first, start, name + 1, name + 2], None);
-                return self.after(name + 2);
+                let end = self.after(name + 2);
+                self.declare(What::Macro, [first, start, name + 1, name + 2, end], None);
+                return end;
             }
-            Some("use") => return self.find(name, end, &[";"]) + 1,
-            Some("impl") => return self.implementation(name, end, depth),
+            Some("use") => {
+                let stop = self.find(name, end, &[";"]);
+                self.imports.push(self.start(at)..self.start(stop));
+                return stop + 1;
+            }
+            Some("impl") => return self.implementation([first, start, name], end, depth),
             // The items of `extern "C" { }`.
             _ if at > start && self.is(at, "{") => {
                 self.items(at + 1, self.pairs[at].min(end), owner, depth + 1);
@@ -290,7 +423,7 @@ impl<'a> Reader<'a> {
         }
         if matches!(what, What::Type | What::Const) {
             let stop = self.find(name, end, &[";"]);
-            self.declare(what, [first, start, name, stop], owner);
+            self.declare(what, [first, start, name, stop, stop + 1], owner);
             return stop + 1;
         }
         let stop = self.find(name, end, &["{", ";"]);
@@ -298,7 +431,7 @@ impl<'a> Reader<'a> {
         let whole = matches!(what, What::Struct | What::Enum | What::Union)
             && self.text[self.start(start)..self.end(close)].lines().count() <= MAX_SHOWN;
         let shown_to = if whole && close > stop { close + 1 } else { stop };
-        self.declare(what, [first, start, name, shown_to], owner);
+        self.declare(what, [first, start, name, shown_to, close + 1], owner);
         let of = self.word(name).unwrap_or("");
         match what {
             What::Fn if close > stop => self.items(stop + 1, close, None, depth + 1),
@@ -313,6 +446,15 @@ impl<'a> Reader<'a> {
         close + 1
     }
 
+    /// Steps over the attributes at `at`, and notes where they are.
+    fn attributes(&mut self, at: usize, end: usize) -> usize {
+        let after = self.after_attributes(at, end);
+        if after > at {
+            self.attributes.push(self.start(at)..self.end(after - 1));
+        }
+        after
+    }
+
     fn after_attributes(&self, mut at: usize, end: usize) -> usize {
         while at < end && self.is(at, "#") {
             let open = if self.is(at + 1, "!") { at + 2 } else { at + 1 };
@@ -325,14 +467,14 @@ impl<'a> Reader<'a> {
     }
 
     /// `impl<T> Trait for some::Type<T> where .. { .. }`, from after the first word.
-    fn implementation(&mut self, at: usize, end: usize, depth: usize) -> usize {
+    fn implementation(&mut self, [first, start, at]: [usize; 3], end: usize, depth: usize) -> usize {
         let open = self.find(at, end, &["{", ";"]);
         if !self.is(open, "{") {
             return open + 1;
         }
         let close = self.pairs[open].min(end);
         // The last name outside `<>`, starting again at each `for`.
-        let (mut angles, mut of) = (0usize, None);
+        let (mut angles, mut of, mut is_of_trait) = (0usize, None, false);
         for i in at..open {
             if self.is(i, "<") {
                 angles += 1;
@@ -340,23 +482,29 @@ impl<'a> Reader<'a> {
                 angles = angles.saturating_sub(1);
             } else if angles == 0 {
                 match self.word(i) {
-                    Some("for") => of = None,
+                    Some("for") => (of, is_of_trait) = (None, true),
                     Some("where") => break,
                     Some("dyn" | "mut" | "const") | None => {}
                     name => of = name,
                 }
             }
         }
+        self.impls.push(Impl {
+            head: self.start(start)..self.end(open - 1),
+            whole: self.start(first)..self.end(close),
+            is_of_trait,
+        });
         if let Some(of) = of {
             self.owners.push((of.to_owned(), self.start(open)..self.start(close)));
         }
-        self.items(open + 1, close, of.map(|of| (of, true)), depth + 1);
+        // Of `impl T for ()`, the owner has no name.
+        self.items(open + 1, close, Some((of.unwrap_or(""), true)), depth + 1);
         close + 1
     }
 
     fn fields(&mut self, mut at: usize, end: usize, of: &str) {
         while at < end {
-            let start = self.after_attributes(at, end);
+            let start = self.attributes(at, end);
             let mut name = start;
             if self.word(name) == Some("pub") {
                 name += 1;
@@ -370,7 +518,7 @@ impl<'a> Reader<'a> {
                 stop = self.find(stop + 1, end, &[","]);
             }
             if self.is(name + 1, ":") {
-                self.declare(What::Field, [at, start, name, stop], Some((of, true)));
+                self.declare(What::Field, [at, start, name, stop, stop], Some((of, true)));
             }
             at = stop + 1;
         }
@@ -378,14 +526,15 @@ impl<'a> Reader<'a> {
 
     fn starts_field(&self, at: usize, end: usize) -> bool {
         let at = self.after_attributes(at, end);
-        at >= end || self.word(at) == Some("pub") || (self.word(at).is_some() && self.is(at + 1, ":") && !self.is(at + 1, "::"))
+        let is_ghost = self.clauses.get(at).is_some_and(|&last| last > at);
+        at >= end || is_ghost || self.word(at) == Some("pub") || (self.word(at).is_some() && self.is(at + 1, ":") && !self.is(at + 1, "::"))
     }
 
     fn variants(&mut self, mut at: usize, end: usize, of: &str) {
         while at < end {
-            let start = self.after_attributes(at, end);
+            let start = self.attributes(at, end);
             let stop = self.find(start, end, &[","]);
-            self.declare(What::Variant, [at, start, start, stop], Some((of, true)));
+            self.declare(What::Variant, [at, start, start, stop, stop], Some((of, true)));
             if self.is(start + 1, "{") {
                 self.fields(start + 2, self.pairs[start + 1].min(end), of);
             }
@@ -396,7 +545,14 @@ impl<'a> Reader<'a> {
     /// Finds every variable of the file, in one pass over its tokens.
     fn variables(&mut self) {
         let mut open: Vec<usize> = Vec::new();
-        for at in 0..self.tokens.len() {
+        let mut next = 0;
+        while next < self.tokens.len() {
+            let at = next;
+            next += 1;
+            if self.clauses[at] > at {
+                next = self.clauses[at] + 1;
+                continue;
+            }
             while open.last().is_some_and(|&o| self.pairs[o] <= at) {
                 open.pop();
             }
@@ -433,7 +589,9 @@ impl<'a> Reader<'a> {
             return false;
         };
         match self.tokens[before].kind {
-            Kind::Mark(mark) => b"(,={;[}>".contains(&mark),
+            // Not the `>` of a type, as in `|x: Vec<u8>|`.
+            Kind::Mark(b'>') => before > 0 && self.is(before - 1, "=>"),
+            Kind::Mark(mark) => b"(,={;[}".contains(&mark),
             Kind::Word => matches!(self.word(before), Some("move" | "return" | "async" | "static" | "else")),
             _ => false,
         }
@@ -464,12 +622,14 @@ impl<'a> Reader<'a> {
         self.pattern(at + 1..stop, live);
     }
 
-    /// The parameters of a function whose name is at `at`, live in its body.
+    /// The parameters of a function whose name is at `at`, live in its contract
+    /// and its body.
     fn parameters(&mut self, at: usize, block: usize) {
         let list = self.find(at, block, &["(", "{", ";"]);
         let body = self.find(list, block, &["{", ";"]);
-        if self.is(list, "(") && self.is(body, "{") {
-            self.typed_patterns(list + 1..self.pairs[list], false, body..self.pairs[body]);
+        if self.is(list, "(") {
+            let end = if self.is(body, "{") { self.pairs[body] } else { body };
+            self.typed_patterns(list + 1..self.pairs[list], false, self.pairs[list] + 1..end);
         }
     }
 

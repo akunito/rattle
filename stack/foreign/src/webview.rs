@@ -11,7 +11,7 @@
 //! links this crate, and none of them should load WebKit.
 //!
 //! Every Objective-C object here is used on the main thread only: `run` refuses any other thread, and AppKit
-//! and WebKit call the methods below on the main thread.
+//! and WebKit call the methods below on the main thread. Another thread can only `wake` the program.
 
 pub mod hotkey;
 pub mod menu;
@@ -231,6 +231,8 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
+    pub(crate) fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
+    pub(crate) static _dispatch_main_q: c_void;
     pub(crate) fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
     fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
     static _NSConcreteStackBlock: [*const c_void; 32];
@@ -1004,6 +1006,20 @@ pub fn evaluate(window: u64, script: &str) -> bool {
     // means that nobody asks for the result.
     crate::platform::pooled(|| unsafe { send_id_id(view, method, string(script), null_mut()) });
     true
+}
+
+/// Has the program asked soon what it wants (`Program::next`), on the main thread and from its event loop. This is the
+/// one function here for any thread. When no program runs by then, nothing happens.
+pub fn wake() {
+    // SAFETY: the main queue may be given work on any thread. It runs `woken` on the main thread, with a pointer that
+    // is not used.
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, null_mut(), woken) };
+}
+
+unsafe extern "C" fn woken(_: *mut c_void) {
+    if RUNNING.get() {
+        crate::platform::pooled(settle);
+    }
 }
 
 /// Ends the event loop, so that `run` closes every window and returns. Safe to call while a request is being
