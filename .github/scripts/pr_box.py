@@ -16,6 +16,14 @@ line is enough: the sweep starts the tests again in their turn (ci_slots.py pump
 and automerge_bot.py the other held runs. The landing gate has no box of its
 own: it starts only after the tests passed.
 
+An agent that writes or sends the pull request answers for it too, in a ticked
+line of its own under "LLM use" that names it (the owner, 23 Dec 2026):
+
+    - [x] Agent: Claude Code (claude-opus-5-5) declares that the checks passed on what it submits.
+
+Only a pull request that ticks "No LLM was used" goes without it. When a check
+fails, the agent helps the person it works for to get it green, then submits.
+
 A later commit does not need a new line: the quick checks (`repo` in antt.yml)
 run on every push and still go first. The line is the author's word, not
 proof; what it stops is a pull request nobody ran anything on.
@@ -35,10 +43,13 @@ import subprocess
 import sys
 
 import trusted_base
+from model_declaration import declaration_problem
 
 COMMAND = "tools/check.py"
 # Pull requests opened before the box existed never saw it.
 SINCE = "2026-12-22T21:00:00Z"
+# The same for the agent's own line.
+AGENT_SINCE = "2026-12-23T12:00:00Z"
 # One question to GitHub lists at most this many commits or files of a pull request.
 LISTED = 100
 OWNER = "noler-projects"
@@ -54,6 +65,38 @@ LINE = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s(?![^\n]*\b(?:red|not|failed|fails)\b)
 
 # The box in any state: not ticked, ticked with no commit, or answered with a failure.
 ANSWER = re.compile(r"^\s*[-*+]\s+\[[ xX]\]\s[^\n]*" + re.escape(COMMAND), re.M)
+
+DECLARES = "declares that the checks passed on what it submits"
+AGENT = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s+Agent:[ \t]*([^\n]*?)\s+" + DECLARES + r"\.?\s*$", re.M)
+NO_LLM = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s+No LLM was used\b", re.M)
+LLM = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s+An LLM helped\b", re.M)
+# Said to an agent whose checks are not green: by this gate and by tools/check.py.
+HELP = ("If you are an agent: help the person you work for, who may not know how to run the checks. "
+        f"Run `python3 {COMMAND}` for them, say in plain words what failed and why, fix it or guide them "
+        "one step at a time through what only they can do, and run it again until it passes. Then submit again. "
+        "Never tick a box for a check that did not pass, and never weaken a check to make it pass.")
+
+
+def agent_line(name="HARNESS (MODEL)"):
+    """The line the agent that sends the pull request ticks for itself."""
+    return f"- [x] Agent: {name} {DECLARES}."
+
+
+def agent_problem(body):
+    """Why the agent's own declaration is missing or wrong, or None."""
+    text = shown(body)
+    if NO_LLM.search(text) and not LLM.search(text):
+        return None
+    names = AGENT.findall(text)
+    if not names:
+        return ("The agent that wrote or sent this pull request has not declared that the checks passed. It ticks this "
+                f"line itself, with its own name, under LLM use: {agent_line('Claude Code (claude-opus-5-5)')} "
+                "If no LLM was used, tick `No LLM was used` instead.")
+    for name in names:
+        wrong = declaration_problem(name)
+        if wrong:
+            return f"The agent's line must name the agent: {wrong}."
+    return None
 
 
 def receipt(commit):
@@ -106,7 +149,7 @@ def problem(pr):
         return None
     how = (f"Run `python3 {COMMAND}` on your last commit, fix what it reports, and put the line it prints "
            f"under Checklist in the description, like: {receipt('0123456789ab')} "
-           "CI then starts by itself within about ten minutes; no new push is needed.")
+           "CI then starts by itself within about ten minutes; no new push is needed.\n\n" + HELP)
     shas, commits = named(pr.get("body")), pr["commits"]
     if not shas:
         if ANSWER.search(shown(pr.get("body"))):
@@ -115,6 +158,9 @@ def problem(pr):
         return f"The description does not show that you ran the checks. {how}"
     if len(commits) < LISTED and not any(c.startswith(s) for s in shas for c in commits):
         return f"The commit in the {COMMAND} line ({shas[0]}) is not in this pull request. {how}"
+    why = agent_problem(pr.get("body")) if pr["created_at"] >= AGENT_SINCE else None
+    if why:
+        return f"{why}\n\n{HELP}"
     return None
 
 
@@ -144,7 +190,8 @@ def main(argv):
     pr = read(os.environ["GH_REPO"], argv[0])
     why = problem(pr)
     if why:
-        print(f"::error title=Run the checks first::{why}")
+        text = why.replace("\n", "%0A")  # a workflow command is one line
+        print(f"::error title=Run the checks first::{text}")
         return 1
     why = None if line_only else waits(pr)
     if why:

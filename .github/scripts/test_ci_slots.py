@@ -181,7 +181,7 @@ class Pump(unittest.TestCase):
                 "commits": ["0123456789ab" + "c" * 28], "files": ["stack/a.rs"], "started_by": []}
         with mock.patch.object(pr_box, "read", lambda repo, number: said):
             self.assertFalse(S.box_open("o/r", 7))
-            said["body"] = pr_box.receipt("0123456789ab")
+            said["body"] = pr_box.receipt("0123456789ab") + "\n- [x] No LLM was used."
             self.assertTrue(S.box_open("o/r", 7))
             said["files"] = ["tools/x.sh"]
             self.assertFalse(S.box_open("o/r", 7))

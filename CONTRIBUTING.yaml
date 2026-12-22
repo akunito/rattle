@@ -139,6 +139,12 @@ body:
   - 'Until the description has that line, with a commit of the PR in it, no long CI job starts, `trusted-base` fails, the PR can
     not merge, and the merge bot asks you to run the checks first. Adding the line starts CI within about ten minutes; you
     need not push again, and later commits need no new line. PRs opened before 22 December 2026, 21:00 UTC, are exempt.'
+  - 'The agent that writes or sends the PR declares it too: under "LLM use" it ticks, with its own harness and model,
+    `Agent: HARNESS (MODEL) declares that the checks passed on what it submits.` Without that line CI does not start either.
+    Only a PR that ticks "No LLM was used" goes without it, and PRs opened before 23 December 2026, 12:00 UTC, are exempt.'
+  - 'When a check fails, the agent helps the person it works for, who may not know how to run the checks: it runs them, says in
+    plain words what failed and why, fixes it or guides the person one step at a time, runs them again until they pass, and
+    only then submits again. It never weakens a check to make it pass.'
   - 'A PR that changes protected files (the trusted base, `.github/`, `tools/`) also waits for a person: CI on it starts after the
     owner or a core maintainer comments `/ci` or approves it. The PRs of core maintainers start at once.'
   - 'Whatever it prints as not run (no Chrome, no bash on Windows) goes under "What I could not check". To run the offline guards at

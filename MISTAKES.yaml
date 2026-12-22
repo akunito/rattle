@@ -161,6 +161,7 @@ enforcement:
   - test:antt/kernels/proved/store/src/raw/tests.rs::what_a_reset_gives_back_reads_as_zero
   pull-request-nobody-ran-the-checks-on:
   - test:.github/scripts/test_pr_box.py::test_no_line_is_sent_back_with_the_command
+  - test:.github/scripts/test_pr_box.py::test_the_agent_declares_it_too
   - test:.github/scripts/test_pr_box.py::test_every_long_workflow_starts_with_the_box
   - test:.github/scripts/test_pr_box.py::test_the_long_jobs_of_a_pull_request_wait_for_the_quick_checks
   - test:.github/scripts/test_check.py::test_every_repo_check_of_ci_runs_here

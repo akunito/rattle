@@ -35,12 +35,12 @@ class Boxes(unittest.TestCase):
         self.assertIn("python3 tools/check.py", said[0])
 
     def test_the_held_run_starts_once_the_line_is_there(self):
-        posts, said = self.go(B.pr_box.receipt("0123456789ab"))
+        posts, said = self.go(B.pr_box.receipt("0123456789ab") + "\n- [x] No LLM was used.")
         self.assertEqual([p.rsplit("/", 1)[1] for p in posts], ["rerun-failed-jobs"])
         self.assertEqual(said, [])
 
     def test_protected_files_wait_until_a_core_maintainer_starts_them(self):
-        line, files = B.pr_box.receipt("0123456789ab"), ["tools/x.sh"]
+        line, files = B.pr_box.receipt("0123456789ab") + "\n- [x] No LLM was used.", ["tools/x.sh"]
         posts, said = self.go(line, files=files)
         self.assertEqual(posts, [])
         self.assertIn("/ci", said[0])
@@ -49,7 +49,7 @@ class Boxes(unittest.TestCase):
 
     def test_a_run_that_failed_for_another_reason_is_left_alone(self):
         for change in ({"step": "success"}, {"minutes": 200}, {"run_attempt": 9}, {"name": "trusted-base"}, {"name": "antt"}):
-            self.assertEqual(self.go(B.pr_box.receipt("0123456789ab"), **change), ([], []), change)
+            self.assertEqual(self.go(B.pr_box.receipt("0123456789ab") + "\n- [x] No LLM was used.", **change), ([], []), change)
 
 
 if __name__ == "__main__":

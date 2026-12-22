@@ -512,15 +512,15 @@ rows:
     evidence: [antt/editors/tree-sitter, antt/editors/antt.tmLanguage.json]
   - id: tool-project-yaml
     area: tooling
-    feature: "antt check writes the project YAML notes a new repository needs"
+    feature: "antt init --project-notes writes the project YAML notes a repository lacks, only when asked"
     rust: "cargo new"
     openrattle: "Owner added function"
     origin: fork
     evidence: [antt/crates/antt-cli/src/project_yaml.rs, docs/templates/project-yaml]
-    test_file: antt/crates/antt-cli/src/project_yaml.rs
-    test_name: the_files_are_the_templates
-    owner_decision: "we can put blank in the repo? so people that pick up our language, have their own development checklist etc? to be filled in by their own repo agent"
-    achieved_at: 2026-12-20
+    test_file: antt/crates/antt/tests/cli_init.rs
+    test_name: a_check_writes_no_project_notes
+    owner_decision: "we can put blank in the repo? so people that pick up our language, have their own development checklist etc? to be filled in by their own repo agent (22 Dec 2026: only when the user asks for them, never from antt check)"
+    achieved_at: 2026-12-22
   - id: tool-agent-toolkit
     area: tooling
     feature: "An agent toolkit for proofs (MCP server, CI action, benchmark)"

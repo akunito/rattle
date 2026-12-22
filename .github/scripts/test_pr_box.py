@@ -15,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 RUN_BOX = 'python3 -B base/.github/scripts/pr_box.py "$PR"'
 
 
+NO_LLM = "\n- [x] No LLM was used.\n"
+LLM = "\n- [x] An LLM helped. Model(s): Claude Code (claude-opus-5-5) and what it did: code\n"
+
+
 def pr(body, created=AFTER, kind="User", commits=(SHA,), files=("stack/ui/src/lib.rs",), started_by=(), login="someone"):
     return {"body": body, "created_at": created, "user": {"type": kind, "login": login},
             "commits": list(commits), "files": list(files), "started_by": list(started_by)}
@@ -25,7 +29,36 @@ class Box(unittest.TestCase):
         return B.problem(pr(body, **kw))
 
     def test_the_printed_line_passes(self):
-        self.assertIsNone(self.held("## Checklist\r\n\r\n" + B.receipt(SHA[:12]) + "\r\n"))
+        self.assertIsNone(self.held("## Checklist\r\n\r\n" + B.receipt(SHA[:12]) + "\r\n" + NO_LLM))
+
+    def test_the_agent_declares_it_too(self):
+        line = B.receipt(SHA[:12])
+        agent = B.agent_line("Claude Code (claude-opus-5-5)")
+        self.assertIsNone(self.held(line + LLM + agent))
+        for uses in (LLM, "", LLM + NO_LLM):
+            self.assertIn("has not declared", self.held(line + uses) or "", uses)
+        self.assertIn("does not show that you ran", self.held(LLM + agent) or "", "the agent's line is not the author's")
+
+    def test_an_agent_that_does_not_say_green_or_who_it_is_is_sent_back(self):
+        line, agent = B.receipt(SHA[:12]) + LLM, B.agent_line("Claude Code (claude-opus-5-5)")
+        for answer in (agent.replace("[x]", "[ ]"), agent.replace("passed", "failed"), agent.replace("passed", "are red"),
+                       agent.replace("declares", "does not declare"), agent.replace("submits.", "submits, except two."),
+                       B.agent_line(), B.agent_line("Claude"), f"<!-- {agent} -->"):
+            self.assertIsNotNone(self.held(line + answer), answer)
+
+    def test_who_is_sent_back_reads_how_an_agent_helps_its_owner(self):
+        for body in ("", B.receipt("f" * 12), B.receipt(SHA[:12]) + LLM):
+            self.assertIn("help the person you work for", self.held(body) or "", body)
+
+    def test_a_pull_request_older_than_the_agents_line_needs_none(self):
+        self.assertIsNone(self.held(B.receipt(SHA[:12]) + LLM, created="2026-12-23T11:59:59Z"))
+
+    def test_the_refusal_is_one_workflow_command(self):
+        said = []
+        with mock.patch.object(B, "read", lambda *_: pr("")), mock.patch.dict("os.environ", GH_REPO="o/r"), \
+                mock.patch("builtins.print", lambda text, **_: said.append(text)):
+            self.assertEqual(B.main(["7"]), 1)
+        self.assertEqual((len(said), "\n" in said[0]), (1, False))
 
     def test_no_line_is_sent_back_with_the_command(self):
         for body in (None, "", "## Checklist\n- [x] I can explain every line of this PR.\n"):
@@ -51,10 +84,10 @@ class Box(unittest.TestCase):
         self.assertIn("not in this pull request", self.held(B.receipt("f" * 12)) or "")
 
     def test_an_earlier_commit_of_the_pull_request_is_enough(self):
-        self.assertIsNone(self.held(B.receipt(SHA[:12]), commits=(SHA, "e" * 40)))
+        self.assertIsNone(self.held(B.receipt(SHA[:12]) + NO_LLM, commits=(SHA, "e" * 40)))
 
     def test_a_list_github_cut_short_refuses_nobody(self):
-        self.assertIsNone(self.held(B.receipt("f" * 12), commits=["e" * 40] * B.LISTED))
+        self.assertIsNone(self.held(B.receipt("f" * 12) + NO_LLM, commits=["e" * 40] * B.LISTED))
 
     def test_bots_and_older_pull_requests_are_let_through(self):
         self.assertIsNone(self.held("", kind="Bot"))
@@ -77,6 +110,9 @@ class Box(unittest.TestCase):
         text = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
         self.assertRegex(text, r"(?m)^- \[ \] My checks are green: `tools/check\.py` passed at `COMMIT`")
         self.assertIsNotNone(self.held(text.replace("[ ]", "[x]")))
+        self.assertRegex(text, r"(?m)^- \[ \] " + re.escape(B.agent_line()[6:]))
+        filled = text.replace("[ ]", "[x]").replace("COMMIT", SHA[:12])
+        self.assertIn("must name the agent", self.held(filled.replace("- [x] No LLM was used.", "")) or "")
 
 
 class Protected(unittest.TestCase):
@@ -104,7 +140,7 @@ class Protected(unittest.TestCase):
         self.assertIsNotNone(B.waits(pr("", files=[f"stack/{n}.rs" for n in range(B.LISTED)])))
 
     def test_the_line_is_asked_for_first_and_trusted_base_asks_for_nothing_else(self):
-        said = pr(B.receipt(SHA[:12]), files=self.FILES)
+        said = pr(B.receipt(SHA[:12]) + NO_LLM, files=self.FILES)
         with mock.patch.object(B, "read", lambda *_: said), mock.patch.dict("os.environ", GH_REPO="o/r"), \
                 mock.patch("builtins.print"):
             self.assertEqual((B.main(["7"]), B.main(["--line", "7"])), (1, 0))
