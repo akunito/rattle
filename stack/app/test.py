@@ -69,6 +69,8 @@ def main():
             # The reload script fetches the markup it compares against.
             chrome.wait("performance.getEntriesByType('resource').some(e => e.name.endsWith('/index.html'))",
                         True, "the reload script started")
+            # The page's own script adds the click listener; loading ends after it ran.
+            chrome.wait("document.readyState", "complete", "the page's scripts ran")
             chrome.evaluate("window.same = true; for (let i = 0; i < 3; i++) document.getElementById('count').click()")
             chrome.wait(button, "Clicked 3 times", "three clicks")
 
