@@ -53,6 +53,7 @@ LANE = "landing.yml"
 # The step of antt.yml that runs `admit`. The pump tells a run that waits
 # for a slot from one whose tests failed by this name.
 ADMIT_STEP = "A CI slot is free for this pusher (ci_slots.py)"
+BOX_STEP = "Its author ran tools/check.py (the line in the description)"  # automerge_bot.py names it too
 ADMIT_CALL = "ci_slots.py\" admit"
 # What a long job says so that a push starts it on no machine and only the
 # pump (a run started again by GITHUB_TOKEN) really runs it.
@@ -83,7 +84,7 @@ def load_budget(text: str) -> tuple[dict[str, int], dict[str, str]]:
         else:
             raise ValueError(f"ci-budget.yaml line {n}: not `key: number` or `  file.yml: kind`")
     need = {"slots", "pr_runs", "contributor_runs", "author_runs", "matrix_parallel", "long_jobs",
-            "long_jobs_idle", "long_minutes", "light_minutes", "max_attempts", "max_starts",
+            "long_jobs_idle", "long_minutes", "light_minutes", "max_attempts", "max_waits", "max_starts",
             "max_job_reads", "enforce_after_minutes", "stall_hours", "report_job_reads"}
     if need - limits.keys():
         raise ValueError(f"ci-budget.yaml lacks {sorted(need - limits.keys())}")
@@ -150,6 +151,11 @@ def admit_main(env=os.environ, api=None) -> int:
         core = (event.get("pull_request") or {}).get("author_association") in CORE
         ok, why = admit(int(env["GITHUB_RUN_ID"]), env.get("GITHUB_ACTOR", "?"), core,
                         runs["workflow_runs"], limits)
+        if not ok:
+            def jobs_of(run_id):
+                return api(f"repos/{env['GH_REPO']}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+            ok, why = admit(int(env["GITHUB_RUN_ID"]), env.get("GITHUB_ACTOR", "?"), core,
+                            in_the_way(runs["workflow_runs"], jobs_of), limits)
     except Exception as e:  # noqa: BLE001  a slot check that cannot read never blocks a run
         print(f"::warning::ci_slots.py could not count the runs ({e}); letting this one in")
         return 0
@@ -185,12 +191,14 @@ def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[int]:
 
 
 def why_stopped(jobs: list[dict]) -> str:
-    """`deferred`, `no-machine` or `real` for a test run that ended failed."""
+    """`deferred`, `box` (pr_box.py stopped it), `no-machine` or `real` for a test run that ended failed."""
     failed = cancelled = False
     for job in jobs:
         for step in job.get("steps") or []:
             if step.get("name") == ADMIT_STEP and step.get("conclusion") == "failure":
                 return "deferred"
+            if step.get("name") == BOX_STEP and step.get("conclusion") == "failure":
+                return "box"
         if job.get("name") == "ci-ok":
             continue
         if job.get("conclusion") in ("failure", "timed_out"):
@@ -202,6 +210,31 @@ def why_stopped(jobs: list[dict]) -> str:
             else:
                 cancelled = True
     return "no-machine" if cancelled and not failed else "real"
+
+
+def only_waits_for_a_mac(jobs: list[dict]) -> bool:
+    """All that is left of the run is a job in GitHub's line for a Mac: it uses
+    none of our Linux machines, however long GitHub has no Mac."""
+    left = [j for j in jobs if j.get("status") != "completed" and j.get("name") != "ci-ok"]
+    return bool(left) and all(j.get("status") == "queued" and any(x.startswith("macos") for x in j.get("labels") or [])
+                              for j in left)
+
+
+def in_the_way(runs: list[dict], jobs_of) -> list[dict]:
+    """The runs without those that only wait for a Mac, which take no slot."""
+    return [r for r in runs if not (is_active(r) and r.get("event") == "pull_request"
+                                    and only_waits_for_a_mac(jobs_of(r["id"])))]
+
+
+def box_open(repo: str, number: int) -> bool:
+    """Whether the pull request's description now says its checks are green (pr_box.py)."""
+    import pr_box
+    try:
+        pr = pr_box.read(repo, number)
+    except (subprocess.CalledProcessError, KeyError, TypeError, ValueError) as e:
+        log(f"pump: cannot read the description of #{number} ({type(e).__name__}); it waits")
+        return False
+    return pr_box.problem(pr) is None and pr_box.waits(pr) is None
 
 
 def newest_at_head(runs: list[dict]) -> dict[str, dict]:
@@ -231,7 +264,7 @@ def waiting(prs: list[dict], runs: list[dict], limits: dict) -> list[dict]:
             continue
         if run.get("conclusion") not in ("cancelled", "failure"):
             continue
-        if run.get("run_attempt", 1) >= limits["max_attempts"]:
+        if run.get("run_attempt", 1) >= limits["max_waits"]:
             continue
         out.append({"run": run, "pr": pr["number"], "who": pusher(run),
                     "core": pr.get("author_association") in CORE,
@@ -386,8 +419,13 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         log(f"pump: starting {name}")
         return True
 
-    starts = fair(cands, tests, core_shas, limits, lambda run: why_stopped(jobs_of(run["id"])) != "real",
-                  limits["max_job_reads"], start)
+    number_of = {c["run"]["id"]: c["pr"] for c in cands}
+
+    def may_start(run):
+        why = why_stopped(jobs_of(run["id"]))
+        return box_open(repo, number_of[run["id"]]) if why == "box" else why != "real"
+
+    starts = fair(cands, in_the_way(tests, jobs_of), core_shas, limits, may_start, limits["max_job_reads"], start)
     log(f"pump: {sum(map(is_active, tests))} test run(s) going, {len(cands)} ended without a verdict or failed, "
         f"started {len(starts)}")
     for c in lanes(prs, tests, long_runs, len(cands) > len(starts), limits):
@@ -396,7 +434,7 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
     main_runs = (api(f"repos/{repo}/actions/workflows/{TESTS}/runs?branch=main&per_page=30", check=False)
                  or {}).get("workflow_runs", [])
     tip = ((api(f"repos/{repo}/git/ref/heads/main", check=False) or {}).get("object") or {}).get("sha")
-    need = tip and main_needs_run(main_runs, tip, repo, jobs_of, limits["max_attempts"])
+    need = tip and main_needs_run(main_runs, tip, repo, jobs_of, limits["max_waits"])
     if need:
         why, unfinished = need
         log(f"pump: starting a run on main: {why}")

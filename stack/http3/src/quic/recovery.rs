@@ -106,7 +106,7 @@ impl Rtt {
     }
 
     /// How long to wait for an answer before a probe, without the peer's delay.
-    fn period(&self) -> u64 {
+    pub(crate) fn period(&self) -> u64 {
         self.smoothed.saturating_add((4 * self.variation).max(GRANULARITY))
     }
 
@@ -204,6 +204,12 @@ impl Recovery {
 
     pub fn rtt(&self) -> &Rtt {
         &self.rtt
+    }
+
+    /// How long an answer may take, with the peer's delay and without the doubling
+    /// after each probe. `lifetime` and `path` count in it.
+    pub fn probe_period(&self) -> u64 {
+        self.rtt.period().saturating_add(self.max_ack_delay)
     }
 
     /// When to call `on_timeout`. It may be in the past: then call it at once.

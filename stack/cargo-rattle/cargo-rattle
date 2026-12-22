@@ -305,10 +305,25 @@ def add_from_index(args):
           "the build checks the archive against this sha256" % PROGRAM_MANIFEST)
 
 
+def refuse_add_at_workspace_root():
+    """`add` writes `packages` into the manifest here, and a workspace root holds only
+    `workspace`: refuse before the package is resolved or the manifest is changed."""
+    prog = Path.cwd() / PROGRAM_MANIFEST
+    if not prog.is_file():
+        return
+    try:
+        data = read_json(prog)
+    except (OSError, ValueError):
+        return  # the command that reads it reports what is wrong with it
+    if type(data) is dict and "workspace" in data:
+        die("%s is a workspace root: run `cargo rattle add` in a member folder" % prog)
+
+
 def cmd_add_any(args):
     """`add`: an archive URL, a package name of the index, or --path DIR."""
     if (args.url is None) == (args.path is None):
         die("add takes the archive's URL, or --path DIR for a folder, and one of the two")
+    refuse_add_at_workspace_root()
     if args.path is not None:
         return add_folder(args.path)
     if re.match(r"^(https://|file:///)", args.url):

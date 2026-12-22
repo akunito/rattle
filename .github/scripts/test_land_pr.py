@@ -21,8 +21,12 @@ class Order(unittest.TestCase):
         block = text[text.index("if ! git merge -q --no-edit origin/main; then"):]
         block = block[:block.index("\nfi\n")]
         self.assertNotIn("FORK-CHANGES.md", text)
-        self.assertIn("grep -vxF -e FORK-CHANGES.yaml -e REDTEST-CHECKLIST.yaml", block)
+        self.assertIn("grep -vxF -e FORK-CHANGES.yaml -e MISTAKES.yaml -e REDTEST-CHECKLIST.yaml", block)
+        self.assertIn("mistakes.py --resolve\n    git add MISTAKES.yaml", block)
         self.assertIn("redtest_checklist.py", block)
+        # Keeping both sides of a rewritten row leaves its old reasons twice; --tidy says each once.
+        self.assertLess(block.index("keep_both"), block.index("fork_changes.py --tidy"))
+        self.assertLess(block.index("fork_changes.py --tidy"), block.index("git add FORK-CHANGES.yaml"))
 
 
 if __name__ == "__main__":

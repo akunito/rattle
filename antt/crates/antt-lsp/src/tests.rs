@@ -1300,12 +1300,15 @@ fn lifecycle_after_shutdown_and_crlf_lines() {
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {}}),
         json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}),
+        // A late notification must not restart analysis or publish diagnostics.
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": URI, "languageId": "antt", "version": 1, "text": "bad"}}}),
         json!({"jsonrpc": "2.0", "id": "four", "method": "textDocument/hover",
                "params": {"textDocument": {"uri": URI}, "position": {"line": 0, "character": 0}}}),
         json!({"jsonrpc": "2.0", "method": "exit"}),
     ]);
     assert!(clean);
-    assert_eq!(out.len(), 4, "the early didOpen published nothing: {out:?}");
+    assert_eq!(out.len(), 4, "unexpected diagnostics: {out:?}");
     assert!(out[0]["result"]["capabilities"].is_object());
     assert_eq!(out[1]["error"]["code"], -32600, "second initialize");
     assert_eq!(out[2]["result"], Value::Null);

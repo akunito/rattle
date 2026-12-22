@@ -9,21 +9,24 @@
 # rest wait without a machine and are started in a fair order.
 
 # Linux and Windows jobs we use at once. GitHub Support raised the limit of the
-# whole organization to 40 on 22 Dec 2026 (macOS keeps its own, smaller one);
-# the other 4 are for the organization's other repositories.
-slots: 36
+# whole organization to 40 on 22 Dec 2026 (macOS keeps its own, smaller one),
+# and the owner wants all of them used (23 Dec 2026). The organization's other
+# repositories only run jobs of a minute or two.
+slots: 40
 
 # Test runs of pull requests (antt.yml) that may be waiting or running at
 # once. Each holds at most matrix_parallel stack parts and two more jobs.
-pr_runs: 6
+pr_runs: 4
 # How many of those are kept for people who are not maintainers: a
 # maintainer's pull requests, our own agents' included, never take them.
-contributor_runs: 2
+contributor_runs: 1
 # How many of those one pusher may start by pushing. The pump gives a pusher
 # more only when nobody with fewer is waiting.
-author_runs: 4
-# Parts of one matrix that may hold a machine at once.
-matrix_parallel: 4
+author_runs: 3
+# Parts of one matrix that may hold a machine at once. Fewer runs, each nearly
+# whole, use the same machines as many narrow ones and answer in half the time:
+# with 4 parts at once half the machines stood idle (22 Dec 2026).
+matrix_parallel: 9
 
 # Long jobs (over long_minutes) of pull requests at once: long_jobs while test
 # runs wait, long_jobs_idle when none does. They start only once the tests passed on the head.
@@ -34,8 +37,13 @@ long_minutes: 120
 # asking for a slot.
 light_minutes: 30
 
-# A run is started again at most this many times.
+# A long job is started again at most this many times.
 max_attempts: 5
+# A test run that waits (for a slot, or for a machine GitHub does not have) is
+# started again at most this many times; GitHub itself stops at 50. A run whose
+# tests failed is never started again. With 5, GitHub being short of Macs for
+# 75 minutes left a pull request red for good (22 Dec 2026).
+max_waits: 40
 # What one pass of the pump may do, and read (GITHUB_TOKEN has 1000 API
 # calls an hour for the whole repository).
 max_starts: 6
@@ -75,6 +83,7 @@ workflows:
   claim.yml: no-pr
   codeql.yml: no-pr
   pages.yml: no-pr
+  plan-drift.yml: no-pr
   release-stale-claims.yml: no-pr
   upstream-sync.yml: no-pr
   welcome.yml: no-pr

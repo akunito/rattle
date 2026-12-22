@@ -29,10 +29,12 @@ document: FUNCTIONALITY-CHECKLIST
 #   a ruling. "Others" needs a factual reason and never hides open work.
 # - A new feature someone asks for gets a row at once, as "No", with the issue
 #   that tracks it. Never add a row to make the file look complete.
-# - After any edit run the checker; it recounts the totals and fails on a bad
-#   row, a missing path or test, or a deleted row:
-#     python3 -B .github/scripts/functionality_checklist.py --fix
+# - After any edit run the checker; it fails on a bad row, a missing path or
+#   test, or a deleted row:
 #     python3 -B .github/scripts/functionality_checklist.py --check
+# - This file holds NO totals. Stored counts made every two pull requests that
+#   touched a row conflict on the same lines. To see them:
+#     python3 -B .github/scripts/functionality_checklist.py --count
 
 meta:
   created: 2026-12-20
@@ -49,14 +51,6 @@ meta:
   areas: [language, compiler, proofs, library, tooling, frontend, backend, cloud, platform, compute]
   columns: id / area / feature / rust / openrattle / origin / evidence / test_file / test_name / issue / reason / owner_decision / achieved_at
   checker: python3 -B .github/scripts/functionality_checklist.py --check
-  row_count: 523
-  openrattle_state_counts:
-    "Yes": 266
-    "No": 248
-    "Owner don't need it": 7
-    "Owner added function": 1
-    "Owner override": 0
-    "Others": 1
 
 rows:
   # ------------------------------------------------------------------
@@ -169,9 +163,14 @@ rows:
     area: language
     feature: "include_bytes! and include_str!"
     rust: "include_bytes!, include_str!"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 231
-    reason: "REFERENCE.md lists include_bytes! as missing; a web app wants to embed its assets."
+    origin: fork
+    evidence: [rattle/compiler/driver/src/modules/included.rt, rattle/docs/REFERENCE.md]
+    test_file: rattle/tests/unproved/sessions.sh
+    test_name: include_bytes
+    reason: "The file must lie inside the folder of the crate's root. No CI job runs rattle/tests yet (#640)."
+    achieved_at: 2026-12-22
   - id: lang-build-scripts
     area: language
     feature: "Build scripts that run before a crate compiles"
@@ -210,7 +209,7 @@ rows:
     feature: "A first hello world built and timed against Rust"
     rust: "cargo new; cargo run"
     openrattle: "No"
-    issue: 10
+    issue: 1371
     reason: "Built, run and timed against Rust on x86-64 Linux with the fork's own unverified bootstrapped compiler; the programs, script, raw numbers and caveats are in rattle/docs/hello-world-timing.md. It stays No: no test fails when a number moves, the machine was loaded, the compiler is unverified, and the issue's comment and tutorial PR are not done."
   - id: compiler-reproducible-bootstrap
     area: compiler
@@ -231,7 +230,35 @@ rows:
     feature: "Download a prebuilt compiler and checker"
     rust: "rustup"
     openrattle: "No"
-    issue: 10
+    issue: 1371
+  - id: compiler-library-outputs
+    area: compiler
+    feature: "Build a library that C can link: shared and static"
+    rust: "crate-type = [cdylib, staticlib]"
+    openrattle: "No"
+    issue: 1363
+    reason: "rattle builds programs and its own libraries only."
+  - id: compiler-lto
+    area: compiler
+    feature: "Link-time optimization across crates"
+    rust: "-C lto"
+    openrattle: "No"
+    issue: 1364
+    reason: "Each unit is optimized by itself."
+  - id: compiler-pgo
+    area: compiler
+    feature: "Profile-guided optimization"
+    rust: "-C profile-generate, -C profile-use"
+    openrattle: "No"
+    issue: 1364
+    reason: "There is no way to record a profile or to use one."
+  - id: tool-playground
+    area: tooling
+    feature: "Try the language in a browser"
+    rust: "play.rust-lang.org"
+    openrattle: "No"
+    issue: 1370
+    reason: "The proof checker runs in the browser; the compiler does not yet."
   - id: compiler-debug-info
     area: compiler
     feature: "Debug information: line tables and unwind tables"
@@ -417,9 +444,14 @@ rows:
     area: library
     feature: "Secure random numbers from the OS"
     rust: "getrandom, rand"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 242
-    reason: "Needed for session ids and TLS."
+    origin: fork
+    evidence: [stack/crypto/src/random.rs]
+    test_file: stack/crypto/src/random.rs
+    test_name: the_real_source_gives_fresh_bytes_for_every_size_and_past_one_read_of_the_kernel
+    reason: "crypto::random::fill and array: /dev/urandom on Linux and macOS, ProcessPrng on Windows; all of the bytes or an error."
+    achieved_at: 2026-12-22
   - id: lib-crypto-hash
     area: library
     feature: "SHA-2, HMAC and constant-time compare"
@@ -448,8 +480,8 @@ rows:
     feature: "A package manager: depend on other people's crates by version"
     rust: "cargo and crates.io"
     openrattle: "No"
-    issue: 405
-    reason: "stack/cargo-rattle adds a package by URL and sha256 (#244); naming one by name and version needs the package index."
+    issue: 1381
+    reason: "cargo rattle add takes a URL and sha256, or a name that a package index has; no index is online yet."
   - id: tool-rattle-lsp
     area: tooling
     feature: "A language server for Rattle source in editors"
@@ -457,6 +489,13 @@ rows:
     openrattle: "No"
     issue: 1163
     reason: "stack/lsp shows the compiler's errors as you type and answers hover, go to definition, completion, references and document symbols by name and scope. It knows no types, so it does not resolve methods, it refuses a rename that needs them, and it has no code actions. antt-lsp serves AnTT files."
+  - id: tool-rattle-lsp-types
+    area: tooling
+    feature: "Editor help that knows types: methods, code actions, inlay hints and signature help"
+    rust: "rust-analyzer"
+    openrattle: "No"
+    issue: 1365
+    reason: "stack/lsp reads names and scopes, not types."
   - id: tool-antt-lsp
     area: tooling
     feature: "A language server for AnTT proofs"
@@ -500,9 +539,21 @@ rows:
     area: tooling
     feature: "One command that runs a crate's tests"
     rust: "cargo test"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 245
-    reason: "rattle/tests uses Bazel; stack/ uses stack/test.sh with plain rustc. Needs the package manager."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/GUIDE.md]
+    test_file: stack/cargo-rattle/tests/test_test_command.py
+    test_name: test_runs_every_test_target_and_sums_the_counts
+    reason: "cargo rattle test runs the rattle_test targets of a Bazel module. CI runs it against stand-ins for Bazel and the compiler, not the real ones."
+    achieved_at: 2026-12-22
+  - id: tool-package-targets
+    area: tooling
+    feature: "Tests, examples, benches and several programs in one package"
+    rust: "tests/, examples/, benches/, src/bin/"
+    openrattle: "No"
+    issue: 1366
+    reason: "cargo rattle test runs the rattle_test targets of a module; it does not look for these folders."
   - id: tool-docs-generator
     area: tooling
     feature: "API docs generated from doc comments"
@@ -1353,9 +1404,14 @@ rows:
     area: backend
     feature: "An HTTP parser proved against a written grammar"
     rust: "None"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 151
-    reason: "rattle/examples/http has the grammar and proofs in AnTT; the parser in Rattle is not written."
+    origin: fork
+    evidence: [stack/http/src/head.rt, stack/http/README.md, rattle/examples/http/README.md]
+    test_file: stack/http/src/head.rs
+    test_name: text_is_that_of_head_rt
+    reason: "stack/http/src/head.rt is proved against the grammar with Bazel; the test fails when the text that the server runs differs from the proved one. No CI job runs the proof yet (#640). It covers request heads, not bodies."
+    achieved_at: 2026-12-22
   - id: http-responses
     area: backend
     feature: "Build responses that carry the real length and refuse header injection"
@@ -1462,9 +1518,14 @@ rows:
     area: backend
     feature: "An async server instead of a thread per connection"
     rust: "tokio + hyper"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 270
-    reason: "Needs lib-async-executor."
+    origin: fork
+    evidence: [stack/server/src/asynch.rs, stack/server/README.md]
+    test_file: stack/server/src/tests/asynch.rs
+    test_name: a_slow_reader_does_not_hold_the_event_loop
+    reason: "Server::serve_async holds many connections on a few threads. HTTP/1.1 only."
+    achieved_at: 2026-12-22
   - id: server-tls
     area: backend
     feature: "HTTPS (TLS 1.3)"
@@ -1484,7 +1545,7 @@ rows:
     rust: "quinn, h3"
     openrattle: "No"
     issue: 273
-    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), and carries streams with every limit on them (RFC 9000 sections 2 to 4). Still missing: the connection (TLS handshake, closing) and the server's UDP socket."
+    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), and has a connection's IDs, address validation, idle timeout and closing (sections 5.1, 8 and 10). Still missing: the TLS handshake, the connection that joins these parts, and the server's UDP socket."
   - id: server-websocket
     area: backend
     feature: "WebSockets"
@@ -2123,9 +2184,14 @@ rows:
     area: language
     feature: "Importing a variadic C function"
     rust: "extern \"C\" { fn printf(f: *const c_char, ...); }"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 879
-    reason: "rattle/compiler/backend/abi/ffi/README.md: an import can't be variadic; declare it once per argument list."
+    origin: fork
+    evidence: [rattle/compiler/backend/abi/ffi/README.md, rattle/tests/ffi/variadic/src/main.rt]
+    test_file: rattle/tests/ffi/variadic/src/main.rt
+    test_name: "fn printf"
+    reason: "A program that declares one is not proved, as for any import without a contract. No CI job runs rattle/tests yet (#640)."
+    achieved_at: 2026-12-22
   - id: lang-let-else
     area: language
     feature: "let-else"
@@ -2826,9 +2892,13 @@ rows:
     area: frontend
     feature: "Render the same components in a terminal"
     rust: "Rust UI libraries: terminal renderers"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 885
-    reason: "stack/ui-terminal draws and drives ui-state apps in a terminal, with tests. Open: turning this row to Yes, which also redraws the support grids in README.md and site/."
+    origin: fork
+    evidence: [stack/ui-terminal/src/session.rs, stack/ui-terminal/src/paint.rs, stack/ui-terminal/README.md]
+    test_file: stack/ui-terminal/src/tests/session.rs
+    test_name: typing_edits_the_focused_field_and_tells_the_app
+    achieved_at: 2026-12-22
   - id: ui-async-handlers
     area: frontend
     feature: "Async closures as event handlers"
@@ -2893,6 +2963,34 @@ rows:
     openrattle: "No"
     issue: 893
     reason: "stack/ui-state has no timer hook; coroutines must sleep and loop."
+  - id: ui-web-workers
+    area: frontend
+    feature: "Heavy work in a browser worker, so the page stays responsive"
+    rust: "Rust UI libraries: web workers"
+    openrattle: "No"
+    issue: 1367
+    reason: "App code runs on the page's main thread."
+  - id: ui-islands
+    area: frontend
+    feature: "Islands: only the interactive parts of a page are shipped and hydrated"
+    rust: "Rust UI libraries: islands"
+    openrattle: "No"
+    issue: 1368
+    reason: "A page hydrates as one tree."
+  - id: ui-query-cache
+    area: frontend
+    feature: "Cached server data with refetch and invalidation"
+    rust: "Rust UI libraries: query caches"
+    openrattle: "No"
+    issue: 1369
+    reason: "Two components that load the same data make two requests."
+  - id: ui-optimistic-updates
+    area: frontend
+    feature: "Show a change at once and take it back when the server refuses it"
+    rust: "Rust UI libraries: optimistic updates"
+    openrattle: "No"
+    issue: 1369
+    reason: "Apps write this by hand."
   - id: ui-write-in-render-warning
     area: frontend
     feature: "Warn when a component writes a signal while it renders"
@@ -2954,15 +3052,15 @@ rows:
     feature: "Publish a package to a shared index"
     rust: "cargo publish"
     openrattle: "No"
-    issue: 405
-    reason: "There is no package index yet."
+    issue: 1381
+    reason: "cargo rattle publish writes the entry for an index, with tests against a sample one; no index is online yet."
   - id: tool-cargo-search
     area: tooling
     feature: "Search the package index from the command line"
     rust: "cargo search"
     openrattle: "No"
-    issue: 405
-    reason: "There is no package index yet."
+    issue: 1381
+    reason: "cargo rattle search reads an index, with tests against a sample one; no index is online yet."
   - id: tool-cargo-tree
     area: tooling
     feature: "Print the dependency graph"
@@ -3238,161 +3336,161 @@ rows:
     feature: "Styled scroll bar and scroll area"
     rust: "Rust UI libraries: scroll area component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-virtual-list
     area: frontend
     feature: "Virtual list: only the visible rows are built"
     rust: "Rust UI libraries: virtual lists"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-pull-to-refresh
     area: frontend
     feature: "Pull to refresh"
     rust: "Rust UI libraries: pull to refresh"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-resizable-panels
     area: frontend
     feature: "Split panels the user can resize"
     rust: "Rust UI libraries: resizable panels"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-context-menu
     area: frontend
     feature: "Right-click menu"
     rust: "Rust UI libraries: context menu component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-combobox
     area: frontend
     feature: "Drop-down with search (combobox)"
     rust: "Rust UI libraries: combobox component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-number-field
     area: frontend
     feature: "Number field with step buttons"
     rust: "Rust UI libraries: number inputs"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-date-picker
     area: frontend
     feature: "Date picker and calendar"
     rust: "Rust UI libraries: calendar component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-color-picker
     area: frontend
     feature: "Colour picker"
     rust: "Rust UI libraries: colour picker component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-alert-dialog
     area: frontend
     feature: "Alert dialog that must be answered"
     rust: "Rust UI libraries: alert dialog component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-hover-card
     area: frontend
     feature: "Hover card"
     rust: "Rust UI libraries: hover card component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-progress-bar
     area: frontend
     feature: "Progress bar"
     rust: "Rust UI libraries: progress component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-spinner
     area: frontend
     feature: "Loading spinner and skeleton"
     rust: "Rust UI libraries: skeleton component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-avatar-badge
     area: frontend
     feature: "Avatar and badge"
     rust: "Rust UI libraries: avatar component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-breadcrumb
     area: frontend
     feature: "Breadcrumb"
     rust: "Rust UI libraries: breadcrumb component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-pagination
     area: frontend
     feature: "Pagination"
     rust: "Rust UI libraries: pagination component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-navigation-menu
     area: frontend
     feature: "Navigation menu and sidebar"
     rust: "Rust UI libraries: navigation menu component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-toolbar
     area: frontend
     feature: "Toolbar and toggle group"
     rust: "Rust UI libraries: toolbar component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-data-table
     area: frontend
     feature: "Table with sorting and filters"
     rust: "Rust UI libraries: data table component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-tree-view
     area: frontend
     feature: "Tree view"
     rust: "Rust UI libraries: tree view component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-carousel
     area: frontend
     feature: "Carousel"
     rust: "Rust UI libraries: carousel component"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-rich-text
     area: frontend
     feature: "Rich text editor"
     rust: "Rust UI libraries: rich text editing"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-charts
     area: frontend
     feature: "Chart components"
     rust: "Rust UI libraries: chart libraries"
     openrattle: "No"
-    issue: 56
+    issue: 1377
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-dark-mode
     area: frontend
@@ -3420,56 +3518,56 @@ rows:
     feature: "Swipe with a finger"
     rust: "Rust UI libraries: gesture libraries"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-camera-microphone
     area: frontend
     feature: "Camera and microphone"
     rust: "Rust UI libraries: media device hooks"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-haptics
     area: frontend
     feature: "Vibration and haptics"
     rust: "Rust UI libraries: haptics plugins"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-share-sheet
     area: frontend
     feature: "Share sheet"
     rust: "Rust UI libraries: share plugins"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-push-notifications
     area: frontend
     feature: "Push notifications"
     rust: "Rust UI libraries: push notification plugins"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-biometrics
     area: frontend
     feature: "Fingerprint and face sign-in"
     rust: "Rust UI libraries: biometric plugins"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-safe-area
     area: frontend
     feature: "Safe areas and the on-screen keyboard"
     rust: "Rust UI libraries: safe area insets"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-deep-links
     area: frontend
     feature: "Links that open the app"
     rust: "Rust UI libraries: deep link plugins"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-print
     area: frontend
@@ -3707,42 +3805,42 @@ rows:
     feature: "Tap with a finger"
     rust: "Rust UI libraries: gesture libraries"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "A browser turns a tap into a click, which works; nothing tests it with touch, and no phone app exists yet."
   - id: ui-double-tap
     area: frontend
     feature: "Double tap"
     rust: "Rust UI libraries: gesture libraries"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-long-press
     area: frontend
     feature: "Long press (tap and hold)"
     rust: "Rust UI libraries: gesture libraries"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-pinch
     area: frontend
     feature: "Pinch to zoom and rotate with two fingers"
     rust: "Rust UI libraries: gesture libraries"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-touch-scroll
     area: frontend
     feature: "Scroll and fling with a finger"
     rust: "Rust UI libraries: gesture libraries"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "A browser scrolls the page by itself; no scroll area of ours is tested with touch yet."
   - id: ui-long-press-menu
     area: frontend
     feature: "Long-press menu"
     rust: "Rust UI libraries: gesture libraries"
     openrattle: "No"
-    issue: 56
+    issue: 1378
     reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
   - id: ui-app-menu-bar
     area: frontend
@@ -3805,7 +3903,7 @@ rows:
     feature: "Azure: sign in with Entra ID"
     rust: "the cloud SDKs"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: infra-oracle-autonomous
     area: cloud
@@ -3826,7 +3924,7 @@ rows:
     feature: "GitHub: sign in with GitHub"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: infra-github-releases
     area: cloud
@@ -4036,189 +4134,189 @@ rows:
     feature: "Sign in with Google on a website"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-apple
     area: cloud
     feature: "Sign in with Apple on a website"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-facebook
     area: cloud
     feature: "Sign in with Facebook"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-amazon
     area: cloud
     feature: "Sign in with Amazon"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-x
     area: cloud
     feature: "Sign in with X"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-discord
     area: cloud
     feature: "Sign in with Discord"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-linkedin
     area: cloud
     feature: "Sign in with LinkedIn"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-gitlab
     area: cloud
     feature: "Sign in with GitLab"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-steam
     area: cloud
     feature: "Sign in with Steam: website, session tickets, player name"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-openid
     area: cloud
     feature: "Sign in with any OpenID Connect provider"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-apps
     area: cloud
     feature: "Sign in from an app through the system's browser"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-apps-google
     area: cloud
     feature: "Sign in with Google from an app"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-apps-apple
     area: cloud
     feature: "Sign in with Apple from an app, with the system's own sheet"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-id-token
     area: cloud
     feature: "Check a provider's ID token (RS256 and ES256 signatures)"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "The signatures these tokens use, RS256 and ES256, are not checked yet; HS256 is."
   - id: signin-profile
     area: cloud
     feature: "Read the signed-in person's name and email from the provider"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-refresh
     area: cloud
     feature: "Stay signed in: renew a provider's token"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-revoke
     area: cloud
     feature: "Sign out at the provider: revoke its token"
     rust: "oauth2, openidconnect"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: signin-passkeys
     area: cloud
     feature: "Sign in with a passkey (WebAuthn)"
     rust: "webauthn-rs"
     openrattle: "No"
-    issue: 70
+    issue: 1375
     reason: "No client yet."
   - id: cloud-save-google
     area: cloud
     feature: "Cloud save: Google Drive app folder and Play Games"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1376
     reason: "No client yet."
   - id: cloud-save-apple
     area: cloud
     feature: "Cloud save: iCloud and Game Center"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1376
     reason: "No client yet."
   - id: cloud-save-microsoft
     area: cloud
     feature: "Cloud save: OneDrive app folder and Xbox"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1376
     reason: "No client yet."
   - id: cloud-save-steam
     area: cloud
     feature: "Cloud save: Steam Cloud"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1376
     reason: "No client yet."
   - id: cloud-save-own
     area: cloud
     feature: "Cloud save on your own server"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1376
     reason: "No client yet."
   - id: games-google
     area: cloud
     feature: "Scores and achievements: Google Play Games"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1376
     reason: "No client yet."
   - id: games-apple
     area: cloud
     feature: "Scores and achievements: Game Center"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1376
     reason: "No client yet."
   - id: games-microsoft
     area: cloud
     feature: "Scores and achievements: Xbox"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1376
     reason: "No client yet."
   - id: games-steam
     area: cloud
     feature: "Scores and achievements: Steam"
     rust: "community crates"
     openrattle: "No"
-    issue: 70
+    issue: 1376
     reason: "No client yet."
   - id: server-one-time-codes
     area: backend
