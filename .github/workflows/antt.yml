@@ -35,8 +35,10 @@ jobs:
     permissions:
       contents: read
       actions: read   # a run on main asks which commit of main last passed
+      pull-requests: read   # the description, for pr_box.py
     outputs:
       antt: ${{ steps.diff.outputs.antt }}
+      mac: ${{ steps.diff.outputs.mac }}
       stack: ${{ steps.diff.outputs.stack }}
       # Which crates' negative controls run, and on how many parts (stack_scope.py).
       stack_crates: ${{ steps.diff.outputs.stack_crates }}
@@ -59,6 +61,23 @@ jobs:
             gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/.github/$f?ref=$BASE" > "$RUNNER_TEMP/slots/$f" || { echo "::notice::ci_slots.py is not on the base yet"; exit 0; }
           done
           python3 -B "$RUNNER_TEMP/slots/scripts/ci_slots.py" admit
+      - name: The base's copy of the box check, never the pull request's own
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Its author ran tools/check.py (the line in the description)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B base/.github/scripts/pr_box.py "$PR"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -72,7 +91,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           everything() {
-            { echo antt=true; echo stack=true; } >> "$GITHUB_OUTPUT"
+            { echo antt=true; echo mac=true; echo stack=true; } >> "$GITHUB_OUTPUT"
             python3 -B .github/scripts/stack_scope.py --all < /dev/null >> "$GITHUB_OUTPUT"
             exit 0
           }
@@ -86,7 +105,7 @@ jobs:
             # must still count. After a red run, or with none, run everything.
             BASE=$(python3 -B .github/scripts/ci_queue.py passed-base antt.yml) || everything
             git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null || everything
-            files=$(git diff --name-only "$BASE" HEAD)
+            files=$(git diff --name-only "$BASE" HEAD); tree=HEAD
           else
             # A run dispatched on a branch other than main (the auto-merge bot's
             # checklist PR, upstream-sync) is judged by what it changes from main.
@@ -100,6 +119,12 @@ jobs:
             tree=$(git merge-tree --write-tree --no-messages "$BASE" "$HEAD") || everything
             files=$(git diff --name-only "$BASE" "$tree")
           fi
+          # GitHub is short of Macs for hours at a time, so one is asked for only
+          # when antt/ changed, or what the Mac job does (not when it starts).
+          mac_job() { git show "$1:.github/workflows/antt.yml" | sed -n '/^  macos:$/,/^  [a-z-]*:$/p' | grep -vE '^    (if|needs):'; }
+          mac=$(touches '^antt/')
+          [ "$(mac_job "$BASE")" = "$(mac_job "$tree")" ] || mac=true
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
           {
             echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$)')"
             echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_scope\.py$)')"
@@ -113,8 +138,8 @@ jobs:
 
   macos:
     name: release build (macOS arm64)
-    needs: changes
-    if: needs.changes.outputs.antt == 'true'
+    needs: [changes, repo]
+    if: ${{ !cancelled() && needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
     runs-on: macos-latest
     timeout-minutes: 120
     defaults:
@@ -148,8 +173,8 @@ jobs:
 
   stack:
     name: stack library tests (part ${{ matrix.part }})
-    needs: changes
-    if: needs.changes.outputs.stack == 'true'
+    needs: [changes, repo]
+    if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
     runs-on: ubuntu-latest
     # The first part builds and tests every crate; each part runs its share of
     # the controls: 9 to 14 minutes in December 2026, so 15 cut off parts whose every
@@ -161,11 +186,11 @@ jobs:
     # no two jobs run the same part, and job-total is the number of parts.
     # One part for every 300 controls in scope: all of them on main, a pull
     # request only its crates' and their dependents' (.github/scripts/stack_scope.py).
-    # Four parts hold a machine at once (.github/ci-budget.yaml), so one push
+    # Nine parts hold a machine at once (.github/ci-budget.yaml), so one push
     # never takes every machine there is.
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 9
       matrix:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
@@ -246,6 +271,10 @@ jobs:
           else
             python3 -B .github/scripts/functionality_checklist.py --check
           fi
+      - name: "One plan: PLAN.yaml orders the work, and nothing open is left on an issue this pull request closes"
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 -B .github/scripts/plan.py --check
       - name: Every relative Markdown link points at a file that exists
         run: python3 .github/scripts/md_links.py
       - name: Unit tests for the repo-check scripts

@@ -1,13 +1,15 @@
 # Every upstream file this fork edits, renames or deletes, with the reason.
 # .github/scripts/fork_changes.py checks this list against the real diff from upstream (CI and the pre-push hook).
 # Each entry under files is one line of JSON, so two pull requests that add entries merge by keeping both lines.
+# A file may have several rows, one reason each: add a row of your own, and leave the rows that are there alone.
 schema: fork-changes-v1
 document: FORK-CHANGES
 title: What this fork changes in upstream's files
 purpose: "Open Rattle adds files freely, but every file it edits, renames or deletes from anthropics/rattle (https://github.com/anthropics/rattle) is listed here with the reason. Each one can conflict when we merge upstream, and Apache 2.0 section 4(b) asks that changed files say so."
 rules:
   wrap-dont-edit: Prefer a new file to an edit of an upstream file.
-  same-pr: "An edit, rename or delete of an upstream file adds or updates its entry here in the same PR."
+  same-pr: "An edit, rename or delete of an upstream file adds an entry here in the same PR."
+  add-dont-rewrite: "A second edit of a file adds a second row with its own reason; rewriting a row that is there makes every other open PR that touches it conflict. The check refuses a reason said twice for one file."
   drop-when-upstream-takes-it: When upstream takes one of these changes, the entry goes away.
   check: python3 -B .github/scripts/fork_changes.py refs/upstream/main
 files:
@@ -17,9 +19,9 @@ files:
   - {"path": "README.md", "change": "edited", "why": "Fork name, how to contribute, roadmap and governance links; Note that Rattle builds itself natively on Apple Silicon (macOS port, from xymoxy/rattle)"}
   - {"path": "rattle/REPO.bazel", "change": "edited", "why": "`tests/packages` is a module of its own (#69)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "How to use a package through cargo rattle (#69); clarify that `cargo rattle` packs crates but has no full package manager index or dependency resolution; `--target x86_64-windows`, which `build` refuses, the files `NAME.windows.rt` and `link` through the program `link_windows`, with the Windows functions that it imports (#294); a Windows `rattle` reads a root given with `\\`, and `#![targets]` may list `x86_64-windows`, and what a crate with no such line supports, and what `std` supports on Windows (#291); a step that lays out a crate checks its `#![targets]` against `--target` (#294); a table of how a process ends (a panic prints a message, running out of room and a refused `spawn` print nothing), and to use `Builder::spawn` to stay alive; what `as` does in `rattle build --unproved` and with `--lossy-casts`; a Windows program may give Windows an `extern \"win64\"` function to call, through `_enter`, and a pointer to an `extern \"C\"` function for Windows is still refused (#294); `static mut` is supported (#227); Where `spec`, `always` and the other clause words are names, in a list of bounds (#129)"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "How to use a package through cargo rattle (#69); clarify that `cargo rattle` packs crates but has no full package manager index or dependency resolution; `--target x86_64-windows`, which `build` refuses, the files `NAME.windows.rt` and `link` through the program `link_windows`, with the Windows functions that it imports (#294); a Windows `rattle` reads a root given with `\\`, and `#![targets]` may list `x86_64-windows`, and what a crate with no such line supports, and what `std` supports on Windows (#291); a step that lays out a crate checks its `#![targets]` against `--target` (#294); a table of how a process ends (a panic prints a message, running out of room and a refused `spawn` print nothing), and to use `Builder::spawn` to stay alive; what `as` does in `rattle build --unproved` and with `--lossy-casts`; a Windows program may give Windows an `extern \"win64\"` function to call, through `_enter`, and a pointer to an `extern \"C\"` function for Windows is still refused (#294); `static mut` is supported (#227); `extern \"system\"` is no longer refused, and what it means (#886)"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "How to use a package through cargo rattle (#69); clarify that `cargo rattle` packs crates but has no full package manager index or dependency resolution; `--target x86_64-windows`, which `build` refuses, the files `NAME.windows.rt` and `link` through the program `link_windows`, with the Windows functions that it imports (#294); a Windows `rattle` reads a root given with `\\`, and `#![targets]` may list `x86_64-windows`, and what a crate with no such line supports, and what `std` supports on Windows (#291); a step that lays out a crate checks its `#![targets]` against `--target` (#294); a table of how a process ends (a panic prints a message, running out of room and a refused `spawn` print nothing), and to use `Builder::spawn` to stay alive; the default hook's line starts with `thread 'NAME' `; what `as` does in `rattle build --unproved` and with `--lossy-casts`; a Windows program may give Windows an `extern \"win64\"` function to call, through `_enter`, and a pointer to an `extern \"C\"` function for Windows is still refused (#294); `static mut` is supported (#227)"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "How to use a package through cargo rattle (#69); clarify that `cargo rattle` packs crates but has no full package manager index or dependency resolution; `--target x86_64-windows`, which `build` refuses, the files `NAME.windows.rt` and `link` through the program `link_windows`, with the Windows functions that it imports (#294); a Windows `rattle` reads a root given with `\\`, and `#![targets]` may list `x86_64-windows`, and what a crate with no such line supports, and what `std` supports on Windows (#291); a step that lays out a crate checks its `#![targets]` against `--target` (#294); a table of how a process ends (a panic prints a message, running out of room and a refused `spawn` print nothing), and to use `Builder::spawn` to stay alive; what `as` does in `rattle build --unproved`, with `--lossy-casts` and with `proved = False`; a Windows program may give Windows an `extern \"win64\"` function to call, through `_enter`, and a pointer to an `extern \"C\"` function for Windows is still refused (#294); `static mut` is supported (#227)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`extern \"system\"` is no longer refused, and what it means (#886)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "the default hook's line starts with `thread 'NAME' `"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "what `as` does in `rattle build --unproved`, with `--lossy-casts` and with `proved = False`"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`rattle build --unproved -g` writes line tables at the level of functions, and what still lacks them (#234)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say what `as` does in `rattle build --unproved`; clarify that `cargo rattle` packs crates but is not a full package manager with an index and dependency resolution; `static mut` is supported (#227)"}
   - {"path": "rattle/examples/zlib/benchmark/README.md", "change": "edited", "why": "Document the warm-up for large files (#90)"}
@@ -44,7 +46,7 @@ files:
   - {"path": "antt/docs/tooling.md", "change": "edited", "why": "Document how to read a project's goals in one run (#127)"}
   - {"path": "antt/README.md", "change": "edited", "why": "macOS cache support, the gate CI runs, Linux and ARM64 notes"}
   - {"path": "antt/crates/antt/Cargo.toml", "change": "edited", "why": "Drop the direct test dependency on the memory meter; CLI integration tests exercise it through the binary"}
-  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt check` writes the project YAML templates a repository lacks"}
+  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt init --project-notes` writes the project YAML templates a repository lacks"}
   - {"path": "antt/crates/antt/build.rs", "change": "edited", "why": "Windows: ask the linker for a hash of the program, the build id there (#16)"}
   - {"path": "antt/crates/antt-elab/src/tests/modules.rs", "change": "edited", "why": "Exercise the stack limit with and without incremental compilation and check the reason for refusal; Windows: links through `try_link`, names that Windows cannot hold left out, the built-in file only where the program has a build id (#16)"}
   - {"path": "antt/crates/antt-elab/src/tests/deep.rs", "change": "edited", "why": "Windows: the stack of the long-numeral test is twice as large, since a frame is bigger there"}
@@ -65,15 +67,14 @@ files:
   - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "No `..` in the URI of a definition (#43); read `file:/a` and `file://localhost/a` as local paths (#44)"}
   - {"path": "antt/crates/antt-ide/src/lib.rs", "change": "edited", "why": "Let analyses share file observations during one import check (#832)"}
   - {"path": "antt/crates/antt-elab/src/ide.rs", "change": "edited", "why": "Compare each analysis against shared source hashes and file types within one poll (#832)"}
-  - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "No `..` in the URI of a definition (#43); no answer for a position that the text does not have (#42)"}
+  - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "no answer for a position that the text does not have (#42)"}
   - {"path": "antt/crates/antt-lsp/src/position.rs", "change": "edited", "why": "Bound repeated UTF-16 prefix scans on long lines with sparse checkpoints (#94)"}
   - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "Reuse the line index across requests and unchanged saves (#94). Share one import check across open documents (#832)"}
   - {"path": "antt/crates/antt-lsp/src/info.rs", "change": "edited", "why": "Reuse the main text's line map for diagnostics in `antt info` and `antt tokens`"}
   - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "Check UTF-16 positions on long lines and index replacement after edits (#94). Check that each answer indexes the main text once"}
   - {"path": "antt/crates/antt-elab/Cargo.toml", "change": "edited", "why": "Dependency for reading the build id on macOS and Windows"}
-  - {"path": "antt/crates/antt-elab/build.rs", "change": "edited", "why": "Stamp the source state, so the cache can tell builds apart; on Windows as on macOS"}
+  - {"path": "antt/crates/antt-elab/build.rs", "change": "edited", "why": "on Windows as on macOS"}
   - {"path": "antt/crates/antt-elab/src/artifact.rs", "change": "edited", "why": "Use the Mach-O `LC_UUID` as the build id on macOS, and the hash of `/Brepro` on Windows (trusted base: the cache identity)"}
-  - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "No `..` in the URI of a definition (#43)"}
   - {"path": "antt/crates/antt-lsp/src/server.rs", "change": "edited", "why": "URIs of paths with a drive letter (#289). Semantic tokens reject unopened documents. Use the editor's preferred hover format (anthropics/rattle#378). Ignore document notifications after shutdown."}
   - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "Tests for the changes to `server.rs`"}
   - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "Test drive-letter URIs (#289), semantic tokens for unopened documents, hover formats and a late didOpen after shutdown."}
@@ -109,7 +110,7 @@ files:
   - {"path": "antt/crates/antt/tests/cli_streams_that_cannot_be_written.rs", "change": "edited", "why": "Skip the `/dev/full` and `ulimit -v` cases on macOS; Windows: leave out the case that needs a shell, and write an editor's URI (#289)"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "`DEVLOOP_SERIAL=1`, so the landing gate fits a 16 GB free runner"}
   - {"path": "antt/docs/README.md", "change": "edited", "why": "Index rows for the macOS build page, the first-proof tutorial and the Windows build id"}
-  - {"path": "antt/devloop.sh", "change": "edited", "why": "`DEVLOOP_SERIAL=1`, so the landing gate fits a 16 GB free runner; a Miri record as `miri.sh` writes it in this tree is taken"}
+  - {"path": "antt/devloop.sh", "change": "edited", "why": "a Miri record as `miri.sh` writes it in this tree is taken"}
   - {"path": "antt/docs/README.md", "change": "edited", "why": "Index rows for the macOS build page and the first-proof tutorial"}
   - {"path": "antt/tools/long-mismatches/long_mismatches.py", "change": "edited", "why": "Self-test stand-ins signalled by a marker file, not an environment variable"}
   - {"path": "antt/tools/nesting-floor/floor.py", "change": "edited", "why": "Self-test signal stand-ins disable core dumps (`RLIMIT_CORE` and Linux `PR_SET_DUMPABLE`) so piped crash handlers such as Apport do not delay `SIGABRT`/`SIGSEGV` past the 1-second timeout"}
@@ -638,7 +639,7 @@ files:
   - {"path": "antt/crates/antt/tests/unifier_rules/SitesMatch.antt", "change": "edited", "why": "Two functions with an `unfold … in` over a recursive call's result are admitted (#31)"}
   - {"path": "rattle/bazel/run_tests.sh", "change": "edited", "why": "`has_message` accepts a panic line that starts with `thread 'NAME' `"}
   - {"path": "rattle/bazel/proofs.bzl", "change": "edited", "why": "A crate with `proved = False` gets `--lossy-casts`, so its `as` keeps the low bits, as in Rust"}
-  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say what `as` does in `rattle build --unproved` and with `proved = False`; clarify that `cargo rattle` packs crates but is not a full package manager with an index and dependency resolution; `static mut` is supported (#227)"}
+  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say what `as` does in `rattle build --unproved` and with `proved = False`"}
   - {"path": "rattle/examples/zlib/blocks/src/header.rt", "change": "edited", "why": "`same_run` also promises that the run stops at a different byte or at its limit"}
   - {"path": "rattle/examples/zlib/bytes/proofs/Lib.antt", "change": "edited", "why": "Proofs of the match helpers' new `next` and `exact` clauses"}
   - {"path": "rattle/examples/zlib/bytes/proofs/Words.antt", "change": "edited", "why": "Lemmas on little-endian words that the match helpers' new clauses need"}
@@ -648,7 +649,7 @@ files:
   - {"path": "rattle/tests/errors/dialect/alignments.stderr", "change": "edited", "why": "Expect the message that #229 gave repr(C) on an enum"}
   - {"path": "rattle/tests/errors/foreign/definitions.rt", "change": "edited", "why": "`\"sysv64\"` stands where `\"system\"` was the refused ABI, since `\"system\"` is accepted now (#886)"}
   - {"path": "rattle/tests/errors/tests/false_clause.rs", "change": "edited", "why": "A clause word after a `+` is now a bound, so the false clause comes after a whole bound with no `+` (#129)"}
-  - {"path": "rattle/tests/errors/linked/blocks.stderr", "change": "edited", "why": "Expected text of the message for a safe block (#294); The message names `\"system\"` (#886)"}
+  - {"path": "rattle/tests/errors/linked/blocks.stderr", "change": "edited", "why": "The message names `\"system\"` (#886)"}
   - {"path": "rattle/compiler/syntax/specs/Internal/Productions.antt", "change": "edited", "why": "Gives `further_bounds`, `further_bounds_up_to` and `more_bounds_up_to` (#129)"}
   - {"path": "rattle/compiler/syntax/specs/Internal/TypeProductions.antt", "change": "edited", "why": "The bounds are the first one and a loop over `+ bound`, so that a clause word is a bound after a `+` (#129)"}
   - {"path": "rattle/compiler/syntax/specs/ItemText.antt", "change": "edited", "why": "After `impl`, `dyn`, `:`, `+` and `?` a name is a bound, never a clause, in an item cut out of a body (#129)"}

@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 LIMITS, KINDS = S.load_budget(S.BUDGET.read_text(encoding="utf-8"))
 L = dict(LIMITS, pr_runs=3, contributor_runs=1, author_runs=2, long_jobs=1, long_jobs_idle=2,
-         max_attempts=5, max_starts=6, enforce_after_minutes=10, stall_hours=6)
+         max_attempts=5, max_waits=5, max_starts=6, enforce_after_minutes=10, stall_hours=6)
 NOW = dt.datetime(2026, 12, 22, 12, 0, tzinfo=dt.timezone.utc)
 
 
@@ -111,12 +111,30 @@ class AdmitStep(Quiet):
                      "GITHUB_RUN_ID": "9", "GITHUB_ACTOR": "ann", "GITHUB_TRIGGERING_ACTOR": "ann"}, **kw)
 
     def full(self, path, *a, **k):
+        if "/jobs" in path:
+            return {"jobs": [{"name": "stack", "status": "in_progress", "labels": ["ubuntu-latest"]}]}
         return {"workflow_runs": [run(n, "bob") for n in range(1, 1 + LIMITS["pr_runs"])]}
 
     def test_a_full_line_fails_the_step(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(S.admit_main(self.env(tmp), self.full), 1)
             self.assertEqual(S.admit_main(self.env(tmp), lambda *a, **k: {"workflow_runs": []}), 0)
+
+    def test_runs_that_only_wait_for_a_mac_take_no_slot(self):
+        mac = {"name": "release build (macOS arm64)", "status": "queued", "labels": ["macos-latest"]}
+        linux = {"name": "stack", "status": "queued", "labels": ["ubuntu-latest"]}
+        ci_ok = {"name": "ci-ok", "status": "queued", "labels": ["ubuntu-latest"]}
+        over = dict(linux, status="completed")
+        self.assertTrue(S.only_waits_for_a_mac([mac, over, ci_ok]))
+        for jobs in ([], [over], [mac, linux], [dict(mac, status="in_progress")]):
+            self.assertFalse(S.only_waits_for_a_mac(jobs), jobs)
+        busy = S.in_the_way([run(1), run(2), done(3, "success")], {1: [mac], 2: [mac, linux]}.get)
+        self.assertEqual([r["id"] for r in busy], [2, 3])
+
+        def macs(path, *a, **k):
+            return {"jobs": [mac]} if "/jobs" in path else self.full(path)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(S.admit_main(self.env(tmp), macs), 0)
 
     def test_a_run_the_pump_started_is_let_in(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -149,10 +167,26 @@ class Pump(unittest.TestCase):
     def test_a_run_that_waits_is_told_from_one_that_failed(self):
         self.assertEqual(S.why_stopped(DEFERRED), "deferred")
         self.assertEqual(S.why_stopped(FAILED), "real")
+        self.assertEqual(S.why_stopped([{"name": "x", "conclusion": "failure", "steps": [
+            {"name": S.BOX_STEP, "conclusion": "failure"}]}]), "box")
         self.assertEqual(S.why_stopped(NO_MACHINE), "no-machine")
         timed_out = [dict(NO_MACHINE[0], runner_name="r", steps=[{}]), NO_MACHINE[1]]
         self.assertEqual(S.why_stopped(timed_out), "real")
         self.assertEqual(S.why_stopped(NO_MACHINE + FAILED), "real")
+
+    def test_a_run_held_by_the_box_starts_once_the_description_is_right(self):
+        import pr_box
+        from unittest import mock
+        said = {"body": "", "created_at": "2026-12-24T00:00:00Z", "user": {"type": "User", "login": "x"},
+                "commits": ["0123456789ab" + "c" * 28], "files": ["stack/a.rs"], "started_by": []}
+        with mock.patch.object(pr_box, "read", lambda repo, number: said):
+            self.assertFalse(S.box_open("o/r", 7))
+            said["body"] = pr_box.receipt("0123456789ab") + "\n- [x] No LLM was used."
+            self.assertTrue(S.box_open("o/r", 7))
+            said["files"] = ["tools/x.sh"]
+            self.assertFalse(S.box_open("o/r", 7))
+        with mock.patch.object(pr_box, "read", mock.Mock(side_effect=ValueError)), mock.patch.object(S, "log"):
+            self.assertFalse(S.box_open("o/r", 7))
 
     def test_the_waiting_runs_are_the_newest_at_each_open_head(self):
         runs = [done(1, "failure", sha="a"), done(2, "cancelled", sha="b"), done(3, "success", sha="c"),
@@ -432,10 +466,11 @@ class Budget(unittest.TestCase):
             "x.yml: job `repo` does not need `changes`, so it starts before a slot is free"])
 
     def test_a_matrix_takes_two_machines_at_once(self):
-        for worse in ("", "      max-parallel: 6\n"):
+        for worse in ("", f"      max-parallel: {LIMITS['matrix_parallel'] + 1}\n"):
             wide = GOOD_TESTS.replace("      max-parallel: 2\n", worse)
             self.assertEqual(self.problems(wide, "tests"), [
-                "x.yml: the matrix of job `stack` needs `max-parallel` of at most 4, or one push takes "
+                "x.yml: the matrix of job `stack` needs `max-parallel` of at most "
+                f"{LIMITS['matrix_parallel']}, or one push takes "
                 "a machine for every part at once"])
 
     def test_a_long_job_cannot_hide_in_the_tests(self):

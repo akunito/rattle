@@ -104,5 +104,101 @@ class MistakesTest(unittest.TestCase):
         self.assertEqual(list(lessons), ["first-one"])
 
 
+def lesson(key, cause="c"):
+    return (f"  {key}:\n  - gate:tools/guard.sh\n",
+            f"  {key}:\n    cause: {cause}\n    prevention: p\n    guards: [g]\n")
+
+
+def text_of(*keys, **causes):
+    pairs = [lesson(k, causes.get(k.replace("-", "_"), "c")) for k in keys]
+    return ("schema: mistakes\nenforcement:\n" + "".join(e for e, _ in pairs)
+            + "lessons:\n" + "".join(l for _, l in pairs))
+
+
+class OrderTest(unittest.TestCase):
+    def test_keys_out_of_order_are_refused(self):
+        p = Repo(text_of("b-thing", "a-thing")).check()
+        self.assertTrue(any(x.startswith("a-thing: comes after b-thing in enforcement") for x in p), p)
+        self.assertTrue(any(x.startswith("a-thing: comes after b-thing in lessons") for x in p), p)
+        self.assertEqual(Repo(text_of("a-thing", "b-thing")).check(), [])
+
+    def test_a_key_written_twice_is_refused(self):
+        p = Repo(text_of("a-thing", "a-thing")).check()
+        self.assertIn("a-thing: written twice in enforcement", p)
+        self.assertIn("a-thing: written twice in lessons", p)
+
+    def test_sort_moves_whole_lessons_and_changes_no_line(self):
+        before = text_of("c-thing", "a-thing", "b-thing")
+        after = mistakes.sorted_text(before)
+        self.assertEqual(after, text_of("a-thing", "b-thing", "c-thing"))
+        self.assertEqual(sorted(before.splitlines()), sorted(after.splitlines()))
+        self.assertEqual(mistakes.sorted_text(after), after)
+
+    def test_add_stubs_puts_the_stub_at_its_place_in_order(self):
+        r = Repo(text_of("a-thing", "z-thing"))
+        r.commit("fix\n\nMistake: m-thing")
+        r.check("HEAD~1..HEAD", stubs=True)
+        enforcement, lessons = mistakes.parse((r.root / "MISTAKES.yaml").read_text())
+        self.assertEqual(list(enforcement), ["a-thing", "m-thing", "z-thing"])
+        self.assertEqual(list(lessons), ["a-thing", "m-thing", "z-thing"])
+
+    def test_the_real_file_is_in_order(self):
+        real = Path(__file__).resolve().parents[2] / "MISTAKES.yaml"
+        self.assertEqual(mistakes.order_problems(real.read_text(encoding="utf-8")), [])
+
+
+class MergeTest(unittest.TestCase):
+    def test_both_sides_lessons_are_kept(self):
+        base = text_of("b-thing")
+        merged = mistakes.merge3(base, text_of("a-thing", "b-thing"), text_of("b-thing", "c-thing"))
+        self.assertEqual(merged, text_of("a-thing", "b-thing", "c-thing"))
+
+    def test_a_lesson_one_side_changed_or_removed_follows_that_side(self):
+        base = text_of("a-thing", "b-thing")
+        merged = mistakes.merge3(base, text_of("a-thing", "b-thing", a_thing="better"), text_of("a-thing"))
+        self.assertEqual(merged, text_of("a-thing", a_thing="better"))
+
+    def test_one_lesson_changed_two_ways_stops(self):
+        base = text_of("a-thing")
+        with self.assertRaisesRegex(ValueError, "a-thing"):
+            mistakes.merge3(base, text_of("a-thing", a_thing="x"), text_of("a-thing", a_thing="y"))
+
+    def test_two_branches_that_each_add_a_lesson_merge_without_a_conflict(self):
+        """The reason for the order: git itself merges them."""
+        r = Repo(text_of("b-thing", "m-thing", "y-thing"))
+        g = ["git", "-C", str(r.root), "-c", "user.name=t", "-c", "user.email=t@t"]
+
+        def branch(name, keys):
+            subprocess.run(g + ["checkout", "-q", "-b", name, "base"], check=True)
+            (r.root / "MISTAKES.yaml").write_text(text_of(*keys))
+            subprocess.run(g + ["commit", "-q", "-am", name], check=True)
+
+        subprocess.run(g + ["add", "-A"], check=True)
+        subprocess.run(g + ["commit", "-q", "-m", "files"], check=True)
+        subprocess.run(g + ["branch", "base"], check=True)
+        branch("one", ["b-thing", "d-thing", "m-thing", "y-thing"])
+        branch("two", ["b-thing", "m-thing", "s-thing", "y-thing"])
+        done = subprocess.run(g + ["merge", "-q", "--no-edit", "one"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(r.check(), [])
+
+    def test_resolve_settles_a_real_conflict(self):
+        """Old branches added at the end of each map; they conflict, and --resolve keeps both."""
+        r = Repo(text_of("b-thing"))
+        g = ["git", "-C", str(r.root), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(g + ["add", "-A"], check=True)
+        subprocess.run(g + ["commit", "-q", "-m", "files"], check=True)
+        subprocess.run(g + ["branch", "base"], check=True)
+        for name, keys in (("one", ["b-thing", "z-thing"]), ("two", ["b-thing", "c-thing"])):
+            subprocess.run(g + ["checkout", "-q", "-b", name, "base"], check=True)
+            (r.root / "MISTAKES.yaml").write_text(text_of(*keys))
+            subprocess.run(g + ["commit", "-q", "-am", name], check=True)
+        done = subprocess.run(g + ["merge", "-q", "--no-edit", "one"], capture_output=True, text=True)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(mistakes.main(["--resolve", "--root", str(r.root)]), 0)
+        self.assertEqual((r.root / "MISTAKES.yaml").read_text(), text_of("b-thing", "c-thing", "z-thing"))
+        self.assertEqual(r.check(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

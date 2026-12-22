@@ -75,6 +75,41 @@ class Problems(unittest.TestCase):
         self.assertEqual(len(F.problems(self.changed, dict(self.good, gone=("edited", "w")))), 1)
         self.assertEqual(len(F.problems(self.changed, dict(self.good, a=("deleted", "w")))), 1)
 
+    HEAD = "files:\n"
+
+    @staticmethod
+    def row(path, why, change="edited"):
+        import json
+        return "  - " + json.dumps({"path": path, "change": change, "why": why}) + "\n"
+
+    def test_a_file_may_have_several_rows_and_every_reason_counts(self):
+        text = self.HEAD + self.row("a.rs", "first") + self.row("b.rs", "other") + self.row("a.rs", "second")
+        self.assertEqual(F.row_problems(text), [])
+        self.assertEqual(F.rows(text)["a.rs"], ("edited", "first; second"))
+
+    def test_a_reason_said_twice_for_one_file_is_refused(self):
+        # What a merge leaves when two pull requests each rewrote the same row.
+        text = self.HEAD + self.row("a.rs", "first") + self.row("a.rs", "first; mine") + self.row("a.rs", "first; yours")
+        found = F.row_problems(text)
+        self.assertEqual(len(found), 2, found)
+        self.assertIn("repeats a reason", found[0])
+        self.assertEqual(F.row_problems(self.HEAD + self.row("a.rs", "first") + self.row("b.rs", "first")), [])
+
+    def test_tidy_says_each_reason_once_and_loses_none(self):
+        text = (self.HEAD + self.row("a.rs", "first") + self.row("a.rs", "first; mine")
+                + self.row("a.rs", "first") + self.row("a.rs", "first; yours"))
+        after = F.tidy(text)
+        self.assertEqual(after, self.HEAD + self.row("a.rs", "first") + self.row("a.rs", "mine") + self.row("a.rs", "yours"))
+        self.assertEqual(F.row_problems(after), [])
+        self.assertEqual(F.tidy(after), after)
+
+    def test_rows_of_one_file_must_agree_on_the_change(self):
+        text = self.HEAD + self.row("a.rs", "first") + self.row("a.rs", "second", change="deleted")
+        self.assertIn("a.rs has rows that disagree on its change: 'edited' and 'deleted'", F.row_problems(text))
+
+    def test_the_real_table_says_each_reason_once(self):
+        self.assertEqual(F.row_problems((F.ROOT / F.LIST).read_text(encoding="utf-8")), [])
+
     def test_rows_reads_the_real_table(self):
         listed = F.rows((F.ROOT / F.LIST).read_text())
         self.assertIn("NOTICE", listed)
