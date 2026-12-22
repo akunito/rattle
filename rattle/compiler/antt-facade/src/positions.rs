@@ -9,8 +9,12 @@ use std::ops::RangeInclusive;
 use antt_elab::cst::Cst;
 use antt_elab::cst::Decl;
 use antt_elab::cst::Expr;
+use antt_elab::cst::ExprId;
 use antt_elab::cst::Item;
 use antt_elab::cst::LamBinder;
+use antt_elab::cst::LetLhs;
+use antt_elab::cst::RecField;
+use antt_elab::cst::Stmt;
 use antt_elab::layout::layout;
 use antt_elab::parse::parse;
 use antt_elab::token::TokIx;
@@ -59,10 +63,14 @@ fn outer_part(head: &str) -> Option<&str> {
     head.strip_prefix('.').or(head.strip_suffix('.'))
 }
 
-/// Whether the left side of one of the term's cases has a `$name`, which it would then bind afresh. A term
-/// that doesn't parse may have one.
+/// Whether one of the term's patterns has a `$name`, which it would then bind afresh: the left side of a
+/// case, or a tuple's or a record's pattern in a `let`, a λ or a `do`. A binder that is only a name is no
+/// pattern. A term that doesn't parse may have one.
 pub(crate) fn has_dollar_pattern(snippet: &Snippet, stack: StackBudget) -> bool {
-    let may_have = snippet.text.contains('$') && snippet.text.contains('↦');
+    // This only saves parsing: a case has an arrow, a tuple a comma, and a record's pattern its keyword.
+    let marks = ["↦", ",", "record"];
+    let may_have =
+        snippet.text.contains('$') && marks.iter().any(|mark| snippet.text.contains(mark));
     may_have && read_dollar_pattern(snippet, stack).unwrap_or(true)
 }
 
@@ -71,7 +79,8 @@ fn read_dollar_pattern(snippet: &Snippet, stack: StackBudget) -> Option<bool> {
     let tokens = layout(&file, lex(&file).ok()?).ok()?;
     let tree = parse(&file, &tokens, stack).ok()?;
 
-    let in_patterns = patterns_in(&tree).into_iter().flatten();
+    let patterns = patterns_in(&tree).into_iter().chain(taken_apart_in(&tree));
+    let in_patterns = patterns.flatten();
     let mut words = in_patterns.map(|it| tokens.text(&file, TokIx(it)));
     Some(words.any(|word| word.len() > 1 && word.starts_with('$')))
 }
@@ -217,4 +226,49 @@ fn patterns_in(tree: &Cst) -> Vec<RangeInclusive<u32>> {
         }
     }
     found
+}
+
+/// The tokens of each part of a tuple's or a record's pattern in a `let`, a λ or a `do`.
+fn taken_apart_in(tree: &Cst) -> Vec<RangeInclusive<u32>> {
+    let mut parts = Vec::new();
+    for expr in tree.exprs() {
+        match expr {
+            Expr::Lam { binders, .. } => parts.extend(binders.iter().flat_map(parts_of_binder)),
+            Expr::Let { lhs, .. } => parts.extend(parts_of_let(lhs)),
+            Expr::Do(block) => parts.extend(block.items.iter().flat_map(|it| match it {
+                Stmt::Bind { binder, .. } => parts_of_binder(binder),
+                Stmt::Let { lhs, .. } => parts_of_let(lhs),
+                Stmt::Expr(_) => Vec::new(),
+            })),
+            _ => {}
+        }
+    }
+
+    let tokens = parts.into_iter().map(|it| tree.expr_toks(it));
+    tokens.map(|(first, last)| first.0..=last.0).collect()
+}
+
+/// The parts of a binder's pattern, without its type, which may use a `$name`.
+fn parts_of_binder(binder: &LamBinder) -> Vec<ExprId> {
+    match binder {
+        LamBinder::Tuple { elems, .. } => elems.clone(),
+        LamBinder::Record { fields, .. } => values_of(fields),
+        LamBinder::Annotated { pat, .. } => pat.parts().collect(),
+        LamBinder::Name(_)
+        | LamBinder::Underscore(_)
+        | LamBinder::Implicit { .. }
+        | LamBinder::Typed(_) => Vec::new(),
+    }
+}
+
+fn parts_of_let(lhs: &LetLhs) -> Vec<ExprId> {
+    match lhs {
+        LetLhs::Tuple { elems, .. } => elems.clone(),
+        LetLhs::Record { fields, .. } => values_of(fields),
+        LetLhs::Name(_) | LetLhs::Instance(_) => Vec::new(),
+    }
+}
+
+fn values_of(fields: &[RecField]) -> Vec<ExprId> {
+    fields.iter().map(|it| it.val).collect()
 }
