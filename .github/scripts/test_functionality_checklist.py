@@ -67,6 +67,19 @@ class Checklist(unittest.TestCase):
     def test_good_rows_pass(self):
         self.assertEqual(run(GOOD_YES + GOOD_NO), [])
 
+    def test_the_steps_of_a_part_done_row_come_in_two_lists(self):
+        done, left = "    done_steps: [made, macOS - run]\n", "    open_steps: [proved]\n"
+        self.assertEqual(run(GOOD_NO + done + left), [])
+        for bad in (GOOD_NO + done, GOOD_NO + left, GOOD_NO + done + "    open_steps: []\n",
+                    GOOD_NO + done + "    open_steps: [made]\n", GOOD_YES + done + left):
+            self.assertEqual(len(run(bad)), 1, bad)
+
+    def test_a_platforms_test_is_there_and_on_a_finished_row(self):
+        there = "    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app\n"
+        self.assertEqual(run(GOOD_YES + there), [])
+        for bad in (GOOD_NO + there, GOOD_YES + there.replace("every_", "no_"), GOOD_YES + "    macos_test: gone.py::x\n"):
+            self.assertEqual(len(run(bad)), 1, bad)
+
     def test_the_real_file_passes(self):
         meta, rows = fc.parse((fc.ROOT / fc.NAME).read_text())
         self.assertEqual(fc.problems(meta, rows, fc.tracked()), [])

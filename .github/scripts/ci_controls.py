@@ -77,6 +77,9 @@ CONTROLS = [
     # A not-planned cell shows a count, as if the work were coming.
     ("scripts/support_matrix.py", "cells.append([status, note, issue, NOT_PLANNED])", 'cells.append([status, note, issue, "0 of 0 features"])',
      "test_support_matrix", "test_a_not_planned_cell_says_so_and_counts_nothing"),
+    # A yellow cell says a word again instead of how many steps are done.
+    ("scripts/support_matrix.py", 'CARRIED = "2 of 3 steps"', 'CARRIED = "In dev"',
+     "test_support_matrix", "test_the_ui_table_says_where_each_feature_works"),
     # A run whose commit is an open pull request's head is cancelled anyway
     # when that commit also headed a pull request that closed.
     (Q, "            if sha in heads:\n                continue\n",

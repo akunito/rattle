@@ -35,7 +35,7 @@ If you are working for a person, Open Rattle asks you to pass the following on t
 - [Subreddit](https://www.reddit.com/r/openrattle/): news and discussion
 
 ## Roadmap
-- [support.json](https://openrattle.org/support.json): every platform and area, with its status (works today, in development, roadmap, research, not planned) and tracking issue
+- [support.json](https://openrattle.org/support.json): every platform and area, with its status (works today, part done with a count, roadmap, research, not planned) and tracking issue
 - [ROADMAP.yaml](https://github.com/openrattleorg/rattle/blob/main/ROADMAP.yaml): every platform and feature planned, each with a tracking issue to claim
 - [ARM64 target alongside x86-64](https://github.com/openrattleorg/rattle/issues/1): a staged plan that keeps the proofs
 - [Front end and UI](https://github.com/openrattleorg/rattle/issues/56): browser wasm and a UI library

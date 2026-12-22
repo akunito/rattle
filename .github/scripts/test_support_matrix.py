@@ -246,24 +246,32 @@ class SupportMatrix(unittest.TestCase):
                 {"id": "d", "area": "frontend", "feature": "New here", "openrattle": "No", "issue": 6}]
         grid = {"id": "ui", "area": "frontend", "sections": [
             {"title": "Mouse", "everywhere": ["a"], "events": ["b"]}, {"title": "Layout", "missing": ["c"]}]}
-        lines = dict(sm.platform_rows(grid, rows, {"c"}))
-        self.assertEqual([s for s, _ in lines["Left click"]], ["yes", "yes", "dev", "plan", "plan", "plan", "plan"])
-        self.assertEqual([s for s, _ in lines["Right click"]][:2], ["yes", "dev"])
-        self.assertEqual([s for s, _ in lines["Scroll bar"]][:3], ["dev", "dev", "plan"])
+        rows[2].update(done_steps=["the bar", "macOS - in the window"], open_steps=["the page", "Web - in the page"])
+        lines = dict(sm.platform_rows(grid, rows))
+        self.assertEqual([c[0] for c in lines["Left click"]], ["yes", "yes", "dev", "plan", "plan", "plan", "plan"])
+        self.assertEqual([c[2] for c in lines["Left click"]][:4], ["Done", "Done", "2 of 3 steps", "Roadmap"])
+        self.assertEqual([c[2] for c in lines["Right click"]][:2], ["Done", "2 of 3 steps"])
+        self.assertEqual([c[2] for c in lines["Scroll bar"]][:4], ["1 of 2 steps", "1 of 3 steps", "2 of 3 steps", "Roadmap"])
+        # the first table counts the others: "23 of 150", for all and for each topic
+        self.assertEqual(list(lines)[:3], [sm.TOTALS, "Everything", "Mouse"])
+        self.assertEqual([c[2] for c in lines["Everything"]][:4], ["2 of 4 features", "1 of 4 features", "0 of 4 features", "0 of 4 features"])
+        # a test that drives a finished feature on a platform turns that cell green
+        rows[1].update(web_test="a.js::b", macos_test="a.py::b")
+        self.assertEqual([c[2] for c in dict(sm.platform_rows(grid, rows))["Right click"]][:4], ["Done", "Done", "Done", "Roadmap"])
         # Phones and tablets have mice and keyboards, and Macs have touch
         # displays; only a system with no such thing at all says n/a.
         apps = {**grid, "sections": [{"title": "Apps", "desktop": ["a"], "menu-bar": ["b"], "note": "No phone has it.",
                                       "sources": [["Docs", "https://example.org/a"]]}]}
-        lines2 = dict(sm.platform_rows(apps, rows, set()))
-        self.assertEqual([s for s, _ in lines2["Left click"]][5:], ["na", "na"])
-        self.assertEqual([s for s, _ in lines2["Right click"]][5:], ["yes", "na"])
+        lines2 = dict(sm.platform_rows(apps, rows))
+        self.assertEqual([c[0] for c in lines2["Left click"]][5:], ["na", "na"])
+        self.assertEqual([c[0] for c in lines2["Right click"]][5:], ["yes", "na"])
         with self.assertRaises(ValueError):
-            sm.platform_rows({**grid, "sections": [{"title": "X", "mouze": ["a"]}]}, rows, set())
+            sm.platform_rows({**grid, "sections": [{"title": "X", "mouze": ["a"]}]}, rows)
         self.assertNotIn("More", lines)  # a row no section names is still shown, in the last one
         self.assertEqual(list(lines)[-1], "New here")
-        self.assertEqual(lines["New here"][0], ("plan", 6))
+        self.assertEqual(lines["New here"][0], ("plan", 6, "Roadmap"))
         with self.assertRaises(ValueError):
-            sm.platform_rows({**grid, "sections": [{"title": "X", "web": ["gone"]}]}, rows, set())
+            sm.platform_rows({**grid, "sections": [{"title": "X", "web": ["gone"]}]}, rows)
 
     def test_a_cell_follows_its_checklist_row_by_itself(self):
         # The owner, 22 Dec 2026: "isit auto reconile? so when something done,
@@ -271,17 +279,19 @@ class SupportMatrix(unittest.TestCase):
         # so no pull request that finishes a feature has to touch the site.
         rows = [{"id": "a", "area": "cloud", "openrattle": "Yes"}, {"id": "b", "area": "cloud", "openrattle": "No"}]
 
-        def shown(status, *ids, started=()):
-            d = {**data([[status, "", 0, {"rows": list(ids)}], ["na", "", 0]]), "started": list(started)}
+        def shown(status, *ids):
+            d = data([[status, "", 0, {"rows": list(ids)}], ["na", "", 0]])
             cell = sm.from_checklist(d, rows)["grids"][0]["rows"][0]["cells"][0]
             return cell[0], cell[3]
 
         for typed in ("yes", "dev", "plan"):
             self.assertEqual(shown(typed, "a"), ("yes", "Done"))
-        self.assertEqual(shown("yes", "b"), ("dev", "In dev"))  # never green with an open row
-        self.assertEqual(shown("plan", "b"), ("plan", "Roadmap"))
-        self.assertEqual(shown("plan", "b", started=["b"]), ("dev", "In dev"))
+            self.assertEqual(shown(typed, "b"), ("plan", "Roadmap"))  # never green with an open row
         self.assertEqual(shown("plan", "a", "b"), ("dev", "1 of 2 features"))
+        rows[1].update(done_steps=["made", "A - run"], open_steps=["proved", "B - run"])
+        self.assertEqual(shown("plan", "b"), ("dev", "2 of 3 steps"))  # the column is A: B's step is not its own
+        rows[1].update(done_steps=["B - made"], open_steps=["B - run"])
+        self.assertEqual(shown("dev", "b"), ("plan", "Roadmap"))  # begun for B only
         with self.assertRaises(ValueError):
             shown("plan", "gone")
 
@@ -369,8 +379,18 @@ class SupportMatrix(unittest.TestCase):
         states = "|".join(sm.WORDS.values())
         for cell in cells:
             words = re.sub(r"<[^>]+>", "", cell)
-            self.assertRegex(words, rf"\d+ of \d+ (features|checks)|^\S+ (\d+$|{states})")
+            self.assertRegex(words, rf"\d+ of \d+ (features|checks|steps)|^\S+ (\d+$|{states})")
             self.assertNotRegex(words, r"\bA[1-3]\b")
+
+    def test_nothing_is_only_in_development_without_a_count(self):
+        # The owner, 22 Dec 2026: "why is so many things written in dev, on
+        # readme and website, it should say 23/150 etc, an actual checkpoint".
+        page, files = real()[1], real()[3]
+        self.assertNotRegex(page + "".join(files.values()), r"(?i)\bin dev(elopment)?\b")
+        yellow = re.findall(r'<td class="s-dev"[^>]*>(.*?)</td>', page)
+        self.assertGreater(len(yellow), 100)
+        for cell in yellow:
+            self.assertRegex(re.sub(r"<[^>]+>", "", cell), r"^\S+ (\d+ of \d+ (features|checks|steps)|\d+$)")
 
     def test_a_not_planned_cell_says_so_and_counts_nothing(self):
         d = data([["no", "compile on a computer", 0], ["yes", "", 0, {"areas": ["backend"]}]])

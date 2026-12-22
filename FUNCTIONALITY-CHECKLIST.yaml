@@ -20,6 +20,12 @@ document: FUNCTIONALITY-CHECKLIST
 # - Flip "No" to "Yes" only when the whole feature works and a test proves it.
 #   Partial work stays "No", with a reason saying what is still missing. Add
 #   achieved_at (the date it became Yes) and name the test.
+# - A "No" row that is part done lists done_steps and open_steps, and the README
+#   and the site show "2 of 5 steps". Move a step over when its work lands. A
+#   step for one column only starts with that column's name: "macOS - ...". A
+#   step has no comma. Drop both lists when the row becomes "Yes".
+# - A finished UI row may name web_test and macos_test (path::name), a test that
+#   drives it in a real browser or window: that cell then says Done.
 # - origin says who built a Yes row: upstream (Anthropic's Rattle, which this
 #   fork inherits; its own suite under rattle/tests is the proof) or fork
 #   (built here; test_file and test_name name the test, and the checker
@@ -211,6 +217,8 @@ rows:
     openrattle: "No"
     issue: 1371
     reason: "Built, run and timed against Rust on x86-64 Linux with the fork's own unverified bootstrapped compiler; the programs, script, raw numbers and caveats are in rattle/docs/hello-world-timing.md. It stays No: no test fails when a number moves, the machine was loaded, the compiler is unverified, and the issue's comment and tutorial PR are not done."
+    done_steps: [built and run on x86-64 Linux, timed against Rust with raw numbers]
+    open_steps: [built with a verified compiler, a check that fails when a number moves, the tutorial]
   - id: compiler-reproducible-bootstrap
     area: compiler
     feature: "Bootstrap the compiler from source and get the same bytes"
@@ -225,6 +233,8 @@ rows:
     openrattle: "No"
     issue: 779
     reason: "RFC rfcs/0000-llvm-backend.md; step L1 (integer subset on x86-64 Linux, checked against the proved backend) is next."
+    done_steps: [the written design]
+    open_steps: [L1 integers on x86-64 Linux, L2 memory and structs, L3 ARM64 and RISC-V Linux, L4 macOS, L5 iOS, L6 Android, L7 WebAssembly, L8 Windows, L9 the compiler itself on macOS and Windows]
   - id: compiler-prebuilt-release
     area: compiler
     feature: "Download a prebuilt compiler and checker"
@@ -343,6 +353,8 @@ rows:
     openrattle: "No"
     issue: 235
     reason: "REFERENCE.md: most of the library is proved safe, but contracts cover only some modules."
+    done_steps: [most of the library is proved safe, contracts for some modules]
+    open_steps: [contracts for every module]
   - id: proofs-generated-always-check
     area: proofs
     feature: "Generated proofs that always check"
@@ -364,6 +376,8 @@ rows:
     openrattle: "No"
     issue: 7
     reason: "arm64-model/ has started stage S2; integer user mode is not finished."
+    done_steps: [the integer instructions listed in arm64-model/README.md]
+    open_steps: [the rest of integer user mode, the same model in AnTT]
 
   # ------------------------------------------------------------------
   # library: the standard library
@@ -403,6 +417,8 @@ rows:
     openrattle: "No"
     issue: 238
     reason: "REFERENCE.md: Vec and Box take an allocator; String, the maps, VecDeque, Rc and Arc don't."
+    done_steps: [Vec, Box]
+    open_steps: [String, the maps, VecDeque, Rc, Arc]
   - id: lib-linux-mmap-io-uring
     area: library
     feature: "mmap, mprotect and io_uring on Linux"
@@ -482,6 +498,8 @@ rows:
     openrattle: "No"
     issue: 1381
     reason: "cargo rattle add takes a URL and sha256, or a name that a package index has; no index is online yet."
+    done_steps: [depend on a package by address and sha256, depend on a package by its name in an index]
+    open_steps: [an index that is online]
   - id: tool-rattle-lsp
     area: tooling
     feature: "A language server for Rattle source in editors"
@@ -762,6 +780,8 @@ rows:
     openrattle: "No"
     issue: 261
     reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows and Linux are missing."
+    done_steps: [macOS - a native window, macOS - a test drives a real window]
+    open_steps: [Windows - a native window, Windows - a test drives a real window, Linux - a native window, Linux - a test drives a real window]
   - id: ui-mobile-renderer
     area: frontend
     feature: "A mobile renderer for iOS and Android"
@@ -941,6 +961,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-20
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-element-measure
     area: frontend
     feature: "Read an element's size and position, scroll it and focus it"
@@ -1005,6 +1026,8 @@ rows:
     openrattle: "No"
     issue: 323
     reason: "stack/assets names files by their content hash at build time, rewrites style sheet references to match, minifies style sheets and scripts, and gives an import map for modules (stack/assets/test.py loads a built site in Chrome, checks minified sheets read the same there and minified scripts parse to the same syntax trees in Node); with stack/image it writes each PNG and JPEG at the widths asked for, resized in linear light, with a srcset (test.py has Chrome pick the right copy; stack/image/test.py reads random files as Pillow does); the compile-time check waits for build scripts (#232), and AVIF is not built yet."
+    done_steps: [file names from the content, smaller style sheets and scripts, images in several widths]
+    open_steps: [AVIF images, a check while compiling]
   - id: ui-css-modules
     area: frontend
     feature: "Scoped CSS modules with typed class names"
@@ -1362,6 +1385,8 @@ rows:
     openrattle: "No"
     issue: 359
     reason: "Web half done: ui_state::devtools logs to the browser console (ui-web), a terminal and a device log, and has the build-error overlay and the component and signal inspector. Still missing: a desktop renderer (#261) to log from and show the overlay in."
+    done_steps: [logs in the browser and a terminal, the build error overlay, the component and signal inspector]
+    open_steps: [the overlay in a desktop window]
   - id: ui-headless-testing
     area: frontend
     feature: "Test components headless and end to end in a browser"
@@ -1369,13 +1394,17 @@ rows:
     openrattle: "No"
     issue: 360
     reason: "Headless half done: ui_state::testing::Screen finds by role, text or attribute and clicks, types and submits. Still missing: end-to-end tests that drive a real app in a browser and on desktop."
+    done_steps: [find and click and type without a browser]
+    open_steps: [drive a real app in a browser, drive a real app on a desktop]
   - id: ui-xss-safety
     area: frontend
     feature: "Markup is escaped by default; raw HTML only by explicit opt-in"
     rust: "Rust UI libraries: escaping by default"
     openrattle: "No"
     issue: 361
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "stack/ui escapes text and attributes (escape_text, escape_attr in stack/ui/src/render.rs); there is no way yet to ask for raw HTML."
+    done_steps: [text and attributes are escaped]
+    open_steps: [raw HTML only when the code asks for it]
 
   # ------------------------------------------------------------------
   # backend: servers and APIs
@@ -1532,13 +1561,17 @@ rows:
     rust: "rustls"
     openrattle: "No"
     issue: 271
+    done_steps: [HTTPS with TLS 1.3 from PEM files, curl and openssl tests]
+    open_steps: [runs against more clients, an outside review]
   - id: server-http2
     area: backend
     feature: "HTTP/2"
     rust: "h2"
     openrattle: "No"
     issue: 272
-    reason: "stack/http2 encodes and decodes HPACK header blocks (RFC 7541, checked against Appendix C.3 to C.5) and reads and writes all ten frame types (RFC 9113, section 6 rules checked) and keeps the server's stream states and flow-control windows (sections 5.1 and 6.9), and runs one server connection from bytes to request events and back. The server accepts cleartext HTTP/2 with prior knowledge on the same socket as HTTP/1.1. Still missing: TLS (ALPN h2)."
+    reason: "stack/http2 has HPACK, all ten frame types, stream states and flow control; the server speaks it in cleartext and, over TLS, to a client that offers h2 (stack/https). Still missing: runs against more clients than curl."
+    done_steps: [header compression, all ten frame types, streams and flow control, cleartext connections, over TLS for a client that offers h2]
+    open_steps: [runs against more clients]
   - id: server-http3
     area: backend
     feature: "HTTP/3 over QUIC"
@@ -1546,6 +1579,8 @@ rows:
     openrattle: "No"
     issue: 273
     reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), and has a connection's IDs, address validation, idle timeout and closing (sections 5.1, 8 and 10). Still missing: the TLS handshake, the connection that joins these parts, and the server's UDP socket."
+    done_steps: [packets and their protection, header compression, frames and requests, acknowledgements and lost packets, streams and their limits, connection IDs and closing]
+    open_steps: [the TLS handshake, the connection that joins the parts, the UDP socket of the server]
   - id: server-websocket
     area: backend
     feature: "WebSockets"
@@ -1609,6 +1644,8 @@ rows:
     openrattle: "No"
     issue: 279
     reason: "A program can stop the server cleanly (Stopper in stack/server/src/lib.rs); nothing catches SIGTERM yet, which needs unsafe or a crate."
+    done_steps: [a program can stop the server cleanly]
+    open_steps: [SIGTERM starts it]
   - id: http-client
     area: backend
     feature: "An HTTP client"
@@ -1744,7 +1781,9 @@ rows:
     rust: "aws-sdk-rust"
     openrattle: "No"
     issue: 70
-    reason: "The Lambda runtime works (cloud-serverless); no request signing or S3 client yet."
+    reason: "stack/object-store signs requests and reads and writes objects, tested against a fake server; it speaks plain http only and has never run against AWS."
+    done_steps: [signed requests, read and write and delete an object against a test server]
+    open_steps: [https, a run against AWS]
   - id: infra-azure
     area: cloud
     feature: "Azure: a deploy file for Container Apps"
@@ -1758,14 +1797,18 @@ rows:
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 70
-    reason: "Needs the S3 client of infra-aws first; Oracle offers the same API."
+    reason: "The S3 client (stack/object-store) speaks plain http only and has never run against Oracle Cloud, which offers the same API."
+    done_steps: [the S3 client]
+    open_steps: [https, a run against Oracle Cloud]
   - id: infra-backblaze
     area: cloud
     feature: "Backblaze: read and write B2 storage"
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 70
-    reason: "Needs the S3 client of infra-aws first; B2 offers the same API."
+    reason: "The S3 client (stack/object-store) speaks plain http only and has never run against B2, which offers the same API."
+    done_steps: [the S3 client]
+    open_steps: [https, a run against Backblaze]
 
   # ------------------------------------------------------------------
   # platform: where the tools run and what programs target
@@ -1935,6 +1978,8 @@ rows:
     rust: "rust-cuda, cudarc"
     openrattle: "No"
     issue: 297
+    done_steps: [load and launch PTX on a real GPU]
+    open_steps: [a run on Linux, PTX made from Rattle code]
   - id: compute-amd
     area: compute
     feature: "Run kernels on AMD GPUs (ROCm / HIP)"
@@ -1973,6 +2018,8 @@ rows:
     openrattle: "No"
     issue: 302
     reason: "Designed in rfcs/0000-python-interop.md; needs repr(C)."
+    done_steps: [the written design]
+    open_steps: [C layout for structs, an extension module, a wheel]
   - id: python-pytorch-ops
     area: compute
     feature: "PyTorch operators written in Rattle (torch.library)"
@@ -1980,6 +2027,8 @@ rows:
     openrattle: "No"
     issue: 303
     reason: "CPU example in rattle/examples/pytorch needs test_ops.py run against the joined Rattle library on x86-64 Linux."
+    done_steps: [a CPU operator with its gradient, a test script for it]
+    open_steps: [the test run against the joined library]
   - id: lang-modules-visibility
     area: language
     feature: "Modules, use paths, glob imports and pub(crate) visibility"
@@ -2551,6 +2600,8 @@ rows:
     openrattle: "No"
     issue: 881
     reason: "REFERENCE.md: the library lacks the rarer methods, and String, the maps, VecDeque, Rc and Arc take no allocator."
+    done_steps: [the usual methods of most std types]
+    open_steps: [the rarer methods, an allocator for String and the maps and VecDeque and Rc and Arc]
   - id: tool-linter
     area: tooling
     feature: "A linter with style and correctness checks"
@@ -2607,6 +2658,8 @@ rows:
     openrattle: "No"
     issue: 882
     reason: "Part done, macOS desktop only: stack/ui-desktop feeds the window's size, dark or light and reduced motion to stack/ui-state's signals. In a browser, on Windows and on Linux nothing does yet."
+    done_steps: [the signals in the shared code, macOS - the window feeds them]
+    open_steps: [Web - the page feeds them, Windows - the window feeds them, Linux - the window feeds them]
   - id: ui-translations
     area: frontend
     feature: "Translations for apps in several languages"
@@ -2614,6 +2667,8 @@ rows:
     openrattle: "No"
     issue: 882
     reason: "Catalog lookup, key fallback, values in named placeholders, plural forms, the choice of a locale from the browser's list of languages and reactive locale changes are implemented and tested; filling the placeholders of a plural form remains."
+    done_steps: [look up a text by key, values in named places, plural forms, the user language and changing it]
+    open_steps: [values inside a plural form]
   - id: lang-inline-format-args
     area: language
     feature: "Variables named inside format strings"
@@ -2909,6 +2964,8 @@ rows:
     openrattle: "No"
     issue: 887
     reason: "The async App/Runtime API is partial: no renderer polls Runtime::event_at_async; ui-web and ui-live still call event_at, and there is no end-to-end async renderer test."
+    done_steps: [async handlers in the shared code]
+    open_steps: [Web - the page waits for them, macOS - the window waits for them, a test of one in a renderer]
   - id: ui-server-only-code
     area: frontend
     feature: "Code marked to run only on the server"
@@ -2965,7 +3022,9 @@ rows:
     rust: "Rust UI libraries: interval and timeout hooks"
     openrattle: "No"
     issue: 893
-    reason: "stack/ui-state has no timer hook; coroutines must sleep and loop."
+    reason: "stack/ui-state/src/timers.rs has Scope::interval and Scope::timeout, stopped on unmount; no renderer drives them yet."
+    done_steps: [intervals and timeouts that stop with their component]
+    open_steps: [Web - the page drives them, macOS - the window drives them]
   - id: ui-web-workers
     area: frontend
     feature: "Heavy work in a browser worker, so the page stays responsive"
@@ -3114,6 +3173,7 @@ rows:
     test_file: stack/ui-state/src/tests/events.rs
     test_name: a_click_bubbles_from_the_button_unless_stopped
     achieved_at: 2026-12-22
+    macos_test: stack/ui-desktop/test.py::offscreen
   - id: ui-right-click
     area: frontend
     feature: "Right click (contextmenu event)"
@@ -3124,6 +3184,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-middle-click
     area: frontend
     feature: "Middle click and extra mouse buttons"
@@ -3134,6 +3195,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-double-click
     area: frontend
     feature: "Double click"
@@ -3144,6 +3206,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-hover
     area: frontend
     feature: "Mouse hover: enter, move and leave"
@@ -3154,6 +3217,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-mouse-wheel
     area: frontend
     feature: "Mouse wheel and trackpad scrolling"
@@ -3164,6 +3228,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-touch
     area: frontend
     feature: "Touch: start, move, end and cancel"
@@ -3174,6 +3239,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-pen
     area: frontend
     feature: "Pen and stylus, through pointer events"
@@ -3184,6 +3250,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-key-release
     area: frontend
     feature: "Key press and key release"
@@ -3194,6 +3261,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-focus-events
     area: frontend
     feature: "Focus and blur of a field"
@@ -3204,6 +3272,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-clipboard-events
     area: frontend
     feature: "Copy, cut and paste"
@@ -3214,6 +3283,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-text-selection
     area: frontend
     feature: "Text selection"
@@ -3224,6 +3294,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-scroll-events
     area: frontend
     feature: "Scroll position events"
@@ -3234,6 +3305,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-media-events
     area: frontend
     feature: "Audio and video events: play, pause, time, ended"
@@ -3244,6 +3316,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-animation-events
     area: frontend
     feature: "CSS animation and transition events"
@@ -3254,6 +3327,7 @@ rows:
     test_file: stack/ui-state/src/tests/event_data.rs
     test_name: every_event_type_reaches_its_handler_with_typed_data
     achieved_at: 2026-12-22
+    web_test: stack/ui-web/tests.js::every_standard_event_reaches_the_app
   - id: ui-app-shortcuts
     area: frontend
     feature: "Keyboard shortcuts inside the app"
@@ -3607,6 +3681,8 @@ rows:
     openrattle: "No"
     issue: 70
     reason: "The deploy file is made and tested as text (cloud-deploy-templates); no managed cluster has run it."
+    done_steps: [the deploy file]
+    open_steps: [Google Cloud - a run on GKE, AWS - a run on EKS, Azure - a run on AKS, Oracle Cloud - a run on OKE]
   - id: infra-functions-google
     area: cloud
     feature: "Google Cloud: serverless functions"
@@ -3634,7 +3710,9 @@ rows:
     rust: "sqlx or tokio-postgres with rustls"
     openrattle: "No"
     issue: 70
-    reason: "stack/postgres works without TLS, so only on a private network; managed databases want TLS."
+    reason: "stack/postgres has TLS that checks the server; no managed database has been tried."
+    done_steps: [the Postgres client, TLS that checks the server]
+    open_steps: [Google Cloud - a run against Cloud SQL, AWS - a run against RDS, Azure - a run against Azure Database, Oracle Cloud - a run against OCI PostgreSQL]
   - id: infra-registry-clouds
     area: cloud
     feature: "Push images to each cloud's own registry"
@@ -3698,6 +3776,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "rattle/examples/ptx-host does it from a Rust host; a Rattle host is not built yet."
+    done_steps: [load and copy and launch from a Rust program on Windows]
+    open_steps: [a run on Linux, the same from a Rattle program]
   - id: compute-launch-amd
     area: compute
     feature: "AMD: load a kernel, copy memory and launch it"
@@ -3733,6 +3813,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "rattle/examples/ptx-host calls cuBLAS from a Rust host; a Rattle host is not built yet."
+    done_steps: [called from a Rust program]
+    open_steps: [called from a Rattle program]
   - id: compute-blas-amd
     area: compute
     feature: "AMD: call rocBLAS"
@@ -3789,6 +3871,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "Not finished."
+    done_steps: [a model of a small part of PTX, checked against a real GPU, proofs of two kernels]
+    open_steps: [the rest of PTX, the weaker order of memory]
   - id: compute-model-spirv
     area: compute
     feature: "A formal model of SPIR-V, for proofs about kernels"
@@ -3810,6 +3894,8 @@ rows:
     openrattle: "No"
     issue: 1378
     reason: "A browser turns a tap into a click, which works; nothing tests it with touch, and no phone app exists yet."
+    done_steps: [a browser turns a tap into a click]
+    open_steps: [a touch test of it]
   - id: ui-double-tap
     area: frontend
     feature: "Double tap"
@@ -3957,6 +4043,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "Only hand-written PTX exists, in rattle/examples/ptx."
+    done_steps: [NVIDIA - PTX kernels written by hand]
+    open_steps: [NVIDIA - the same from Rattle code, Other chips - the same for the other makers]
   - id: compute-copy
     area: compute
     feature: "Copy data to a chip and back"
@@ -3964,6 +4052,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "rattle/examples/ptx-host does it for NVIDIA from a Rust host."
+    done_steps: [NVIDIA - copies both ways from a Rust program on Windows]
+    open_steps: [NVIDIA - a run on Linux, NVIDIA - the same from a Rattle program, Other chips - the same for the other makers]
   - id: compute-shared-memory
     area: compute
     feature: "Memory shared by the processor and the GPU, with no copy"
@@ -3978,6 +4068,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "rattle/examples/ptx-host uses it for NVIDIA from a Rust host."
+    done_steps: [NVIDIA - pinned copies from a Rust program on Windows]
+    open_steps: [NVIDIA - a run on Linux, NVIDIA - the same from a Rattle program, Other chips - the same for the other makers]
   - id: compute-async-launch
     area: compute
     feature: "Start work on a chip and go on without waiting for it"
@@ -3985,6 +4077,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "rattle/examples/ptx-host uses CUDA streams from a Rust host."
+    done_steps: [NVIDIA - streams from a Rust program on Windows]
+    open_steps: [NVIDIA - a run on Linux, NVIDIA - the same from a Rattle program, Other chips - the same for the other makers]
   - id: compute-events
     area: compute
     feature: "Wait for work on a chip to finish, and time it"
@@ -3992,6 +4086,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "rattle/examples/ptx-host uses CUDA events from a Rust host."
+    done_steps: [NVIDIA - events that wait and time from a Rust program on Windows]
+    open_steps: [NVIDIA - a run on Linux, NVIDIA - the same from a Rattle program, Other chips - the same for the other makers]
   - id: compute-group-memory
     area: compute
     feature: "Memory and barriers shared by a group of GPU threads"
@@ -3999,6 +4095,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "The kernels of rattle/examples/ptx-host use both; Rattle code cannot yet."
+    done_steps: [NVIDIA - kernels written by hand use both]
+    open_steps: [NVIDIA - the same from Rattle code, Other chips - the same for the other makers]
   - id: compute-atomics
     area: compute
     feature: "Atomic operations inside a kernel"
@@ -4006,6 +4104,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "ptx-model covers one of them, atom.add; Rattle kernels do not exist yet."
+    done_steps: [NVIDIA - atom.add in the model]
+    open_steps: [NVIDIA - the other operations, NVIDIA - the same from Rattle code, Other chips - the same for the other makers]
   - id: compute-errors
     area: compute
     feature: "A failed launch or copy comes back as a Rattle error"
@@ -4020,6 +4120,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "The kernels of rattle/examples/ptx-host use it; Rattle code cannot yet."
+    done_steps: [NVIDIA - kernels written by hand use it]
+    open_steps: [NVIDIA - the same from Rattle code, Other chips - the same for the other makers]
   - id: compute-float16
     area: compute
     feature: "16-bit float maths in kernels (FP16 and BF16)"
@@ -4027,6 +4129,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "rattle/examples/ptx-host has FP16 matrix products through cuBLAS, from a Rust host."
+    done_steps: [NVIDIA - FP16 matrix products through cuBLAS]
+    open_steps: [NVIDIA - BF16, NVIDIA - the same from Rattle code, Other chips - the same for the other makers]
   - id: compute-int8
     area: compute
     feature: "8-bit integer maths in kernels"
@@ -4041,6 +4145,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "rattle/examples/ptx-host reaches NVIDIA's tensor cores from a Rust host."
+    done_steps: [NVIDIA - tensor cores from a Rust program]
+    open_steps: [NVIDIA - the same from Rattle code, Other chips - the same for the other makers]
   - id: compute-blas-intel
     area: compute
     feature: "Intel: call oneMKL"
@@ -4062,6 +4168,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "rattle/examples/ptx-host has a sum for NVIDIA; Rattle code cannot yet."
+    done_steps: [NVIDIA - a sum in a kernel written by hand]
+    open_steps: [NVIDIA - the same from Rattle code, Other chips - the same for the other makers]
   - id: compute-exported-models
     area: compute
     feature: "Read a model as StableHLO, check facts about it and run it"
@@ -4104,6 +4212,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "ptx-model runs a small part of PTX; nothing for the others yet."
+    done_steps: [NVIDIA - a model runs small kernels on any computer]
+    open_steps: [NVIDIA - the rest of PTX, Other chips - the same for the other makers]
   - id: compute-hardware-ci-riscv
     area: compute
     feature: "Test on real RISC-V hardware in CI"
@@ -4118,6 +4228,8 @@ rows:
     openrattle: "No"
     issue: 22
     reason: "ptx-model checks small launches; no Rattle kernel exists yet."
+    done_steps: [NVIDIA - the model checks small launches]
+    open_steps: [NVIDIA - kernels written in Rattle, Other chips - the same for the other makers]
   - id: compute-kernel-proof
     area: compute
     feature: "A proof that a kernel or operator gives the right result"
@@ -4338,6 +4450,8 @@ rows:
     openrattle: "No"
     issue: 70
     reason: "The S3 client (stack/object-store) has no TLS yet, and R2 is reached over https only."
+    done_steps: [the S3 client]
+    open_steps: [https, a run against Cloudflare]
   - id: infra-cloudflare-containers
     area: cloud
     feature: "Cloudflare: a deploy file for Containers"

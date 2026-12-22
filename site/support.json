@@ -1,24 +1,12 @@
 {
   "legend": {
     "yes": ["🟢", "Works today"],
-    "dev": ["🟡", "In development"],
+    "dev": ["🟡", "Part done: the count says how much"],
     "plan": ["🟤", "On the roadmap"],
     "research": ["🟣", "Research"],
     "no": ["🔴", "Not planned"],
     "na": ["⚪", "Does not apply"]
   },
-  "started": [
-    "compiler-hello-world-timed", "compiler-llvm-backend", "compiler-prebuilt-release", "proofs-std-contracts",
-    "proofs-arm64-model", "lib-allocator-everywhere", "lib-every-method", "tool-package-manager",
-    "ui-assets", "ui-tap", "ui-devtools", "ui-headless-testing", "ui-desktop-renderer", "ui-window-media",
-    "ui-translations", "ui-terminal-renderer", "ui-async-handlers", "ui-timers", "ui-xss-safety",
-    "http-proved-parser", "server-tls", "server-http2", "server-http3", "server-graceful-shutdown",
-    "infra-aws", "infra-google-cloud", "infra-oracle", "infra-cloudflare-r2", "infra-backblaze",
-    "infra-kubernetes-managed",
-    "infra-postgres-managed", "compute-nvidia", "compute-launch-nvidia", "compute-blas-nvidia",
-    "compute-model-ptx", "python-extension", "python-pytorch-ops",
-    "platform-target-riscv", "compute-custom-kernels", "compute-copy", "compute-pinned-memory", "compute-async-launch", "compute-events", "compute-group-memory", "compute-atomics", "compute-float32", "compute-float16", "compute-matrix-units", "compute-reductions", "compute-test-without-chip", "compute-race-check"
-  ],
   "grids": [
     {
       "id": "platforms",
@@ -872,7 +860,7 @@
       "id": "stack",
       "title": "Across the stack",
       "kind": "areas",
-      "columns": ["Done", "In development", "On the roadmap", "All features"],
+      "columns": ["Done", "Part done", "On the roadmap", "All features"],
       "rows": [
         {"capability": "Language", "area": "language", "issue": 0},
         {"capability": "Standard library", "area": "library", "issue": 0},
