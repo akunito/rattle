@@ -142,6 +142,24 @@ class OrderTest(unittest.TestCase):
         self.assertEqual(list(enforcement), ["a-thing", "m-thing", "z-thing"])
         self.assertEqual(list(lessons), ["a-thing", "m-thing", "z-thing"])
 
+    def test_text_another_yaml_reader_refuses_is_named(self):
+        for value, why in (("it broke: twice", "a colon followed by a space"),
+                           ("seen in PR #12", "a # after a space"),
+                           ("`x` was gone", "starts with `"),
+                           ("'it''s", "quotes do not close")):
+            with self.subTest(value=value):
+                text = GOOD.replace("cause: it was slow", f"cause: {value}")
+                self.assertTrue(any(why in p and p.startswith("line 8:") for p in Repo(text).check()))
+
+    def test_quoted_text_is_read_as_it_was_meant(self):
+        text = GOOD.replace("cause: it was slow", "cause: 'it''s slow: see #12'")
+        self.assertEqual(Repo(text).check(), [])
+        self.assertEqual(mistakes.parse(text)[1]["slow-thing"]["cause"], "it's slow: see #12")
+
+    def test_the_real_file_is_plain_yaml(self):
+        real = (Path(__file__).resolve().parents[2] / "MISTAKES.yaml").read_text(encoding="utf-8")
+        self.assertEqual(mistakes.yaml_problems(real), [])
+
     def test_the_real_file_is_in_order(self):
         real = Path(__file__).resolve().parents[2] / "MISTAKES.yaml"
         self.assertEqual(mistakes.order_problems(real.read_text(encoding="utf-8")), [])

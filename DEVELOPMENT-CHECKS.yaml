@@ -11,7 +11,7 @@ scripts:
   build_site.sh: Builds site/ for Cloudflare Pages (sitemap dates, fork table).
   ci_controls.py: Negative controls for the CI scripts.
   ci_queue.py: The collector GC.yaml describes; cancels workflow runs nobody waits for and deletes closed pull requests' caches.
-  ci_slots.py: Shares the CI machines; admits, defers and restarts pull request runs by pusher, starts long jobs, raises the stalled-merging alarm and writes the usage report (.github/ci-budget.yaml).
+  ci_slots.py: Shares the CI machines; admits, defers and restarts pull request runs by pusher, starts long jobs, raises the stalled-merging alarm, writes the usage report and names a workflow that fails every time it runs (.github/ci-budget.yaml).
   codeowners.py: Checks CODEOWNERS owners against MAINTAINERS.
   crate_index.py: The package index record format and validator.
   crate_index_bot.py: The read-only bot of the package index.
@@ -43,4 +43,4 @@ scripts:
   tracked_binaries.py: Refuses an executable build output or a file over 8 MB in the index.
   trusted_base.py: Fails a trusted-base change with no soundness section.
   windows_paths.py: Refuses paths Git for Windows cannot check out.
-  workflow_limits.py: Fails a workflow job with no time limit, a workflow with no concurrency group, and a missing codeql.yml or one that runs on pull requests.
+  workflow_limits.py: Fails a workflow job with no time limit, a workflow with no concurrency group, and a missing codeql.yml or one that runs on pull requests, and a gate in trusted-base.yml that an earlier gate's failure would skip.

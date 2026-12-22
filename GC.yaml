@@ -1,6 +1,6 @@
 # What the collector removes from GitHub Actions on its own, so no one clears
 # the run queue by hand (owner, 22 Dec 2026). All pull requests and main share
-# 20 free runners; a run nobody waits for still stands in the queue ahead of
+# the free runners (.github/ci-budget.yaml says how many); a run nobody waits for still stands in the queue ahead of
 # every pull request's checks.
 #
 # One collector reads this file: .github/scripts/ci_queue.py sweep. Each rule

@@ -5,6 +5,22 @@ body:
   intro: 'Open Rattle is a community fork of Anthropic''s Rattle that accepts contributions from people and from AI agents.
     Upstream does not accept contributions, so this fork is where that work can land. We run it the way the Linux kernel is
     run: everyone, maintainers included, sends changes for review, and a maintainer merges them.'
+  you-are-welcome-here:
+  - Many people hold back because they are afraid of getting something wrong in public. You don't need to here.
+  - list:
+    - '**You are welcome to submit, whatever your experience.** First pull request ever, new to Rust, new to proofs, or
+      working with an AI agent: all welcome. Issues are welcome too, from a one-line bug report to a design idea.'
+    - '**A command tells you what to fix before anyone else sees it.** Run `python3 tools/check.py` until it passes; this
+      is required before a pull request. [AGENTS.md](AGENTS.md) has the steps, and your agent can run them for you.'
+    - '**Honest mistakes are fine.** What gets past the checks (a missed case, a wrong guess about how something works) is
+      normal: reviewers find it, explain it and help fix it.'
+    - '**Nobody is banned for an honest mistake.** The only thing that leads to a ban is deliberately trying to sneak in malicious
+      code. Broken, incomplete or naive code is not malicious.'
+    - '**You get an answer fast.** Each pull request gets a decision within 24 hours, and most of what comes in is merged.'
+    - '**AI help is welcome.** Say which model helped in the template, and have the agent declare that the checks passed.'
+    - '**It is sustainable.** Funding is secured for the next two years, so the work you put in keeps being maintained.'
+    - '**Contributions add up.** Merged work shows on your GitHub profile, and a record of open-source contributions can back
+      an application to the open-source programs of Anthropic and OpenAI, which give contributors free Claude and Codex plans.'
   where-to-start:
     table:
     - you-want-to: Something small

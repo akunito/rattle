@@ -56,6 +56,9 @@ enforce_after_minutes: 10
 stall_hours: 6
 # How many runs the daily usage report reads the jobs of.
 report_job_reads: 300
+# The report opens an issue for a workflow that failed this many times in a
+# day, outside pull requests, and did not pass once.
+broken_after_failures: 3
 
 # Every workflow file and how it takes machines. ci_slots.py check fails a
 # workflow that is not listed, and one that does not keep to its kind:

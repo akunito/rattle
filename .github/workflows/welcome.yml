@@ -20,8 +20,10 @@ permissions:
   issues: write
   pull-requests: write
 
+# One line per issue: with one line for all issues, a second new issue
+# cancelled the greeting that was still waiting for the first.
 concurrency:
-  group: welcome-${{ github.event_name }}
+  group: welcome-${{ github.event_name }}-${{ github.event.issue.number }}
 
 jobs:
   issue:
@@ -29,12 +31,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          issue_message: |
-            Thanks for opening your first issue in Open Rattle, and welcome! A maintainer will reply soon.
-            If you'd like to fix it yourself, [CONTRIBUTING.yaml](https://github.com/openrattleorg/rattle/blob/main/CONTRIBUTING.yaml) explains how, and [good first issues](https://github.com/openrattleorg/rattle/labels/good%20first%20issue) are a fine place to start.
+      # A first issue is one whose author has opened no other issue here.
+      # The search can lag behind a new issue, so none found is a first too.
+      - name: Greet a first issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          AUTHOR: ${{ github.event.issue.user.login }}
+          KIND: ${{ github.event.issue.user.type }}
+        run: |
+          set -euo pipefail
+          if [ "$KIND" != "User" ]; then exit 0; fi
+          count=$(gh api -X GET search/issues -f q="repo:$GH_REPO is:issue author:$AUTHOR" --jq .total_count)
+          if [ "$count" -gt 1 ]; then exit 0; fi
+          gh issue comment "$ISSUE" --body "Thanks for opening your first issue in Open Rattle, and welcome! A maintainer will reply soon.
+          If you'd like to fix it yourself, [CONTRIBUTING.yaml](https://github.com/openrattleorg/rattle/blob/main/CONTRIBUTING.yaml) explains how, and [good first issues](https://github.com/openrattleorg/rattle/labels/good%20first%20issue) are a fine place to start."
 
   pull-request:
     if: github.event_name != 'issues'
