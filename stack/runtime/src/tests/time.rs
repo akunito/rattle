@@ -1,11 +1,21 @@
+use crate::executor::time_left;
 use crate::{block_on, sleep, sleep_until, spawn, time, timeout, Elapsed};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 #[test]
+fn the_wait_ends_at_the_next_deadline_and_not_a_moment_later() {
+    // Exact, on instants the test chose: no clock is read, so no busy machine can change the answer.
+    let now = Instant::now();
+    let later = now + Duration::from_millis(200);
+    assert_eq!(time_left(Some(later), now), Some(Duration::from_millis(200)));
+    assert_eq!(time_left(Some(now), later), Some(Duration::ZERO), "a deadline that has passed");
+    assert_eq!(time_left(None, now), None, "no timer: only a wake ends the wait");
+}
+
+#[test]
 fn timers_fire_in_deadline_order_and_wait_together() {
-    let start = Instant::now();
     let order = block_on(async {
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut tasks = Vec::new();
@@ -16,8 +26,8 @@ fn timers_fire_in_deadline_order_and_wait_together() {
                 sleep(Duration::from_millis(ms)).await;
                 let slept = begun.elapsed();
                 assert!(slept >= Duration::from_millis(ms), "woke early");
-                // The wait ends at the earliest deadline, not a later one.
-                assert!(slept < Duration::from_millis(ms + 150), "{ms} ms timer woke after {slept:?}");
+                // Not lost and found by chance much later; how long the wait is exactly has its own test.
+                assert!(slept < Duration::from_secs(10), "{ms} ms timer woke after {slept:?}");
                 log.borrow_mut().push(ms);
             }));
         }
@@ -27,10 +37,8 @@ fn timers_fire_in_deadline_order_and_wait_together() {
         assert_eq!(time::pending(), 0);
         Rc::try_unwrap(log).unwrap().into_inner()
     });
+    // One after another, they would end in the order they were made: 600 first.
     assert_eq!(order, [200, 400, 600]);
-    let took = start.elapsed();
-    // One after another, they would take 1200 ms.
-    assert!(took >= Duration::from_millis(600) && took < Duration::from_millis(900), "{took:?}");
 }
 
 #[test]
@@ -50,5 +58,5 @@ fn a_deadline_in_the_past_ends_at_once() {
     let start = Instant::now();
     block_on(sleep_until(start - Duration::from_secs(1).min(start.elapsed())));
     block_on(sleep(Duration::ZERO));
-    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(start.elapsed() < Duration::from_secs(10));
 }

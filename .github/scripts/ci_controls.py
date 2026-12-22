@@ -35,6 +35,15 @@ SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 
 CONTROLS = [
+    # A listener with a name that is dropped lines later goes unseen, as it did in four tests of stack/.
+    ("scripts/free_ports.py", "in sorted(numbers.union(dropped_later(text))):", "in sorted(numbers):",
+     "test_free_ports", ("test_bind_then_drop_on_later_lines_is_refused", "test_a_block_whose_value_is_the_port_is_refused")),
+    # A bound kept in a variable goes unseen.
+    ("scripts/flaky_tests.py", "if not elapsed and not re.search(", "if not elapsed or not re.search(",
+     "test_flaky_tests", "test_a_tight_elapsed_bound_is_refused"),
+    # Every function counts as a test, so a helper that several tests call may share its folder.
+    ("scripts/flaky_tests.py", 'if line == "#[test]":', 'if line.startswith("#["):',
+     "test_flaky_tests", "test_a_helper_with_only_the_process_id_is_refused"),
     # Executables pass up to the huge-file limit, so a 56 MB build output slips in.
     ("scripts/tracked_binaries.py", "if what and size > EXECUTABLE:", "if what and size > LARGEST:",
      "test_tracked_binaries", ("test_a_large_executable_is_refused", "test_a_staged_build_output_fails_and_is_named",

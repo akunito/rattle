@@ -5,7 +5,7 @@
 //! pipe (which `exchange` checks one byte at a time and all at once) and to a server of this mode, and the two
 //! answers must be the same bytes.
 
-use super::{answers, dechunk, exchange, read_answer, router, sized, status, streams};
+use super::{answers, dechunk, exchange, own_listener, read_answer, router, sized, status, streams};
 use crate::{AsyncConfig, Call, Handler, Report, Server, Stopper, MAX_BODY, MAX_REQUESTS, MAX_UPGRADED};
 use http::response::Response;
 use http::router::Router;
@@ -40,7 +40,7 @@ struct Up {
 }
 
 fn up(router: Router<Handler>, config: AsyncConfig) -> Up {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = own_listener();
     let address = listener.local_addr().unwrap();
     let server = Server::new(listener).unwrap();
     let stopper = server.stopper();

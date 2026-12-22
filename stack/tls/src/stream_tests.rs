@@ -6,7 +6,7 @@
 mod tests {
     use std::io::{self, Read, Write};
     use std::net::{SocketAddr, TcpListener, TcpStream};
-    use std::sync::Arc;
+    use std::sync::{mpsc, Arc};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
@@ -177,20 +177,22 @@ mod tests {
 
     #[test]
     fn a_close_notify_ends_the_data_although_the_socket_stays_open() {
-        let (address, server) = serve(|mut peer| {
+        let (done, wait) = mpsc::channel::<()>();
+        let (address, server) = serve(move |mut peer| {
             peer.handshake();
             peer.write(&[3u8; 1000]);
             peer.conn.close();
             peer.send().unwrap();
-            // The socket stays open: a client that waits for its end is stuck here for three seconds.
-            thread::sleep(Duration::from_secs(3));
+            // The socket stays open until the client has read: one that waits for its end is stuck for ten seconds.
+            let _ = wait.recv_timeout(Duration::from_secs(10));
         });
         let mut stream = connect(address).unwrap();
         let started = Instant::now();
         let mut got = Vec::new();
         stream.read_to_end(&mut got).unwrap();
         assert_eq!(got, vec![3u8; 1000]);
-        assert!(started.elapsed() < Duration::from_secs(2), "the read waited for the end of the socket: {:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(5), "the read waited for the end of the socket: {:?}", started.elapsed());
+        drop(done);
         assert_eq!(stream.error(), None);
         drop(stream);
         server.join().unwrap();
@@ -325,10 +327,11 @@ mod tests {
 
     #[test]
     fn a_write_that_timed_out_leaves_no_hole_and_no_double() {
-        let (address, server) = serve(|mut peer| {
+        let (gave_up, wait) = mpsc::channel::<()>();
+        let (address, server) = serve(move |mut peer| {
             peer.handshake();
-            // Not reading for a while: the client's writes fill the buffers and wait.
-            thread::sleep(Duration::from_millis(3000));
+            // Not reading until the client has given up: its writes fill the buffers and wait.
+            let _ = wait.recv_timeout(Duration::from_secs(10));
             peer.read_all_until_close()
         });
         let mut stream = connect(address).unwrap();
@@ -359,8 +362,9 @@ mod tests {
         }
         let stuck = stuck.expect("the writes never waited, so the test proved nothing");
         // The timeout reached the socket: the write that was stuck gave up at the deadline, not when the server
-        // started to read (after 3 s).
-        assert!(started.elapsed() < Duration::from_millis(2000), "{:?}", started.elapsed());
+        // started to read (after 10 s).
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        drop(gave_up);
         assert!(matches!(stuck.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock), "{stuck}");
         // The bytes accepted are all of them that the server may get: flush the rest, then close.
         stream.set_deadline(soon(60));

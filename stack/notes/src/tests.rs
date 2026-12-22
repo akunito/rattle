@@ -483,7 +483,7 @@ fn bad_notes_are_refused_and_change_nothing() {
 
 #[test]
 fn an_account_keeps_at_most_max_notes_and_the_app_at_most_max_users() {
-    let path = std::env::temp_dir().join(format!("notes-test-{}-caps.db", std::process::id()));
+    let path = std::env::temp_dir().join(format!("notes-test-{}-{}.db", std::process::id(), FILES.fetch_add(1, Ordering::SeqCst)));
     let _ = std::fs::remove_file(&path);
     let site = Site::open(path, false, 2, 3);
     let (ana, bob) = (site.sign_up("ana"), site.sign_up("bob"));

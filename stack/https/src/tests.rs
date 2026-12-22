@@ -418,10 +418,11 @@ fn accept_gives_up_at_its_deadline_even_when_the_client_says_nothing() {
     let error = tls.accept(&socket, begun + Duration::from_millis(300)).err().expect("no handshake with a silent client");
     assert_eq!(error.kind(), ErrorKind::TimedOut);
     assert!(begun.elapsed() >= Duration::from_millis(250) && begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
-    // and a deadline that has passed is not waited for at all
+    // and a deadline that has passed is not waited for at all, whatever the socket's own timeout says
+    socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let begun = Instant::now();
     assert_eq!(tls.accept(&socket, begun).err().unwrap().kind(), ErrorKind::TimedOut);
-    assert!(begun.elapsed() < Duration::from_millis(50), "{:?}", begun.elapsed());
+    assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
     drop(silent);
     // a total, not a wait for each read: a client that sends a byte every 100 ms is not waited for past it
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

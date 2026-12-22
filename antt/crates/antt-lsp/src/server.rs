@@ -238,8 +238,8 @@ impl<'f> Server<'f> {
     }
 
     fn notification(&mut self, method: &str, params: Value) -> Vec<Value> {
-        // the protocol: notifications before `initialize` are dropped
-        if !self.initialized {
+        // Ignore notifications outside the session. The run loop handles `exit` separately.
+        if !self.initialized || self.shutdown {
             return Vec::new();
         }
         match method {

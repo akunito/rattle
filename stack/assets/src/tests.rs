@@ -386,10 +386,15 @@ fn a_comment_before_charset_keeps_it_from_being_a_charset_rule() {
 #[test]
 fn many_byte_order_marks_and_many_var_rules_are_read_in_one_pass() {
     assert_eq!(minified("\u{feff}\u{feff} a { }"), "\u{feff}\u{feff}a{}");
-    let sheet = "a { b : var( --x ) }\n".repeat(20_000);
-    let start = std::time::Instant::now();
-    assert_eq!(minified(&sheet), "a{b : var( --x )}".repeat(20_000));
-    assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
+    // One pass takes a fraction of a second; a pass for each rule takes minutes. The bound lies far from both, so a
+    // busy machine does not fail it. The work is done on a thread of its own, which nobody waits for past the bound:
+    // code that is too slow fails here at once, not after its minutes.
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(minified(&"a { b : var( --x ) }\n".repeat(100_000)));
+    });
+    let read = result.recv_timeout(std::time::Duration::from_secs(10)).expect("read in one pass, within 10 seconds");
+    assert!(read == "a{b : var( --x )}".repeat(100_000), "the rules are not as written");
 }
 
 #[test]
