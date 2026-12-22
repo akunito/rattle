@@ -13,6 +13,9 @@
 //! | `receive`, `send` | 9000 sections 2.2, 3 and 4: the two parts of one stream |
 //! | `marks` | which bytes of a stream arrived, or are lost, as one bit each |
 //! | `acks` | 9000 section 13.2: which packets arrived, and when to say so |
+//! | `ids` | 9000 sections 5.1 and 10.3: connection IDs and stateless resets |
+//! | `path` | 9000 section 8: whether the peer is really at an address |
+//! | `lifetime` | 9000 section 10: the idle timeout, closing and draining |
 //! | `recovery` | 9002 sections 5 and 6: round-trip time, lost packets and probes |
 //! | `congestion` | 9002 section 7: how much may be on its way at once |
 
@@ -21,9 +24,12 @@ pub mod congestion;
 pub mod error;
 pub mod frame;
 pub mod header;
+pub mod ids;
+pub mod lifetime;
 pub mod marks;
 pub mod number;
 pub mod params;
+pub mod path;
 pub mod protect;
 pub mod receive;
 pub mod recovery;

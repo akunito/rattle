@@ -10,7 +10,7 @@ The outputs below are real, with long paths and hashes shortened. They come from
 |---|---|---|
 | Start a package, build it, run it | `new`, `init`, `build`, `run`, `check`, `clean` | Python, and a [compiler package](README.md#start-a-program) |
 | Make an archive of a package | `pack` | Python |
-| Use a package in a program | `add URL` | Python, and the network for an `https://` URL |
+| Use a package in a program | `add URL`, `add NAME` | Python, the network for an `https://` URL, and the index for a `NAME` |
 | Use a folder in place of a package | `add --path DIR` | Python |
 | See the dependencies | `metadata`, `tree` | Python |
 | Pin and copy them | `lock`, `vendor` | Python |
@@ -143,7 +143,7 @@ cargo rattle: added tiny 0.1.0
   wrote the entry into Rattle.json; Bazel fetches the archive and checks the hash at build time, so nothing here has to be believed
 ```
 
-`add` takes an `https://` or a `file:///` URL. It does not take a name yet. It downloads the archive, checks its manifest and writes `Rattle.json`:
+`add` takes an `https://` or a `file:///` URL. It downloads the archive, checks its manifest and writes `Rattle.json`:
 
 ```json
 {
@@ -156,6 +156,8 @@ cargo rattle: added tiny 0.1.0
   }
 }
 ```
+
+A name from the index does the same without a download: `cargo rattle add tiny` writes the entry of the newest version that is not yanked, and `cargo rattle add tiny@0.1.0` that of one version.
 
 That file is also the lock file: a build reads nothing else, and it checks the hash. A new release by someone else cannot change your build. While you work on a package and its user together, give a folder instead of a URL. `cargo rattle add --path ../tiny` writes `"tiny": {"version": "0.1.0", "path": "../tiny"}`, in place of the entry that was there.
 
@@ -284,7 +286,6 @@ $ cargo rattle uninstall NAME
 |---|---|
 | `new`, `init`, `build`, `check`, `clean`, `doc` | Not commands. Write the folder by hand; build with Bazel or `rattle build --unproved` |
 | Installing a package by name | `cargo rattle install tiny` is refused: `cannot install tiny from the index yet: a package archive holds crates and no build file ...`. Only `--path DIR` works. `--git` and `--registry` are not there |
-| `add NAME` | `add` takes a URL. The reader of the index is not in `add` yet |
 | A package that needs another package | A manifest with `requires`, or a `deps` entry that names a crate of another package, is refused by `publish` and by `crates.bzl`, so no such package can be built. Only `std` and the crates of the package itself can be named |
 | A filled index | On 21 December 2026 `openrattleorg/crates-index` held only a README, a license and a `CNAME`: no `config.json`, no `reserved.txt`, no package. So `search` and `update` with no `--index` find nothing, and `publish` without `--index` stops with `refused (reserved-invalid): the index has no reserved.txt`. `https://crates.openrattle.org/search.json` answered 404, and `search` said so: `refused (search-missing): ... Search a checkout of it with --index FOLDER` |
 | `audit`, `review`, `owners` | Planned in the RFCs, not commands |

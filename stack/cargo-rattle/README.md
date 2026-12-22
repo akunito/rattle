@@ -1171,7 +1171,6 @@ first files (see `NOTE.txt` there).
 
 ## Status
 
-v0.1.0. `add` is URL-only until the reader of the index lands (`add NAME`,
-`update`); `publish` and `yank` make the index's entries. The receipt format (issue #4,
-`rattle-pm`) and the index (issue #405) are the next two steps, and this crate is
-the surface both land on.
+v0.1.0. `add` takes a URL or a name from the index (`add NAME[@VERSION]`),
+`update` moves entries to newer compatible versions, and `publish` and `yank`
+make the index's entries.

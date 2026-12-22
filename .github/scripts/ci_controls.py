@@ -135,6 +135,9 @@ CONTROLS = [
     # A run over its pusher's share is cancelled only past the whole budget.
     (S, 'if seen[pusher(run)] > limits["author_runs"] and', 'if seen[pusher(run)] > limits["slots"] and',
      "test_ci_slots", "test_a_pusher_over_their_share_is_cancelled"),
+    # A run that has only a Mac to wait for keeps a slot while GitHub has no Mac.
+    (S, 'return bool(left) and all(', 'return False and all(',
+     "test_ci_slots", "test_runs_that_only_wait_for_a_mac_take_no_slot"),
     # A cancelled job beside a failed one makes the pump start failed tests again, for ever.
     (S, 'return "no-machine" if cancelled and not failed else "real"', 'return "no-machine" if cancelled else "real"',
      "test_ci_slots", "test_a_run_that_waits_is_told_from_one_that_failed"),
@@ -158,7 +161,7 @@ CONTROLS = [
     (S, "    if now - last_merge < limit:\n        return []\n", "    if not prs:\n        return []\n",
      "test_ci_slots", ("test_green_pull_requests_and_no_merge_is_a_stall", "test_the_alarm_is_one_issue_that_opens_and_closes")),
     # A matrix takes a machine for every part at once again.
-    (ANTT, "      max-parallel: 4\n", "",
+    (ANTT, "      max-parallel: 9\n", "",
      "test_ci_slots", "test_the_tree_keeps_to_its_budget"),
     # The repo checks start beside the slot step, on a run that is sent back.
     (ANTT, "    needs: changes\n    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}\n", "",
@@ -175,6 +178,29 @@ CONTROLS = [
     # The sweep stops starting the runs that wait.
     (SWEEP, "ci_slots.py pump\n", "ci_slots.py check\n",
      "test_ci_slots", "test_the_sweep_pumps_and_watches_from_main"),
+    # Any commit will do, so one line can be copied from pull request to pull request.
+    ("scripts/pr_box.py", "if len(commits) < LISTED and not any(", "if not commits and not any(",
+     "test_pr_box", "test_a_commit_of_another_pull_request_is_sent_back"),
+    # The box alone counts, so a tick with no run behind it starts CI.
+    ("scripts/pr_box.py", 'return ("The description does not say', 'return None and ("The description does not say',
+     "test_pr_box", ("test_a_tick_without_a_commit_is_sent_back",
+                     "test_the_template_asks_for_the_line_and_does_not_pass_as_it_stands",
+                     "test_who_says_the_checks_are_red_is_told_to_make_them_green_first")),
+    # Anyone's /ci starts a change to protected files.
+    ("scripts/pr_box.py", '*pr["started_by"]]} & may:', '*pr["started_by"]]}:',
+     "test_pr_box", ("test_a_word_from_anyone_else_starts_nothing", "test_a_file_list_github_cut_short_waits",
+                     "test_it_waits_for_the_owner_or_a_core_maintainer",
+                     "test_the_line_is_asked_for_first_and_trusted_base_asks_for_nothing_else")),
+    # A long job starts though a quick check already failed.
+    (ANTT, "needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success')",
+     "needs.changes.outputs.mac == 'true'",
+     "test_pr_box", "test_the_long_jobs_of_a_pull_request_wait_for_the_quick_checks"),
+    # The bot starts any failed run again, whatever failed in it.
+    ("scripts/automerge_bot.py", 's["name"] == BOX_STEP and s["conclusion"] == "failure"', 's["name"] == BOX_STEP',
+     "test_automerge_bot", "test_a_run_that_failed_for_another_reason_is_left_alone"),
+    # The pump starts a run the box holds, line or no line.
+    (S, 'return pr_box.problem(pr) is None and pr_box.waits(pr) is None', 'return True',
+     "test_ci_slots", "test_a_run_held_by_the_box_starts_once_the_description_is_right"),
     # Pushes to main cancel the run in progress.
     (ANTT, "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
         "  cancel-in-progress: true\n",
@@ -208,6 +234,7 @@ def run(control):
         shutil.copytree(ROOT / ".github", base / ".github",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(ROOT / "GC.yaml", base / "GC.yaml")  # ci_queue.py reads its limits there
+        shutil.copy2(ROOT / "MAINTAINERS", base / "MAINTAINERS")  # pr_box.py asks who is a core maintainer
         (base / "stack").mkdir()
         for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)

@@ -9,8 +9,17 @@ needs no entry). Each entry needs a reason (`why`), and its `change` must match 
 diff: `edited` for a changed file, `deleted` or `renamed to ...` for one
 that is gone.
 
+A file may have several rows, one reason each. A pull request that edits an
+upstream file again adds a row of its own and leaves the rows that are there
+alone: two pull requests that rewrite one row's `why` conflict, two that
+each add a row do not. A row that repeats a reason an earlier row of the same file
+gives (a `why` is split at "; ") is refused, and so are rows of one file
+that disagree on `change`. --tidy leaves each reason where it was said
+first; land-pr.sh runs it after a merge kept both sides' rows.
+
 Usage: fork_changes.py UPSTREAM_REV (for example FETCH_HEAD after
 `git fetch https://github.com/anthropics/rattle.git main`).
+       fork_changes.py --tidy
 """
 import json
 import re
@@ -31,17 +40,76 @@ def changed_files(upstream, cwd=ROOT):
     return {fields[i + 1]: fields[i] for i in range(0, len(fields), 2)}
 
 
-def rows(text):
-    """The entries under `files:`: path -> (change, why)."""
-    out, inside = {}, False
-    for line in text.splitlines():
+def entries(text):
+    """Every row under `files:` in file order: (line number from 0, path, change, why)."""
+    out, inside = [], False
+    for number, line in enumerate(text.splitlines()):
         if line and not line[0].isspace() and not line.startswith("#"):
             inside = line.rstrip() == "files:"
             continue
         if inside and line.strip().startswith("- {"):
             entry = json.loads(line.strip()[2:])
-            out[entry["path"]] = (entry.get("change", "").strip(), entry.get("why", "").strip())
+            out.append((number, entry["path"], entry.get("change", "").strip(), entry.get("why", "").strip()))
     return out
+
+
+def rows(text):
+    """The entries under `files:`: path -> (change, every reason joined by "; ")."""
+    out = {}
+    for _, path, change, why in entries(text):
+        if path in out:
+            before = out[path][1]
+            why = "; ".join(x for x in (before, why) if x)
+        out[path] = (change, why)
+    return out
+
+
+def parts(why):
+    """The reasons in one `why`, in order: it is split at "; "."""
+    return [part.strip() for part in why.split("; ") if part.strip()]
+
+
+def said_before(text):
+    """{line number: reasons of that row which an earlier row of the same file already gives}."""
+    seen, out = {}, {}
+    for number, path, _, why in entries(text):
+        mine = seen.setdefault(path, set())
+        again = [part for part in parts(why) if part in mine]
+        if again:
+            out[number] = again
+        mine.update(parts(why))
+    return out
+
+
+def row_problems(text):
+    """What is wrong among the rows themselves, whatever the diff says."""
+    out = []
+    again = said_before(text)
+    change_of = {}
+    for number, path, change, _ in entries(text):
+        if number in again:
+            out.append(f"{path} has a row (line {number + 1}) that repeats a reason an earlier row of it "
+                       f"gives ({again[number][0][:60]!r}): say each reason once (fork_changes.py --tidy)")
+        if change_of.setdefault(path, change) != change:
+            out.append(f"{path} has rows that disagree on its change: {change_of[path]!r} and {change!r}")
+    return out
+
+
+def tidy(text):
+    """The same text with each reason of a file said once: a repeated reason
+    leaves the later row, and a row left with no reason goes."""
+    again = said_before(text)
+    out = []
+    for number, line in enumerate(text.splitlines(keepends=True)):
+        if number not in again:
+            out.append(line)
+            continue
+        entry = json.loads(line.strip()[2:])
+        left = [part for part in parts(entry.get("why", "")) if part not in again[number]]
+        if left:
+            entry["why"] = "; ".join(left)
+            out.append("  - " + json.dumps(entry, ensure_ascii=False) + "\n")
+    return "".join(out)
 
 
 def problems(changed, listed):
@@ -67,9 +135,15 @@ def main(argv):
     if len(argv) != 1:
         print(__doc__, file=sys.stderr)
         return 2
+    text = (ROOT / LIST).read_text(encoding="utf-8")
+    if argv[0] == "--tidy":
+        after = tidy(text)
+        (ROOT / LIST).write_text(after, encoding="utf-8")
+        print(f"fork-changes: removed {len(text.splitlines()) - len(after.splitlines())} rows that only repeated a reason")
+        return 0
     changed = changed_files(argv[0])
-    listed = rows((ROOT / LIST).read_text(encoding="utf-8"))
-    found = problems(changed, listed)
+    listed = rows(text)
+    found = row_problems(text) + problems(changed, listed)
     for message in found:
         print(f"::error file={LIST}::{message}")
     print(f"fork-changes: {len(changed)} upstream files changed, {len(listed)} rows")
