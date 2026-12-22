@@ -1061,12 +1061,14 @@ fn answer(stream: &mut (impl Read + Write), router: &Router<Handler>, buffer: &m
         before_read(life, deadline)?;
         let n = match stream.read(&mut chunk) {
             Ok(n) => n,
-            Err(e) if buffer.is_empty() && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
-                if ticking && !life.stopping.load(Ordering::SeqCst) && idle_since.elapsed() < TIMEOUT {
+            Err(e) if buffer.is_empty() && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                let again = ticking || e.kind() == ErrorKind::Interrupted;
+                if again && !life.stopping.load(Ordering::SeqCst) && idle_since.elapsed() < TIMEOUT {
                     continue;
                 }
                 0
             }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue, // by a signal: `before_read` looks at the deadline
             Err(e) => return Err(e),
         };
         if n == 0 && buffer.is_empty() {
@@ -1127,7 +1129,10 @@ fn answer(stream: &mut (impl Read + Write), router: &Router<Handler>, buffer: &m
         *buffer = if body.len() > length { body.split_off(length) } else { Vec::new() };
         while body.len() < length {
             before_read(life, deadline)?;
-            let n = stream.read(&mut chunk[..(length - body.len()).min(4096)])?;
+            let n = match stream.read(&mut chunk[..(length - body.len()).min(4096)]) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                read => read?,
+            };
             if n == 0 {
                 return failed(Response::text(400, "the body ended early"));
             }
@@ -1162,7 +1167,10 @@ fn read_chunked(stream: &mut impl Read, buffer: &mut Vec<u8>, life: &Life, deadl
             return Ok(Ok(decoder.into_body()));
         }
         before_read(life, deadline)?;
-        let n = stream.read(&mut chunk)?;
+        let n = match stream.read(&mut chunk) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            read => read?,
+        };
         if n == 0 {
             return Ok(Err(Response::text(400, "the body ended early")));
         }

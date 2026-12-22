@@ -529,8 +529,11 @@ pub fn doctor() -> Result<Vec<doctor::Finding>, String> {
     } else {
         doctor::System::Other
     };
-    // A folder of its own: `create_dir` fails if someone else made it first.
-    let scratch = std::env::temp_dir().join(format!("app-doctor-{}", std::process::id()));
+    // A folder of its own, also for each of two calls at once: `create_dir` fails if someone else made it first.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let scratch = std::env::temp_dir().join(format!("app-doctor-{}-{call}", std::process::id()));
     fs::create_dir(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
     let chrome = std::env::var("CHROME").ok();
     let findings = doctor::examine(system, chrome.as_deref(), &mut |ask| start(ask, &scratch));

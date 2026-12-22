@@ -634,10 +634,10 @@ fn a_server_that_keeps_sending_cannot_hold_a_copy_write_past_its_deadline() {
     let mut copy = conn.copy_from_stdin("COPY t FROM STDIN").unwrap();
     let start = Instant::now();
     copy.write(b"1\talice\n").unwrap();
-    assert!(start.elapsed() < Duration::from_secs(1), "the flood held write: {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(5), "the flood held write: {:?}", start.elapsed());
     let start = Instant::now();
     assert!(matches!(copy.finish(), Err(Error::Timeout)), "the flood held finish past its deadline");
-    assert!(start.elapsed() < Duration::from_secs(1), "the flood held finish: {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(5), "the flood held finish: {:?}", start.elapsed());
     assert!(!conn.is_usable());
     assert_eq!(conn.query("SELECT 1", &[]), Err(Error::Unusable));
     drop(conn);

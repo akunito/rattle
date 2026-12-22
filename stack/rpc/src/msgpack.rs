@@ -5,7 +5,8 @@
 //! It writes the smallest form of each integer, string, array and map.
 //! It reads every form of those and of floats, and refuses what has no
 //! `Value`: `bin`, `ext`, the unused byte 0xc1, map keys that are not
-//! strings, a repeated key, nesting deeper than `json::MAX_DEPTH`, and
+//! strings, a repeated key, nesting deeper than `json::MAX_DEPTH`,
+//! lengths that together promise more items than the input has bytes, and
 //! bytes after the value.
 
 use crate::format::{number, Malformed, Number, Object, Reader};
@@ -101,7 +102,7 @@ fn write(value: &Value, out: &mut Vec<u8>) {
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Value, Malformed> {
-    let mut reader = Reader { bytes, at: 0 };
+    let mut reader = Reader::new(bytes);
     let value = read(&mut reader, 0)?;
     reader.end()?;
     Ok(value)
@@ -161,15 +162,15 @@ fn read(reader: &mut Reader, depth: usize) -> Result<Value, Malformed> {
         _ => return Err(Malformed { at: start, why: "ext or a byte MessagePack does not use" }),
     };
     if let Some(n) = items {
-        let mut out = Vec::with_capacity(reader.count(n)?);
+        let mut out = Vec::with_capacity(reader.heads(n)?);
         for _ in 0..n {
             out.push(read(reader, depth + 1)?);
         }
         return Ok(Value::Array(out));
     }
     let n = pairs.expect("an array or a map");
-    // A pair takes at least two bytes.
-    reader.count(n.saturating_mul(2))?;
+    // A pair has two heads, its key's and its value's.
+    reader.heads(n.saturating_mul(2))?;
     let mut object = Object::new();
     for _ in 0..n {
         let key_at = reader.at;

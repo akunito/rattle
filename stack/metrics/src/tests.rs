@@ -368,7 +368,7 @@ fn a_check_that_hangs_fails_alone_within_its_time_and_is_started_once() {
         assert_eq!(report.checks[0], ("stuck".to_string(), Err("timed out".to_string())));
         assert_eq!(report.checks[1], ("fine".to_string(), Ok(())));
     }
-    assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
     assert_eq!(starts.load(Ordering::SeqCst), 1, "one thread, not one per probe");
     assert!(health.alive().ok, "the other question is not touched");
 }

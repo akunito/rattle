@@ -180,7 +180,7 @@ decides, and the command ends with the program. No command uses a shell; a path 
 outside ASCII is one argument. The compiler splits `NAME=ROOT,DEPENDENCY` at commas, so a crate's root file with a comma in its path
 (counted from the project's folder) is refused.
 
-Not yet: other C libraries and C sources for a program that calls foreign code, `remove` and `fix`, `--features`, `test_deps`, workspaces for `build`, a build of a program
+Not yet: other C libraries and C sources for a program that calls foreign code, `fix`, `--features`, `test_deps`, workspaces for `build`, a build of a program
 and a library in one crate, a cache across crates (each build compiles the crates below the program
 again; for a small program that is 0.3 seconds), and a dependency's `requires`.
 
@@ -324,7 +324,9 @@ cargo rattle: wrote Rattle.json
 
 Unlike Cargo, it does not write the lock file, as `add` does not: run `cargo rattle lock`.
 It does not remove what nothing needs any more, because a program without `requires` does not say
-which packages it uses itself; the note names them. `--dev`, `--build` and `--target` are
+which packages it uses itself. The note suggests only dependencies of removed packages that
+neither the program's `requires` nor any remaining package lists. If any remaining package's
+dependencies are unknown, the command warns and skips the suggestion. `--dev`, `--build` and `--target` are
 not there, because the manifest has no such tables. `MODULE.bazel` and `BUILD` files are not read.
 
 ## Metadata

@@ -218,6 +218,23 @@ enforcement:
   - test:.github/scripts/test_free_ports.py::test_a_port_from_a_dropped_listener_is_refused
   - test:.github/scripts/test_free_ports.py::test_the_tree_has_none
   - workflow:.github/workflows/antt.yml
+  temp-path-shared-by-tests:
+  - gate:.github/scripts/flaky_tests.py
+  - test:.github/scripts/test_flaky_tests.py::test_a_helper_with_only_the_process_id_is_refused
+  - test:.github/scripts/test_flaky_tests.py::test_the_tree_has_none
+  wall-clock-upper-bound:
+  - gate:.github/scripts/flaky_tests.py
+  - test:.github/scripts/test_flaky_tests.py::test_a_tight_elapsed_bound_is_refused
+  - test:.github/scripts/test_flaky_tests.py::test_the_tree_has_none
+  closed-port-by-dropping-a-listener:
+  - gate:.github/scripts/free_ports.py
+  - test:.github/scripts/test_free_ports.py::test_bind_then_drop_on_later_lines_is_refused
+  - test:.github/scripts/test_free_ports.py::test_no_comment_excuses_a_probe_for_a_closed_port
+  - test:stack/postgres/src/tests.rs::a_closed_port_refuses_and_is_given_to_nobody_while_it_is_held
+  - test:stack/server/src/tests.rs::a_stopped_servers_port_is_given_to_no_other_test
+  live-test-that-cannot-fail:
+  - test:stack/tls/src/connection_openssl.rs::a_live_test_that_cannot_run_is_skipped_at_home_and_fails_in_ci
+  - gate:stack/controls.py
 lessons:
   env-signal-across-forkserver:
     cause: Self-tests set os.environ in the parent to steer stand-in programs run by pool workers; from Python 3.14 Linux defaults to forkserver, whose workers keep the server's start-time environment, so CI on ubuntu-latest (26.04) failed
@@ -397,7 +414,7 @@ lessons:
     guards: [.github/scripts/workflow_limits.py --check in the repo checks job, .github/scripts/test_workflow_limits.py]
   test-port-picked-then-dropped:
     cause: stack/tls's two OpenSSL tests each bound port 0, read the number, dropped the listener and handed it to openssl s_server; run at once, both could end on one port, one server took both clients and reset one (Connection reset by peer), so main's antt run failed and the automerge bot held every PR as main-red
-    prevention: Never pass a port from a dropped listener; keep the listener, or let the server bind port 0 itself and read back the port it prints (s_server prints ACCEPT host:port without -quiet); a probe that wants a closed port says free-port-probe on the line above
+    prevention: Never pass a port from a dropped listener; keep the listener, or let the server bind port 0 itself and read back the port it prints (s_server prints ACCEPT host:port without -quiet); a test that wants a closed port holds one (closed-port-by-dropping-a-listener)
     guards: [.github/scripts/free_ports.py in the repo checks job, test_free_ports.py]
   owner-paths-judged-by-author:
     cause: The ruleset lets the core team merge any PR past code-owner review, but trusted_base.py held a PR to the owner's paths only when its author was a core maintainer, so a core maintainer could merge a second account's PR, or push to the owner's own PR, that rewrote .github/workflows, CODEOWNERS or MAINTAINERS (21 Dec 2026)
@@ -431,6 +448,22 @@ lessons:
     cause: The only sweep ran as an Actions job, so when 110 runs piled up it waited in the same queue it was meant to clear, and core maintainers could not merge for hours while the owner cleared runs by hand (21 Dec 2026); code scanning's default-setup runs needed a force-cancel the sweep never gave them
     prevention: GC.yaml is the policy, one rule per thing collected, each with a test; ci_queue.py is the one collector and reads its limits from GC.yaml; any core maintainer's desktop runs the same collector every five minutes (tools/gc/gc.py install: launchd, systemd or Task Scheduler) with a fine-grained token limited to the repository's Actions, so the sweep never needs a free runner and never rests on one machine
     guards: [.github/scripts/test_ci_queue.py GcYaml in the repo checks job, ci-sweep workflow, tools/gc/gc.py on maintainer desktops, .github/scripts/test_gc_desktop.py]
+  temp-path-shared-by-tests:
+    cause: Test helpers in stack/ui named their temporary folder by the process id alone; every test of a crate runs in one process, so a second test that calls such a helper would write into, and delete, the folder of the one beside it (22 Dec 2026)
+    prevention: Name a temporary path with a counter or the caller's name besides the process id, and delete it in Drop so a failing test leaves nothing
+    guards: [.github/scripts/flaky_tests.py, run by test_flaky_tests.py in the repo checks job, stack/ui/src/tests.rs Scratch]
+  wall-clock-upper-bound:
+    cause: Tests of stack/ asserted that something took less than 150 ms to 2 s; on a busy runner a thread can wait that long before it runs, so they could fail with nothing wrong (22 Dec 2026)
+    prevention: Make the wrong behavior take at least twice the bound and the bound at least 3 s, or assert an order, a count or an exact value computed from instants the test chose
+    guards: [.github/scripts/flaky_tests.py, run by test_flaky_tests.py in the repo checks job, ci_controls.py control on flaky_tests.py]
+  closed-port-by-dropping-a-listener:
+    cause: Tests that wanted a port nobody listens on bound port 0, dropped the listener and connected; another test of the same run could be given that port, and then the connection was not refused. free_ports.py let them through, by its free-port-probe comment or because the drop was a line of its own (22 Dec 2026)
+    prevention: Take the local port of a connection that the test holds open (closed_port in stack/postgres/src/tests.rs); free_ports.py follows a named listener to its drop, and no comment excuses a probe; a test that knocks at a server it has stopped starts it with own_listener (stack/server/src/tests.rs), whose port no bind of port 0 is given
+    guards: [.github/scripts/free_ports.py in the repo checks job, test_free_ports.py, ci_controls.py control on free_ports.py]
+  live-test-that-cannot-fail:
+    cause: stack/tls's live OpenSSL tests printed "skipped" and passed when openssl was missing or not version 3, waited a fixed 300 ms for a KeyUpdate, and looked only at the end of what came, so a server that sent the letter K as data instead of a KeyUpdate passed; stack/controls.py did not see their results at all, so nothing showed that they could fail (22 Dec 2026)
+    prevention: A live test that cannot run fails under CI; it waits for the event itself, not for a time, and compares all that was received; a negative control breaks the key update and names the live tests
+    guards: [stack/controls.py LIVE_CLIENT and LIVE_SERVER controls, stack/tls/src/connection_openssl.rs usable]
   reference-copy-stale:
     cause: '#1061 gave the parser a new case, BeforeBound, but not its copy in rattle/reference/mounts, which generate.sh writes; nothing in CI ran generate.sh --check or built Stage 1 from source, so main could not be built from source for a day, and the macOS port''s first real run found it (22 Dec 2026)'
     prevention: After changing a token, an instruction, a limit or the parser's item parts, run rattle/reference/mounts/generate.sh and commit what it writes; the repo checks job and tools/check.py run it with --check
