@@ -13,6 +13,8 @@
 //! pre-fixup ARM64 machine code and encoded data via O(1) dense-ID tables. Any modification
 //! or removal of a `Type`/`Impl` declaration triggers a full clean invalidation, so that layouts
 //! are a fresh build's. The program behaves like a fresh build's, but its bytes can differ.
+//!
+//! A program with a pointer to an `extern "C" fn` is made anew each time.
 
 use crate::arm64::{b_rel, bl_rel, movk, movz};
 use crate::buf::*;
@@ -23,7 +25,9 @@ use crate::linux_elf;
 use crate::linux_runtime::{self, linux_base_imports};
 use crate::macho::{self, LayoutOffsets};
 use crate::runtime::{self, rt_key};
-use crate::{Arm64Cpu, Arm64Os, align_up, extract_crossing, is_all_zero, push_u64_le};
+use crate::{
+    Arm64Cpu, Arm64Os, adapter_of, align_up, emit_program, extract_crossing, is_all_zero, is_called, push_u64_le,
+};
 use base::ItemId;
 use codegen::Unit;
 use foreign::{Crossing, Role};
@@ -539,6 +543,10 @@ pub struct Arm64Incremental {
     locals: HashMap<u64, DeclEntry>,
     foreign_adapters: HashMap<u64, Crossing>,
     foreign_adapter_ids: HashSet<u64>,
+    /// The functions that a pointer of C's can point to.
+    pointed: HashSet<u64>,
+    /// The program has such a pointer, or calls one, and only `emit_program` can make it.
+    is_beyond: bool,
     canon_types: CanonTypes,
     canon_callees: CanonCallees,
     canon_syscalls: CanonSyscalls,
@@ -861,6 +869,22 @@ fn translate_encoded_data(
     })
 }
 
+fn note_crossing(
+    crossing: Crossing,
+    adapter_ids: &mut HashSet<u64>,
+    adapters: &mut HashMap<u64, Crossing>,
+    pointed: &mut HashSet<u64>,
+) {
+    if matches!(crossing.role(), Role::Import | Role::Entry) {
+        pointed.insert(crossing.function().to_bits());
+    }
+    if is_called(crossing.role()) {
+        let adapter = adapter_of(&crossing);
+        adapter_ids.insert(adapter);
+        adapters.insert(adapter, crossing);
+    }
+}
+
 /// Compare two `crossing_pds` lists (ignoring order) for exact equality.
 #[partial]
 fn same_crossings(a: &[(u64, PackedDeclaration)], b: &[(u64, PackedDeclaration)]) -> bool {
@@ -908,6 +932,8 @@ impl Arm64Incremental {
             locals: HashMap::new(),
             foreign_adapters: HashMap::new(),
             foreign_adapter_ids: HashSet::new(),
+            pointed: HashSet::new(),
+            is_beyond: false,
             canon_types: CanonTypes::new(),
             canon_callees: CanonCallees::new(),
             canon_syscalls: CanonSyscalls::new(),
@@ -986,11 +1012,7 @@ impl Arm64Incremental {
                     Declaration::Static(st) => {
                         new_static_ids.push(id_bits);
                         if let Some(crossing) = extract_crossing(d.id(), st) {
-                            if matches!(crossing.role(), Role::Import | Role::ShimImport) {
-                                let adapter = foreign::adapter_name(crossing.name().as_str());
-                                let adapter_bits = object::foreign_id(adapter.as_str()).to_bits();
-                                new_crossings.push((adapter_bits, d.item().clone()));
-                            }
+                            new_crossings.push((adapter_of(&crossing), d.item().clone()));
                         }
                     }
                     Declaration::ThreadLocal(_) => {
@@ -1110,6 +1132,7 @@ impl Arm64Incremental {
         if crossings_changed {
             self.rebuild_crossings();
             self.func_cache.clear();
+            self.static_cache.clear();
             self.adapter_cache.clear();
         }
     }
@@ -1125,6 +1148,7 @@ impl Arm64Incremental {
         self.locals.clear();
         self.foreign_adapters.clear();
         self.foreign_adapter_ids.clear();
+        self.pointed.clear();
         self.clear_structural_caches();
 
         let mut idx: usize = 0;
@@ -1168,14 +1192,13 @@ impl Arm64Incremental {
                                 },
                             );
                             if let Some(crossing) = extract_crossing(d.id(), st) {
-                                if matches!(crossing.role(), Role::Import | Role::ShimImport) {
-                                    let adapter = foreign::adapter_name(crossing.name().as_str());
-                                    let adapter_bits =
-                                        object::foreign_id(adapter.as_str()).to_bits();
-                                    crossing_pds.push((adapter_bits, d.item().clone()));
-                                    self.foreign_adapter_ids.insert(adapter_bits);
-                                    self.foreign_adapters.insert(adapter_bits, crossing);
-                                }
+                                crossing_pds.push((adapter_of(&crossing), d.item().clone()));
+                                note_crossing(
+                                    crossing,
+                                    &mut self.foreign_adapter_ids,
+                                    &mut self.foreign_adapters,
+                                    &mut self.pointed,
+                                );
                             }
                         }
                         Declaration::ThreadLocal(_) => {
@@ -1226,18 +1249,19 @@ impl Arm64Incremental {
     fn rebuild_crossings(&mut self) {
         self.foreign_adapters.clear();
         self.foreign_adapter_ids.clear();
+        self.pointed.clear();
         let mut i: usize = 0;
         while i < self.crates.len() {
             if let Some(snap) = self.crates.get(i) {
                 for d in snap.unit.declarations() {
                     if let Declaration::Static(st) = d.item().get() {
                         if let Some(crossing) = extract_crossing(d.id(), &st) {
-                            if matches!(crossing.role(), Role::Import | Role::ShimImport) {
-                                let adapter = foreign::adapter_name(crossing.name().as_str());
-                                let adapter_bits = object::foreign_id(adapter.as_str()).to_bits();
-                                self.foreign_adapter_ids.insert(adapter_bits);
-                                self.foreign_adapters.insert(adapter_bits, crossing);
-                            }
+                            note_crossing(
+                                crossing,
+                                &mut self.foreign_adapter_ids,
+                                &mut self.foreign_adapters,
+                                &mut self.pointed,
+                            );
                         }
                     }
                 }
@@ -1256,9 +1280,26 @@ impl Arm64Incremental {
         dynamic_linker: Option<&str>,
     ) -> Result<Vec<u8>, String> {
         self.sync_crates(units);
+        self.is_beyond = false;
         let outcome = self.link_round(main_crate, foreign_dylib, dynamic_linker);
         match outcome {
             Ok(Some(bytes)) => Ok(bytes),
+            Ok(None) if self.is_beyond => {
+                let units: Vec<&Unit> = units.iter().map(|unit| &**unit).collect();
+                emit_program(
+                    self.os,
+                    self.cpu,
+                    &units,
+                    &units,
+                    &[],
+                    main_crate,
+                    foreign_dylib,
+                    dynamic_linker,
+                    self.limits,
+                    self.stack_size,
+                    true,
+                )
+            }
             Ok(None) => {
                 // Text exceeded +/-128 MiB with short branches: recompile with full-width calls.
                 self.short_branches = false;
@@ -1274,7 +1315,7 @@ impl Arm64Incremental {
         }
     }
 
-    /// Returns `Ok(None)` only when `short_branches` is true and `.text` exceeds 128 MiB.
+    /// Returns `Ok(None)` only when `short_branches` is true and `.text` exceeds 128 MiB, or with `is_beyond` set.
     #[partial]
     fn link_round(
         &mut self,
@@ -1610,6 +1651,11 @@ impl Arm64Incremental {
                     if !is_hit {
                         let decl = entry.pd.get();
                         if let Declaration::Static(st) = decl {
+                            let function = data::pointed_function(&mut types, &st)?;
+                            if function.is_some_and(|(id, _)| self.pointed.contains(&id.to_bits())) {
+                                self.is_beyond = true;
+                                return Ok(None);
+                            }
                             let mut tmp = Interner::new();
                             let enc = data::encode_static(&mut types, &st, &mut tmp)?;
                             let cdata = translate_encoded_data(
@@ -1712,7 +1758,7 @@ impl Arm64Incremental {
                             linux_start_idx = Some(code_items.len());
                             linux_runtime::emit_start(dummy_main_key, self.stack_size)
                         } else {
-                            runtime::emit_start(dummy_main_key)
+                            runtime::emit_start(dummy_main_key, None)
                         };
                         let eidx = ephemeral_code.len();
                         ephemeral_code.push(encode_runtime_buf(&buf, main_ccid));
@@ -1775,7 +1821,7 @@ impl Arm64Incremental {
                             linux_spawn_idx = Some(code_items.len());
                             linux_runtime::emit_spawn()
                         } else {
-                            runtime::emit_spawn()
+                            runtime::emit_spawn(None)
                         };
                         let eidx = ephemeral_code.len();
                         ephemeral_code.push(encode_plain_stub(&buf));
@@ -1809,6 +1855,10 @@ impl Arm64Incremental {
                     let Some(crossing) = self.foreign_adapters.get(&adapter_bits) else {
                         return Err(String::from("arm64: internal missing foreign crossing"));
                     };
+                    if matches!(crossing.role(), Role::CallOfPointer) {
+                        self.is_beyond = true;
+                        return Ok(None);
+                    }
                     let Some(sym) = crossing.symbol() else {
                         return Err(format!(
                             "arm64: foreign function `{}` has no symbol",
@@ -1866,7 +1916,7 @@ impl Arm64Incremental {
                     let cache_key = (adapter_bits, got_slot);
                     if !self.adapter_cache.contains_key(&cache_key) {
                         let buf =
-                            runtime::emit_foreign_adapter(crossing, &mut types, got_slot, is_linux)?;
+                            runtime::emit_foreign_adapter(crossing, &mut types, Some(got_slot), is_linux)?;
                         self.adapter_cache.insert(cache_key, encode_plain_stub(&buf));
                     }
                     code_items.push((target, CodeSource::CachedAdapter(adapter_bits, got_slot)));
@@ -1878,7 +1928,7 @@ impl Arm64Incremental {
         if is_linux && linux_dynamic {
             if let Some(idx) = linux_start_idx {
                 let eidx = ephemeral_code.len();
-                let buf = linux_runtime::emit_start_dynamic(dummy_main_key, is_bionic, self.stack_size);
+                let buf = linux_runtime::emit_start_dynamic(dummy_main_key, is_bionic, self.stack_size, None);
                 ephemeral_code.push(encode_runtime_buf(&buf, main_ccid));
                 if let Some(slot) = code_items.get_mut(idx) {
                     slot.1 = CodeSource::Ephemeral(eidx);
@@ -1886,7 +1936,7 @@ impl Arm64Incremental {
             }
             if let Some(idx) = linux_spawn_idx {
                 let eidx = ephemeral_code.len();
-                let buf = linux_runtime::emit_spawn_dynamic();
+                let buf = linux_runtime::emit_spawn_dynamic(None);
                 ephemeral_code.push(encode_plain_stub(&buf));
                 if let Some(slot) = code_items.get_mut(idx) {
                     slot.1 = CodeSource::Ephemeral(eidx);

@@ -6,6 +6,7 @@
 
 use crate::arm64::*;
 use crate::buf::*;
+use crate::callbacks::{KeySlots, emit_main_record, emit_add_record, emit_remove_record};
 use crate::darwin::*;
 use foreign::Crossing;
 use layout::{Concrete, Types, View};
@@ -283,7 +284,8 @@ pub fn emit_stack_size(b: &mut CodeBuf, size: u32, fail: usize) {
     b.emit(add_reg(size, size, X9));
 }
 
-pub fn emit_spawn() -> CodeBuf {
+/// `keys` is there if C can call the program, in `emit_start` too.
+pub fn emit_spawn(keys: Option<KeySlots>) -> CodeBuf {
     let mut b = CodeBuf::new();
     let fail_early = b.new_label();
     let skip_tls = b.new_label();
@@ -292,6 +294,7 @@ pub fn emit_spawn() -> CodeBuf {
     let ret_spawn = b.new_label();
     let trampoline = b.new_label();
     let no_tls_free = b.new_label();
+    let is_open = b.new_label();
 
     b.emit(stp_pre(FP, LR, SP, -18));
     b.emit(stp_off(X19, X20, SP, 2));
@@ -413,10 +416,16 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(sub_reg(X9, X9, X10));
     b.emit(sub_sp_reg(LIMIT_REG, SP, X9));
 
+    if let Some(slots) = keys {
+        emit_add_record(&mut b, X19, X22, slots);
+    }
     b.emit(ldr_uoff(Width::B64, X10, X19, 0)); // entry_desc
     b.emit(ldr_uoff(Width::B64, X0, X19, 1));  // arg
     b.emit(ldur(Width::B64, X16, X10, -8));    // *(entry_desc - 8)
     b.emit(blr(X16));
+    if let Some(slots) = keys {
+        emit_remove_record(&mut b, X22, is_open, false, slots);
+    }
 
     b.emit(cmp_imm(X20, 0));
     b.b_cond(Cond::Eq, no_tls_free);
@@ -429,6 +438,7 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(movz(X1, 4096, 0));
     b.call_import(IMP_MUNMAP);
 
+    b.bind(is_open);
     b.emit(movz(X0, 0, 0));
     b.emit(ldp_off(LIMIT_REG, X23, SP, 8));
     b.emit(ldp_off(TLS_REG, BASE_REG, SP, 6));
@@ -1696,7 +1706,7 @@ fn emit_copy_list(b: &mut CodeBuf) {
     b.emit(add_imm(X23, X23, 8));
 }
 
-pub fn emit_start(main_key: ItemKey) -> CodeBuf {
+pub fn emit_start(main_key: ItemKey, keys: Option<KeySlots>) -> CodeBuf {
     let mut b = CodeBuf::new();
     let reloc_loop = b.new_label();
     let reloc_done = b.new_label();
@@ -1768,6 +1778,9 @@ pub fn emit_start(main_key: ItemKey) -> CodeBuf {
     b.emit(movz(TLS_REG, 0, 0));
     b.emit(movz(FP, 0, 0));
     b.sub_const(LIMIT_REG, SP, 0x1E0_0000); // 30 MiB stack budget on main thread (32 MiB LC_MAIN stack)
+    if let Some(slots) = keys {
+        emit_main_record(&mut b, slots);
+    }
     b.call_item(main_key);
 
     // 4. Exit with main's return status in X0
@@ -1801,13 +1814,13 @@ enum CArgAction {
     CopyPtrToStack { off: u64, copy_off: u64, r_idx: usize, size: u64 },
 }
 
-fn align_up_u64(v: u64, align: u64) -> u64 {
+pub(crate) fn align_up_u64(v: u64, align: u64) -> u64 {
     let a = align.max(1);
     let mask = a.wrapping_sub(1);
     v.wrapping_add(mask) & !mask
 }
 
-fn scalar_float_format(types: &Types<'_>, c: Concrete) -> Option<bool> {
+pub(crate) fn scalar_float_format(types: &Types<'_>, c: Concrete) -> Option<bool> {
     match types.view(c) {
         View::Scalar(Ty::Float(Format::Binary32) | Ty::MaybeNan(Format::Binary32)) => Some(false),
         View::Scalar(Ty::Float(Format::Binary64) | Ty::MaybeNan(Format::Binary64)) => Some(true),
@@ -1818,7 +1831,7 @@ fn scalar_float_format(types: &Types<'_>, c: Concrete) -> Option<bool> {
 /// Detect an AAPCS64 Homogeneous Floating-Point Aggregate (1..=4 fields all of `f32` or all of `f64`,
 /// packed without non-float fields or padding). Assumes `types.layout(root)` has already succeeded.
 #[partial]
-fn detect_hfa(types: &mut Types<'_>, root: Concrete, total_size: u64) -> Option<(bool, usize)> {
+pub(crate) fn detect_hfa(types: &mut Types<'_>, root: Concrete, total_size: u64) -> Option<(bool, usize)> {
     if total_size == 0 || total_size > 32 {
         return None;
     }
@@ -1927,7 +1940,7 @@ fn rattle_param_fp_off(r_idx: usize) -> i64 {
 /// Load `size` bytes (`1..=8`) from `[base + off]` into `dst` without reading past `base + off + size`.
 /// Uses `X11` as scratch when `size` is not 1/2/4/8.
 #[partial]
-fn emit_load_nbytes(b: &mut CodeBuf, dst: u32, base: u32, off: u64, size: u64) {
+pub(crate) fn emit_load_nbytes(b: &mut CodeBuf, dst: u32, base: u32, off: u64, size: u64) {
     if size == 8 {
         b.load_at(Width::B64, dst, base, off as i64);
     } else if size == 4 {
@@ -2022,11 +2035,13 @@ fn emit_load_word_src(b: &mut CodeBuf, src: WordSrc, dst: u32) {
 /// `f32`/`f64` in `S0..S7`/`D0..D7`, HFAs (1..=4 floats), `u128`/`i128`, `#[repr(C)]` composites
 /// (`<=16 B` in registers and `>16 B` via caller-copy pointer / `X8` indirect return), and exact
 /// stack argument alignment (`8`-byte stride on Linux AAPCS64 vs natural packing on Darwin).
+///
+/// Without a `got_slot`, the function to call is the first argument, a pointer.
 #[partial]
 pub fn emit_foreign_adapter(
     crossing: &Crossing,
     types: &mut Types<'_>,
-    got_slot: u32,
+    got_slot: Option<u32>,
     is_linux: bool,
 ) -> Result<CodeBuf, String> {
     let header = crossing.header().get();
@@ -2048,16 +2063,11 @@ pub fn emit_foreign_adapter(
 
     let mut r_idx: usize = 0;
     for pty in header.parameters.clone() {
-        let concrete = env
-            .resolve(pty)
-            .map_err(|_| String::from("arm64: foreign adapter param resolve failed"))?;
-        let layout = types
-            .layout(concrete)
-            .map_err(|_| String::from("arm64: foreign adapter param layout failed"))?;
-        let sz = layout.size();
-        let nat_align = layout.align().max(1);
-        let param_is_word = is_word_type(types, concrete);
-
+        if got_slot.is_none() && r_idx == 0 {
+            r_idx = 1;
+            continue;
+        }
+        // Its elements can depend on a generic argument, and they don't matter.
         if crossing.is_slice(r_idx) {
             let mut part: u64 = 0;
             while part < 2 {
@@ -2080,7 +2090,21 @@ pub fn emit_foreign_adapter(
                 }
                 part = part.wrapping_add(1);
             }
-        } else if sz == 0 {
+            r_idx = r_idx.wrapping_add(1);
+            continue;
+        }
+
+        let concrete = env
+            .resolve(pty)
+            .map_err(|_| String::from("arm64: foreign adapter param resolve failed"))?;
+        let layout = types
+            .layout(concrete)
+            .map_err(|_| String::from("arm64: foreign adapter param layout failed"))?;
+        let sz = layout.size();
+        let nat_align = layout.align().max(1);
+        let param_is_word = is_word_type(types, concrete);
+
+        if sz == 0 {
             // Skip ZST
         } else if let Some(is_double) = scalar_float_format(types, concrete) {
             let w = if is_double { Width::B64 } else { Width::B32 };
@@ -2353,7 +2377,13 @@ pub fn emit_foreign_adapter(
     }
 
     // 3. Call foreign GOT slot
-    b.call_import(got_slot);
+    match got_slot {
+        Some(slot) => b.call_import(slot),
+        None => {
+            b.load_at(Width::B64, X16, FP, rattle_param_fp_off(0));
+            b.emit(blr(X16));
+        }
+    }
 
     // 4. Write C return value into Rattle's return location
     if ret_sz > 0 {

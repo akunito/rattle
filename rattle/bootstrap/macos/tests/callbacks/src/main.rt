@@ -1,0 +1,222 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Each kind of argument and result, through pointers that C calls and pointers that we call.
+//!
+//! callers.c has the same values.
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct Three(u8, u8, u8);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct Point(f32, f32);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct Floats(f32, f32, f32);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct Quad(f64, f64, f64, f64);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct Twelve(u32, u32, u32);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct Pair(u64, u64);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct Mixed(f64, i32);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct Large([u8; 21]);
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct Wide(u128);
+
+const POINT: Point = Point(1.5, -2.5);
+const FLOATS: Floats = Floats(1.0, 2.0, 3.0);
+const QUAD: Quad = Quad(1.0, 2.0, 3.0, 4.0);
+const THREE: Three = Three(1, 2, 3);
+const TWELVE: Twelve = Twelve(4, 5, 6);
+const PAIR: Pair = Pair(7, 8);
+const MIXED: Mixed = Mixed(1.5, -2);
+const LARGE: Large = Large([9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10]);
+const WIDE: u128 = (11 << 64) + 12;
+
+type NarrowFn = extern "C" fn(u8, i8, u16, i16, u32, i32, u64, i64, u8, i16, bool, u32, i8, u64) -> i16;
+type FloatingFn = extern "C" fn(f64, f32, f64, f32, f64, f32, f64, f32, f32, f32, f64, i32) -> f32;
+type LanesFn = extern "C" fn(Point, Quad, Quad, Floats, f32) -> Quad;
+type PointsFn = extern "C" fn(Point, Floats) -> Point;
+type FloatsFn = extern "C" fn(Floats) -> Floats;
+type StructsFn = extern "C" fn(Three, Twelve, Large, Pair, Three, Twelve, Three, Large) -> Twelve;
+type SmallFn = extern "C" fn(Mixed) -> Three;
+type LargeFn = extern "C" fn(Pair, u8) -> Large;
+type MixedFn = extern "C" fn() -> Mixed;
+type WideFn = extern "C" fn(u32, u128, u32, Wide, u32, u128, u32, Wide) -> u128;
+type YesFn = extern "C" fn(bool) -> bool;
+type ByteFn = extern "C" fn(i8) -> i8;
+type SliceFn = extern "C" fn(i32, i32, i32, i32, i32, i32, i32, &[u32], i32) -> u32;
+
+unsafe extern "C" {
+    safe fn call_narrow(it: NarrowFn) -> i16;
+    safe fn check_narrow(a: u8, b: i8, c: u16, d: i16, e: u32, f: i32, g: u64, h: i64, i: u8, j: i16, k: bool, l: u32, m: i8, n: u64) -> i16;
+    safe fn call_floating(it: FloatingFn) -> f32;
+    safe fn check_floating(a: f64, b: f32, c: f64, d: f32, e: f64, f: f32, g: f64, h: f32, i: f32, j: f32, k: f64, l: i32) -> f32;
+    safe fn call_lanes(it: LanesFn) -> Quad;
+    safe fn check_lanes(a: Point, b: Quad, c: Quad, d: Floats, e: f32) -> Quad;
+    safe fn call_points(it: PointsFn) -> Point;
+    safe fn check_points(a: Point, b: Floats) -> Point;
+    safe fn call_floats(it: FloatsFn) -> Floats;
+    safe fn check_floats(a: Floats) -> Floats;
+    safe fn call_structs(it: StructsFn) -> Twelve;
+    safe fn check_structs(a: Three, b: Twelve, c: Large, d: Pair, e: Three, f: Twelve, g: Three, h: Large) -> Twelve;
+    safe fn call_small(it: SmallFn) -> Three;
+    safe fn check_small(a: Mixed) -> Three;
+    safe fn call_large(it: LargeFn) -> Large;
+    safe fn check_large(a: Pair, b: u8) -> Large;
+    safe fn call_mixed(it: MixedFn) -> Mixed;
+    safe fn check_mixed() -> Mixed;
+    safe fn call_wide(it: WideFn) -> u128;
+    safe fn check_wide(a: u32, b: u128, c: u32, d: Wide, e: u32, f: u128, g: u32, h: Wide) -> u128;
+    safe fn call_yes(it: YesFn) -> bool;
+    safe fn check_yes(a: bool) -> bool;
+    safe fn call_byte(it: ByteFn) -> i8;
+    safe fn check_byte(a: i8) -> i8;
+    safe fn call_slice(it: SliceFn) -> u32;
+    safe fn check_slice(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, numbers: &[u32], h: i32) -> u32;
+    safe fn call_nothing(it: extern "C" fn()) -> i32;
+    safe fn check_nothing();
+}
+
+extern "C" fn our_narrow(a: u8, b: i8, c: u16, d: i16, e: u32, f: i32, g: u64, h: i64, i: u8, j: i16, k: bool, l: u32, m: i8, n: u64) -> i16 {
+    assert!(a == 200 && b == -1 && c == 60000 && d == -2 && e == 4000000000 && f == -3 && g == 1 << 63 && h == -4 && i == 201 && j == -5 && k && l == 4000000001 && m == -6 && n == 1 << 62);
+    -7
+}
+
+extern "C" fn our_floating(a: f64, b: f32, c: f64, d: f32, e: f64, f: f32, g: f64, h: f32, i: f32, j: f32, k: f64, l: i32) -> f32 {
+    assert!(a == 1.0 && b == 2.0 && c == 3.0 && d == 4.0 && e == 5.0 && f == 6.0 && g == 7.0 && h == 8.0 && i == 9.0 && j == 10.0 && k == 11.0 && l == 12);
+    13.5
+}
+
+extern "C" fn our_lanes(a: Point, b: Quad, c: Quad, d: Floats, e: f32) -> Quad {
+    assert!(a == POINT && b == QUAD && c == QUAD && d == FLOATS && e == 5.0);
+    QUAD
+}
+
+extern "C" fn our_points(a: Point, b: Floats) -> Point {
+    assert!(a == POINT && b == FLOATS);
+    POINT
+}
+
+extern "C" fn our_floats(a: Floats) -> Floats {
+    assert!(a == FLOATS);
+    FLOATS
+}
+
+extern "C" fn our_structs(a: Three, b: Twelve, c: Large, d: Pair, e: Three, f: Twelve, g: Three, h: Large) -> Twelve {
+    assert!(a == THREE && b == TWELVE && c == LARGE && d == PAIR && e == THREE && f == TWELVE && g == THREE && h == LARGE);
+    TWELVE
+}
+
+extern "C" fn our_small(a: Mixed) -> Three {
+    assert!(a == MIXED);
+    THREE
+}
+
+extern "C" fn our_large(a: Pair, b: u8) -> Large {
+    assert!(a == PAIR && b == 1);
+    LARGE
+}
+
+extern "C" fn our_mixed() -> Mixed {
+    MIXED
+}
+
+extern "C" fn our_wide(a: u32, b: u128, c: u32, d: Wide, e: u32, f: u128, g: u32, h: Wide) -> u128 {
+    assert!(a == 1 && b == WIDE && c == 2 && d == Wide(WIDE) && e == 3 && f == WIDE && g == 4 && h == Wide(WIDE));
+    WIDE
+}
+
+extern "C" fn our_yes(a: bool) -> bool {
+    assert!(a);
+    true
+}
+
+extern "C" fn our_byte(a: i8) -> i8 {
+    assert!(a == -128);
+    -128
+}
+
+extern "C" fn our_slice(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, numbers: &[u32], h: i32) -> u32 {
+    assert!(a + b + c + d + e + f + g == 7 && h == 4);
+    assert!(numbers.len() == 3 && numbers[0] == 1 && numbers[2] == 3);
+    6
+}
+
+extern "C" fn our_nothing() {
+    check_nothing();
+}
+
+fn main() {
+    for it in [our_narrow as NarrowFn, check_narrow] {
+        assert!(call_narrow(it) == -7);
+        assert!(it(200, -1, 60000, -2, 4000000000, -3, 1 << 63, -4, 201, -5, true, 4000000001, -6, 1 << 62) == -7);
+    }
+    for it in [our_floating as FloatingFn, check_floating] {
+        assert!(call_floating(it) == 13.5);
+        assert!(it(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12) == 13.5);
+    }
+    for it in [our_lanes as LanesFn, check_lanes] {
+        assert!(call_lanes(it) == QUAD);
+        assert!(it(POINT, QUAD, QUAD, FLOATS, 5.0) == QUAD);
+    }
+    for it in [our_points as PointsFn, check_points] {
+        assert!(call_points(it) == POINT);
+        assert!(it(POINT, FLOATS) == POINT);
+    }
+    for it in [our_floats as FloatsFn, check_floats] {
+        assert!(call_floats(it) == FLOATS);
+        assert!(it(FLOATS) == FLOATS);
+    }
+    for it in [our_structs as StructsFn, check_structs] {
+        assert!(call_structs(it) == TWELVE);
+        assert!(it(THREE, TWELVE, LARGE, PAIR, THREE, TWELVE, THREE, LARGE) == TWELVE);
+    }
+    for it in [our_small as SmallFn, check_small] {
+        assert!(call_small(it) == THREE);
+        assert!(it(MIXED) == THREE);
+    }
+    for it in [our_large as LargeFn, check_large] {
+        assert!(call_large(it) == LARGE);
+        assert!(it(PAIR, 1) == LARGE);
+    }
+    for it in [our_mixed as MixedFn, check_mixed] {
+        assert!(call_mixed(it) == MIXED);
+        assert!(it() == MIXED);
+    }
+    for it in [our_wide as WideFn, check_wide] {
+        assert!(call_wide(it) == WIDE);
+        assert!(it(1, WIDE, 2, Wide(WIDE), 3, WIDE, 4, Wide(WIDE)) == WIDE);
+    }
+    for it in [our_yes as YesFn, check_yes] {
+        assert!(call_yes(it) == true);
+        assert!(it(true) == true);
+    }
+    for it in [our_byte as ByteFn, check_byte] {
+        assert!(call_byte(it) == -128);
+        assert!(it(-128) == -128);
+    }
+    for it in [our_slice as SliceFn, check_slice] {
+        assert!(call_slice(it) == 6);
+        assert!(it(1, 1, 1, 1, 1, 1, 1, &[1, 2, 3], 4) == 6);
+    }
+    assert!(call_nothing(our_nothing) == 1 && call_nothing(check_nothing) == 2);
+}

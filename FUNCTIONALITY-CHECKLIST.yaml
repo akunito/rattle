@@ -1792,6 +1792,7 @@ rows:
     rust: "aarch64-apple-ios"
     openrattle: "No"
     issue: 295
+    reason: "On ARM64, C can call a program's functions through pointers (rattle/bootstrap/macos/tests/callbacks), but not by name, and there is no library output or iOS platform tag."
   - id: platform-target-android
     area: platform
     feature: "Compile .so libraries for Android, called through JNI"

@@ -16,8 +16,13 @@ uint64_t add_to_dropped(uint64_t amount) { return dropped += amount; }
 
 // It has values of its own in the registers that a callee must keep.
 uint64_t call_here(Callback callback, uint64_t argument) {
+#ifdef __aarch64__
+    register uint64_t a __asm__("x19") = 1, b __asm__("x24") = 2, c __asm__("x26") = 3;
+    register uint64_t d __asm__("x27") = 4, e __asm__("x28") = 5;
+#else
     register uint64_t a __asm__("rbx") = 1, b __asm__("r12") = 2, c __asm__("r13") = 3;
     register uint64_t d __asm__("r14") = 4, e __asm__("r15") = 5;
+#endif
 
     __asm__ volatile("" : "+r"(a), "+r"(b), "+r"(c), "+r"(d), "+r"(e));
     uint64_t result = callback(argument);

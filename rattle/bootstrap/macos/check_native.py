@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse
 import subprocess as sp
+import sys
 import tempfile
 
 TESTS = Path(__file__).resolve().parent / 'tests'
@@ -163,6 +164,15 @@ def check_debug_info(compiler, folder):
         print(f'-g {target} refused OK', flush=True)
 
 
+def check_callbacks(compiler):
+    """Functions that C calls, if this Mac has a C compiler."""
+    if sp.run(['xcrun', '--find', 'clang'], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL).returncode:
+        print('callbacks skipped: there is no C compiler', flush=True)
+        return
+    folder = TESTS / 'callbacks'
+    sp.run([sys.executable, '-B', folder / 'run_tests.py', '--compiler', compiler, folder], check=True, timeout=900)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('compiler', type=Path)
@@ -177,6 +187,7 @@ def main():
             check_sockets(compiler, Path(temp), args)
             check_thread_stack(compiler, Path(temp), args)
             check_casts(compiler, Path(temp), args)
+    check_callbacks(compiler)
 
 
 if __name__ == '__main__':

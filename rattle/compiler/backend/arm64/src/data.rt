@@ -419,6 +419,41 @@ pub fn encode_constant(
     }
 }
 
+/// The function whose ordinary pointer is the only one that a static has.
+#[partial]
+pub fn pointed_function(
+    types: &mut Types<'_>,
+    item: &Static<'_>,
+) -> Result<Option<(ItemId, Vec<Concrete>)>, String> {
+    let mut found = None;
+    let mut parts = item.initial.parts();
+    while let Some(part) = parts.next() {
+        match part {
+            Constant::Function(id, indices) if found.is_none() => found = Some((id, indices)),
+            Constant::Function(..) | Constant::Static(..) | Constant::Table(_) => return Ok(None),
+            _ => {}
+        }
+    }
+    let Some((id, arg_indices)) = found else {
+        return Ok(None);
+    };
+    let generics = Generics {
+        parameter_count: 0,
+        terms: item.terms.clone(),
+    };
+    let env = types
+        .instantiate(&generics, &[])
+        .map_err(|_| String::from("arm64: static instantiate failed"))?;
+    let mut args = Vec::new();
+    for index in arg_indices {
+        args.push(
+            env.lookup(index)
+                .map_err(|_| String::from("arm64: fn constant arg lookup failed"))?,
+        );
+    }
+    Ok(Some((id, args)))
+}
+
 /// Encode a `mir::Static` declaration into bytes + pointer relocations.
 #[partial]
 pub fn encode_static(

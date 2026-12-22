@@ -36,6 +36,13 @@ python3 -B rattle/bootstrap/macos/check_programs.py --target aarch64-linux \
   --runner "docker run --rm -i --init --pull=never --platform linux/arm64 alpine:latest"
 ```
 
+C can call a program's `extern "C"` functions through pointers on both ARM64 systems: from any thread, also one that C started, and on any stack, also a coroutine's. C can't call one by its name yet. The runner of these tests builds their C files, so it needs a C compiler, on the ARM64 Linux machine too:
+
+```sh
+python3 -B rattle/bootstrap/macos/tests/callbacks/run_tests.py
+python3 -B rattle/bootstrap/macos/tests/callbacks/run_tests.py --target aarch64-linux --runner "colima ssh -p PROFILE --"
+```
+
 `rebuild_local.py` starts from the `rattle` and `libantt_facade.dylib` in `build/`, and needs `antt` (`cargo build --release --manifest-path antt/Cargo.toml`). `prepare_std.py` caches the compiled standard library crates in `build/arm64-library/`, keyed by the compiler and the library sources.
 
 ## Self-Hosted Fixed-Point Verification
