@@ -93,7 +93,7 @@ The rules that `pack` and the index apply, so that you meet them here and not la
 - **A version** is three numbers, like `0.1.0`.
 - **Crates are named after the package**: `tiny`, or `tiny_` and more. A crate is known by its name alone, so two packages cannot share one.
 - **Only some files are seen.** Below each crate's `src/`, `specs/`, `lemmas/` and `proofs/`, the build sees `.rt`, `.rs` and `.antt` files. A build file (`BUILD.bazel`, a `.bzl` file) or a symbolic link there is an error, and `pack` leaves build files out. The build writes its own.
-- **The other keys of a crate** are `deps`, `test_deps`, `axioms`, `const_eval`, `sliced`, `unproved`, `unproved_tests` and the limits on memory and threads. Any other key is an error. A package cannot have foreign code (`cc_deps`, `rust_deps`).
+- **The other keys of a crate** are `deps`, `test_deps`, `axioms`, `const_eval`, `sliced`, `unproved`, `unproved_tests` and the limits on memory and threads. Any other key is an error, also `crate-type`, which only `cargo rattle build` reads. A package cannot have foreign code (`cc_deps`, `rust_deps`).
 - **At most 32 MiB** as an archive.
 - **No other package yet**: see [below](#what-is-not-there-yet).
 

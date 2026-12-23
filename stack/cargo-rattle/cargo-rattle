@@ -3038,6 +3038,10 @@ def refuse_other_packages(manifest, reserved):
     for crate, settings in manifest["crates"].items():
         if type(settings) is not dict:
             continue
+        if "crate-type" in settings:
+            raise Refusal("crate-type", "the crate %s has `crate-type`, which crates.bzl refuses, so "
+                          "nobody could build this package with Bazel. Keep the library for C in a "
+                          "package of its own, which is not published" % q(crate))
         for key in ("deps", "test_deps"):
             for dep in settings.get(key, []) if type(settings.get(key, [])) is list else []:
                 if dep not in own and dep not in library:
@@ -3925,7 +3929,9 @@ def doc_crates(package):
         source_files(folder / "src", package)  # dies on a link or a pipe
         root = next((folder / "src" / ("lib" + ext) for ext in (".rt", ".rs")
                      if (folder / "src" / ("lib" + ext)).is_file()), None)
-        if root is not None:
+        types = entry.get("crate-type")
+        only_for_c = type(types) is list and "lib" not in types  # no program can use such a crate
+        if root is not None and not only_for_c:
             deps = [d for d in entry.get("deps", []) if type(d) is str]
             found.append((name, root, deps))
     return found
@@ -5840,6 +5846,7 @@ class Crate:
         self.group, self.shown = "bin", name  # what `--bin` picks, and the name that a user sees
         self.sources = folder / "src"  # every file below it counts for a build being fresh
         self.output = (name,)  # the program's place in the profile's folder
+        self.crate_types = ("lib",)  # what a library becomes: also `cdylib` and `staticlib`, for C
 
 
 class Extra(Crate):
@@ -5873,6 +5880,23 @@ def _crate_path(folder, text, where):
     return folder if text == "." else folder.joinpath(*[p for p in text.split("/") if p != "."])
 
 
+_CRATE_TYPES = ("lib", "cdylib", "staticlib")
+
+
+def _crate_types(entry, kind, where):
+    """The `crate-type` of a crate, in the order of _CRATE_TYPES. Without one, `lib` alone."""
+    if "crate-type" not in entry:
+        return ("lib",)
+    types = entry["crate-type"]
+    if type(types) is not list or not types or any(t not in _CRATE_TYPES for t in types):
+        die("`crate-type` of %s has to be a list of %s, not %s"
+            % (where, ", ".join("\"%s\"" % t for t in _CRATE_TYPES), json.dumps(types)))
+    if kind == "bin":
+        die("%s has `crate-type` and a src/main: a library for C has no `main`, so move the "
+            "functions that C calls to a crate with src/lib.rt" % where)
+    return tuple(t for t in _CRATE_TYPES if t in types)
+
+
 def _read_crates(project, package, manifest, manifest_file):
     crates = manifest.get("crates")
     if type(crates) is not dict or not crates:
@@ -5901,6 +5925,7 @@ def _read_crates(project, package, manifest, manifest_file):
         kind, root = found[0]
         project.crates[name] = Crate(name, folder, root, kind, deps, package)
         project.crates[name].test_deps = test_deps
+        project.crates[name].crate_types = _crate_types(entry, kind, where)
 
 
 _PROGRAM_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
@@ -5937,7 +5962,8 @@ def _add_extras(project):
     test or an example also what they name in `test_deps`, which no other crate sees."""
     package = project.package
     own = [c for c in project.crates.values() if c.package is package]
-    libraries = sorted(c.name for c in own if c.kind == "lib")
+    # one that is only for C has its own allocator, and a program has one too
+    libraries = sorted(c.name for c in own if c.kind == "lib" and "lib" in c.crate_types)
     others = {d for c in own for d in c.deps} - {c.name for c in own}
     deps = libraries + sorted(others)
     for_tests = deps + sorted({d for c in own for d in c.test_deps} - set(deps))
@@ -6114,6 +6140,9 @@ def load_project(args):
                 if project.crates[dep].kind != "lib":
                     die("the crate `%s` needs `%s`, which is a program, not a library"
                         % (crate.name, dep))
+                if "lib" not in project.crates[dep].crate_types:
+                    die("the crate `%s` needs `%s`, whose `crate-type` is only for C: add \"lib\" "
+                        "to it" % (crate.name, dep))
             elif dep not in _DOC_LIBRARIES:
                 die("the crate `%s` needs `%s`, which is neither a crate of this project nor of the "
                     "standard library (%s)" % (crate.name, dep, ", ".join(_DOC_LIBRARIES)))
@@ -6447,17 +6476,11 @@ class Build:
         say("Linking", "`%s` with libc through %s (%s)" % (crate.shown, cc.name, asked), self.quiet)
         if not self.steps(order, "object"):
             return False
-        libs, std, name = self.libraries(), self.compiler.std, crate.name
-        objects = [str(self.out / (n + ".rto")) for n in reversed(order)]
-        objects += [str(std / (lib + ".rts")) for lib in libs]
-        missing = [o for o in objects if not Path(o).is_file()]
-        if missing:
-            print("error: %s is missing from the compiler package" % missing[0], file=sys.stderr)
+        name, exe = crate.name, str(self.compiler.exe)
+        objects = self.objects(order)
+        if objects is None:
             return False
-        exe = str(self.compiler.exe)
-        common = ["--library-crates", ",".join(libs), "--crate-name", name]
-        if getattr(self.args, "jobs", None):
-            common += ["--threads", str(self.args.jobs)]
+        common = self.link_options(crate)
         imports = self.made(".%s.imports.o" % name)
         image = self.made(".%s.image" % name)
         try:
@@ -6479,6 +6502,103 @@ class Build:
         if not ok:
             self.fail(crate)
         return ok
+
+    def objects(self, order):
+        """The objects of these crates and of the standard library, or None if the package lacks one."""
+        objects = [str(self.out / (n + ".rto")) for n in reversed(order)]
+        objects += [str(self.compiler.std / (lib + ".rts")) for lib in self.libraries()]
+        missing = [o for o in objects if not Path(o).is_file()]
+        if missing:
+            print("error: %s is missing from the compiler package" % missing[0], file=sys.stderr)
+            return None
+        return objects
+
+    def link_options(self, crate):
+        options = ["--library-crates", ",".join(self.libraries()), "--crate-name", crate.name]
+        if getattr(self.args, "jobs", None):
+            options += ["--threads", str(self.args.jobs)]
+        return options
+
+    def build_library(self, crate):
+        """The crate for other crates, and what its `crate-type` asks for besides. True when it's all made."""
+        if crate.crate_types != ("lib",):
+            return self.build_for_c(crate)
+        return self.steps(crate_order(self.project, [crate.name]), "object")
+
+    # a library that C links or loads
+    def build_for_c(self, crate):
+        """Write what `crate-type` asks for besides `lib`: `staticlib` is the compiler's `archive`, and
+        `cdylib` is an image that the C compiler links as a shared object, with the crates' code put into
+        it by `link --image`. Each file is made under a temporary name. True when all are written."""
+        kinds = [k for k in crate.crate_types if k != "lib"]
+        name, asked = crate.name, "`%s` has the `crate-type` %s" % (crate.name, ", ".join(kinds))
+        if self.compiler.target != "x86_64-linux":
+            print("error: %s, and the compiler makes a library for C only for x86-64 Linux yet, not "
+                  "for %s" % (asked, self.compiler.target), file=sys.stderr)
+            return False
+        cc = find_c_compiler() if "cdylib" in kinds else None
+        if "cdylib" in kinds and cc is None:
+            print("error: %s, so linking it needs a C compiler (`cc`, `gcc` or `clang`), and none "
+                  "is in PATH\nhelp: install one, or ask for \"staticlib\" alone, which needs none"
+                  % asked, file=sys.stderr)
+            return False
+        order = crate_order(self.project, [name])
+        if not self.steps(order, "object"):
+            return False
+        objects = self.objects(order)
+        if objects is None:
+            return False
+        final = {k: self.made("lib" + name + (".so" if k == "cdylib" else ".a")) for k in kinds}
+        key = self.key(order, ["for C", name, kinds, str(cc)])
+        if self.is_fresh(name + ".c", key, list(final.values())):
+            return True
+        exe, common = str(self.compiler.exe), self.link_options(crate)
+        imports, script, image = (self.made(".%s.%s" % (name, end))
+                                  for end in ("imports.o", "exports.map", "image"))
+        parts = {k: self.made(".%s.part" % path.name) for k, path in final.items()}
+        try:
+            if not self.compile([exe, "imports"] + common + ["--output", str(imports)] + objects):
+                self.fail(crate)
+                return False
+            exports = exported_names(imports.read_bytes())
+            if not exports:
+                print("error: %s, and it exports nothing that C could call\nhelp: mark a function "
+                      "`#[unsafe(no_mangle)] pub extern \"C\" fn`" % asked, file=sys.stderr)
+                return False
+            say("Linking", "`%s` for C (%s), with %d exported function%s"
+                % (name, ", ".join(p.name for p in final.values()), len(exports),
+                   "" if len(exports) == 1 else "s"), self.quiet)
+            ok = True
+            if "cdylib" in kinds:
+                write_own(script, self.root, "{\n  global:\n%s  local: *;\n};\n"
+                          % "".join('    "%s";\n' % e for e in exports))
+                # A thread runs Rattle code as it ends, so the library must not be unloaded.
+                status, out, err = self.run(
+                    [str(cc), "-shared", "-o", str(image), str(imports), "-Wl,-z,nodelete", "-Wl,-z,defs",
+                     "-Wl,--version-script=%s" % script.name, "-lc"], self.out)
+                self.show_output(out, err)
+                ok = status == 0
+                if not ok:
+                    print("error: %s could not link the shared library of `%s` with libc\nhelp: only "
+                          "libc is linked here; a library that needs another C library or C code of its "
+                          "own cannot be a \"cdylib\" of `cargo rattle` yet" % (cc.name, name),
+                          file=sys.stderr)
+                ok = ok and self.compile([exe, "link", "--unproved"] + common + [
+                    "--image", str(image), "--output", self.path(parts["cdylib"])] + objects)
+            if ok and "staticlib" in kinds:
+                ok = self.compile([exe, "archive", "--unproved"] + common
+                                  + ["--output", self.path(parts["staticlib"])] + objects)
+            if not ok:
+                self.fail(crate)
+                return False
+            for kind, part in parts.items():
+                os.replace(part, final[kind])
+        finally:
+            for file in (imports, script, image, *parts.values()):
+                if file.exists():
+                    file.unlink()
+        self.remember(name + ".c", key, list(final.values()))
+        return True
 
     # a library, or a check: the steps of the compiler, each crate after its dependencies
     def steps(self, order, upto):
@@ -6551,6 +6671,33 @@ class Build:
         say("Finished", "%s target(s) in %.2fs" % (profile, time.monotonic() - self.started),
             self.quiet)
         print(NOT_CHECKED if self.mode == "check" else NOT_PROVED, file=sys.stderr)
+
+
+def exported_names(data):
+    """The functions that an object of the compiler's `imports` step defines for C, sorted: the global
+    symbols of an ELF file for x86-64 that have a section. Dies on what is no such file."""
+    try:
+        if data[:6] != b"\x7fELF\x02\x01":
+            raise ValueError("it is not an ELF file of 64 bits")
+        table = struct.unpack_from("<Q", data, 40)[0]
+        size, count = struct.unpack_from("<HH", data, 58)
+        sections = [struct.unpack_from("<IIQQQQIIQQ", data, table + i * size) for i in range(count)]
+        names = set()
+        for _, kind, _, _, start, length, link, _, _, _ in sections:
+            if kind != 2:  # SHT_SYMTAB
+                continue
+            strings = data[sections[link][4]:][:sections[link][5]]
+            for at in range(start, start + length, 24):
+                name, info, _, section = struct.unpack_from("<IBBH", data, at)
+                if info >> 4 == 1 and section != 0:  # STB_GLOBAL, and not SHN_UNDEF
+                    names.add(strings[name:strings.index(b"\0", name)].decode("utf-8"))
+    except (struct.error, IndexError, ValueError) as e:
+        die("the compiler's `imports` step wrote an object that cannot be read: %s" % e)
+    names.discard("main")  # what a program has in place of exports, also one that lacks a `main`
+    for name in names:
+        if re.search(r'["\\\s]', name):
+            die("a function is exported as %s: a name for C has no quote, backslash or space" % q(name))
+    return sorted(names)
 
 
 def own_targets(project):
@@ -6699,7 +6846,7 @@ def build_crates(job, wanted):
                     ok = ok and made is not None
                     programs.append(made)
                 else:
-                    ok = job.steps(crate_order(job.project, [name]), "object") and ok
+                    ok = job.build_library(crate) and ok
                 if not ok:
                     break
     except KeyboardInterrupt:

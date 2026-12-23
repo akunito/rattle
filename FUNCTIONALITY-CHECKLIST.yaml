@@ -250,7 +250,9 @@ rows:
     rust: "crate-type = [cdylib, staticlib]"
     openrattle: "No"
     issue: 1363
-    reason: "On x86-64 Linux, rattle_shared_library makes a .so, and rattle_static_library or `rattle archive` an .a. There is no .dylib or .dll, and cargo-rattle can't ask for either."
+    reason: "On x86-64 Linux, rattle_shared_library makes a .so, and rattle_static_library or `rattle archive` an .a. cargo rattle makes both for a crate whose crate-type asks for them. There is no .dylib or .dll."
+    done_steps: [static and shared libraries on x86-64 Linux, crate-type in cargo rattle]
+    open_steps: [macOS and Windows and arm64, several libraries in one program, crate-type in packages that Bazel builds or the index lists, other C libraries in a cdylib]
   - id: compiler-lto
     area: compiler
     feature: "Link-time optimization across crates"

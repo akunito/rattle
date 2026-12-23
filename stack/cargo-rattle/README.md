@@ -194,6 +194,44 @@ and the message says so. A program of `examples/` or `tests/` is linked in the s
 doc tests have no such step yet, and Windows has
 none for `build` (the message says so).
 
+**A library for C.** `crate-type` in `Rattle.json` says what a crate with `src/lib.rt` becomes, in the words
+of Cargo: `"lib"` (a crate for other crates, which it is without the key), `"cdylib"` (`libNAME.so`) and
+`"staticlib"` (`libNAME.a`):
+
+```json
+"adder": {"path": ".", "deps": ["std"], "crate-type": ["cdylib", "staticlib"]}
+```
+
+```rattle
+use std::alloc::Heap;
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn add(a: i32, b: i32) -> i32 {
+    a.wrapping_add(b)
+}
+```
+
+`build` then writes the files into `target/debug`, or `target/release` with `--release`. A C program
+declares the function (`int32_t add(int32_t a, int32_t b);`: no header is written) and is linked with
+`cc main.c target/debug/libadder.a`, or with the `.so`. The `.a` is what `rattle archive` makes and needs
+no C compiler here. For the `.so`, `cc -shared` links libc and the exports, and `rattle link --image` puts
+the Rattle code into it. It exports the functions marked for C and nothing else, and it stays loaded
+after `dlclose`. What to know:
+
+- A crate that uses `std` marks a `#[global_allocator]`, as above: only a program gets one by itself.
+- So a crate whose list lacks `"lib"` can't be used by another crate, an example, a test or a doc test, which
+  have an allocator of their own. Keep the logic in a second crate, and test that one.
+- Only x86-64 Linux, and only libc is linked. Every other target is refused, and so are a crate with
+  `src/main`, one that exports nothing, and a `"cdylib"` with no C compiler in `PATH`.
+- The `.so` has no soname and no version. A program that was linked with a path to it looks for that path.
+- Nothing is proved, as in every build here. `publish` refuses a package with this key, because
+  `rattle/bazel/crates.bzl` does not know it. Bazel has `rattle_shared_library` and `rattle_static_library`.
+- The limits of the two kinds are in
+  [the compiler's notes](../../rattle/compiler/backend/abi/ffi/README.md#a-library).
+
 **Nothing is proved.** The compiler packages hold no proofs of the standard library, so every build is
 `--unproved`: no contract is checked, and the compiler has no way to say otherwise. After each build the
 command says so in one line (`-q` keeps that line). The compiler's own
@@ -210,7 +248,8 @@ decides, and the command ends with the program. No command uses a shell; a path 
 outside ASCII is one argument. The compiler splits `NAME=ROOT,DEPENDENCY` at commas, so a crate's root file with a comma in its path
 (counted from the project's folder) is refused.
 
-Not yet: other C libraries and C sources for a program that calls foreign code, `fix`, `--features`, a build of a program
+Not yet: other C libraries and C sources for a program or a library that calls foreign code, a library
+for C on another target than x86-64 Linux, `fix`, `--features`, a build of a program
 and a library in one crate, a cache across crates (each build compiles the crates below the program
 again; for a small program that is 0.3 seconds), and a dependency's `requires`.
 
@@ -1218,6 +1257,11 @@ real programs.
 `tests/test_package_targets.py` covers `src/bin/`, `examples/` and `tests/`: what is found, each refusal, the
 right program for each name, and passing, failing and unbuildable tests, with and without a Bazel module; with
 `RATTLE_COMPILER` set it also builds and runs a real package.
+`tests/test_crate_type.py` covers `crate-type`: the steps for a `.so` and an `.a`, what the `.so` exports,
+what makes the files fresh, and each refusal, against stand-ins; with `RATTLE_COMPILER` set it also calls
+a real library from C.
+`tests/real_compiler.py` builds a compiler package from a `rattle` and runs the tests of
+`test_crate_type.py` that need it; `.github/workflows/rattle-programs.yml` does that.
 `tests/test_doc_tests.py` covers the doc tests: the fences, hidden lines, the wrapper, the names (also in
 nested modules), each attribute and the refusals, against a stand-in compiler (a shell script); with
 `RATTLE_COMPILER` set to a compiler package it also builds and runs real examples.
