@@ -1,0 +1,789 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Describes types as source writes them, with the layouts that the code has.
+//!
+//! A type's names and fields come from its item, and its size and offsets from `layout`, which reads the
+//! MIR that the code is made from. So a field that the layout doesn't show, such as one that another
+//! crate keeps private, is left out with the others of its type, and never guessed.
+
+use crate::back::mentions;
+use crate::back::own_mir::OwnMir;
+use base::ItemId;
+use debug_info::{Encoding, Enum, Field, Shape, Signature, Struct, Tag, Type, TypeIndex, Variant};
+use layout::{Concrete, ItemMap, View};
+use mir::{Declaration, Function, Generics, List, Term, TermBuf};
+use std::collections::{HashMap, HashSet};
+use types::{Definition, FloatTy, Head, IntTy, Item, ItemKind, Items, LangItem, Parameter, Scalar, Table};
+
+/// How deeply a described type nests. A deeper one is opaque.
+const MAX_DEPTH: u32 = 32;
+
+/// How many types one crate describes. The rest are opaque.
+const MAX_TYPES: usize = 1 << 16;
+
+/// A longer name is cut off.
+const MAX_NAME_BYTES: usize = 2048;
+
+/// The type that stands for any that isn't described.
+const OTHER: TypeIndex = 0;
+
+/// The position of a `Node`.
+type NodeIndex = u32;
+
+/// A type or a witness that depends on no parameter, by its head and its parts.
+type Node = (Head, Vec<NodeIndex>);
+
+/// Adds the declaration of each type and impl that these functions' types lead to.
+pub fn add_reached(own: &OwnMir<'_>, functions: Vec<ItemId>, declarations: &mut ItemMap) {
+    let items = own.session.items();
+    let (mut pending, mut met) = (functions, HashSet::new());
+    while let Some(id) = pending.pop() {
+        if !met.insert(id) {
+            continue;
+        }
+        if let Some(batch) = own.batch_with(id)
+            && let Some(header) = batch.header(id)
+        {
+            mentions::add_terms(header.get().generics.terms.clone(), &mut pending);
+        }
+        if let Some(item) = items.find(id) {
+            add_named(item.table(), &mut pending);
+        }
+        if let Some(named) = own.any_declaration(id) {
+            let declaration = named.item().get();
+            if let Declaration::Type(_) | Declaration::Impl(_) = &declaration {
+                mentions::add_of_declaration(&declaration, &mut pending);
+                declarations.insert(id, &declaration);
+            }
+        }
+    }
+}
+
+/// The types and impls that an item's types name.
+fn add_named(table: &Table, out: &mut Vec<ItemId>) {
+    for index in 0..table.len() {
+        let ty = types::Ty::from_index(index);
+        if table.has(ty)
+            && let Head::Named(id) | Head::Impl(id) = table.head_at(ty)
+        {
+            out.push(id);
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct Describer<'a> {
+    items: &'a Items,
+    layouts: layout::Types<'a>,
+    nodes: Vec<Node>,
+    node_of: HashMap<Node, NodeIndex>,
+    types: Vec<Type>,
+    type_of: HashMap<NodeIndex, TypeIndex>,
+    /// The types that have only a name so far.
+    pending: Vec<(TypeIndex, NodeIndex, Option<Concrete>)>,
+}
+
+impl<'a> Describer<'a> {
+    pub fn new(items: &'a Items, layouts: layout::Types<'a>) -> Self {
+        Describer {
+            items,
+            layouts,
+            nodes: Vec::new(),
+            node_of: HashMap::new(),
+            types: vec![Type {
+                name: String::from("_"),
+                shape: Shape::Opaque,
+            }],
+            type_of: HashMap::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    pub fn finish(self) -> Vec<Type> {
+        let Describer { types, .. } = self;
+        types
+    }
+
+    /// The types of a function that isn't generic. Its code has a parameter for each that is written.
+    pub fn signature(&mut self, id: ItemId, header: &Function<'_>) -> Option<Signature> {
+        let items: &'a Items = self.items;
+        let item = items.find(id)?;
+        if header.generics.parameter_count != 0 || !item.generics().parameters().is_empty() {
+            return None;
+        }
+        let (table, ty) = (item.table(), item.ty()?);
+        if !table.has(ty) {
+            return None;
+        }
+        let (result, parameters) = table.children_at(ty).split_first()?;
+        if parameters.len() != header.parameters.len() {
+            return None;
+        }
+
+        let environment = self.layouts.instantiate(&header.generics, &[]).ok()?;
+        let mut signature = Signature {
+            result: None,
+            parameters: Vec::new(),
+        };
+        let result_node = self.close(table, *result, &[], MAX_DEPTH);
+        if !self.is_unit(result_node) {
+            let concrete = environment.resolve(header.result).ok();
+            signature.result = Some(self.type_at(result_node, concrete));
+        }
+        for (written, ty) in parameters.iter().zip(header.parameters.clone()) {
+            let node = self.close(table, *written, &[], MAX_DEPTH);
+            let concrete = environment.resolve(ty).ok();
+            signature.parameters.push(self.type_at(node, concrete));
+        }
+        self.describe_pending();
+        Some(signature)
+    }
+
+    fn is_unit(&self, node: Option<NodeIndex>) -> bool {
+        let Some(index) = node else {
+            return false;
+        };
+        matches!(self.nodes.get(index as usize), Some((Head::Scalar(Scalar::Unit), _)))
+    }
+
+    fn node(&mut self, head: Head, parts: Vec<NodeIndex>) -> Option<NodeIndex> {
+        let node = (head, parts);
+        if let Some(index) = self.node_of.get(&node) {
+            return Some(*index);
+        }
+        let index = u32::try_from(self.nodes.len()).ok()?;
+        self.nodes.push(node.clone());
+        self.node_of.insert(node, index);
+        Some(index)
+    }
+
+    /// The type with these arguments for the parameters of its item. Gives `None` for one that nests
+    /// deeply.
+    fn close(
+        &mut self,
+        table: &Table,
+        ty: types::Ty,
+        arguments: &[NodeIndex],
+        depth: u32,
+    ) -> Option<NodeIndex> {
+        if depth == 0 || !table.has(ty) {
+            return None;
+        }
+        let head = table.head_at(ty);
+        if let Head::Parameter(index) = head {
+            return Some(*arguments.get(index as usize)?);
+        }
+        let mut parts = Vec::new();
+        for part in table.children_at(ty) {
+            parts.push(self.close(table, *part, arguments, depth.saturating_sub(1))?);
+        }
+        self.node(head, parts)
+    }
+
+    /// The description of a type, which may come later. An associated type has only its layout.
+    fn type_at(&mut self, node: Option<NodeIndex>, concrete: Option<Concrete>) -> TypeIndex {
+        let Some(node) = node else {
+            return self.type_of_layout(concrete);
+        };
+        if let Some((Head::Part(_), _)) = self.nodes.get(node as usize) {
+            return self.type_of_layout(concrete);
+        }
+        if let Some(index) = self.type_of.get(&node) {
+            let index = *index;
+            // It may have been met behind a pointer, where its layout isn't at hand.
+            if concrete.is_some()
+                && let Some(ty) = self.types.get(index as usize)
+                && let Shape::Opaque = &ty.shape
+            {
+                self.pending.push((index, node, concrete));
+            }
+            return index;
+        }
+        if self.types.len() >= MAX_TYPES {
+            return OTHER;
+        }
+
+        let Ok(index) = u32::try_from(self.types.len()) else {
+            return OTHER;
+        };
+        let mut name = String::new();
+        self.write_name(node, &mut name, MAX_DEPTH);
+        self.types.push(Type {
+            name,
+            shape: Shape::Opaque,
+        });
+        self.type_of.insert(node, index);
+        self.pending.push((index, node, concrete));
+        index
+    }
+
+    /// A scalar's description, for a type that source names in a way that isn't followed here.
+    fn type_of_layout(&mut self, concrete: Option<Concrete>) -> TypeIndex {
+        if let Some(concrete) = concrete
+            && let Some(View::Scalar(ty)) = self.layouts.try_view(concrete)
+            && let Some(scalar) = scalar_of(ty)
+        {
+            let node = self.node(Head::Scalar(scalar), Vec::new());
+            if node.is_some() {
+                return self.type_at(node, None);
+            }
+        }
+        OTHER
+    }
+
+    fn describe_pending(&mut self) {
+        while let Some((index, node, concrete)) = self.pending.pop() {
+            let shape = self.shape(node, concrete);
+            if let Some(ty) = self.types.get_mut(index as usize) {
+                ty.shape = shape;
+            }
+        }
+    }
+
+    fn shape(&mut self, node: NodeIndex, concrete: Option<Concrete>) -> Shape {
+        let Some((head, parts)) = self.nodes.get(node as usize) else {
+            return Shape::Opaque;
+        };
+        let (head, parts) = (*head, parts.clone());
+        match head {
+            Head::Scalar(scalar) => return shape_of_scalar(scalar),
+            Head::Never => return Shape::Scalar(Encoding::Unsigned, 0),
+            Head::Reference(_) | Head::Pointer { .. } => return self.pointer_to(parts.first()),
+            Head::Function { .. } => return Shape::Pointer(None),
+            Head::Named(id) if self.is_lang(LangItem::NonNull, id) =>
+                return self.pointer_to(parts.first()),
+            Head::Named(id) if self.is_lang(LangItem::Table, id) => return Shape::Pointer(None),
+            _ => {}
+        }
+        self.laid_out(head, &parts, node, concrete).unwrap_or(Shape::Opaque)
+    }
+
+    fn is_lang(&self, lang: LangItem, id: ItemId) -> bool {
+        self.items.lang(lang) == Some(id)
+    }
+
+    fn pointer_to(&mut self, pointee: Option<&NodeIndex>) -> Shape {
+        match pointee {
+            Some(node) => {
+                let node = *node;
+                Shape::Pointer(Some(self.type_at(Some(node), None)))
+            }
+            None => Shape::Pointer(None),
+        }
+    }
+
+    /// The shape of a type whose layout says where its parts are.
+    fn laid_out(
+        &mut self,
+        head: Head,
+        parts: &[NodeIndex],
+        node: NodeIndex,
+        concrete: Option<Concrete>,
+    ) -> Option<Shape> {
+        let concrete = match concrete {
+            Some(concrete) => concrete,
+            None => self.concrete(node)?,
+        };
+        if !self.layouts.owns(concrete) {
+            return None;
+        }
+        let size = self.layouts.layout(concrete).ok()?.size();
+        let shape = match head {
+            Head::Array => self.array(parts, concrete),
+            Head::Tuple => self.tuple(parts, concrete, size),
+            Head::Named(id) => self.named(id, parts, concrete, size),
+            _ => None,
+        };
+        // At least its size is known.
+        Some(shape.unwrap_or(Shape::Struct(Struct {
+            size,
+            fields: Vec::new(),
+        })))
+    }
+
+    fn array(&mut self, parts: &[NodeIndex], concrete: Concrete) -> Option<Shape> {
+        let (element, length) = (*parts.first()?, *parts.get(1)?);
+        let Head::Number(length) = self.nodes.get(length as usize)?.0 else {
+            return None;
+        };
+        let first = match self.layouts.try_shape(concrete)?.field(0, 0) {
+            Some((_, ty)) => Some(ty),
+            None => None,
+        };
+        Some(Shape::Array(self.type_at(Some(element), first), length))
+    }
+
+    fn tuple(&mut self, parts: &[NodeIndex], concrete: Concrete, size: u64) -> Option<Shape> {
+        let places = self.places(concrete, 0, parts.len())?;
+        let mut fields = Vec::new();
+        for (part, (offset, ty)) in parts.iter().zip(places) {
+            fields.push(Field {
+                name: positional(fields.len()),
+                ty: self.type_at(Some(*part), Some(ty)),
+                offset,
+            });
+        }
+        Some(Shape::Struct(Struct { size, fields }))
+    }
+
+    /// The offset and the type of each of a variant's fields, if it has this many.
+    fn places(&self, concrete: Concrete, variant: u32, count: usize) -> Option<Vec<(u64, Concrete)>> {
+        let shape = self.layouts.try_shape(concrete)?;
+        if shape.field_count(variant)? != count as u64 {
+            return None;
+        }
+        let mut places = Vec::new();
+        for index in 0..count {
+            places.push(shape.field(variant, index as u64)?);
+        }
+        Some(places)
+    }
+
+    fn named(
+        &mut self,
+        id: ItemId,
+        arguments: &[NodeIndex],
+        concrete: Concrete,
+        size: u64,
+    ) -> Option<Shape> {
+        let items: &'a Items = self.items;
+        let item = items.find(id)?;
+        let ItemKind::Type(definition) = item.kind() else {
+            return None;
+        };
+        if definition.is_enum() {
+            return self.enumeration(item, definition, arguments, concrete, size);
+        }
+        if definition.variants().first()?.is_union() {
+            return None;
+        }
+        let fields = self.fields(item, definition, 0, arguments, concrete)?;
+        Some(Shape::Struct(Struct { size, fields }))
+    }
+
+    fn fields(
+        &mut self,
+        item: &Item,
+        definition: &Definition,
+        variant: u32,
+        arguments: &[NodeIndex],
+        concrete: Concrete,
+    ) -> Option<Vec<Field>> {
+        let written = definition.variants().get(variant as usize)?.fields();
+        let places = self.places(concrete, variant, written.len())?;
+        let mut fields = Vec::new();
+        for (field, (offset, ty)) in written.iter().zip(places) {
+            let node = self.close(item.table(), field.ty(), arguments, MAX_DEPTH);
+            let mut name = String::new();
+            if field.name().as_bytes().first().is_some_and(|byte| byte.is_ascii_digit()) {
+                name.push_str("__");
+            }
+            name.push_str(field.name());
+            fields.push(Field {
+                name,
+                ty: self.type_at(node, Some(ty)),
+                offset,
+            });
+        }
+        Some(fields)
+    }
+
+    fn enumeration(
+        &mut self,
+        item: &Item,
+        definition: &Definition,
+        arguments: &[NodeIndex],
+        concrete: Concrete,
+        size: u64,
+    ) -> Option<Shape> {
+        let shape = self.layouts.try_shape(concrete)?;
+        let (count, own, untagged) = (shape.variant_count(), shape.tag(), shape.untagged());
+        if count as usize != definition.variants().len() {
+            return None;
+        }
+        let mut numbers = Vec::new();
+        for variant in 0..count {
+            let number = shape.tag_of_variant(variant);
+            // No value is of a variant without a number, unless it is the one that has the others.
+            if own.size() == 0 {
+                if variant == untagged.unwrap_or(0) {
+                    numbers.push((variant, None));
+                }
+            } else if number.is_some() || untagged == Some(variant) {
+                numbers.push((variant, number));
+            }
+        }
+
+        let tag = match int_of_size(own.size()) {
+            Some(int) => {
+                let node = self.node(Head::Scalar(Scalar::Int(int)), Vec::new())?;
+                Some(Tag {
+                    ty: self.type_at(Some(node), None),
+                    offset: own.offset(),
+                })
+            }
+            None if own.size() == 0 => None,
+            None => return None,
+        };
+        let mut variants = Vec::new();
+        for (variant, number) in numbers {
+            variants.push(Variant {
+                name: String::from(definition.variants().get(variant as usize)?.name()),
+                number,
+                fields: self.fields(item, definition, variant, arguments, concrete)?,
+            });
+        }
+        Some(Shape::Enum(Enum {
+            size,
+            tag,
+            variants,
+        }))
+    }
+
+    /// The type's handle, by writing it as MIR.
+    fn concrete(&mut self, node: NodeIndex) -> Option<Concrete> {
+        let mut terms = TermBuf::new();
+        let ty = self.lowered(node, &mut terms, MAX_DEPTH)?;
+        let generics = Generics {
+            parameter_count: 0,
+            terms: terms.as_list(),
+        };
+        let environment = self.layouts.instantiate(&generics, &[]).ok()?;
+        environment.resolve(ty).ok()
+    }
+
+    /// The same type as lowering gives. It names the parts that lowering makes up for tuples and
+    /// witnesses in ways that only lowering knows, so this gives `None` for them.
+    fn lowered(&self, node: NodeIndex, terms: &mut TermBuf, depth: u32) -> Option<mir::Ty> {
+        if depth == 0 {
+            return None;
+        }
+        let depth = depth.saturating_sub(1);
+        let (head, parts) = self.nodes.get(node as usize)?;
+        let ty = match *head {
+            Head::Scalar(scalar) => lowered_scalar(scalar),
+            Head::Reference(_) | Head::Function { .. } => mir::Ty::NonNull,
+            Head::Pointer { .. } => mir::Ty::RawPointer,
+            Head::Bound { .. } | Head::Binding(_) | Head::Dyn => mir::Ty::Unit,
+            Head::Array => {
+                let element = self.argument(*parts.first()?, terms, depth)?;
+                let length = self.argument(*parts.get(1)?, terms, depth)?;
+                mir::Ty::Term(terms.push(&Term::Array(element, length)))
+            }
+            Head::MaybeUninit => {
+                let inner = self.lowered(*parts.first()?, terms, depth)?;
+                mir::Ty::Term(terms.push(&Term::MaybeUninit(inner)))
+            }
+            Head::Named(id) if self.is_lang(LangItem::NonNull, id)
+                || self.is_lang(LangItem::Table, id) =>
+                mir::Ty::NonNull,
+            Head::Named(id) if self.is_lang(LangItem::Simd, id) => {
+                let lane = self.argument(*parts.first()?, terms, depth)?;
+                let count = self.argument(*parts.get(1)?, terms, depth)?;
+                mir::Ty::Term(terms.push(&Term::Simd(lane, count)))
+            }
+            Head::Named(id) => {
+                let arguments = self.arguments(id, parts, terms, depth)?;
+                mir::Ty::Term(terms.push(&Term::Named(id, List::new(&arguments))))
+            }
+            _ => return None,
+        };
+        Some(ty)
+    }
+
+    /// The position of a generic argument among the terms.
+    fn argument(&self, node: NodeIndex, terms: &mut TermBuf, depth: u32) -> Option<u32> {
+        let (head, parts) = self.nodes.get(node as usize)?;
+        match *head {
+            Head::Number(number) => Some(terms.push(&Term::Const(number))),
+            Head::Impl(id) => {
+                if depth == 0 {
+                    return None;
+                }
+                let arguments = self.arguments(id, parts, terms, depth.saturating_sub(1))?;
+                Some(terms.push(&Term::Impl(id, List::new(&arguments))))
+            }
+            _ => match self.lowered(node, terms, depth)? {
+                mir::Ty::Term(position) => Some(position),
+                ty => Some(terms.push(&Term::Type(ty))),
+            },
+        }
+    }
+
+    /// Those of an item. MIR has no witnesses of markers.
+    fn arguments(
+        &self,
+        id: ItemId,
+        parts: &[NodeIndex],
+        terms: &mut TermBuf,
+        depth: u32,
+    ) -> Option<Vec<u32>> {
+        let item = self.items.find(id)?;
+        let mut arguments = Vec::new();
+        for (parameter, part) in item.generics().parameters().iter().zip(parts) {
+            if !self.is_marker(item, parameter) {
+                arguments.push(self.argument(*part, terms, depth)?);
+            }
+        }
+        Some(arguments)
+    }
+
+    fn is_marker(&self, item: &Item, parameter: &Parameter) -> bool {
+        let Parameter::Witness(bound) = parameter else {
+            return false;
+        };
+        let table = item.table();
+        if !table.has(*bound) {
+            return false;
+        }
+        let Head::Bound { trait_id, .. } = table.head_at(*bound) else {
+            return false;
+        };
+        match self.items.find(trait_id) {
+            Some(shown) => matches!(shown.kind(), ItemKind::Trait(it) if it.is_marker()),
+            None => false,
+        }
+    }
+
+    /// Writes a type as source does, but with the whole path of each item.
+    fn write_name(&self, node: NodeIndex, out: &mut String, depth: u32) {
+        let Some((head, parts)) = self.nodes.get(node as usize) else {
+            return;
+        };
+        if depth == 0 || out.len() > MAX_NAME_BYTES {
+            out.push_str("..");
+            return;
+        }
+        let depth = depth.saturating_sub(1);
+        match *head {
+            Head::Scalar(scalar) => write_scalar(scalar, out),
+            Head::Never => out.push_str("!"),
+            Head::Number(number) => out.push_str(&number.to_string()),
+            Head::Reference(access) => {
+                out.push_str(match access {
+                    types::Access::Shared => "&",
+                    types::Access::Unique => "&mut ",
+                    types::Access::Pinned => "&pin mut ",
+                    // The value itself, as far as source is concerned.
+                    types::Access::Owning | types::Access::OwningPinned => "",
+                });
+                self.write_all(parts, ", ", out, depth);
+            }
+            Head::Pointer { is_mutable } => {
+                out.push_str(if is_mutable { "*mut " } else { "*const " });
+                self.write_all(parts, ", ", out, depth);
+            }
+            Head::Array => {
+                out.push_str("[");
+                self.write_all(parts, "; ", out, depth);
+                out.push_str("]");
+            }
+            Head::MaybeUninit => {
+                out.push_str("MaybeUninit<");
+                self.write_all(parts, ", ", out, depth);
+                out.push_str(">");
+            }
+            Head::Tuple => {
+                out.push_str("(");
+                self.write_all(parts, ", ", out, depth);
+                out.push_str(if parts.len() == 1 { ",)" } else { ")" });
+            }
+            Head::Function { is_unsafe, .. } => {
+                out.push_str(if is_unsafe { "unsafe fn(" } else { "fn(" });
+                if let Some((result, parameters)) = parts.split_first() {
+                    self.write_all(parameters, ", ", out, depth);
+                    out.push_str(") -> ");
+                    self.write_name(*result, out, depth);
+                }
+            }
+            Head::Dyn => {
+                out.push_str("dyn ");
+                self.write_all(parts, " + ", out, depth);
+            }
+            Head::Bound { trait_id, .. } => self.write_path(trait_id, out),
+            Head::Named(id) => self.write_named(id, parts, out, depth),
+            _ => out.push_str("_"),
+        }
+    }
+
+    fn write_all(&self, nodes: &[NodeIndex], separator: &str, out: &mut String, depth: u32) {
+        let mut between = "";
+        for node in nodes {
+            out.push_str(between);
+            self.write_name(*node, out, depth);
+            between = separator;
+        }
+    }
+
+    fn write_path(&self, id: ItemId, out: &mut String) {
+        match self.items.find(id) {
+            Some(item) => out.push_str(item.path().as_str()),
+            None => out.push_str("_"),
+        }
+    }
+
+    /// Witnesses aren't written, as in source.
+    fn write_named(&self, id: ItemId, parts: &[NodeIndex], out: &mut String, depth: u32) {
+        let Some(item) = self.items.find(id) else {
+            out.push_str("_");
+            return;
+        };
+        let around = match item.lang() {
+            Some(LangItem::RefStr) => Some(("&str", "")),
+            Some(LangItem::RefCStr) => Some(("&CStr", "")),
+            Some(LangItem::RefSlice) => Some(("&[", "]")),
+            Some(LangItem::MutSlice) => Some(("&mut [", "]")),
+            Some(LangItem::RefDyn) => Some(("&", "")),
+            Some(LangItem::MutDyn) => Some(("&mut ", "")),
+            Some(LangItem::PinDyn) => Some(("&pin mut ", "")),
+            Some(LangItem::BoxDyn) => Some(("Box<", ">")),
+            Some(LangItem::PinBoxDyn) => Some(("PinBox<", ">")),
+            _ => None,
+        };
+        let mut written = Vec::new();
+        for (parameter, part) in item.generics().parameters().iter().zip(parts) {
+            if !matches!(parameter, Parameter::Witness(_)) {
+                written.push(*part);
+            }
+        }
+        if let Some((before, after)) = around {
+            out.push_str(before);
+            self.write_all(&written, ", ", out, depth);
+            out.push_str(after);
+            return;
+        }
+        out.push_str(item.path().as_str());
+        if !written.is_empty() {
+            out.push_str("<");
+            self.write_all(&written, ", ", out, depth);
+            out.push_str(">");
+        }
+    }
+}
+
+/// The name of a tuple's field, which debuggers take for one, unlike a number.
+fn positional(index: usize) -> String {
+    let mut name = String::from("__");
+    name.push_str(&index.to_string());
+    name
+}
+
+fn int_of_size(size: u64) -> Option<IntTy> {
+    match size {
+        1 => Some(IntTy::U8),
+        2 => Some(IntTy::U16),
+        4 => Some(IntTy::U32),
+        8 => Some(IntTy::U64),
+        _ => None,
+    }
+}
+
+fn scalar_of(ty: mir::Ty) -> Option<Scalar> {
+    Some(match ty {
+        mir::Ty::Unit => Scalar::Unit,
+        mir::Ty::Bool => Scalar::Bool,
+        mir::Ty::Usize => Scalar::Int(IntTy::Usize),
+        mir::Ty::Isize => Scalar::Int(IntTy::Isize),
+        mir::Ty::Int(int) => Scalar::Int(match int {
+            mir::IntTy::U8 => IntTy::U8,
+            mir::IntTy::U16 => IntTy::U16,
+            mir::IntTy::U32 => IntTy::U32,
+            mir::IntTy::U64 => IntTy::U64,
+            mir::IntTy::U128 => IntTy::U128,
+            mir::IntTy::I8 => IntTy::I8,
+            mir::IntTy::I16 => IntTy::I16,
+            mir::IntTy::I32 => IntTy::I32,
+            mir::IntTy::I64 => IntTy::I64,
+            mir::IntTy::I128 => IntTy::I128,
+        }),
+        mir::Ty::Float(format) => Scalar::Float(float_of(format)),
+        mir::Ty::MaybeNan(format) => Scalar::MaybeNan(float_of(format)),
+        mir::Ty::RawPointer | mir::Ty::NonNull | mir::Ty::Term(_) => return None,
+    })
+}
+
+fn float_of(format: mir::Format) -> FloatTy {
+    match format {
+        mir::Format::Binary32 => FloatTy::Binary32,
+        mir::Format::Binary64 => FloatTy::Binary64,
+    }
+}
+
+fn lowered_scalar(scalar: Scalar) -> mir::Ty {
+    match scalar {
+        Scalar::Unit => mir::Ty::Unit,
+        Scalar::Bool => mir::Ty::Bool,
+        Scalar::Char => mir::Ty::Int(mir::IntTy::U32),
+        Scalar::Float(format) => mir::Ty::Float(lowered_float(format)),
+        Scalar::MaybeNan(format) => mir::Ty::MaybeNan(lowered_float(format)),
+        Scalar::Int(int) => match int {
+            IntTy::Usize => mir::Ty::Usize,
+            IntTy::Isize => mir::Ty::Isize,
+            IntTy::U8 => mir::Ty::Int(mir::IntTy::U8),
+            IntTy::U16 => mir::Ty::Int(mir::IntTy::U16),
+            IntTy::U32 => mir::Ty::Int(mir::IntTy::U32),
+            IntTy::U64 => mir::Ty::Int(mir::IntTy::U64),
+            IntTy::U128 => mir::Ty::Int(mir::IntTy::U128),
+            IntTy::I8 => mir::Ty::Int(mir::IntTy::I8),
+            IntTy::I16 => mir::Ty::Int(mir::IntTy::I16),
+            IntTy::I32 => mir::Ty::Int(mir::IntTy::I32),
+            IntTy::I64 => mir::Ty::Int(mir::IntTy::I64),
+            IntTy::I128 => mir::Ty::Int(mir::IntTy::I128),
+        },
+    }
+}
+
+fn lowered_float(format: FloatTy) -> mir::Format {
+    match format {
+        FloatTy::Binary32 => mir::Format::Binary32,
+        FloatTy::Binary64 => mir::Format::Binary64,
+    }
+}
+
+fn shape_of_scalar(scalar: Scalar) -> Shape {
+    let (encoding, size) = match scalar {
+        Scalar::Unit => (Encoding::Unsigned, 0),
+        Scalar::Bool => (Encoding::Bool, 1),
+        Scalar::Char => (Encoding::Char, 4),
+        Scalar::Float(FloatTy::Binary32) | Scalar::MaybeNan(FloatTy::Binary32) => (Encoding::Float, 4),
+        Scalar::Float(FloatTy::Binary64) | Scalar::MaybeNan(FloatTy::Binary64) => (Encoding::Float, 8),
+        Scalar::Int(int) => {
+            let size = match int {
+                IntTy::U8 | IntTy::I8 => 1,
+                IntTy::U16 | IntTy::I16 => 2,
+                IntTy::U32 | IntTy::I32 => 4,
+                IntTy::U64 | IntTy::I64 | IntTy::Usize | IntTy::Isize => 8,
+                IntTy::U128 | IntTy::I128 => 16,
+            };
+            (if int.is_signed() { Encoding::Signed } else { Encoding::Unsigned }, size)
+        }
+    };
+    Shape::Scalar(encoding, size)
+}
+
+fn write_scalar(scalar: Scalar, out: &mut String) {
+    out.push_str(match scalar {
+        Scalar::Unit => "()",
+        Scalar::Bool => "bool",
+        Scalar::Char => "char",
+        Scalar::Float(FloatTy::Binary32) => "f32",
+        Scalar::Float(FloatTy::Binary64) => "f64",
+        Scalar::MaybeNan(FloatTy::Binary32) => "MaybeNan<f32>",
+        Scalar::MaybeNan(FloatTy::Binary64) => "MaybeNan<f64>",
+        Scalar::Int(int) => match int {
+            IntTy::U8 => "u8",
+            IntTy::U16 => "u16",
+            IntTy::U32 => "u32",
+            IntTy::U64 => "u64",
+            IntTy::U128 => "u128",
+            IntTy::Usize => "usize",
+            IntTy::I8 => "i8",
+            IntTy::I16 => "i16",
+            IntTy::I32 => "i32",
+            IntTy::I64 => "i64",
+            IntTy::I128 => "i128",
+            IntTy::Isize => "isize",
+        },
+    });
+}
