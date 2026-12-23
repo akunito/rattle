@@ -61,27 +61,61 @@ impl<K, V, S> HashMap<K, V, S> {
         self.0.is_empty()
     }
 
-    pub fn iter(&self) -> Iter<'_, K, V> {
+    pub fn iter(&self) -> Iter<'_, K, V>
+        ensures { result ≡ specs.raw.entries self.now.field-0.raw }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.0.iter()
     }
 
-    pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
+    pub fn iter_mut(&mut self) -> IterMut<'_, K, V>
+        ensures lends {
+            specs.iter.LendsAll
+              (record { old = specs.raw.entries self.old.field-0.raw;
+                        new = specs.raw.entries self.new.field-0.raw }) result
+        }
+        ensures keys {
+            specs.counted.firsts (specs.raw.entries self.new.field-0.raw)
+              ≡ specs.counted.firsts (specs.raw.entries self.old.field-0.raw)
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.0.iter_mut()
     }
 
-    pub fn keys(&self) -> Keys<'_, K, V> {
+    pub fn keys(&self) -> Keys<'_, K, V>
+        ensures { result ≡ specs.counted.firsts (specs.raw.entries self.now.field-0.raw) }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.0.keys()
     }
 
-    pub fn values(&self) -> Values<'_, K, V> {
+    pub fn values(&self) -> Values<'_, K, V>
+        ensures { result ≡ specs.counted.seconds (specs.raw.entries self.now.field-0.raw) }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.0.values()
     }
 
-    pub fn values_mut(&mut self) -> ValuesMut<'_, K, V> {
+    pub fn values_mut(&mut self) -> ValuesMut<'_, K, V>
+        ensures lends {
+            specs.iter.LendsAll
+              (specs.visiting.values_in (record { old = specs.raw.entries self.old.field-0.raw;
+                                                  new = specs.raw.entries self.new.field-0.raw }))
+                result
+        }
+        ensures keys {
+            specs.counted.firsts (specs.raw.entries self.new.field-0.raw)
+              ≡ specs.counted.firsts (specs.raw.entries self.old.field-0.raw)
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.0.values_mut()
     }
 
-    pub fn capacity(&self) -> usize {
+    pub fn capacity(&self) -> usize
+        ensures { specs.raw.size self.now.field-0.raw ≤ result }
+    {
         self.0.capacity()
     }
 
@@ -152,6 +186,8 @@ impl<K: Drop, V, S> HashMap<K, V, S> {
     pub fn into_keys(self) -> IntoKeys<K, V>
     where
         S: Drop,
+        ensures { result ≡ specs.raw.entries self.field-0.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         let HashMap(map) = self;
         map.into_keys()
@@ -160,24 +196,41 @@ impl<K: Drop, V, S> HashMap<K, V, S> {
     pub fn into_values(self) -> IntoValues<K, V>
     where
         S: Drop,
+        ensures { result ≡ specs.raw.entries self.field-0.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         let HashMap(map) = self;
         map.into_values()
     }
 
     #[partial]
-    pub fn drain(&mut self) -> IntoIter<K, V> {
+    pub fn drain(&mut self) -> IntoIter<K, V>
+        ensures entries { result ≡ specs.raw.entries self.old.field-0.raw }
+        ensures empty { specs.raw.IsEmpty self.new.field-0.raw }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.0.drain()
     }
 }
 
 impl<K: Drop, V: Drop, S> HashMap<K, V, S> {
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self)
+        ensures { specs.raw.IsEmpty self.new.field-0.raw }
+        ensures drops {
+            specs.dropping.AllEntries
+              (specs.raw.entries self.old.field-0.raw) K-Drop.dropped V-Drop.dropped
+        }
+    {
         self.0.clear();
     }
 
     #[partial]
-    pub fn retain<F: FnMut(&K, &mut V) -> bool + Unconditional + Drop>(&mut self, keep: F) {
+    pub fn retain<F: FnMut(&K, &mut V) -> bool + Unconditional + Drop>(&mut self, keep: F)
+        ensures {
+            specs.visiting.InAnyOrder (specs.sifting.Retains F-FnMut.post keep)
+              (specs.raw.entries self.old.field-0.raw) (specs.raw.entries self.new.field-0.raw)
+        }
+    {
         self.0.retain(keep);
     }
 }
@@ -354,6 +407,10 @@ impl<K: Drop, V, S: Drop> IntoIterator for HashMap<K, V, S> {
     type Item = (K, V);
     type IntoIter = IntoIter<K, V>;
 
+    ghost into_iter_gives = {
+        λ map made. (made ≡ specs.raw.entries map.field-0.raw) × length made < 2 ^ 64
+    };
+
     fn into_iter(self) -> IntoIter<K, V> {
         let HashMap(map) = self;
         map.into_iter()
@@ -364,6 +421,10 @@ impl<'a, K, V, S> IntoIterator for &'a HashMap<K, V, S> {
     type Item = (&'a K, &'a V);
     type IntoIter = Iter<'a, K, V>;
 
+    ghost into_iter_gives = {
+        λ map made. (made ≡ specs.raw.entries map.now.field-0.raw) × length made < 2 ^ 64
+    };
+
     fn into_iter(self) -> Iter<'a, K, V> {
         self.iter()
     }
@@ -372,6 +433,14 @@ impl<'a, K, V, S> IntoIterator for &'a HashMap<K, V, S> {
 impl<'a, K, V, S> IntoIterator for &'a mut HashMap<K, V, S> {
     type Item = (&'a K, &'a mut V);
     type IntoIter = IterMut<'a, K, V>;
+
+    ghost into_iter_gives = {
+        λ map made.
+          specs.iter.LendsAll
+            (record { old = specs.raw.entries map.old.field-0.raw;
+                      new = specs.raw.entries map.new.field-0.raw }) made
+          × made.len < 2 ^ 64
+    };
 
     fn into_iter(self) -> IterMut<'a, K, V> {
         self.iter_mut()

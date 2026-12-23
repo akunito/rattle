@@ -106,7 +106,7 @@ Ranges of integers, the iterators of slices, `Vec`, `Option`, `Result`, `bytes`,
 
 The methods that run an iterator say what they return (`sum` and `product` for integers and for options and results of them, `sum` for `Duration`s, `partition` and `unzip` by `Extend::extend_one`, which `Vec`, `VecDeque`, `LinkedList`, `BinaryHeap`, `PathBuf`, `String`, maps, sets and pairs of them describe), but for the trait's `extend`, which says only what holds for any items, and `runs_keep` in `specs/Lemmas/Traits/Iterator.antt` proves a claim about a fold or a search from an invariant, as for a loop. `specs/Lemmas/Traits/Listing.antt` gives the result as a function of the list, as `library/core/tests/sequences/folds` shows. They don't say what their closure ends as, or where one that takes `by_ref()` leaves the iterator. Only a `Vec`, a `VecDeque`, a `LinkedList`, a `String`, a `PathBuf`, a hash map or set, and an `Option`, a `Result` or a pair of them say what they collect. `sum` and `product` say when they end or panic only for integers. Nothing says what `size_hint` gives, or a direct call of `from_iter`, `Sum::sum` or `Product::product`.
 
-`mem/unproved.rt` has no contracts or proofs, so a program that reaches it gets no verdict. It has `MaybeUninit`'s `zeroed` and `assume_init_read`, and `ManuallyDrop`'s `take` and `drop`. The same goes for the `unproved` modules of `object` and `any::outline`, for a slice's `align_to`, and for a function that uses `offset_of!`, unless it is proved by hand.
+`mem/unproved.rt` has no contracts or proofs, so a program that reaches it gets no verdict. It has `MaybeUninit`'s `zeroed` and `assume_init_read`, and `ManuallyDrop`'s `take` and `drop`. The same goes for the `unproved` modules of `ptr`, `object` and `any::outline`, for a slice's `align_to`, and for a function that uses `offset_of!`, unless it is proved by hand.
 
 A pointer's `align_offset` doesn't say what it gives, and nor does a `Cell`'s `as_ptr`.
 
@@ -166,7 +166,7 @@ A crate's `default_tactic` is `auto` or one of the sets that add to it.
 - An invariant on an atomic passes through `load`, `store`, `swap`, `fetch_add` and `compare_exchange`, in a proof by hand. The other methods have no rows. `library/core/tests/threads/claim` is an example, and in `library/core/tests/marked` it names a type parameter. A protocol that needs the order of the writes, or what a thread has seen, takes `history_row`, as `library/core/tests/threads/ring` does by the step `accessing`. That row says nothing more for `SeqCst`.
 - The 64-bit atomics need a 64-bit target. `fetch_and`, `fetch_max` and their kin retry, so they are partial, and one whose result is unused takes nearly twice as long as a single instruction would. A call that names an ordering that it can't have, as in `store(x, AcqRel)`, is refused. One that comes from a variable or a constant isn't, and doesn't panic: that store only releases.
 - `Allocator` takes a size and a power-of-two alignment, and not a `Layout`.
-- `transmute` compares the two sizes as it runs. No access is volatile.
+- `transmute` compares the two sizes as it runs. `read_volatile` and `write_volatile` are relaxed atomic accesses, of up to 8 bytes at a time, and have no contracts.
 - A constant is computed at other addresses than the program has. So a raw pointer's `is_null`, `wrapping_add`, `wrapping_sub` and `wrapping_offset`, and `NonNull::new`, aren't `const`. Unsafe code can still tell the two apart, by making a pointer from other pointers' bytes.
 - A constant's code can use `transmute`, `zeroed` and a `MaybeUninit`, but its value can't hold a `MaybeUninit` that has been written. Few of `ptr`'s functions are `const`.
 - Of `hint`'s functions only `spin_loop` and `black_box` do anything.
@@ -212,7 +212,7 @@ A crate's `default_tactic` is `auto` or one of the sets that add to it.
 - A hint is `(0, None)` for splits, matches, encodings, set operations, a B-tree's `range` and a hash map's or set's `extract_if`. `flatten`'s doesn't count an array that it hasn't started.
 - `zip` always advances its first iterator before it finds that the second has ended, even where both lengths are known. So `a.by_ref().zip(0..2).count()` takes three items from `a`. `fuse` and `flatten` never call a `zip` again once it has ended. A skipped item is made and dropped in turn, and a part of a chain is dropped once iteration has gone past it to the other.
 - There is no `advance_by`, and an adapter's `count` or `last` can't tell that its source may be dropped. So `Chain`, `Enumerate` and `Take` go item by item in `nth`, and these, `Copied`, `Skip` and `Peekable` in `count` and `last`. `min` and `max` always do. The `count`, `nth` and `nth_back` of `repeat_n` clone the items that they pass.
-- `next_if_eq` compares only with a value of the item's own type.
+- `next_if_eq` compares only with a value of the item's own type. `next_if_map` and `next_if_map_mut` say nothing of what they return.
 - `collect` into a collection with a `start_collecting` takes one item at a time, and doesn't call `from_iter`. `partition` and `unzip` need items that can be dropped.
 - `Flatten` has a second parameter, which is the iterator that each item turns into.
 - A `Box` or a `&mut` of a `dyn Iterator + Drop` is an iterator, also with `Send` or `Sync` (`src/object.rt`). With other bounds, only its methods can be called.

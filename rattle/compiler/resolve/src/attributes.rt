@@ -301,10 +301,12 @@ pub(crate) struct Reprs<'s> {
     pub(crate) words: Vec<Path<'s>>,
     /// The largest `align(..)`, and where it is.
     pub(crate) align: Option<(u32, Span)>,
+    /// The bytes in `packed(..)`, which are 1 if it gives none, and where it is.
+    pub(crate) packed: Option<(u32, Span)>,
 }
 
 pub(crate) fn reprs<'s>(attributes: Attributes<'s>) -> Outcome<Reprs<'s>> {
-    let (mut words, mut align) = (Vec::new(), None);
+    let (mut words, mut align, mut packed) = (Vec::new(), None, None);
     for index in 0..attributes.len() {
         let attribute = attributes.element(index);
         if attribute.name().as_str() != "repr" {
@@ -315,7 +317,16 @@ pub(crate) fn reprs<'s>(attributes: Attributes<'s>) -> Outcome<Reprs<'s>> {
         for position in 0..attribute.arguments().len() {
             let argument = attribute.arguments().element(position);
             match argument.kind() {
+                ExprKind::Path(_) if is_word(argument, "packed") => {
+                    pack(&mut packed, 1, argument.span())?;
+                }
                 ExprKind::Path(path) => words.push(path),
+                ExprKind::Call { callee, arguments } if is_word(callee, "packed") => {
+                    let Some(bytes) = alignment_in(arguments) else {
+                        return Err((argument.span(), Error::BadAlignment));
+                    };
+                    pack(&mut packed, bytes, argument.span())?;
+                }
                 ExprKind::Call { callee, arguments } if is_word(callee, "align") => {
                     let Some(bytes) = alignment_in(arguments) else {
                         return Err((argument.span(), Error::BadAlignment));
@@ -328,7 +339,21 @@ pub(crate) fn reprs<'s>(attributes: Attributes<'s>) -> Outcome<Reprs<'s>> {
             }
         }
     }
-    Ok(Reprs { words, align })
+    Ok(Reprs {
+        words,
+        align,
+        packed,
+    })
+}
+
+fn pack(packed: &mut Option<(u32, Span)>, bytes: u32, span: Span) -> Outcome<()> {
+    match *packed {
+        Some((earlier, _)) if earlier != bytes => Err((span, Error::PackedTwice)),
+        _ => {
+            *packed = Some((bytes, span));
+            Ok(())
+        }
+    }
 }
 
 fn alignment_in(arguments: List<'_, Expr<'_>>) -> Option<u32> {

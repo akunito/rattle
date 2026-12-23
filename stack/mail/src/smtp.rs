@@ -7,7 +7,7 @@
 //!
 //! The conversation: `EHLO`, optional `AUTH PLAIN`, `MAIL FROM`,
 //! `RCPT TO` for each recipient, `DATA` with dot-stuffing, `QUIT`.
-//! Multiline replies are read until the line with a space after the
+//! Multiline replies are read until the line without a dash after the
 //! code. Every read and write stops at a deadline.
 //!
 //! The properties kept, tested in `tests.rs`:
@@ -20,7 +20,9 @@
 //! - Dot-stuffing: a line starting with `.` in the data is doubled;
 //! - AUTH PLAIN is refused unless the peer is loopback or the caller
 //!   set `allow_cleartext_auth`;
-//! - Multiline replies are read correctly.
+//! - Multiline replies are read correctly;
+//! - A reply is judged by its code, whatever its text: there may be none,
+//!   or bytes that are not UTF-8.
 
 use crate::encoding::base64;
 use std::io::{self, Read, Write};
@@ -75,7 +77,7 @@ pub enum Error {
     /// The server sent something that is not an SMTP reply.
     Protocol(&'static str),
     /// The server refused a command. The code and the text are the
-    /// server's own.
+    /// server's own, with U+FFFD for bytes that are not UTF-8.
     Server(u16, String),
     /// Our own check refused the call before anything was sent.
     BadRequest(&'static str),
@@ -234,23 +236,25 @@ impl Client {
 
     /// Reads a reply, which may span several lines: each line is a
     /// three-digit code, a separator (space for the last line, dash for
-    /// continuation) and text. The last line's code of 400 or more is
-    /// an `Error::Server` with its code and text.
+    /// continuation) and text. The last line may be the code alone (RFC
+    /// 5321 section 4.2). Its code of 400 or more is an `Error::Server`
+    /// with its code and text.
     fn read_reply(&mut self) -> Result<u16, Error> {
         let (code, text) = loop {
             let line = self.read_line()?;
             let bytes = line.as_bytes();
-            if bytes.len() < 4 || !bytes[..3].iter().all(|b| b.is_ascii_digit()) {
+            if bytes.len() < 3 || !bytes[..3].iter().all(|b| b.is_ascii_digit()) {
                 return Err(Error::Protocol("a reply line without a three-digit code"));
             }
-            let separator = bytes[3];
+            let separator = bytes.get(3).copied().unwrap_or(b' ');
             if separator != b' ' && separator != b'-' {
                 return Err(Error::Protocol("a reply line with a bad separator"));
             }
-            // The three code bytes are ASCII digits and the separator is
-            // ASCII, so both slices below fall on char boundaries.
+            // The three code bytes are ASCII digits and the separator, if
+            // there is one, is ASCII, so the code and the text start and
+            // end on char boundaries.
             let code: u16 = line[..3].parse().map_err(|_| Error::Protocol("a reply code that is not a number"))?;
-            let text = line[4..].to_string();
+            let text = line.get(4..).unwrap_or("").to_string();
             if separator == b' ' {
                 break (code, text);
             }
@@ -274,7 +278,7 @@ impl Client {
                         if line.last() == Some(&b'\r') {
                             line.pop();
                         }
-                        return String::from_utf8(line).map_err(|_| Error::Protocol("a reply that is not UTF-8"));
+                        return Ok(String::from_utf8_lossy(&line).into_owned());
                     }
                     line.push(byte[0]);
                     if line.len() > 512 {
