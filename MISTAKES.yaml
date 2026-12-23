@@ -215,6 +215,9 @@ enforcement:
   - gate:.github/scripts/support_matrix.py
   - test:.github/scripts/test_support_matrix.py::test_the_site_has_text_and_the_readme_only_drawings
   - test:.github/scripts/test_support_matrix.py::test_a_drawing_shrinks_with_the_page_and_holds_its_words
+  red-flag-with-no-way-out:
+  - test:.github/scripts/test_ci_slots.py::test_main_gets_a_run_when_its_newest_commit_has_no_verdict
+  - gate:.github/scripts/ci_controls.py
   reference-copy-stale:
   - test:.github/scripts/test_reference_mounts.py::test_a_new_parser_case_without_its_copy_is_refused
   - gate:rattle/reference/mounts/generate.sh
@@ -541,6 +544,10 @@ lessons:
     cause: The README's support tables were wide Markdown tables, and GitHub gives any table wider than its page a sideways scroll bar (46 of 50 on a phone, two on a desktop); a test forbade the drawings that would have fitted
     prevention: Every generated README table is an SVG that shrinks with the page and links to its text on the site; the site keeps the text, and its own tables fit the width
     guards: [.github/scripts/test_support_matrix.py text-or-drawing and shrinks tests in the repo checks job, support_matrix.py --check]
+  red-flag-with-no-way-out:
+    cause: Red main paused merging, and only a merge by the bot started a fresh test run of main, so a stale red verdict could never clear (21 Dec 2026)
+    prevention: Every pause names what clears it, and a program does that; the slot pump starts a run on main whenever its newest commit has no verdict
+    guards: [.github/scripts/test_ci_slots.py and ci_controls.py in the repo checks job]
   reference-copy-stale:
     cause: '#1061 gave the parser a new case, BeforeBound, but not its copy in rattle/reference/mounts, which generate.sh writes; nothing in CI ran generate.sh --check or built Stage 1 from source, so main could not be built from source for a day, and the macOS port''s first real run found it (22 Dec 2026)'
     prevention: After changing a token, an instruction, a limit or the parser's item parts, run rattle/reference/mounts/generate.sh and commit what it writes; the repo checks job and tools/check.py run it with --check
