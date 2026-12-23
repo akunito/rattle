@@ -8,6 +8,7 @@ use crate::qpack::{Decoder, Encoder, Header, Section};
 use crate::quic::Side::{self, Client, Server};
 use crate::quic::header::Kind;
 use crate::quic::protect::{Keys, Suite};
+use tls::quic::Secret;
 use crate::quic::varint;
 use crate::settings::Settings;
 
@@ -386,7 +387,7 @@ fn a_tunnel_carries_only_data() {
 #[test]
 fn a_request_goes_through_a_packet_and_back() {
     use crate::quic::frame::{self as quic_frame, Frame as QuicFrame};
-    let keys = Keys::new(Suite::ChaCha20Poly1305, &[3; 32]);
+    let keys = Keys::new(&Secret::new(Suite::ChaCha20Poly1305, &[3; 32]).unwrap());
     let request = Request::from_fields(fields(&format!("{GET}|user-agent=test|x-id=7"))).unwrap();
     let mut encoder = Encoder::new(true);
     let (mut section, mut stream, mut payload) = (Vec::new(), Vec::new(), Vec::new());

@@ -4172,9 +4172,14 @@ rows:
     area: cloud
     feature: "AI models hosted by a cloud, called from a server"
     rust: "the cloud SDKs"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ai-models/src/lib.rs, stack/ai-models/src/stream.rs, stack/ai-models/README.md]
+    test_file: stack/ai-models/src/tests.rs
+    test_name: a_recorded_answer_is_read_whole_and_streamed
     issue: 1431
-    reason: "No client yet."
+    reason: "The chat completions API, whole or streamed, tested against answers recorded from vLLM; no answer of a hosted service has been read yet."
+    achieved_at: 2026-12-23
   - id: infra-spanner
     area: cloud
     feature: "Google Cloud: Spanner database"
