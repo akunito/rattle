@@ -49,7 +49,8 @@ pub struct Config {
     pub region: String,
     /// The bucket name.
     pub bucket: String,
-    /// Access key ID and secret access key.
+    /// `Credentials::new` for keys that stay, `Credentials::of_task_role` for
+    /// the role of a container on AWS.
     pub credentials: Credentials,
     /// The service name for signing, `"s3"` for S3-compatible stores.
     pub service: String,
@@ -145,28 +146,32 @@ impl Store {
     ) -> Result<Response, Error> {
         check_date(date)?;
         let (url_text, authority) = self.parse_url(path)?;
+        let credentials = self.config.credentials.current().map_err(Error::Keys)?;
+        let token = credentials.token_header();
         let signed = sigv4::sign(
-            &self.config.credentials,
+            &credentials,
             method,
             path,
             "",
-            &[],
+            token.as_slice(),
             body,
             date,
             &self.config.region,
             &self.config.service,
             &authority,
         );
-        let request = Request::new(method, &url_text)
+        let mut request = Request::new(method, &url_text)
             .map_err(|_| Error::BadHeader("the URL could not be built"))?
             .header("x-amz-date", &signed.amz_date)
             .map_err(|_| Error::BadHeader("x-amz-date"))?
             .header("x-amz-content-sha256", &signed.content_sha256)
             .map_err(|_| Error::BadHeader("x-amz-content-sha256"))?
             .header("Authorization", &signed.authorization)
-            .map_err(|_| Error::BadHeader("Authorization"))?
-            .body(body);
-        let response = client::send(&request, &self.options).map_err(|e| match e {
+            .map_err(|_| Error::BadHeader("Authorization"))?;
+        if let Some(token) = &token {
+            request = request.header(&token.name, &token.value).map_err(|_| Error::BadHeader("x-amz-security-token"))?;
+        }
+        let response = client::send(&request.body(body), &self.options).map_err(|e| match e {
             client::Error::BadUrl(_) => Error::Client("the URL is not valid"),
             client::Error::BadRequest(_) => Error::Client("the request is not valid"),
             client::Error::Connect(_) => Error::Client("could not connect"),
@@ -216,7 +221,9 @@ impl Store {
     }
 
     /// Builds a presigned URL for GET. Returns the full URL with the
-    /// `X-Amz-*` query parameters appended.
+    /// `X-Amz-*` query parameters appended. With temporary keys their token is
+    /// one of them, and the URL stops working when the keys do, however large
+    /// `expires` is.
     pub fn presign_get(&self, key: &str, date: &Date, expires: u32) -> Result<String, Error> {
         if !(1..=604800).contains(&expires) {
             return Err(Error::BadDate("expires must be 1 to 604800 seconds (7 days)"));
@@ -225,7 +232,7 @@ impl Store {
         let path = self.object_path(key)?;
         let (url, authority) = self.parse_url(&path)?;
         let params = sigv4::presign(
-            &self.config.credentials,
+            &self.config.credentials.current().map_err(Error::Keys)?,
             "GET",
             &path,
             &[],
