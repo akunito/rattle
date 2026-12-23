@@ -373,6 +373,7 @@ mod editable;
 #[cfg(not(target_arch = "wasm32"))]
 mod frames;
 mod geo;
+mod islands;
 mod js;
 mod notify;
 mod opened;

@@ -516,6 +516,37 @@ its actual HTML in Chrome and checks that the first click updates the same
 text node. It covers pre-existing edits, selection, merged text, malformed
 snapshots and local repairs.
 
+## Islands
+
+Most pages are text with a few parts that react. Such a part can be an
+island: the server renders the whole page, and the browser gets the code of
+the islands alone.
+
+```rust,ignore
+use ui_web::islands::{Island, island};
+
+impl Island for Counter { // an app with `Hydrate`, as above
+    const NAME: &'static str = "counter";
+    const FILE: &'static str = "page.wasm";
+}
+ui_web::islands!(Counter); // every island of page.wasm, once in the file
+
+fn page(count: &u32) -> Result<Element, BuildError> {
+    markup!(main {
+        article { h1 { "Bread" } p { "Text that never changes." } }
+        aside { class: "box", island: island::<Counter>(count) }
+    })
+}
+```
+
+The server and the Wasm file are built from the same source. In the Wasm file
+only the islands can start, so the linker leaves out `page` and what only it
+uses. The tag with `island` keeps its other attributes and holds the island
+alone. The state is in the page as `Hydrate::save` gives it: only public data.
+
+Islands with the same `FILE` share one download. Give an island a file of its
+own when only some pages show it. `FILE` follows the rule of `<ui-lazy>`.
+
 ## Stream independent regions
 
 The [native page builder](src/stream.rs) produces pieces for

@@ -17,6 +17,7 @@ pub mod emit;
 pub mod frames;
 pub mod geo;
 pub mod hydration;
+pub mod islands;
 pub mod js;
 pub mod languages;
 pub mod lazy;
