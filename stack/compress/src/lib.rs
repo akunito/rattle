@@ -1,15 +1,17 @@
-//! `compress`: DEFLATE (RFC 1951) and gzip (RFC 1952), in plain Rust. See
-//! issue #276.
+//! `compress`: DEFLATE (RFC 1951), gzip (RFC 1952) and zlib (RFC 1950), in
+//! plain Rust. See issue #276.
 //!
-//! Owns: CRC-32, a DEFLATE encoder, a DEFLATE decoder and the gzip member
-//! format around them. Never absorbs: HTTP (`Accept-Encoding`, headers),
-//! which is `middleware::compress`.
+//! Owns: CRC-32, Adler-32, a DEFLATE encoder, a DEFLATE decoder and the gzip
+//! member and zlib formats around them. Never absorbs: HTTP
+//! (`Accept-Encoding`, headers), which is `middleware::compress`, and PNG,
+//! which is `image::png`.
 //!
 //! The encoder finds repeats with a hash chain over a 32 KiB window and
-//! writes one block with the fixed Huffman codes, or stored blocks when those
-//! come out shorter: never the dynamic codes, so its output is larger than
-//! zlib's, but always valid. The decoder reads all three block types, and
-//! stops at a limit on the output, so a small input cannot fill the memory.
+//! writes one block with whichever of the stored, fixed and dynamic codes
+//! (RFC 1951 sections 3.2.6 and 3.2.7) comes out shortest. Tokens are
+//! packed in a u32 each, so the token list uses at most 4 bytes per input
+//! byte. The decoder reads all three block types, and stops at a limit on
+//! the output, so a small input cannot fill the memory.
 //!
 //! The properties kept, tested in `tests.rs`:
 //! - `inflate(deflate(x)) == x` for every input tried, of every length up to
@@ -19,17 +21,22 @@
 //! - `gunzip` reads a series of members (RFC 1952 section 2.2), checking
 //!   each one's CRC-32 and length, and refuses a wrong CRC-32 or length, a
 //!   reserved flag, a truncated stream, trailing garbage and an output over
-//!   the limit.
+//!   the limit;
+//! - `unzlib` refuses a header whose check bits are wrong, another method,
+//!   a preset dictionary, a wrong Adler-32 and bytes after the stream.
 
 pub mod crc32;
 pub mod deflate;
+mod dynamic;
 pub mod gzip;
 pub mod inflate;
+pub mod zlib;
 
 pub use crc32::crc32;
 pub use deflate::deflate;
 pub use gzip::{gunzip, gzip};
 pub use inflate::inflate;
+pub use zlib::{adler32, unzlib, zlib};
 
 /// Why a stream could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,9 +51,12 @@ pub enum Error {
     Distance,
     /// The output would be longer than the limit given.
     TooLarge,
-    /// Not a gzip member: wrong magic, method or reserved flags.
+    /// Not a gzip member (wrong magic, method or reserved flags), or not a
+    /// zlib stream (wrong method, window or check bits, or a preset
+    /// dictionary).
     Header,
-    /// The CRC-32 or the length at the end of a gzip member is wrong.
+    /// The CRC-32 or the length at the end of a gzip member, or the
+    /// Adler-32 at the end of a zlib stream, is wrong.
     Check,
     /// Bytes after the end of the stream.
     Trailing,
@@ -67,3 +77,6 @@ pub(crate) const DIST_EXTRA: [u8; 30] =
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod dynamic_tests;

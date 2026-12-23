@@ -5,7 +5,7 @@ use super::*;
 
 fn general(tag: u8, content: &[u8], use_: Use) -> Result<GeneralName<'static>, Error> {
     // Leak the bytes so that the result can be 'static in a test.
-    let el: &'static [u8] = Box::leak(tlv(tag, content).into_boxed_slice());
+    let el: &'static [u8] = tlv(tag, content).leak();
     GeneralName::parse(read_one(el).unwrap(), use_)
 }
 

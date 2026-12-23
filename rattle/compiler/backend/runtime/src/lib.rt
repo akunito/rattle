@@ -35,7 +35,7 @@ mod library;
 mod linux;
 mod pages;
 mod report;
-mod slots;
+pub mod slots;
 mod thread;
 mod vdso;
 mod wanted;

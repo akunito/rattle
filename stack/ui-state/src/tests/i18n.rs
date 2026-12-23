@@ -66,6 +66,27 @@ fn locale_is_normalized_at_entry() {
     assert_eq!(messages.read_text("title", READER), "Bienvenue au Canada");
 }
 
+#[test]
+fn plural_reads_follow_the_locale_that_the_user_s_languages_choose() {
+    let catalog = Catalog::new("en")
+        .with("en", "files.one", "file")
+        .with("en", "files.other", "files")
+        .with("pl", "files.few", "pliki")
+        .with("pl", "files.other", "pliku");
+    let mut messages = Translations::new(catalog, "en");
+    assert_eq!(messages.plural("files", 3), Some("files"));
+    assert_eq!(messages.read_plural("files", 3, 1), Some("files"));
+
+    messages.choose_locale(["de-DE", "pl-PL", "en"]);
+    assert_eq!(messages.locale(), "pl");
+    assert_eq!(messages.take_woken(), [1]);
+    assert_eq!(messages.read_plural("files", 3, 1), Some("pliki"));
+    assert_eq!(messages.plural("files", "0.5"), Some("pliku"));
+
+    messages.choose_locale(["pl"]);
+    assert!(messages.take_woken().is_empty(), "the same choice wakes nobody");
+}
+
 enum Msg {
     English,
     French,

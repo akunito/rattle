@@ -4,14 +4,14 @@
 //!
 //! Owns: the authorization URL with its percent-encoding, the PKCE
 //! verifier and its S256 challenge (the plain method is never offered),
-//! the state value, the check of the redirect back, the token request
+//! the state value, the OpenID Connect nonce, the check of the redirect back, the token request
 //! body for a code and for a refresh token, and the reading of the token
 //! and error responses.
-//! Never absorbs: the network, the storage of the verifier and the state
+//! Never absorbs: the check of an ID token, the network, the storage of the verifier and the state
 //! between the two requests, and the HTTP client.
 //!
-//! Secrets (`Verifier`, `State`, the authorization code and the tokens of
-//! a `Token`) have no readable `Debug`: a log line cannot print them.
+//! Secrets (`Verifier`, `State`, `Nonce`, the authorization code and the
+//! tokens of a `Token`) have no readable `Debug`: a log line cannot print them.
 
 use crypto::{ct, sha256};
 use json::Value;
@@ -146,6 +146,33 @@ impl std::fmt::Debug for State {
     }
 }
 
+/// The OpenID Connect nonce (Core 1.0 section 3.1.2.1): sent in the
+/// authorization request and found again in the ID token, which ties the
+/// token to this sign-in. Keep it with the state.
+pub struct Nonce(String);
+
+impl Nonce {
+    /// From `MIN_RANDOM..=MAX_RANDOM` random bytes, as base64url. Its
+    /// buffer is its own, apart from the state's and the verifier's.
+    pub fn new(random: &[u8]) -> Result<Nonce, Refused> {
+        if random.len() < MIN_RANDOM || random.len() > MAX_RANDOM {
+            return Err(Refused::Random);
+        }
+        Ok(Nonce(base64url::encode(random)))
+    }
+
+    /// The nonce as sent, and as the ID token must carry it.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Nonce {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Nonce(hidden)")
+    }
+}
+
 /// The parameters of the authorization request (RFC 6749 section 4.1.1,
 /// RFC 7636 section 4.3, RFC 8707).
 pub struct AuthorizationRequest<'a> {
@@ -161,6 +188,9 @@ pub struct AuthorizationRequest<'a> {
     pub verifier: &'a Verifier,
     /// The resource (audience) the token is for (RFC 8707).
     pub resource: Option<&'a str>,
+    /// The nonce of an OpenID Connect sign-in, whose `scope` holds `openid`.
+    /// `None` for plain OAuth.
+    pub nonce: Option<&'a Nonce>,
 }
 
 /// `text` with every byte but a letter, a digit, `-`, `.`, `_` and `~`
@@ -194,25 +224,18 @@ fn hex_value(b: u8) -> Option<u8> {
 /// means a space, as the form decoder of `rpc` does; a literal plus
 /// is `%2B`.
 fn percent_decode(text: &str) -> Result<String, ()> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return Err(());
+    let mut bytes = text.bytes();
+    let mut out = Vec::with_capacity(text.len());
+    while let Some(byte) = bytes.next() {
+        out.push(match byte {
+            b'%' => {
+                let high = bytes.next().and_then(hex_value).ok_or(())?;
+                let low = bytes.next().and_then(hex_value).ok_or(())?;
+                high << 4 | low
             }
-            let hi = hex_value(bytes[i + 1]).ok_or(())?;
-            let lo = hex_value(bytes[i + 2]).ok_or(())?;
-            out.push(hi << 4 | lo);
-            i += 3;
-        } else if bytes[i] == b'+' {
-            out.push(b' ');
-            i += 1;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
+            b'+' => b' ',
+            _ => byte,
+        });
     }
     String::from_utf8(out).map_err(|_| ())
 }
@@ -311,6 +334,9 @@ pub fn authorization_url(endpoint: &str, request: &AuthorizationRequest) -> Resu
     params.push(("code_challenge_method", "S256".to_string()));
     if let Some(resource) = request.resource {
         params.push(("resource", percent_encode(resource)));
+    }
+    if let Some(nonce) = request.nonce {
+        params.push(("nonce", percent_encode(nonce.as_str())));
     }
     let query = params.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&");
     Ok(format!("{endpoint}?{query}"))
@@ -447,17 +473,22 @@ pub struct Token {
     pub refresh_token: Option<String>,
     /// The scope granted, when it differs from what was asked.
     pub scope: Option<String>,
+    /// The OpenID Connect ID token, as it came: nothing in it has been
+    /// checked. Before believing any of it, check its signature and claims,
+    /// the nonce among them (OpenID Connect Core 1.0 section 3.1.3.7).
+    pub id_token: Option<String>,
 }
 
 impl std::fmt::Debug for Token {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Token {{ access_token: \"hidden\", token_type: {:?}, expires_in: {:?}, refresh_token: {}, scope: {:?} }}",
+            "Token {{ access_token: \"hidden\", token_type: {:?}, expires_in: {:?}, refresh_token: {}, scope: {:?}, id_token: {} }}",
             self.token_type,
             self.expires_in,
             if self.refresh_token.is_some() { "\"hidden\"" } else { "None" },
             self.scope,
+            if self.id_token.is_some() { "\"hidden\"" } else { "None" },
         )
     }
 }
@@ -498,8 +529,8 @@ fn optional_u64(value: &Value, name: &str) -> Result<Option<u64>, ReadRefused> {
 
 /// The token response of the token endpoint. `access_token` and
 /// `token_type` are required strings; `expires_in` must be a whole
-/// non-negative number, and `refresh_token` and `scope` strings when
-/// present. Anything missing or of the wrong type is refused.
+/// non-negative number, and `refresh_token`, `scope` and `id_token` strings
+/// when present. Anything missing or of the wrong type is refused.
 pub fn parse_token_response(body: &str) -> Result<Token, ReadRefused> {
     if body.len() > MAX_BODY {
         return Err(ReadRefused::TooLong);
@@ -514,6 +545,7 @@ pub fn parse_token_response(body: &str) -> Result<Token, ReadRefused> {
         expires_in: optional_u64(&value, "expires_in")?,
         refresh_token: optional_string(&value, "refresh_token")?,
         scope: optional_string(&value, "scope")?,
+        id_token: optional_string(&value, "id_token")?,
     })
 }
 

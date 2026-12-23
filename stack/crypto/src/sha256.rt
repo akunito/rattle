@@ -41,8 +41,8 @@ fn pad(msg: &[u8], block_len: usize, bitlen: u128, len_bytes: usize) -> Vec<u8>
     let mut out = msg.to_vec();
     out.push(0x80);
     // Pad with zeros until the length is a multiple of block_len, then
-    // append the bit length as big-endian. SHA-256 uses an 8-byte length
-    // (len_bytes = 8); SHA-512 uses 16 (len_bytes = 16).
+    // append the bit length as big-endian, on len_bytes bytes: 8 for
+    // SHA-256. SHA-512 no longer comes here: `State512` pads on its own.
     while out.len() % block_len != block_len - len_bytes {
         out.push(0);
     }

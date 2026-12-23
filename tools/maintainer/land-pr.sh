@@ -7,13 +7,18 @@
 #      unread script of the PR runs in the steps below;
 #   3. regenerate REDTEST-CHECKLIST.yaml so main never holds a stale one;
 #   4. run the offline repo checks;
-#   5. push to the PR branch (the author's fork when maintainers may edit it)
-#      and merge with a merge commit;
+#   5. push to the PR branch (the author's fork when maintainers may edit it),
+#      record the owner's approval on that exact commit (the `owner-approved`
+#      commit status, which lets trusted-base pass on the owner's paths), wait
+#      until ci-ok and trusted-base pass on it, and merge that commit with a
+#      merge commit. It never merges over a required check;
 #   6. publish the web page to Cloudflare Pages when the PR changed it.
 # Any other conflict stops the script for a person to resolve.
 #
 # Usage: tools/maintainer/land-pr.sh PR_NUMBER --reviewed SHA [--no-merge]
 #   SHA is the PR head commit whose diff you read (gh pr view N --json headRefOid).
+#   When CI takes long, use --no-merge, and run this again once ci-ok is green:
+#   a reviewed head that is green and still merges cleanly lands without a new push.
 set -euo pipefail
 usage="usage: land-pr.sh PR_NUMBER --reviewed SHA [--no-merge]"
 pr=${1:?$usage}; shift
@@ -44,6 +49,9 @@ others=$(git for-each-ref --format='%(refname:short)' 'refs/heads/land-*' | grep
 git fetch -q origin main
 git fetch -q https://github.com/anthropics/rattle.git main:refs/upstream/main
 git switch -q main && git merge -q --ff-only origin/main
+# main's own copy, kept aside: the PR's copy must not judge the PR.
+ci_ok=$(mktemp); trap 'rm -f "$ci_ok"' EXIT
+cp tools/maintainer/ci_ok.py "$ci_ok"
 main_before=$(git rev-parse HEAD)
 git branch -D "land-$pr" >/dev/null 2>&1 || true
 git fetch -q "https://github.com/$owner/$name.git" "$ref:land-$pr"
@@ -58,12 +66,15 @@ case "$(git rev-parse "$before")" in
      git switch -q main; exit 1 ;;
 esac
 
+clean=1
 if ! git merge -q --no-edit origin/main; then
-  # Two files resolve themselves: FORK-CHANGES.yaml keeps both sides' rows,
-  # and REDTEST-CHECKLIST.yaml is regenerated just below, so either side does.
-  # Anything else is resolved by hand.
+  clean=
+  # Three files resolve themselves: FORK-CHANGES.yaml keeps both sides' rows,
+  # MISTAKES.yaml keeps both sides' lessons (mistakes.py --resolve stops when
+  # both sides changed the same lesson), and REDTEST-CHECKLIST.yaml is
+  # regenerated just below, so either side does. Anything else is resolved by hand.
   conflicted=$(git diff --name-only --diff-filter=U)
-  others=$(printf '%s\n' "$conflicted" | grep -vxF -e FORK-CHANGES.yaml -e REDTEST-CHECKLIST.yaml || true)
+  others=$(printf '%s\n' "$conflicted" | grep -vxF -e FORK-CHANGES.yaml -e MISTAKES.yaml -e REDTEST-CHECKLIST.yaml || true)
   if [ -n "$others" ]; then
     echo "land-pr: resolve these by hand, then commit and rerun:" >&2; echo "$others" >&2; exit 1
   fi
@@ -78,7 +89,12 @@ def keep_both(m):
 s = re.sub(r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", keep_both, s, flags=re.S)
 open(p, "w", encoding="utf-8").write(s)
 PY
+    python3 -B .github/scripts/fork_changes.py --tidy >/dev/null
     git add FORK-CHANGES.yaml
+  fi
+  if printf '%s\n' "$conflicted" | grep -qxF MISTAKES.yaml; then
+    python3 -B .github/scripts/mistakes.py --resolve
+    git add MISTAKES.yaml
   fi
   if printf '%s\n' "$conflicted" | grep -qxF REDTEST-CHECKLIST.yaml; then
     git checkout -q --theirs REDTEST-CHECKLIST.yaml
@@ -101,13 +117,28 @@ python3 -B .github/scripts/mistakes.py >/dev/null
 python3 -B .github/scripts/redtest_checklist.py --check >/dev/null
 [ ! -f antt/tools/american/american.py ] || python3 -B antt/tools/american/american.py --check >/dev/null
 
-if [ "$(git rev-parse HEAD)" != "$before" ]; then
-  git push -q --no-verify "https://github.com/$owner/$name.git" "HEAD:$ref"
+head=$(git rev-parse HEAD)
+if [ "$head" != "$before" ]; then
+  if [ -n "$clean" ] && [ -z "$nomerge" ] && python3 -B "$ci_ok" "$before"; then
+    head=$before  # CI passed on what was reviewed, and the checks above passed on it merged with main
+  else
+    git push -q --no-verify "https://github.com/$owner/$name.git" "HEAD:$ref"
+  fi
 fi
 git switch -q main
 [ -n "$nomerge" ] && { echo "land-pr: #$pr is ready"; exit 0; }
-sleep 5
-gh pr merge "$pr" -R "$repo" --merge --admin --delete-branch
+# The owner lands this exact commit, and says so on it. trusted-base passes on
+# the owner's paths only with this status from the owner's account.
+gh api -X POST "repos/$repo/statuses/$head" -f state=success -f context=owner-approved \
+  -f "description=The owner lands this commit with land-pr.sh (#$pr)" >/dev/null
+# trusted-base may have run before the approval was there: start it once more.
+if ! python3 -B "$ci_ok" "$head" --wait || ! python3 -B "$ci_ok" "$head" --check trusted-base --rerun --wait; then
+  git branch -D "land-$pr" >/dev/null
+  echo "land-pr: #$pr is not merged: ci-ok and trusted-base have not both passed on $head" >&2; exit 1
+fi
+# Never with administrator rights: those pass over the required checks
+# (MISTAKES: admin-merge-skips-every-check). GitHub refuses when the head moved.
+gh api -X PUT "repos/$repo/pulls/$pr/merge" -f sha="$head" -f merge_method=merge >/dev/null
 # GitHub can take a moment to show the merge; wait for it before reading main.
 merged=$(gh pr view "$pr" -R "$repo" --json mergeCommit --jq .mergeCommit.oid)
 for _ in $(seq 20); do

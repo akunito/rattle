@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keep the queue of workflow runs short: cancel the runs nobody waits for.
 
-All pull requests and main share 20 free runners. A run nobody needs still
+All pull requests and main share the free runners (.github/ci-budget.yaml says how many). A run nobody needs still
 stands in the queue, and enough of them stop every pull request (#793).
 Concurrency groups cancel what they can the moment it happens; this script
 is the sweep for everything a group cannot reach: runs of workflows that

@@ -210,18 +210,49 @@ Every standard event has a variant with typed data
 | `Scroll(ScrollKind, ScrollPosition)` | `scroll`, `scrollend` | top, left |
 | `Selection(SelectionKind, Selection)` | `selectstart`, `select`, `selectionchange` | start, end, text |
 | `Form(FormKind, Form)` | `change`, `beforeinput`, `invalid`, `reset` | value, and the files a file input picked |
+| `Gesture(GestureKind, Gesture)` | `tap`, `doubletap`, `longpress`, `swipe`, `pinch` | position, distance moved, scale, whether it has ended |
 
 `KeyDown { key }` is the short form of `Key(KeyKind::Down, ..)`; both reach
-`data-on-keydown`. `events::names()` lists all 83 names. A renderer
+`data-on-keydown`. `events::names()` lists all 88 names. A renderer
 publishes the names it delivers, and `events::unsupported(delivered)`
-lists the rest, so an app can tell what a platform can't send: the web
-renderer's are `ui_web::DELIVERED` and `ui_web::unsupported()`.
+lists the rest, so an app can tell what a platform can't send. The web
+renderer sends them all (`ui_web::unsupported()` is empty), with three
+limits: it sends `keydown` in its short form, a drag names its files only
+when they are dropped, and a handler can't yet set what a drag carries.
+
+An event runs the target's handler, then its ancestors'. As in a web page,
+`pointerenter`, `pointerleave`, `mouseenter`, `mouseleave`, `focus`, `blur`,
+`invalid` and the media and scroll events run the target's alone
+(`Event::bubbles`).
 
 Handlers can write signals and send follow-ups. Follow-ups run after
 bubbling, before the single call to `view`. A handler can call
 `control.stop_propagation()` to skip ancestors or `control.prevent_default()`
 to cancel the native action. The renderer must honor both flags on
 `result.control` even if `result.patches` reports `Runaway`.
+
+### Touch gestures
+
+`data-on-tap`, `data-on-doubletap`, `data-on-longpress`, `data-on-swipe` and
+`data-on-pinch` hear what a finger or a pen does. A mouse makes none of them:
+it has `click`, `dblclick` and the wheel. [`gestures`](src/gestures.rs) tells
+them apart in Rust, the same for every renderer:
+
+| Gesture | What it takes |
+|---|---|
+| tap | up within 0.5 s, less than 10 pixels from where it went down |
+| double tap | a second tap on the same element, down within 0.3 s and 40 pixels of the first; it comes after that second tap's own `tap` |
+| long press | held for 0.5 s without straying 10 pixels; heard while the finger is still down, and no tap follows |
+| swipe | 30 pixels or more, up within 0.5 s; `gesture.direction()` is the way it went |
+| pinch | two fingers; one event per move with `scale` against 1 at the start, and a last one with `ended` |
+
+The element the first finger went down on hears the gesture, wherever the
+finger lifts, and then its ancestors do. There is no rotation yet, and no
+swipe that is reported while the finger still moves (`pointermove` has that).
+
+A renderer feeds `Gestures` each `Contact` with its time, and a `Phase::Wake`
+after it and again at `next_deadline()`, then dispatches what comes back. The
+browser host does this for any app that listens for a gesture.
 
 ### Async event handlers
 
@@ -504,8 +535,11 @@ covers only that Runtime/HTML path. The tests
 `locale_is_normalized_at_entry` cover numeric-reader wake/reread at signal
 level, not component integration.
 
-Browser locale negotiation, plural forms and value interpolation remain out
-of this slice.
+`plural` and `read_plural` give the form of a counted message that the current
+locale uses, and `choose_locale` changes to the first of the user's languages
+that the catalog has; [ui's README](../ui/README.md#plural-forms-and-the-users-languages)
+has the rules. In a browser, [`ui_web::languages()`](../ui-web/README.md#the-users-languages)
+gives that list.
 
 ## Props, callbacks and pure children
 

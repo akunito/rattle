@@ -4,7 +4,7 @@
 //! is pinned: the test verifier takes the certificate that `openssl` made for the run and no other.
 //!
 //! The key and the certificate are made by `openssl` for each run and are thrown away with it. Where `openssl`
-//! is not installed the test prints why and passes: a skip, not a check. RSA certificates are not tried: `crypto`
+//! is not installed the test prints why and passes: a skip, not a check (under `CI` it fails). RSA certificates are not tried: `crypto`
 //! has no RSA yet, so the verifier here is for P-256 only.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use crate::client::harness::{self, Pinned};
 use crate::client::{ClientConnection, Status};
 use crate::connection::harness::Scripted;
+use crate::connection_openssl::openssl_is_usable;
 
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -131,27 +132,16 @@ fn the_client_that_sends_no_share_answers_the_hello_retry_request_of_openssl() {
 }
 
 fn live(ask_for_retry: bool, groups: Option<&str>) {
-    let found = openssl(&["version"]).map(|v| String::from_utf8_lossy(&v).trim().to_string());
-    match found.as_deref() {
-        None => {
-            println!("skipped: no `openssl` program on the path, so no live server to test against");
-            return;
-        }
-        Some(version) if !version.starts_with("OpenSSL 3") => {
-            println!("skipped: `openssl version` says {version:?}, the options here are those of OpenSSL 3");
-            return;
-        }
-        Some(_) => {}
+    if !openssl_is_usable() {
+        return;
     }
     let name = format!("rattle-tls-client-{}-{}-{}", std::process::id(), ask_for_retry, groups.unwrap_or("any"));
     let folder = Folder(std::env::temp_dir().join(name));
     std::fs::create_dir_all(&folder.0).unwrap();
     let (key_path, cert_path) = (folder.0.join("key.der"), folder.0.join("cert.der"));
     let (key_arg, cert_arg) = (key_path.to_str().unwrap(), cert_path.to_str().unwrap());
-    let Some(key) = openssl(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-outform", "DER"]) else {
-        println!("skipped: this `openssl` cannot make a P-256 key");
-        return;
-    };
+    let key = openssl(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-outform", "DER"]);
+    let key = key.expect("OpenSSL makes a P-256 key");
     std::fs::write(&key_path, &key).unwrap();
     let made = openssl(&[
         "req",
@@ -230,22 +220,29 @@ fn live(ask_for_retry: bool, groups: Option<&str>) {
         pump(&mut stream, &mut conn, |_| true);
         line(&server, text);
     }
-    // A line from the server, then one under the keys that its KeyUpdate (`K` asks for an answer) made.
-    for (command, text) in [(None, "hello client"), (Some("K"), "after the update")] {
+    // A line from the server, then two more, each under the keys that its next KeyUpdate (`K` asks for an answer)
+    // made: the second update shows that the secret moved on too, not only the keys. A line goes in only when the
+    // KeyUpdate is here: `s_server` takes `K` as a command only when it is alone in one read of its input. And the
+    // client got exactly the line: with `-quiet` the server sent the letter K as data instead of a KeyUpdate, and a
+    // test that looked only at the end of what came passed.
+    let sent = [(None, "hello client"), (Some("K"), "after the update"), (Some("K"), "after the second update")];
+    for (command, text) in sent {
         if let Some(command) = command {
             stdin.write_all(format!("{command}\n").as_bytes()).unwrap();
             stdin.flush().unwrap();
-            thread::sleep(Duration::from_millis(300));
+            pump(&mut stream, &mut conn, |c| harness::updates_since_data(c) > 0);
+            assert_eq!(harness::updates_since_data(&conn), 1, "one KeyUpdate for one command");
         }
         stdin.write_all(format!("{text}\n").as_bytes()).unwrap();
         stdin.flush().unwrap();
         let mut got = Vec::new();
         pump(&mut stream, &mut conn, |c| {
             got.extend(c.read(1 << 16));
-            got.ends_with(format!("{text}\n").as_bytes())
+            got.len() > text.len()
         });
+        assert_eq!(String::from_utf8_lossy(&got), format!("{text}\n"));
     }
-    // Our answer to that update worked: the server reads a line under the keys that came after it.
+    // Our answers to those updates worked: the server reads a line under the keys that came after it.
     conn.write(b"last line\n").unwrap();
     pump(&mut stream, &mut conn, |_| true);
     line(&server, "last line");

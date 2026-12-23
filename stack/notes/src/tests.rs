@@ -483,7 +483,7 @@ fn bad_notes_are_refused_and_change_nothing() {
 
 #[test]
 fn an_account_keeps_at_most_max_notes_and_the_app_at_most_max_users() {
-    let path = std::env::temp_dir().join(format!("notes-test-{}-caps.db", std::process::id()));
+    let path = std::env::temp_dir().join(format!("notes-test-{}-{}.db", std::process::id(), FILES.fetch_add(1, Ordering::SeqCst)));
     let _ = std::fs::remove_file(&path);
     let site = Site::open(path, false, 2, 3);
     let (ana, bob) = (site.sign_up("ana"), site.sign_up("bob"));
@@ -621,8 +621,8 @@ fn a_database_that_fails_is_a_500_and_changes_nothing() {
     assert_eq!(site.add(&cookie, "kept"), 1);
 }
 
-/// There is no scanner for panics in the stack yet, so this one reads the app's
-/// own sources for what can panic on request data.
+/// A scan by line of the app's own sources for what can panic on request data.
+/// `no_handler_can_panic_by_construction` below runs the `no-panic` crate over the same files.
 #[test]
 fn the_apps_code_has_nothing_that_can_panic() {
     for (file, source) in [("lib.rs", include_str!("lib.rs")), ("guard.rs", include_str!("guard.rs")), ("store.rs", include_str!("store.rs")), ("view.rs", include_str!("view.rs")), ("main.rs", include_str!("main.rs"))] {
@@ -1077,7 +1077,8 @@ fn with_tls_the_same_routes_are_served_over_https_and_without_it_over_http() {
     // over TLS: the whole flow, with the `Secure` cookie of the `__Host-` kind that only TLS allows
     assert_eq!(curl("a", &[&https("/health")]), (true, "ok".to_string()));
     let (ok, reply) = curl("a", &["-i", "-X", "POST", "-d", person, &https("/api/signup")]);
-    assert!(ok && reply.starts_with("HTTP/1.1 201"), "{reply}");
+    // `https` offers `h2` by ALPN, so a curl with HTTP/2 gets it; one without gets HTTP/1.1. Either way the same app answers.
+    assert!(ok && (reply.starts_with("HTTP/2 201") || reply.starts_with("HTTP/1.1 201")), "{reply}");
     assert!(reply.contains("__Host-sid=") && reply.contains("Secure"), "{reply}");
     assert_eq!(curl("a", &["-X", "POST", "-d", r#"{"text": "over tls"}"#, &https("/api/notes")]), (true, r#"{"id":1,"text":"over tls"}"#.to_string()));
     assert_eq!(curl("a", &[&https("/api/notes")]), (true, r#"{"notes":[{"id":1,"text":"over tls"}]}"#.to_string()));
@@ -1137,4 +1138,14 @@ fn over_tls_the_limits_on_sign_in_attempts_hold_as_they_do_over_http() {
         assert_eq!(post(&url, "198.51.100.2", wrong), "401", "{url}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn no_handler_can_panic_by_construction() {
+    // A program built with Rattle aborts on a panic. The `no-panic` scan finds `unwrap`, `expect`, the
+    // panicking macros and indexing in the app's own code (not in `tests.rs`), where a request can reach.
+    for (file, source) in [("lib.rs", include_str!("lib.rs")), ("store.rs", include_str!("store.rs")), ("view.rs", include_str!("view.rs")), ("main.rs", include_str!("main.rs")), ("guard.rs", include_str!("guard.rs"))] {
+        let found = no_panic::sites(source);
+        assert!(found.is_empty(), "{file}: the code can panic here, return an error instead: {found:?}");
+    }
 }

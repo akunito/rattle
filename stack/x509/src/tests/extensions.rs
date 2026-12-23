@@ -222,3 +222,17 @@ fn the_extensions_element_holds_one_sequence_and_nothing_else() {
     p.tbs_tail = tlv(0xA3, &int(&[1]));
     assert_eq!(parse_err(&p), Error::UnexpectedTag);
 }
+
+#[test]
+fn name_constraints_say_whether_they_were_critical() {
+    let make = |critical: bool| {
+        let value = seq(&[&tlv(0xA1, &subtree(&dns("bad.example")))]);
+        let cert = leak(with_exts(vec![ext(oid::NAME_CONSTRAINTS, critical, &value)]).build());
+        Certificate::parse(cert).unwrap().extensions
+    };
+    assert!(make(true).name_constraints_critical);
+    assert!(!make(false).name_constraints_critical);
+    // And a certificate that has none does not say it is critical.
+    let plain = Certificate::parse(leak(Parts::new().build())).unwrap().extensions;
+    assert!(plain.name_constraints.is_none() && !plain.name_constraints_critical);
+}

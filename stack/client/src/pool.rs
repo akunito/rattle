@@ -36,9 +36,10 @@
 
 use crate::request::Request;
 use crate::response::Framing;
-use crate::{connect, failure, receive_framed, Error, Options, Response, Within};
+use crate::{converse, dial, secure_config, Answered, Conn, Error, Explain, Link, Options, Response, Roots};
 use std::io::{self, Read, Write};
 use std::net::{Ipv6Addr, TcpStream};
+use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -74,11 +75,43 @@ impl Default for Limits {
     }
 }
 
-/// A connection idle in the pool.
-struct Idle {
-    stream: TcpStream,
+/// Who a connection was made to, and on whose word: a connection is given only to a request with the same key.
+/// The scheme is part of it, so a plain connection is never handed to an `https://` request; and for `https://`
+/// so are the roots that the certificate was checked against (compared by content), so a connection that was
+/// checked against other roots is not handed over either. A plain key has no roots: `Options.tls` plays no part
+/// in an `http://` request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Key {
+    secure: bool,
     host: String,
     port: u16,
+    roots: Option<Arc<Roots>>,
+}
+
+impl Key {
+    /// The key of `request` under `options`. A secure URL without roots is refused here as `dial` does, so
+    /// that nothing in the pool can serve it.
+    pub(crate) fn of(request: &Request, options: &Options) -> Result<Key, Error> {
+        let url = request.url();
+        let roots = if url.secure {
+            secure_config(url, options)?;
+            options.tls.clone()
+        } else {
+            None
+        };
+        Ok(Key { secure: url.secure, host: normalize_host(&url.host), port: url.port, roots })
+    }
+
+    /// The same place, whoever vouched for it: what the `per_host` limit counts.
+    fn same_host(&self, other: &Key) -> bool {
+        self.host == other.host && self.port == other.port
+    }
+}
+
+/// A connection idle in the pool.
+struct Idle {
+    conn: Conn,
+    key: Key,
     /// When it was returned to the pool.
     since: Instant,
 }
@@ -157,16 +190,15 @@ impl<C: Clock> Pool<C> {
         let deadline = Instant::now().checked_add(options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
         let now = self.clock.now();
         self.reap(now);
-        let url = request.url();
-        let host = normalize_host(&url.host);
-        let (stream, reused) = match self.take(&host, url.port, now) {
-            Some(stream) => (stream, true),
-            None => (connect(url, deadline)?, false),
+        let key = Key::of(request, options)?;
+        let (conn, reused) = match self.take(&key, now) {
+            Some(conn) => (conn, true),
+            None => (dial(request.url(), options, deadline)?, false),
         };
-        match exchange(request, options, stream, deadline) {
-            Exchange::Done { response, reusable, stream } => {
+        match exchange(request, options, conn, deadline) {
+            Exchange::Done { response, reusable, conn } => {
                 if reusable {
-                    self.put(stream, &host, url.port);
+                    self.put(conn, key);
                 }
                 Ok(response)
             }
@@ -175,11 +207,11 @@ impl<C: Clock> Pool<C> {
                     // RFC 9112 section 9.3: a connection the server closed
                     // while idle is retried once, on a fresh connection,
                     // and only for an idempotent method (RFC 9110 9.2.2).
-                    let stream = connect(url, deadline)?;
-                    match exchange(request, options, stream, deadline) {
-                        Exchange::Done { response, reusable, stream } => {
+                    let conn = dial(request.url(), options, deadline)?;
+                    match exchange(request, options, conn, deadline) {
+                        Exchange::Done { response, reusable, conn } => {
                             if reusable {
-                                self.put(stream, &host, url.port);
+                                self.put(conn, key);
                             }
                             Ok(response)
                         }
@@ -197,53 +229,48 @@ impl<C: Clock> Pool<C> {
         self.lock_idle().retain(|idle| now.saturating_duration_since(idle.since) <= self.limits.idle);
     }
 
-    /// Takes an idle connection to `host`:`port`, if the pool has one that
-    /// has not been idle too long and is synchronized: peeked without
-    /// blocking, any byte waiting or an end of file means the connection is
-    /// dropped and the next one, or a fresh one, is taken. The lock is
-    /// held only while the idle list changes, never while a connection is
-    /// peeked or in use.
-    fn take(&self, host: &str, port: u16, now: Instant) -> Option<TcpStream> {
+    /// Takes an idle connection with `key`, if the pool has one that has not been idle too long and is
+    /// synchronized: checked without blocking, any byte waiting, an end of file or a secure channel that is
+    /// not in order means the connection is dropped and the next one, or a fresh one, is taken. The lock is
+    /// held only while the idle list changes, never while a connection is checked or in use.
+    fn take(&self, key: &Key, now: Instant) -> Option<Conn> {
         loop {
-            // Take one matching connection out under the lock, then peek
-            // it after the lock is released.
-            let stream = {
+            // Take one matching connection out under the lock, then check it after the lock is released.
+            let mut conn = {
                 let mut idle = self.lock_idle();
                 let index = idle.iter().position(|entry| {
-                    entry.host == host && entry.port == port
-                        && now.saturating_duration_since(entry.since) <= self.limits.idle
+                    entry.key == *key && now.saturating_duration_since(entry.since) <= self.limits.idle
                 });
                 match index {
-                    Some(index) => idle.remove(index).stream,
+                    Some(index) => idle.remove(index).conn,
                     None => return None,
                 }
             };
-            if clean(&stream) {
-                return Some(stream);
+            if clean(&mut conn) {
+                return Some(conn);
             }
-            // Not synchronized (a byte waits or the server closed):
-            // drop it and look for another.
+            // Not synchronized (a byte waits or the server closed): drop it and look for another.
         }
     }
 
-    /// Puts `stream` back, within the limits. A host at its `per_host`
+    /// Puts `conn` back, within the limits. A host at its `per_host`
     /// limit gives up its longest-idle connection and keeps the new one;
     /// when the pool is full (`total`), the connection that has been idle
     /// longest is dropped and the new one is kept. The idle time starts at
     /// this return, not at the send. The lock is held only while the idle
     /// list changes, never while the clock is read.
-    fn put(&self, stream: TcpStream, host: &str, port: u16) {
+    fn put(&self, conn: Conn, key: Key) {
         // The clock is read before the lock: the lock is held only while
         // the idle list changes.
         let since = self.clock.now();
         let mut idle = self.lock_idle();
-        let per_host = idle.iter().filter(|idle| idle.host == host && idle.port == port).count();
+        let per_host = idle.iter().filter(|idle| idle.key.same_host(&key)).count();
         if per_host >= self.limits.per_host {
             // The host is at its limit: drop its longest-idle connection
             // and keep the new one. With a `per_host` of 0 there is no
             // connection of this host to drop, and the new one is refused.
             let oldest = idle.iter().enumerate()
-                .filter(|(_, entry)| entry.host == host && entry.port == port)
+                .filter(|(_, entry)| entry.key.same_host(&key))
                 .min_by(|(_, a), (_, b)| a.since.cmp(&b.since))
                 .map(|(index, _)| index);
             match oldest {
@@ -266,17 +293,38 @@ impl<C: Clock> Pool<C> {
         if idle.len() >= self.limits.total {
             return; // still full (a `total` of 0 leaves no room at all)
         }
-        idle.push(Idle { stream, host: host.to_string(), port, since });
+        idle.push(Idle { conn, key, since });
     }
 }
 
-/// Whether an idle connection is synchronized: nothing waiting on the
-/// socket and not closed. Peeks without blocking (any byte or an end of
-/// file means the connection is not clean), then sets it back to blocking.
-/// A restore that fails leaves the stream nonblocking, and a nonblocking
-/// stream answers its next read with `WouldBlock`, a spurious timeout, so
-/// it means the connection is not clean either.
-fn clean(stream: &TcpStream) -> bool {
+/// Whether an idle connection is synchronized: nothing waiting on the socket and not closed. Peeks without
+/// blocking (any byte or an end of file means the connection is not clean), then sets it back to blocking.
+/// A restore that fails leaves the stream nonblocking, and a nonblocking stream answers its next read with
+/// `WouldBlock`, a spurious timeout, so it means the connection is not clean either. A secure connection is
+/// asked first whether its channel is in order and holds no unread data of its own (what it has already taken
+/// off the socket and decrypted is not on the socket any more, so the peek alone would not see it).
+fn clean(conn: &mut Conn) -> bool {
+    let tcp = match conn {
+        Conn::Plain(within) => &within.stream,
+        Conn::Tls(stream) => {
+            if stream.error().is_some() {
+                return false;
+            }
+            // A read with a deadline that has passed gives what is buffered, and otherwise `TimedOut` without
+            // touching the socket: anything but `TimedOut` (data, an end, a failure) is not clean.
+            stream.set_deadline(Some(Instant::now()));
+            let mut byte = [0u8; 1];
+            match stream.read(&mut byte) {
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
+                _ => return false,
+            }
+            stream.get_ref()
+        }
+    };
+    peek_clean(tcp)
+}
+
+fn peek_clean(stream: &TcpStream) -> bool {
     if stream.set_nonblocking(true).is_err() {
         return false;
     }
@@ -298,9 +346,9 @@ fn clean_result(peek: io::Result<usize>, restored: bool) -> bool {
 /// What one attempt on a connection produced.
 enum Exchange {
     /// The answer was read whole. `reusable` says whether the connection
-    /// may go back to the pool; the stream is given back either way, and
+    /// may go back to the pool; the connection is given back either way, and
     /// the caller drops it when it is not reusable.
-    Done { response: Response, reusable: bool, stream: TcpStream },
+    Done { response: Response, reusable: bool, conn: Conn },
     /// The attempt failed. `read_any` says whether any byte of the answer
     /// was read before the failure: only then is a retry on a fresh
     /// connection not safe. `closed` says the connection itself died — an
@@ -314,16 +362,19 @@ enum Exchange {
 /// A pooled connection stays open, so the request does not say
 /// `Connection: close` (RFC 9112 section 9.3: HTTP/1.1 defaults to
 /// persistent).
-fn exchange(request: &Request, options: &Options, stream: TcpStream, deadline: Instant) -> Exchange {
-    let mut within = Within { stream, deadline };
+fn exchange(request: &Request, options: &Options, conn: Conn, deadline: Instant) -> Exchange {
+    // A connection that was idle has the deadline of its last use (or of the check that took it): this
+    // request has its own, for a secure connection as for a plain one.
+    let mut counting = Counting { inner: conn, read: 0, closed: false };
+    counting.inner.set_deadline(deadline);
     // Like `send` in `lib.rs`: a server may answer (413 say) and close
     // before it has read the whole body. The write fails then, but the
-    // answer is there to read, so we read it either way.
-    let written = within.write_all(&request.to_bytes_keep_alive()).map_err(failure);
-    let mut counting = Counting { inner: within, read: 0, closed: false };
-    match receive_framed(&mut counting, request.method(), options) {
-        Ok((response, framing, version, surplus)) => {
-            let Within { stream, .. } = counting.inner;
+    // answer is there to read, so we read it either way. A request that
+    // opted into `Expect: 100-continue` waits for it as `send` does.
+    let (written, answer, withheld) = converse(&mut counting, request, options, deadline, true);
+    match answer {
+        Ok(Answered { response, framing, version, surplus }) => {
+            let conn = counting.inner;
             // RFC 9112 section 9.3: HTTP/1.1 is persistent unless a side says
             // `close`; HTTP/1.0 is never kept (the server's `wants_close`:
             // "it is HTTP/1.0 (we never keep those)"); a body that ends with
@@ -337,13 +388,18 @@ fn exchange(request: &Request, options: &Options, stream: TcpStream, deadline: I
             // when any byte came after the end of the answer, those bytes
             // stand in the socket and would be taken as the next answer, so
             // the connection is not pooled either.
+            // And a secure channel that failed or was cut says so: nothing of it goes back. And when the body was
+            // withheld (`Expect: 100-continue` answered by a final status instead of `100`), the server may
+            // still wait for it, so the connection is not pooled either.
             let reusable = written.is_ok()
+                && !matches!(&conn, Conn::Tls(stream) if stream.error().is_some())
+                && !withheld
                 && framing != Framing::UntilClose
                 && !says_close(&response)
                 && version == (1, 1)
                 && !surplus
                 && !(request.has_body() && response.status >= 400);
-            Exchange::Done { response, reusable, stream }
+            Exchange::Done { response, reusable, conn }
         }
         Err(error) => {
             let read_any = counting.read > 0;
@@ -373,6 +429,27 @@ struct Counting<R> {
     inner: R,
     read: usize,
     closed: bool,
+}
+
+impl<R: Explain> Explain for Counting<R> {
+    fn explain(&self, e: io::Error) -> Error {
+        self.inner.explain(e)
+    }
+}
+
+impl<R: Write> Write for Counting<R> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<R: Link> Link for Counting<R> {
+    fn set_deadline(&mut self, deadline: Instant) {
+        self.inner.set_deadline(deadline);
+    }
 }
 
 impl<R: Read> Read for Counting<R> {

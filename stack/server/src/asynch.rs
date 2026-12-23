@@ -22,11 +22,11 @@
 //! request's handler to finish needs more workers than it has waiting.
 
 use crate::{
-    closing, ends_at_close, pull, refusal, Call, Conn, Handle, Handler, Patience, Plain, Server, Shared, CONTINUE, MAX_BODY,
-    MAX_REQUESTS, MAX_UPGRADED, TIMEOUT,
+    closing, ends_at_close, parse_more, pull, refusal, sweep, Call, Conn, Drain, DrainPlace, End, Handle, Handler, Patience, Plain,
+    Server, Shared, CONTINUE, DRAIN_TIME, MAX_BODY, MAX_DRAIN, MAX_REQUESTS, MAX_UPGRADED, TIMEOUT,
 };
 use http::chunked::{self, Decoder};
-use http::request::{parse, Framing, Parsed};
+use http::request::{Framing, Parsed};
 use http::response::{Response, LAST_CHUNK};
 use http::router::{Found, Router};
 use runtime::net::TcpStream;
@@ -246,7 +246,7 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
-    fn new() -> Gate {
+    pub(crate) fn new() -> Gate {
         Gate { cut: AtomicBool::new(false), waker: Mutex::new(None), socket: Mutex::new(None) }
     }
 
@@ -499,12 +499,38 @@ fn injected(shared: &Shared) -> Option<io::Error> {
     None
 }
 
-/// Turns a connection away at once with a short answer. (It fits in the empty buffer of a new socket, so one
-/// attempt that does not wait is enough, and no slow reader can hold the loop.)
-fn turn_away(stream: TcpStream, response: Response) {
-    if let Ok(socket) = stream.into_std() {
-        if socket.set_nonblocking(true).is_ok() {
-            let _ = (&socket).write(&closing(response).to_bytes());
+/// Turns a connection away with a short answer. (It fits in the empty buffer of a new socket, so one attempt that
+/// does not wait is enough, and no slow reader can hold the loop.) The connection is drained by a task of its own,
+/// or only swept when `MAX_DRAINS` are being drained already.
+fn turn_away(shared: &Arc<Shared>, live: &Rc<Live>, socket: std::net::TcpStream, response: Response) {
+    if socket.set_nonblocking(true).is_err() {
+        return;
+    }
+    let _ = (&socket).write(&closing(response).to_bytes());
+    let Some(place) = DrainPlace::take(shared) else { return sweep(&socket) };
+    let Ok(stream) = TcpStream::from_std(socket) else { return };
+    let live = LiveGuard::new(live);
+    runtime::spawn(async move {
+        let _live = live;
+        // (No stop can cut it, since it is not among the open ones; it ends by itself a tick after a stop.)
+        drain(&stream, &Gate::new(), &place.0.stopping, Drain::new(DRAIN_TIME, MAX_DRAIN)).await;
+    });
+}
+
+/// Ends a connection after its last answer, as `Drain` says; a cut ends it at once.
+pub(crate) async fn drain(stream: &TcpStream, gate: &Gate, stopping: &AtomicBool, mut drain: Drain) {
+    if stream.shutdown(How::Write).is_err() {
+        return;
+    }
+    let mut chunk = vec![0u8; 4096];
+    while let Some(wait) = drain.wait(stopping.load(Ordering::SeqCst)) {
+        let most = drain.left.min(chunk.len());
+        // (A stop that `drain` has seen does not end the wait a second time.)
+        let unseen = (!drain.stopping).then_some(stopping);
+        match guarded(gate, unseen, Some(Instant::now() + wait), stream.read(&mut chunk[..most])).await {
+            Ok(Ok(0) | Err(_)) | Err(Stop::Cut) => return,
+            Ok(Ok(n)) => drain.left -= n,
+            Err(Stop::Timeout | Stop::Stopping) => {}
         }
     }
 }
@@ -545,12 +571,16 @@ async fn accept_connections(ctx: &Arc<Ctx>, listener: &runtime::net::TcpListener
         let mut state = shared.state();
         if shared.stopping() {
             drop(state);
-            turn_away(stream, Response::text(503, "shutting down"));
+            if let Ok(socket) = stream.into_std() {
+                turn_away(shared, live, socket, Response::text(503, "shutting down"));
+            }
             return Ok(());
         }
         if state.open.saturating_sub(state.switched) >= ctx.config.max_connections {
             drop(state);
-            turn_away(stream, Response::text(503, "busy"));
+            if let Ok(socket) = stream.into_std() {
+                turn_away(shared, live, socket, Response::text(503, "busy"));
+            }
             continue;
         }
         let id = state.next;
@@ -600,18 +630,25 @@ impl Io {
     }
 }
 
-async fn connection(ctx: Arc<Ctx>, stream: TcpStream, gate: Arc<Gate>, peer: Option<SocketAddr>, mut booking: Booking, _live: LiveGuard) {
+async fn connection(ctx: Arc<Ctx>, stream: TcpStream, gate: Arc<Gate>, peer: Option<SocketAddr>, mut booking: Booking, live: LiveGuard) {
     let io = Io { stream, gate, ctx, peer };
     // A client that hangs up early is its own problem, not ours.
-    if let Ok(Some((response, early))) = run(&io, &mut booking).await {
-        hand_over(io, booking, response, early);
+    match run(&io, &mut booking).await {
+        Ok(End::Switch(response, early)) => hand_over(io, booking, response, early, &live.0),
+        // (It keeps its place meanwhile: the booking is dropped at the end.)
+        Ok(End::Answered) => {
+            // (A stop wakes this task, so it need not look every tick.)
+            let limits = Drain { tick: DRAIN_TIME, ..Drain::new(DRAIN_TIME, MAX_DRAIN) };
+            drain(&io.stream, &io.gate, &io.ctx.shared.stopping, limits).await;
+        }
+        Ok(End::Quiet) | Err(_) => {}
     }
 }
 
 /// Gives the socket of a `101` to the code that serves the new protocol, on a thread of its own: that code
 /// reads and writes with blocking calls and may take hours, so it is not for an event loop or a worker. The
 /// head is written there too. The connection keeps its place in the count until that code returns.
-fn hand_over(io: Io, booking: Booking, response: Response, early: Vec<u8>) {
+fn hand_over(io: Io, booking: Booking, response: Response, early: Vec<u8>, live: &Rc<Live>) {
     let Io { stream, gate, ctx, .. } = io;
     let Ok(socket) = stream.into_std() else { return };
     // The new protocol waits as long as it likes for the peer; a write still may not hang.
@@ -634,49 +671,53 @@ fn hand_over(io: Io, booking: Booking, response: Response, early: Vec<u8>) {
         }
         if let Some(then) = then {
             // A panic there ends this connection, not the count of open ones, which `stop` waits on.
-            let _ = catch_unwind(AssertUnwindSafe(move || then(socket, early)));
+            let _ = catch_unwind(AssertUnwindSafe(move || then(Box::new(socket), early)));
         }
     };
-    if std::thread::Builder::new().name(format!("{}-switch", ctx.config.name)).spawn(job).is_err() {
+    if switch_thread(&ctx, job).is_err() {
         // No thread to serve it: tell the client, as for a full house. (The job, with the connection's place, is gone.)
-        if spare.set_nonblocking(true).is_ok() {
-            let _ = (&spare).write(&closing(Response::text(503, "busy")).to_bytes());
-        }
+        turn_away(&ctx.shared, live, spare, Response::text(503, "busy"));
     }
 }
 
-/// A connection handed over by a `101`: the answer, and the bytes read past the request.
-type Switch = (Response, Vec<u8>);
+/// Starts the thread of a switched connection, unless the test seam says that there is none.
+fn switch_thread(ctx: &Ctx, job: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    #[cfg(test)]
+    if ctx.shared.fail_switches.load(Ordering::SeqCst) {
+        return Err(ErrorKind::WouldBlock.into());
+    }
+    std::thread::Builder::new().name(format!("{}-switch", ctx.config.name)).spawn(job).map(drop)
+}
 
 /// One connection's requests, one after the other, as `run` of `lib.rs`.
-async fn run(io: &Io, booking: &mut Booking) -> io::Result<Option<Switch>> {
+async fn run(io: &Io, booking: &mut Booking) -> io::Result<End<Response>> {
     let mut buffer = Vec::new();
     for served in 1..=MAX_REQUESTS {
-        let Some(answer) = answer(io, &mut buffer).await? else { return Ok(None) };
+        let Some(answer) = answer(io, &mut buffer).await? else { return Ok(End::Quiet) };
         let keep = answer.keep && served < MAX_REQUESTS && !io.ctx.shared.stopping();
         let keep = keep && !ends_at_close(&answer.response, answer.head);
         if answer.response.is_switching() {
             let refusal = match () {
                 _ if !keep || answer.head => Response::text(503, "cannot switch protocols now"),
                 _ if !reserve(&io.ctx.shared, booking) => Response::text(503, "too many switched connections"),
-                _ => return Ok(Some((answer.response, buffer))),
+                _ => return Ok(End::Switch(answer.response, buffer)),
             };
             io.put(&closing(refusal).to_bytes()).await?;
-            return Ok(None);
+            return Ok(End::Answered);
         }
         let response = if keep { answer.response } else { closing(answer.response) };
         if response.is_streamed() {
             if !send_streamed(io, &response, answer.head).await? || !keep {
-                return Ok(None);
+                return Ok(End::Answered);
             }
             continue;
         }
         io.put(&if answer.head { response.to_head_bytes() } else { response.to_bytes() }).await?;
         if !keep {
-            return Ok(None);
+            break;
         }
     }
-    Ok(None)
+    Ok(End::Answered)
 }
 
 /// Takes one of the places of `MAX_UPGRADED`, which the connection's booking gives back.
@@ -720,8 +761,9 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
         }
     }
     let mut chunk = vec![0u8; 4096];
+    let mut seen = 0;
     let (request, used) = loop {
-        match parse(buffer) {
+        match parse_more(buffer, &mut seen) {
             Ok(Parsed::Done(request, used)) => break (request, used),
             Ok(Parsed::Incomplete) => {}
             Err(refused) => return end(refusal(refused)),
