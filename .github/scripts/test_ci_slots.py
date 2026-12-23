@@ -9,6 +9,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import textwrap
@@ -194,7 +195,7 @@ class Pump(unittest.TestCase):
                 done(7, "failure", sha="g", attempt=5), done(8, "failure", sha="h"), done(9, "failure", sha="i")]
         prs = [pr(1, "a"), pr(2, "b"), pr(3, "c"), pr(4, "d"), pr(6, "new-head"), pr(7, "g"),
                pr(8, "h", draft=True), pr(9, "i", labels=["Hold"])]
-        self.assertEqual([c["pr"] for c in S.waiting(prs, runs, L)], [1, 2])
+        self.assertEqual([c["pr"] for c in S.waiting(prs, runs, L)], [1, 2, 9])
 
     def test_people_who_are_not_maintainers_go_first(self):
         cands = S.waiting([pr(1, "a", "OWNER"), pr(2, "b", "MEMBER"), pr(3, "c"), pr(4, "d", "NONE")],
@@ -277,6 +278,19 @@ class Pump(unittest.TestCase):
         for said in ("success", "failure"):
             self.assertEqual(self.lanes(prs, tests, [done(11, said, sha="a")]), [])
 
+    def test_the_hold_label_stops_merging_and_nothing_else(self):
+        # The label says "do not merge yet". The tests and the landing gate still run, so the pull request
+        # is ready when the label comes off; a draft is what asks for no machine.
+        prs = [pr(1, "a", labels=["hold"]), pr(2, "b", labels=["Hold"]), pr(3, "c", draft=True, labels=["hold"])]
+        tests = [done(1, "cancelled", sha="a"), done(2, "success", sha="b"), done(3, "cancelled", sha="c")]
+        self.assertEqual([c["pr"] for c in S.waiting(prs, tests, L)], [1])
+        long_runs = [done(12, "skipped", sha="b"), done(13, "skipped", sha="c")]
+        passed = [done(2, "success", sha="b"), done(3, "success", sha="c")]
+        self.assertEqual(self.lanes(prs, passed, long_runs), [2])
+        # It is still no stall: nobody expects a labelled pull request to merge.
+        green = [done(2, "success", sha="b", age=7 * 60)]
+        self.assertEqual(S.stalled(prs, green, NOW - dt.timedelta(hours=7), NOW, L), [])
+
     def test_one_long_job_while_tests_wait(self):
         prs = [pr(n, f"s{n}") for n in (1, 2, 3)]
         tests = [done(n, "success", sha=f"s{n}") for n in (1, 2, 3)]
@@ -356,6 +370,56 @@ class Alarm(Quiet):
         self.merged = 8 * 60
         S.watch("o/r", True, NOW, api)
         self.assertEqual([p for p, a in calls if "-X" in a], [])
+
+
+class Broken(unittest.TestCase):
+    """A workflow that fails every time it runs is said aloud, once a day."""
+
+    @staticmethod
+    def run_of(path, event, conclusion):
+        return {"path": f".github/workflows/{path}", "event": event, "conclusion": conclusion}
+
+    def test_a_workflow_that_failed_every_time_is_named(self):
+        r = self.run_of
+        runs = ([r("welcome.yml", "issues", "failure")] * 3 + [r("welcome.yml", "issues", "cancelled")] * 5
+                + [r("welcome.yml", "schedule", "success")] * 40       # the other event passes: no excuse
+                + [r("antt.yml", "pull_request", "failure")] * 30      # a wrong change, not a broken workflow
+                + [r("nightly.yml", "schedule", "failure")] * 2        # too few to say
+                + [r("sweep.yml", "schedule", "failure")] * 9 + [r("sweep.yml", "schedule", "success")])
+        self.assertEqual(S.broken(runs, L), [(".github/workflows/welcome.yml", "issues", 3)])
+        self.assertIn("`.github/workflows/welcome.yml` on `issues`: 3 failed runs", S.broken_text(S.broken(runs, L)))
+        self.assertIsNone(S.broken_text([]))
+
+    def test_the_report_opens_and_closes_the_issue(self):
+        calls = []
+
+        def api(path, *args, check=True):
+            calls.append((path, args))
+            if "status=failure" in path:
+                return {"workflow_runs": [self.run_of("welcome.yml", "issues", "failure")] * 4
+                        + [self.run_of("sweep.yml", "schedule", "failure")] * 4}
+            if "/actions/workflows/sweep.yml/runs?status=success&event=schedule" in path:
+                return {"workflow_runs": [self.run_of("sweep.yml", "schedule", "success")]}
+            if "/actions/workflows/welcome.yml/runs?status=success&event=issues" in path:
+                return {"workflow_runs": self.passed}
+            if path.startswith("repos/o/r/issues?"):
+                return [{"number": 77, "title": S.BROKEN_TITLE}] if self.passed else []
+            return {}
+        self.passed = []
+        S.report("o/r", False, NOW, api)
+        made = [a for p, a in calls if p == "repos/o/r/issues" and f"title={S.BROKEN_TITLE}" in a]
+        self.assertEqual(len(made), 1)
+        self.assertIn("welcome.yml", " ".join(made[0]))
+        self.assertNotIn("sweep.yml", " ".join(made[0]))
+        calls.clear()
+        self.passed = [self.run_of("welcome.yml", "issues", "success")]
+        S.report("o/r", False, NOW, api)
+        self.assertIn(("repos/o/r/issues/77", ("-X", "PATCH", "-f", "state=closed")), calls)
+
+    def test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours(self):
+        text = (WF / "welcome.yml").read_text(encoding="utf-8")
+        self.assertIn("  group: welcome-${{ github.event_name }}-${{ github.event.issue.number }}\n", text)
+        self.assertNotIn("uses:", S.job_blocks(text)["issue"])
 
 
 class Report(unittest.TestCase):
@@ -580,6 +644,17 @@ class Wiring(unittest.TestCase):
 
     def test_the_repo_checks_run_the_budget_check(self):
         self.assertIn("python3 -B .github/scripts/ci_slots.py check\n", self.job("antt.yml", "repo"))
+
+    def test_only_the_budget_says_how_many_runners_there_are(self):
+        # Four files still said 20 after GitHub raised the limit to 40: a number
+        # written in two places is wrong in one of them sooner or later.
+        places = [ROOT / "GC.yaml", *WF.glob("*.yml"),
+                  *(p for p in (ROOT / ".github/scripts").glob("*.py") if not p.name.startswith("test_"))]
+        self.assertGreater(len(places), 20)
+        for path in places:
+            found = re.findall(r"\b\d+\s+(?:free |hosted |shared )?(?:runners|CI machines)\b",
+                               path.read_text(encoding="utf-8"))
+            self.assertEqual(found, [], f"{path.name} states a number of runners; .github/ci-budget.yaml is the one place")
 
     def test_the_report_is_written_daily_from_main(self):
         text = (WF / "ci-report.yml").read_text(encoding="utf-8")

@@ -27,7 +27,7 @@ body:
   the-support-grid-stays-a-grid-on-a-phone: The support table keeps its rows and columns on a narrow screen; nothing is hidden and nothing scrolls sideways (site/fit.js zooms a wide table to fit).
   every-table-stands-open: No table is folded away behind a click, on the site or in the README.
   the-readme-draws-its-tables: GitHub puts a sideways scroll bar under a wide text table, so the README's generated tables are SVGs that shrink with the page; each links to its text on the site.
-  every-cell-counts-n-of-m: Each support cell shows "N of M" from the functionality checklist, never a bare code.
+  every-cell-counts-n-of-m: Each support cell shows a count such as 25/150 from the functionality checklist, never a bare code or a word such as roadmap or works today; only what is not planned or does not apply says so.
   a-new-stylesheet-is-never-served-stale: Every stylesheet and script link carries a hash of its content, so a deploy never pairs a new page with yesterday's CSS.
   the-faq-markup-matches-the-visible-questions: The FAQ's structured data and the questions a reader sees are the same text.
   buttons-are-named-by-their-text: A button's accessible name is its visible text, and it announces what it did.

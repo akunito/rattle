@@ -250,7 +250,7 @@ fn parse(field: &str, host: &str, request_path: &str, secure: bool, now: u64) ->
             }
         } else if attr_name.eq_ignore_ascii_case("expires") {
             if let Some(v) = attr_value {
-                if let Some(t) = parse_http_date(v, now) {
+                if let Some(t) = parse_cookie_date(v) {
                     expires = Some(t);
                 }
             }
@@ -430,94 +430,98 @@ fn trim(s: &str) -> &str {
     s.trim_matches(|c| c == ' ' || c == '\t')
 }
 
-/// The day and month names of an HTTP-date (RFC 9110 section 5.6.7).
-const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/// The month names whose first three bytes a cookie-date recognizes.
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// Parses an HTTP-date (RFC 9110 section 5.6.7) into seconds since 1970:
-/// IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`), obs-date (`Sun, 06 Nov
-/// 94 08:49:37 GMT`, its two-digit year read with the 50-year rule
-/// against the caller's clock) or asctime-date (`Sun Nov  6 08:49:37
-/// 1994`). A date before 1970 is already past: it is clamped to 0, which
-/// every clock reads as expired, so such a cookie deletes the one it
-/// replaces instead of being kept as a session cookie. `None` when the
-/// format is not recognized.
-fn parse_http_date(s: &str, now: u64) -> Option<u64> {
-    fixdate(s, now).or_else(|| asctime(s)).map(|total| total.max(0) as u64)
+/// Parses a cookie-date (RFC 6265bis section 5.1.1) into seconds since
+/// 1970. The fields may appear in any order; the day name and time zone
+/// text are not read, and the result is UTC. A date before 1970 is already
+/// past: it is clamped to 0, which every clock reads as expired, so such a
+/// cookie deletes the one it replaces instead of being kept as a session
+/// cookie. `None` when a field is missing or outside the RFC's limits.
+fn parse_cookie_date(s: &str) -> Option<u64> {
+    let mut time: Option<(i64, i64, i64)> = None;
+    let mut day: Option<u32> = None;
+    let mut month: Option<u32> = None;
+    let mut year: Option<i64> = None;
+    for token in s.as_bytes().split(|b| is_date_delimiter(*b)) {
+        if time.is_none() {
+            if let Some(t) = time_of_day(token) {
+                time = Some(t);
+                continue;
+            }
+        }
+        if day.is_none() {
+            if let Some((n, _)) = number(token, 2) {
+                day = Some(n);
+                continue;
+            }
+        }
+        if month.is_none() {
+            if let Some(n) = month_number(token) {
+                month = Some(n);
+                continue;
+            }
+        }
+        if year.is_none() {
+            if let Some((n, digits)) = number(token, 4) {
+                if digits >= 2 {
+                    year = Some(match n {
+                        0..=69 => n as i64 + 2000,
+                        70..=99 => n as i64 + 1900,
+                        _ => n as i64,
+                    });
+                }
+            }
+        }
+    }
+    let (h, m, sec) = time?;
+    let day = day?;
+    let month = month?;
+    let year = year?;
+    if year < 1601 || h > 23 || m > 59 || sec > 59 || day < 1 || day > days_in_month(year, month) {
+        return None;
+    }
+    Some(total_seconds(year, month, day, h, m, sec).max(0) as u64)
 }
 
-/// RFC 9110 section 5.6.7 `IMF-fixdate` and `obs-date`, which share a
-/// shape: `Sun, 06 Nov 1994 08:49:37 GMT`, the year four digits or two
-/// (obs-date). Seconds since 1970, negative for a date before 1970.
-fn fixdate(s: &str, now: u64) -> Option<i64> {
-    let parts: Vec<&str> = s.split(' ').collect();
-    let [day_name, day, month, year, time, zone] = parts.as_slice() else { return None };
-    let day_name = day_name.strip_suffix(',')?;
-    if !DAYS.contains(&day_name) || *zone != "GMT" {
+/// The time of day, three fields of one or two digits joined by `:`.
+/// Anything may follow a non-digit after the seconds.
+fn time_of_day(token: &[u8]) -> Option<(i64, i64, i64)> {
+    let mut fields = token.splitn(3, |b| *b == b':');
+    let hour = fields.next()?;
+    let minute = fields.next()?;
+    let second = fields.next()?;
+    let (h, h_len) = number(hour, 2)?;
+    let (m, m_len) = number(minute, 2)?;
+    let (sec, _) = number(second, 2)?;
+    if h_len != hour.len() || m_len != minute.len() {
         return None;
     }
-    let day = day_number(day)?;
-    let month = month_number(month)?;
-    let year: i64 = match year.len() {
-        4 if year.bytes().all(|b| b.is_ascii_digit()) => year.parse().ok()?,
-        2 if year.bytes().all(|b| b.is_ascii_digit()) => obs_year(year.parse().ok()?, now),
-        _ => return None,
-    };
-    let (h, m, sec) = time_of_day(time)?;
-    if h > 23 || m > 59 || sec > 59 || day < 1 || day > days_in_month(year, month) {
-        return None;
-    }
-    Some(total_seconds(year, month, day, h, m, sec))
+    Some((h as i64, m as i64, sec as i64))
 }
 
-/// RFC 9110 section 5.6.7 `asctime-date`: `Sun Nov  6 08:49:37 1994`, the
-/// day of the month padded with a space when it is one digit, so the
-/// field is split on whitespace. Seconds since 1970, negative for a date
-/// before 1970.
-fn asctime(s: &str) -> Option<i64> {
-    let parts: Vec<&str> = s.split_whitespace().collect();
-    let [day_name, month, day, time, year] = parts.as_slice() else { return None };
-    if !DAYS.contains(day_name) {
-        return None;
-    }
-    let month = month_number(month)?;
-    let day = day_number(day)?;
-    if year.len() != 4 || !year.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let year: i64 = year.parse().ok()?;
-    let (h, m, sec) = time_of_day(time)?;
-    if h > 23 || m > 59 || sec > 59 || day < 1 || day > days_in_month(year, month) {
-        return None;
-    }
-    Some(total_seconds(year, month, day, h, m, sec))
+/// The number of a month name in any letter case. Anything may follow the
+/// first three bytes.
+fn month_number(token: &[u8]) -> Option<u32> {
+    let name = token.get(..3)?;
+    MONTHS.iter().position(|m| m.as_bytes().eq_ignore_ascii_case(name)).map(|i| i as u32 + 1)
 }
 
-/// The day of the month, one or two digits.
-fn day_number(s: &str) -> Option<u32> {
-    if s.is_empty() || s.len() > 2 || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    s.parse().ok()
+/// A date-token delimiter (RFC 6265bis section 5.1.1).
+fn is_date_delimiter(b: u8) -> bool {
+    matches!(b, 0x09 | 0x20..=0x2f | 0x3b..=0x40 | 0x5b..=0x60 | 0x7b..=0x7e)
 }
 
-/// The number of a three-letter month name, 1 to 12.
-fn month_number(name: &str) -> Option<u32> {
-    MONTHS.iter().position(|m| *m == name).map(|i| i as u32 + 1)
-}
-
-/// The time of day `hh:mm:ss`.
-fn time_of_day(s: &str) -> Option<(i64, i64, i64)> {
-    let parts: Vec<&str> = s.split(':').collect();
-    let [h, m, sec] = parts.as_slice() else { return None };
-    if h.len() != 2 || m.len() != 2 || sec.len() != 2
-        || !h.bytes().all(|b| b.is_ascii_digit())
-        || !m.bytes().all(|b| b.is_ascii_digit())
-        || !sec.bytes().all(|b| b.is_ascii_digit())
-    {
+/// One to `max` leading digits, followed by the end or a non-digit. The
+/// second return value is the number of digits read.
+fn number(token: &[u8], max: usize) -> Option<(u32, usize)> {
+    let digits = token.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 || digits > max {
         return None;
     }
-    Some((h.parse().ok()?, m.parse().ok()?, sec.parse().ok()?))
+    let n = token[..digits].iter().fold(0, |n, b| n * 10 + u32::from(b - b'0'));
+    Some((n, digits))
 }
 
 /// Seconds since 1970 of a validated date and time, saturating instead of
@@ -528,30 +532,6 @@ fn total_seconds(year: i64, month: u32, day: u32, h: i64, m: i64, sec: i64) -> i
         .saturating_add(h * 3600)
         .saturating_add(m * 60)
         .saturating_add(sec)
-}
-
-/// The four-digit year of an obs-date two-digit year, by the 50-year rule
-/// of RFC 9110 section 5.6.7: a year that appears to be more than 50
-/// years in the future against the caller's clock is the most recent past
-/// year with the same last two digits.
-fn obs_year(two_digits: i64, now: u64) -> i64 {
-    let year = civil_year((now / 86_400) as i64);
-    let candidate = year / 100 * 100 + two_digits;
-    if candidate > year + 50 { candidate - 100 } else { candidate }
-}
-
-/// The year of a number of days since 1970-01-01: the inverse of
-/// `days_from_civil`, after Howard Hinnant's `civil_from_days`.
-fn civil_year(days: i64) -> i64 {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
-    if m <= 2 { y + 1 } else { y }
 }
 
 /// Days from 1970-01-01 to `year`-`month`-`day`, by the Gregorian

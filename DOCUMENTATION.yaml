@@ -19,8 +19,7 @@ body:
     TODO.yaml: Open work only.
     FUNCTIONALITY-CHECKLIST.yaml: Every feature next to Rust's, Yes or No; the only ledger of missing features.
     MYTHOS-QUESTIONS.yaml: Open questions batched for one Mythos consultation.
-    AUDIT.yaml: Lanes over every source area; open findings only.
-    AUDIT-LOCK.yaml: Release readiness.
+    AUDIT.yaml: Lanes over every source area, open findings only, and whether a release may go out.
     OPTIMIZE.yaml: /optimize rulings, one status each.
     SECURITY.yaml: Security rules, each bound to the check that keeps it true.
     ARCHITECTURE.yaml: Structural rules for the stack crates and the fork, each bound to its check.

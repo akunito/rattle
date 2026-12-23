@@ -18,6 +18,9 @@ What it refuses:
   - an evidence path or test_file that git does not track, or a test_file
     that does not contain test_name
   - an owner state without owner_decision, or "Others" without a reason
+  - done_steps without open_steps or the other way round, an empty or repeated
+    step, or steps on a row that is not "No"
+  - a web_test or macos_test (path::name) that is not there, or on an open row
   - totals stored in the file (meta.row_count, meta.openrattle_state_counts).
     Every pull request that added a row or changed a state rewrote the same
     few lines, so any two of them conflicted there; --count prints the totals
@@ -43,7 +46,9 @@ NAME = "FUNCTIONALITY-CHECKLIST.yaml"
 FIELDS = {
     "id", "area", "feature", "rust", "openrattle", "origin", "evidence",
     "test_file", "test_name", "issue", "reason", "owner_decision", "achieved_at", "renamed_from",
+    "done_steps", "open_steps", "web_test", "macos_test",
 }
+STEPS = ("done_steps", "open_steps")
 OWNER_STATES = {"Owner don't need it", "Owner added function", "Owner override"}
 TOTALS = ("row_count", "openrattle_state_counts")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -201,6 +206,21 @@ def problems(meta: dict, rows: list[dict], files: set[str]) -> list[str]:
                 out.append(f"{where} test_file {test_file} is not tracked")
             elif not contains_test(ROOT / test_file, row.get("test_name")):
                 out.append(f"{where} {test_file} does not contain {row.get('test_name')!r}")
+        if any(key in row for key in STEPS):
+            steps = [row.get(key) for key in STEPS]
+            if state != "No":
+                out.append(f"{where} only a No row has steps left; remove done_steps and open_steps")
+            elif not all(isinstance(s, list) and s for s in steps):
+                out.append(f"{where} a part-done row needs both done_steps and open_steps, each with a step")
+            elif len(set(steps[0] + steps[1])) != len(steps[0] + steps[1]):
+                out.append(f"{where} a step is listed twice")
+        for key in ("web_test", "macos_test"):
+            if key in row:
+                path, _, name = str(row[key]).partition("::")
+                if not done:
+                    out.append(f"{where} {key} belongs on a finished row")
+                elif path not in files or not contains_test(ROOT / path, name):
+                    out.append(f"{where} {key} {row[key]} names no test that is there")
     for key in meta.get("stored_totals", []):
         out.append(
             f"meta.{key} stores a total: two pull requests that each change a row then conflict on it; "

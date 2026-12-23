@@ -37,11 +37,12 @@ const el = (tag) => {
   for (const k of ["innerHTML", "outerHTML"]) Object.defineProperty(n, k, { set() { throw new Error("HTML written"); } });
   return n;
 };
+const at = job.box ?? "#tables";
 const box = el("div");
-box.attrs = { id: "tables", "data-tables": job.has, "data-as-of": job.at };
+box.attrs = { id: at.slice(1), "data-tables": job.has, "data-as-of": job.at };
 const head = el("h3"); head.append({ text: "Runs" }); head.y = -40; box.append(head);
 const doc = {
-  querySelector: (q) => (q === "#tables" && !job.no_box ? box : null),
+  querySelector: (q) => (q === at && !job.no_box ? box : null),
   createElement: (tag) => { const n = el(tag); if (/^h[34]$/.test(tag)) n.y = 25; return n; },
   createTextNode: (text) => ({ text }),
 };
@@ -53,7 +54,7 @@ const get = async (url, init) => {
   return { ok: (job.status ?? 200) === 200, json: async () => (typeof job.file === "string" ? JSON.parse(job.file) : job.file) };
 };
 const out = (n) => (n.children ? [n.tagName.toLowerCase(), n.attrs, n.children.map(out)] : n.text);
-live.load(doc, get, win).then((done) => console.log(JSON.stringify({ done, events, scrolls, asked, attrs: box.attrs, nodes: box.children.map(out) })));
+live.load(doc, get, win, at).then((done) => console.log(JSON.stringify({ done, events, scrolls, asked, attrs: box.attrs, nodes: box.children.map(out) })));
 """
 
 
@@ -83,6 +84,13 @@ class LiveTables(unittest.TestCase):
         self.assertEqual(got["scrolls"], [65])  # the heading above the window's top stays where it was
         self.assertEqual(got["asked"], [{"url": f"{sm.PICTURES}/tables.json",
                                          "init": {"credentials": "omit", "referrerPolicy": "no-referrer"}}])
+
+    def test_the_table_beside_the_original_rattle_has_its_own_file_and_box(self):
+        block = sm.original(sm.build(ROOT), "html")
+        got = self.load({"version": 1, "as_of": NEW, "tables": sm.digest(block), "nodes": sm.Tree(block).nodes}, box="#original-table")
+        self.assertTrue(got["done"])
+        self.assertEqual(got["nodes"], sm.Tree(block).nodes)
+        self.assertEqual(got["asked"][0]["url"], f"{sm.PICTURES}/original.json")
 
     def test_the_page_keeps_its_tables_when_the_file_is_not_newer_or_fails(self):
         for job in ({"file": tables(OLD)}, {"file": tables("2026-12-21T01:00:00Z")}, {"file": tables(), "has": tables()["tables"]},

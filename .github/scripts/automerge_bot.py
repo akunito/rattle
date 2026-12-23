@@ -241,6 +241,13 @@ def hold_text(reasons):
 
 # ---------- approve-ci ----------
 
+def own_branch(raw):
+    """Is this pull request (as the API gives it) the bot's own checklist branch?"""
+    return G.is_reconcile({"head_ref": raw["head"]["ref"],
+                           "same_repo": (raw["head"].get("repo") or {}).get("full_name") == REPO,
+                           "author_login": raw["user"]["login"]})
+
+
 def approve_ci():
     ctx = base_context()
     waiting = gh_pages(f"repos/{REPO}/actions/runs?status=action_required&per_page=100")
@@ -263,6 +270,11 @@ def approve_ci():
             continue
         number = raw["number"]
         uid = str(raw["user"]["id"])
+        if own_branch(raw):
+            # reconcile() starts this branch's checks itself; the runs GitHub holds
+            # back for it are spares, and the bot is nobody's first contribution.
+            log(f"approve-ci: #{number} run {run['id']} is the bot's own branch; left alone")
+            continue
         if run["head_sha"] in done:
             reasons = set()
         else:
