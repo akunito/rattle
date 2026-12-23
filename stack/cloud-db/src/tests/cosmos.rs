@@ -181,6 +181,25 @@ fn a_read_sees_the_writes_before_it() {
 }
 
 #[test]
+fn a_container_that_was_made_again_can_be_read_again() {
+    let behind = (404, "x-ms-substatus: 1002\r\nx-ms-session-token: 0:-1#2\r\n", "");
+    let answers = [(200, "x-ms-session-token: 0:-1#9\r\n", ITEM), behind, behind, (200, "x-ms-session-token: 0:-1#3\r\n", ITEM), (200, "", ITEM)];
+    let (got, ()) = ask_all(&answers, |c| {
+        c.get(&london(), "ada").unwrap();
+        // Asking again is no help.
+        for _ in 0..2 {
+            assert_eq!(c.get(&london(), "ada"), Err(Error::Busy));
+        }
+        c.forget_session();
+        for _ in 0..2 {
+            c.get(&london(), "ada").unwrap();
+        }
+    });
+    let sent: Vec<_> = got.iter().map(|got| got.field("x-ms-session-token")).collect();
+    assert_eq!(sent, [None, Some("0:-1#9"), Some("0:-1#9"), None, Some("0:-1#3")]);
+}
+
+#[test]
 fn the_sessions_of_old_parts_are_dropped() {
     let many = |from: usize, to: usize| (from..to).map(|n| format!("{n}:1")).collect::<Vec<_>>().join(",");
     let (full, more) = (format!("x-ms-session-token: {}\r\n", many(0, 128)), "x-ms-session-token: 5:2,128:1\r\n");
