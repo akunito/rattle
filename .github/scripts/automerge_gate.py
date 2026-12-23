@@ -275,7 +275,53 @@ def merge_result(base, head, cwd=ROOT):
     return _git(["merge-tree", "--write-tree", "--no-messages", base, head], cwd).split()[0].decode("ascii")
 
 
+<<<<<<< HEAD
 def collect(base, head, cwd=ROOT, max_files=None, max_bytes=None):
+=======
+# The lists tools/maintainer/land-pr.sh merges by itself when they conflict
+# (test_land_pr.py holds the two in step).
+SELF_MERGING = ("FORK-CHANGES.yaml", "MISTAKES.yaml", "REDTEST-CHECKLIST.yaml")
+PLAIN_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+-]*\Z")
+CONFLICTS_SHOWN = 10
+
+
+def conflicts(base, head, cwd=ROOT):
+    """The files in which merging head into base conflicts, sorted; [] when it
+    merges cleanly. Raises when git cannot answer."""
+    done = subprocess.run(["git", "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only",
+                           "--no-messages", "-z", base, head], cwd=cwd, capture_output=True)
+    if done.returncode == 0:
+        return []
+    # On a conflict git exits 1 and prints the tree's name, then each file that
+    # conflicts. It also exits 1, printing nothing, for a commit it cannot find.
+    fields = done.stdout.split(b"\0")
+    if done.returncode != 1 or not re.fullmatch(rb"[0-9a-f]{40,64}", fields[0]):
+        raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    return sorted({f.decode("utf-8", "surrogateescape") for f in fields[1:] if f})
+
+
+def conflict_text(files):
+    """What the bot tells the author of a pull request that conflicts with
+    main: in which files, and whose move it is. Pure.
+
+    A file name is the author's own text and would be read as Markdown, so
+    only a plain name is shown; the others are counted.
+    """
+    shown = [f for f in files if PLAIN_PATH.match(f)][:CONFLICTS_SHOWN]
+    rest = len(files) - len(shown)
+    lines = [f"- `{f}`" for f in shown] + ([f"- and {rest} more"] if rest else [])
+    text = ("This pull request conflicts with `main` in:\n\n" + "\n".join(lines)
+            + "\n\nGitHub runs no checks on a pull request that conflicts, so nothing here moves until the conflict is gone.\n\n")
+    if all(f in SELF_MERGING for f in files):
+        return text + ("Each of these is a list that the maintainers' landing script merges by itself, so a maintainer "
+                       "can land this as it is, and you don't need to do anything. To start the checks sooner, merge "
+                       "`main` into your branch yourself and push.")
+    return text + ("This one is your move: merge `main` into your branch, resolve the files above, and push. "
+                   "The checks start again on that push.")
+
+
+def collect(base, head, cwd=ROOT, max_files=None):
+>>>>>>> refs/up/main
     """What merging head into base changes, file by file, read as data.
 
     Returns a list of dicts: path, status, old_mode, new_mode, data (bytes or

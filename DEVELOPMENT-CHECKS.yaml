@@ -20,7 +20,7 @@ scripts:
   first_proof.py: Keeps antt/docs/first-proof.md true.
   flaky_tests.py: Refuses a stack test with a tight clock or a temporary folder shared by all tests of its process.
   floor_docs.py: Fails a floor document that is missing, a rule with no check, or a root document DOCUMENTATION.yaml does not list.
-  fork_changes.py: Checks FORK-CHANGES.yaml against the real diff from upstream.
+  fork_changes.py: Checks FORK-CHANGES.yaml and the files of fork-changes/ against the real diff from upstream.
   fork_table.py: Rebuilds the site's fork comparison table.
   free_ports.py: Refuses a test port taken from a dropped listener.
   functionality_checklist.py: Keeps FUNCTIONALITY-CHECKLIST.yaml honest.

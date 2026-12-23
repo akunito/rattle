@@ -129,6 +129,8 @@ pub from Rattle.std.crate.invariants.Hashed {𝓁} use
 pub from Rattle.std.crate.invariants.Heap {𝓁} use
     collections-binary_heap-make_heap, collections-binary_heap-mend_from,
     collections-binary_heap-push_each, lang-rust-collections-binary_heap-Peeked-is_parametric,
+    lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from,
+    lang-rust-collections-binary_heap-make_heap,
     collections-binary_heap-sifting-lower_root-closure-1-FnOnce-call_once,
     collections-binary_heap-sifting-raise-closure-1-FnOnce-call_once
 pub from Rattle.std.crate.invariants.Rows {𝓁} use

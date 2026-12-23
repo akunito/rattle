@@ -33,6 +33,8 @@ BOX_MARK = "<!-- automerge-box -->"
 BOX_STEP = "Its author ran tools/check.py (the line in the description)"  # its name in every workflow
 MERGED_MARK = "<!-- automerge-merged -->"
 CLEARED = "Update: the earlier reasons have cleared. Nothing blocks this PR on the bot's side now."
+CONFLICT_MARK = "<!-- automerge-conflict -->"
+CONFLICT_GONE = "Update: this pull request no longer conflicts with main."
 
 
 def log(msg):
@@ -221,17 +223,46 @@ def say(number, body, mark=MARK):
     gh(f"repos/{REPO}/issues/{number}/comments", "-X", "POST", "--input", "-", data={"body": body})
 
 
-def clear(number):
+def clear(number, mark=MARK, text=CLEARED):
     """Mark an earlier hold comment as cleared, so it no longer reads as blocking."""
     for c in bot_comments(number):
         body = c.get("body") or ""
-        if body.startswith(MARK + "\n") and CLEARED not in body:
+        if body.startswith(mark + "\n") and text not in body:
             if not acting():
                 log(f"  #{number}: would mark the hold comment cleared")
                 return
             gh(f"repos/{REPO}/issues/comments/{c['id']}", "-X", "PATCH", "--input", "-",
-               data={"body": f"{MARK}\n{CLEARED}"})
+               data={"body": f"{mark}\n{text}"})
             return
+
+
+def note_conflict(number, facts):
+    """Tell the author of a pull request that conflicts with main in which
+    files and whose move it is, and take that back once it merges cleanly.
+    True when it conflicts and its author was told.
+
+    GitHub runs no checks on such a pull request and tells its author nothing,
+    and the bot's hold comment said only that it could not read the change and
+    that the author need not do anything (23 Dec 2026: 46 of 63 open pull
+    requests conflicted). This only comments: the verdict is judge()'s.
+    """
+    if facts["state"] != "open" or facts["draft"] or facts["base_ref"] != "main" or facts["mergeable"] is None:
+        return False
+    if facts["mergeable"]:
+        clear(number, CONFLICT_MARK, CONFLICT_GONE)
+        return False
+    try:
+        ref = fetch_head(number)
+        if git("rev-parse", ref).stdout.strip() != facts["head_sha"]:
+            return False  # a newer push: judged next run
+        files = G.conflicts("origin/main", ref, ROOT)
+    except subprocess.CalledProcessError as e:
+        log(f"  #{number}: could not list its conflicts ({e})")
+        return False
+    if not files:
+        return False
+    say(number, G.conflict_text(files), mark=CONFLICT_MARK)
+    return True
 
 
 def hold_text(reasons):
@@ -511,6 +542,7 @@ def merge():
             log(f"merge: #{number} unreadable: {e.stderr.strip()[:200]}")
             continue
         reconcile_case = G.is_reconcile(facts)
+        conflicting = not reconcile_case and note_conflict(number, facts)
         # A stale REDTEST-CHECKLIST.yaml on main holds nothing: it is one
         # generated file, and the next land-pr or checklist PR refreshes it.
         if merged >= policy["merges_per_run"]:
@@ -530,7 +562,8 @@ def merge():
             verdict, reasons = "hold", ["merged-tree"]
         rows.append((number, verdict, reasons))
         if verdict != "auto":
-            durable = [r for r in reasons if r not in G.TRANSIENT]
+            # A conflict is why the bot could not read it, and its own comment says so.
+            durable = [r for r in reasons if r not in G.TRANSIENT and not (conflicting and r == "unreadable")]
             if durable and not reconcile_case:
                 say(number, hold_text(durable))
             elif not reconcile_case:

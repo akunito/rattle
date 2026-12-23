@@ -436,7 +436,9 @@ rows:
     rust: "libc and io-uring crates"
     openrattle: "No"
     issue: 239
-    reason: "REFERENCE.md: os::linux has only some system calls."
+    reason: "library/mapped gives each block its own pages. Protecting pages, mapping files and io_uring are missing."
+    done_steps: [an allocator of mapped pages]
+    open_steps: [mprotect, file mappings, io_uring]
   - id: lib-async-executor
     area: library
     feature: "An async runtime: executor, timers and non-blocking sockets"
@@ -2669,7 +2671,9 @@ rows:
     rust: "-C instrument-coverage, cargo llvm-cov"
     openrattle: "No"
     issue: 880
-    reason: "The backend emits no coverage counters."
+    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. It stays No: it covers no tests, it counts neither how often a line ran nor match arms without braces, and CI does not run a marked program from the real compiler."
+    done_steps: [a report of the lines that a program ran, an lcov file]
+    open_steps: [coverage of tests, how often a line ran, match arms and closures without braces, a CI test with the real compiler]
   - id: tool-fuzzing
     area: tooling
     feature: "Fuzz testing of a user's crate"
@@ -3200,37 +3204,46 @@ rows:
     area: tooling
     feature: "Print the dependency graph"
     rust: "cargo tree"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no tree command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle]
+    test_file: stack/cargo-rattle/tests/test_tree.py
+    test_name: test_the_tree_is_drawn_like_cargo_tree
+    achieved_at: 2026-12-22
   - id: tool-cargo-vendor
     area: tooling
     feature: "Copy every dependency's source into the repo"
     rust: "cargo vendor"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no vendor command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle]
+    test_file: stack/cargo-rattle/tests/test_vendor.py
+    test_name: test_every_package_is_copied_into_its_folder_and_the_paths_are_printed
+    achieved_at: 2026-12-22
   - id: tool-cargo-install
     area: tooling
     feature: "Build and install a binary package"
     rust: "cargo install"
     openrattle: "No"
     issue: 897
-    reason: "stack/cargo-rattle has no install command."
+    reason: "`cargo rattle install` builds a program in a local module with Bazel and copies it; it cannot install a package by name yet."
   - id: tool-cargo-update
     area: tooling
     feature: "Move dependencies to newer versions within their bounds"
     rust: "cargo update"
     openrattle: "No"
     issue: 897
-    reason: "Dependencies are pinned by sha256 and changed by hand."
+    reason: "`cargo rattle update` works against an index folder; the public index holds no package yet (#405)."
   - id: tool-cargo-metadata
     area: tooling
     feature: "Machine-readable package and dependency data"
     rust: "cargo metadata"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no metadata command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle]
+    test_file: stack/cargo-rattle/tests/test_metadata.py
+    test_name: test_format_version_and_one_line
+    achieved_at: 2026-12-22
 
   # ------------------------------------------------------------------
   # frontend, cloud and compute in detail: one row per input, control and
@@ -3870,21 +3883,27 @@ rows:
     rust: "community runtimes"
     openrattle: "No"
     issue: 1421
-    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+    reason: "stack/serverless serves requests and CloudEvents, tested against a stand-in that sends what the public documentation describes (src/tests/clouds.rs). It has never run on Google Cloud."
+    done_steps: [the loop and its test on one machine]
+    open_steps: [a run on Cloud Run]
   - id: infra-functions-azure
     area: cloud
     feature: "Azure: serverless functions"
     rust: "community runtimes"
     openrattle: "No"
     issue: 1421
-    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+    reason: "stack/serverless serves the custom handler of the Functions host, tested against a stand-in that sends what the public documentation describes (src/tests/clouds.rs). It has never run on Azure."
+    done_steps: [the loop and its test on one machine]
+    open_steps: [a run in the Azure Functions host]
   - id: infra-functions-oracle
     area: cloud
     feature: "Oracle Cloud: serverless functions"
     rust: "community runtimes"
     openrattle: "No"
     issue: 1421
-    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+    reason: "stack/serverless serves the container contract of Fn, tested against a stand-in that sends what the public documentation describes (src/tests/clouds.rs). It has never run on Oracle Cloud."
+    done_steps: [the loop and its test on one machine]
+    open_steps: [a run on Oracle Cloud]
   - id: infra-postgres-managed
     area: cloud
     feature: "Managed Postgres on each cloud, over TLS"
@@ -4170,9 +4189,14 @@ rows:
     area: cloud
     feature: "AI models hosted by a cloud, called from a server"
     rust: "the cloud SDKs"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ai-models/src/lib.rs, stack/ai-models/src/stream.rs, stack/ai-models/README.md]
+    test_file: stack/ai-models/src/tests.rs
+    test_name: a_recorded_answer_is_read_whole_and_streamed
     issue: 1431
-    reason: "No client yet."
+    reason: "The chat completions API, whole or streamed, tested against answers recorded from vLLM; no answer of a hosted service has been read yet."
+    achieved_at: 2026-12-23
   - id: infra-spanner
     area: cloud
     feature: "Google Cloud: Spanner database"

@@ -2,13 +2,16 @@
 # .github/scripts/fork_changes.py checks this list against the real diff from upstream (CI and the pre-push hook).
 # Each entry under files is one line of JSON, so two pull requests that add entries merge by keeping both lines.
 # A file may have several rows, one reason each: add a row of your own, and leave the rows that are there alone.
+# A pull request may put its rows in a file of its own, fork-changes/NAME.yaml (the line `files:`, then rows like
+# the ones here), and leave this file alone: rows added at the end here conflict with every other open pull request
+# that adds some, and two files with different names never conflict. The check reads all of them as one list.
 schema: fork-changes-v1
 document: FORK-CHANGES
 title: What this fork changes in upstream's files
 purpose: "Open Rattle adds files freely, but every file it edits, renames or deletes from anthropics/rattle (https://github.com/anthropics/rattle) is listed here with the reason. Each one can conflict when we merge upstream, and Apache 2.0 section 4(b) asks that changed files say so."
 rules:
   wrap-dont-edit: Prefer a new file to an edit of an upstream file.
-  same-pr: "An edit, rename or delete of an upstream file adds an entry here in the same PR."
+  same-pr: "An edit, rename or delete of an upstream file adds an entry in the same PR: here, or in a file of the PR's own, fork-changes/NAME.yaml, named after its branch."
   add-dont-rewrite: "A second edit of a file adds a second row with its own reason; rewriting a row that is there makes every other open PR that touches it conflict. The check refuses a reason said twice for one file."
   drop-when-upstream-takes-it: When upstream takes one of these changes, the entry goes away.
   check: python3 -B .github/scripts/fork_changes.py refs/upstream/main
@@ -918,6 +921,19 @@ files:
   - {"path": "rattle/library/std/proofs/Invariants.antt", "change": "edited", "why": "Export it (#1356)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "The plain `Condvar` has `wait_timeout` and `wait_timeout_while` (#1356)"}
   - {"path": "rattle/library/std/specs/Allows.antt", "change": "edited", "why": "The timed waits of the plain `Condvar` read the clock (#1356)"}
+  - {"path": "rattle/library/std/src/lang/rust/collections/btree_map.rt", "change": "edited", "why": "Contracts for the Rust dialect's `BTreeMap`: reads in order, first and last, `retain`, `append`, `split_off` and conversions (#235)"}
+  - {"path": "rattle/library/std/src/lang/rust/collections/btree_set.rt", "change": "edited", "why": "Contracts for the Rust dialect's `BTreeSet`, as for its map (#235)"}
+  - {"path": "rattle/library/third_party/hashbrown/std/src/collections/hash_map/loose.rt", "change": "edited", "why": "Contracts for what `LooseMap` does without looking up a key: iterators, `drain`, `clear`, `retain`, `capacity` (#235)"}
+  - {"path": "rattle/library/third_party/hashbrown/std/src/lang/rust/collections/hash_set.rt", "change": "edited", "why": "Contracts for the same methods of the Rust dialect's `HashSet` (#235)"}
+  - {"path": "rattle/library/third_party/rust/std/src/lang/rust/collections/hash_map.rt", "change": "edited", "why": "Contracts for the same methods of the Rust dialect's `HashMap` (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections/Sorted/Map.antt", "change": "edited", "why": "`last_key` is public, for the sets of the Rust dialect (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections.antt", "change": "edited", "why": "`pub mod LooseHeap` and `pub mod LooseSets`: the answers of the Rust dialect's collections (#235)"}
+  - {"path": "rattle/library/third_party/rust/std/src/collections/binary_heap/sifting.rt", "change": "edited", "why": "`sink` says that it keeps the elements (#235)"}
+  - {"path": "rattle/library/third_party/rust/std/src/lang/rust/collections/binary_heap.rt", "change": "edited", "why": "Contracts for the Rust dialect's `BinaryHeap`: which elements it holds; its order still has none (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections/Heap.antt", "change": "edited", "why": "Three lemmas on lists and permutations are public, for the heap of the Rust dialect (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections/Mending.antt", "change": "edited", "why": "`either_first` is public, for the heap of the Rust dialect (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections/Sinking.antt", "change": "edited", "why": "`permutes` is public, for the heap of the Rust dialect (#235)"}
+  - {"path": "rattle/library/std/proofs/Invariants/Heap.antt", "change": "edited", "why": "Loop invariants of the Rust dialect's heap (#235)"}
   - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Reject a leading plus in size arguments, as antt check does"}
   - {"path": "antt/crates/antt-core/tests/core/honest.rs", "change": "edited", "why": "Check that all three size options reject a leading plus with exit status 2"}
   - {"path": "rattle/tests/language/long_tuples/src/main.rt", "change": "edited", "why": "The default of a tuple is that of one with twelve fields, the most that has `Default` (#1493)"}
@@ -925,3 +941,7 @@ files:
   - {"path": "rattle/tests/library/net/BUILD.bazel", "change": "edited", "why": "The test `unix_sockets`: listeners and datagrams named by paths (#1493)"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/lib.rt", "change": "edited", "why": "The tests of a derived impl's header, `derived_headers` (#113)"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "`expand` is shared with the tests of a derived impl's header (#113)"}
+  - {"path": "antt/crates/antt-elab/src/tests/words.rs", "change": "edited", "why": "Exercise instance and instances after spaces, qualified names and similar suffixes"}
+  - {"path": "antt/tools/words/words.json", "change": "edited", "why": "Record the lexer readings of those six instance examples"}
+  - {"path": "antt/tools/antt_words.py", "change": "edited", "why": "Match a whole let or pub before an instance keyword even across extra spaces"}
+  - {"path": "antt/editors/antt.tmLanguage.json", "change": "edited", "why": "Regenerate the TextMate rules for instance and instances"}

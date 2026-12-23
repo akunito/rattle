@@ -177,6 +177,22 @@ CONTROLS = [
     # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
     ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
      "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
+    # The author of a pull request that conflicts in code is told to wait for a maintainer.
+    (G, "    if all(f in SELF_MERGING for f in files):\n", "    if files:\n",
+     "test_automerge_gate", ("test_a_conflict_in_code_is_the_authors_move",
+                             "test_a_file_name_that_is_not_plain_is_counted_and_not_shown")),
+    # A file name the author chose is written into the bot's comment as it is.
+    (G, "shown = [f for f in files if PLAIN_PATH.match(f)][:CONFLICTS_SHOWN]", "shown = list(files)[:CONFLICTS_SHOWN]",
+     "test_automerge_gate", "test_a_file_name_that_is_not_plain_is_counted_and_not_shown"),
+    # A commit git cannot find reads as a pull request with no conflict.
+    (G, '    if done.returncode != 1 or not re.fullmatch(rb"[0-9a-f]{40,64}", fields[0]):\n', "    if done.returncode != 1:\n",
+     "test_automerge_gate", "test_a_commit_that_is_not_there_is_an_error_not_a_clean_merge"),
+    # A conflict is still called unreadable, with nothing for its author to do.
+    ("scripts/automerge_bot.py", ' and not (conflicting and r == "unreadable")]', "]",
+     "test_automerge_bot", "test_a_conflict_is_not_also_called_unreadable_with_nothing_to_do"),
+    # The conflict comment stays after the conflict is gone.
+    ("scripts/automerge_bot.py", "        clear(number, CONFLICT_MARK, CONFLICT_GONE)\n", "        clear(number)\n",
+     "test_automerge_bot", "test_it_is_taken_back_once_the_pull_request_merges_cleanly"),
     # The sweep force-cancels every run it cancelled, runs of main included.
     (Q, "forced = {run_id for run_id, _, force in todo if force is True}",
         "forced = {run_id for run_id, _, _ in todo}",
@@ -334,6 +350,18 @@ CONTROLS = [
     # ci-ok stops reporting on a cancelled or failed run.
     (ANTT, "    name: ci-ok\n    if: always()\n", "    name: ci-ok\n",
      "test_ci_queue", "test_the_required_checks_always_report"),
+    # The files of fork-changes/ are not read, so a row in one counts for nothing.
+    ("scripts/fork_changes.py", '(sorted(folder.glob("*.yaml")) if folder.is_dir() else [])', "[]",
+     "test_fork_changes_parts", ("test_a_row_in_a_file_of_the_folder_counts_like_a_row_of_the_list",
+                                 "test_a_row_for_a_file_that_no_longer_differs_is_refused_in_the_folder_too",
+                                 "test_a_reason_the_list_already_gives_is_refused_and_the_message_names_the_file",
+                                 "test_a_line_the_reader_would_skip_is_refused",
+                                 "test_tidy_takes_a_repeated_reason_out_of_the_file_that_said_it_second",
+                                 "test_two_pull_requests_with_a_file_each_merge_where_two_that_add_to_the_list_conflict")),
+    # A line of such a file that is no row is skipped in silence.
+    ("scripts/fork_changes.py", "for name, part in found[1:] for m in part_problems(name, part)]",
+        "for name, part in found[:0] for m in part_problems(name, part)]",
+     "test_fork_changes_parts", "test_a_line_the_reader_would_skip_is_refused"),
 ]
 
 
