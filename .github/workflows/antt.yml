@@ -40,10 +40,11 @@ jobs:
       antt: ${{ steps.diff.outputs.antt }}
       mac: ${{ steps.diff.outputs.mac }}
       stack: ${{ steps.diff.outputs.stack }}
-      # Which crates' negative controls run, and on how many parts (stack_scope.py).
+      # Which crates' negative controls run, on how many parts, and which browser tests (stack_scope.py).
       stack_crates: ${{ steps.diff.outputs.stack_crates }}
       stack_controls: ${{ steps.diff.outputs.stack_controls }}
       stack_parts: ${{ steps.diff.outputs.stack_parts }}
+      stack_browser: ${{ steps.diff.outputs.stack_browser }}
     steps:
       - name: A CI slot is free for this pusher (ci_slots.py)
         # All pull requests share about seven machines (.github/ci-budget.yaml).
@@ -128,7 +129,7 @@ jobs:
           echo "mac=$mac" >> "$GITHUB_OUTPUT"
           {
             echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$)')"
-            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_scope\.py$)')"
+            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_(scope|browser)\.py$)')"
           } >> "$GITHUB_OUTPUT"
           # main runs every control; a pull request only those its change can break.
           all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi
@@ -178,9 +179,10 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
     runs-on: ubuntu-latest
     # The first part builds and tests every crate; each part runs its share of
-    # the controls: 9 to 14 minutes in December 2026, so 15 cut off parts whose every
-    # control passed. More time costs no extra runner, unlike more parts.
-    timeout-minutes: 25
+    # the controls: 9 to 17 minutes in December 2026, and a limit of 15 cut off parts
+    # whose every control passed. More time costs no extra runner, unlike more parts.
+    # The daily report names a job over half its limit (ci_slots.py report).
+    timeout-minutes: 35
     # The negative controls are split over this many runners; each takes every
     # PARTS-th control (stack/controls.py --shard). The one key `part` only
     # makes the jobs: which part a job runs comes from strategy.job-index, so
@@ -214,6 +216,18 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # CRATES is split into words on purpose
           python3 -B stack/controls.py --shard "$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}" $CRATES
+      # Compile the apps of the crates in scope to WebAssembly and use them in
+      # the runner's own Chrome. In this job, so they wait for no other machine;
+      # last, and also after a red step above, so one push shows both results.
+      - name: Browser tests (the UI in headless Chrome)
+        if: ${{ !cancelled() && strategy.job-index == 0 && needs.changes.outputs.stack_browser != '' }}
+        env:
+          TESTS: ${{ needs.changes.outputs.stack_browser }}
+        run: |
+          google-chrome --version
+          rustup target add wasm32-unknown-unknown
+          # shellcheck disable=SC2086 # TESTS is split into words on purpose
+          python3 -B .github/scripts/stack_browser.py $TESTS
 
   repo:
     name: repo checks (workflows, Windows paths, fork changes)

@@ -3,11 +3,11 @@
 //! select, combobox, number field, calendar, date picker, colour picker,
 //! toggle group, toolbar, navigation menu, sidebar, data table, tree view,
 //! virtual list, scroll area, pull to refresh, resizable panels, carousel,
-//! toast, progress, loading, avatar, badge, breadcrumb and pagination. Each
-//! is a plain state value, with a `key` method for the keyboard on the ones
-//! that are operated, and a view that builds an element tree with the roles,
-//! states and relations a screen reader needs, so an app gets keyboard use,
-//! focus and announcements right by default.
+//! toast, progress, loading, avatar, badge, breadcrumb, pagination and rich
+//! text editor. Each is a plain state value, with a `key` method for the
+//! keyboard on the ones that are operated, and a view that builds an element
+//! tree with the roles, states and relations a screen reader needs, so an app
+//! gets keyboard use, focus and announcements right by default.
 //!
 //! Owns: each component's state, its keyboard behavior and its markup.
 //! Never absorbs: styling or any platform call. Every part carries
@@ -48,6 +48,7 @@ pub mod progress;
 pub mod pull_to_refresh;
 mod reply;
 pub mod resizable_panels;
+pub mod rich_text;
 pub mod roving;
 pub mod scroll_area;
 pub mod select;

@@ -2,20 +2,27 @@
 //! worker, and typing, scrolling and animations go on meanwhile.
 //!
 //! Owns: `Work`, starting and cancelling it on a channel, reading its
-//! `Outcome`, and the exports that a worker calls. Never absorbs: making the
-//! worker, which is `work.js`, or the channel rules, which stay `script`'s.
+//! `Outcome`, the future `Call` that waits for one, and the exports that a
+//! worker calls. Never absorbs: making the worker, which is `work.js`, the
+//! channel rules, which stay `script`'s, or an executor: the event on the
+//! channel tells the app to poll.
 //!
 //! A worker gets its own instance of the app's Wasm, with its own memory. So
 //! the function sees its input and nothing else: no signal, no DOM and no
 //! `thread_local` or `static` that the page has set.
 //!
-//! The property it keeps, tested in `tests/workers.rs`: a detail reads as an
-//! outcome only if it is one that a worker sends.
+//! The properties it keeps, tested in `tests/workers.rs`: a detail reads as an
+//! outcome only if it is one that a worker sends, and no `Call` waits for work
+//! that has ended or was replaced.
 
 use crate::js::Answer;
 use crate::script::{ScriptError, run};
 use json::{Value, quote};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
 
 /// A function that a worker can run. It takes and gives text, JSON for
 /// instance, and has nothing captured, so the worker needs only its index.
@@ -57,12 +64,142 @@ pub fn snippet(index: usize, input: &str) -> String {
 /// `Outcome` comes back on `channel`. Work that still runs on that channel
 /// is stopped without an outcome, and so is all work when the app stops.
 pub fn start(channel: &str, work: Work, input: &str) -> Result<(), ScriptError> {
-    run(channel, &snippet(work as usize, input))
+    run(channel, &snippet(work as usize, input))?;
+    // The page tells nobody of work that was replaced.
+    if let Some(replaced) = take(channel) {
+        settle(&replaced, Err(Failure::Cancelled));
+    }
+    Ok(())
 }
 
-/// Stops the work on `channel`, which answers `Cancelled`.
+/// Stops the work on `channel`, which answers `Cancelled`, unless the same
+/// event puts something else there.
 pub fn cancel(channel: &str) -> Result<(), ScriptError> {
-    run(channel, "return null;")
+    // An answer now would be taken for that of the new work.
+    run(channel, "return channel.signal.aborted ? new Promise(() => {}) : null;")
+}
+
+/// Why a `Call` has no output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// `cancel` ended the work, or other work took its channel.
+    Cancelled,
+    /// The function panicked, or the page can start no worker.
+    Failed(String),
+    /// It was never sent to the page.
+    NotStarted(ScriptError),
+}
+
+#[derive(Default)]
+pub(crate) struct Slot {
+    result: Option<Result<String, Failure>>,
+    waker: Option<Waker>,
+}
+
+type Reply = Rc<RefCell<Slot>>;
+
+/// The calls of one app that wait for their work, by channel.
+pub(crate) type Calls = BTreeMap<String, Reply>;
+
+thread_local! {
+    static WAITING: RefCell<Calls> = const { RefCell::new(BTreeMap::new()) };
+    // Set by the first call, so that an app without one does not carry the
+    // code that reads an answer.
+    static ARRIVED: Cell<Option<fn(&str, &str)>> = const { Cell::new(None) };
+}
+
+/// Puts the calls of the app that runs next in place of those that wait now.
+pub(crate) fn exchange(next: Calls) -> Calls {
+    WAITING.replace(next)
+}
+
+fn take(channel: &str) -> Option<Reply> {
+    WAITING.with_borrow_mut(|waiting| waiting.remove(channel))
+}
+
+fn settle(reply: &Reply, result: Result<String, Failure>) {
+    let mut slot = reply.borrow_mut();
+    slot.result = Some(result);
+    if let Some(waker) = slot.waker.take() {
+        drop(slot);
+        waker.wake();
+    }
+}
+
+/// An event reached the app: the call that waits for it is done before any
+/// handler runs.
+pub(crate) fn arrived(channel: &str, detail: &str) {
+    if let Some(read) = ARRIVED.get() {
+        read(channel, detail);
+    }
+}
+
+fn finish(channel: &str, detail: &str) {
+    let Some(outcome) = Outcome::read(detail) else { return };
+    if let Some(reply) = take(channel) {
+        settle(&reply, match outcome {
+            Outcome::Done(output) => Ok(output),
+            Outcome::Cancelled => Err(Failure::Cancelled),
+            Outcome::Failed(why) => Err(Failure::Failed(why)),
+        });
+    }
+}
+
+/// The future of work in a worker, made by `call`. Keep it with the
+/// component, in a `ui_state::action::Action` for instance: dropping it stops
+/// the work.
+pub struct Call {
+    channel: String,
+    reply: Reply,
+}
+
+/// `start` as a future. It is ready when the event on `channel` arrives, so
+/// poll it in the handler of that event. A channel has one call at a time: a
+/// new one, or `start`, ends the earlier one with `Failure::Cancelled`.
+pub fn call(channel: &str, work: Work, input: &str) -> Call {
+    let call = Call { channel: channel.to_owned(), reply: Reply::default() };
+    match start(channel, work, input) {
+        Ok(()) => {
+            ARRIVED.set(Some(finish));
+            WAITING.with_borrow_mut(|waiting| waiting.insert(call.channel.clone(), Rc::clone(&call.reply)));
+        }
+        Err(error) => settle(&call.reply, Err(Failure::NotStarted(error))),
+    }
+    call
+}
+
+impl Future for Call {
+    type Output = Result<String, Failure>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut slot = self.reply.borrow_mut();
+        match slot.result.take() {
+            Some(result) => Poll::Ready(result),
+            None => {
+                slot.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        // Only the call that waits on the channel may stop what runs there.
+        // Nothing waits once the thread, and its list with it, is ending.
+        let waits = WAITING.try_with(|waiting| {
+            let mut waiting = waiting.borrow_mut();
+            let mine = waiting.get(&self.channel).is_some_and(|reply| Rc::ptr_eq(reply, &self.reply));
+            if mine {
+                waiting.remove(&self.channel);
+            }
+            mine
+        });
+        if waits == Ok(true) {
+            // Outside an event the app is ending, and its work with it.
+            let _ = cancel(&self.channel);
+        }
+    }
 }
 
 thread_local! {
