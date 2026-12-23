@@ -38,6 +38,8 @@ class Port(unittest.TestCase):
             text = (ROOT / "rattle/compiler/cli/rattle/src" / name).read_text(encoding="utf-8")
             branch = text[text.index("if let Some(os) = arm64_os {"):]
             branch = branch[:branch.index("\n    }\n")]
+            # Two crates with the same id are refused before anything is written, as on x86-64.
+            self.assertRegex(branch, r"arm64_image[\s\S]*ids\.with_own\(\)\?;[\s\S]*disk::write", name)
             self.assertRegex(branch, r"note_unproved_code\(\)\?;[\s\S]*disk::write_executable_bytes", name)
 
     def test_the_self_test_looks_for_that_note(self):
@@ -45,6 +47,21 @@ class Port(unittest.TestCase):
                          (ROOT / "rattle/compiler/cli/rattle/src/proved.rt").read_text(encoding="utf-8"))
         script = (ROOT / "rattle/bootstrap/macos/rattle-macos").read_text(encoding="utf-8")
         self.assertIn(f'ARM64_NOTE = "{note[1]}"', script)
+
+
+    def test_the_unmapped_system_calls_are_those_listed(self):
+        """A call that isn't mapped returns ENOSYS on a Mac. When you map one, take its line out of the list."""
+        read = lambda path: (ROOT / "rattle" / path).read_text(encoding="utf-8")  # noqa: E731
+        calls = re.findall(r'^    \("([a-z0-9_]+)", *\d+, *\d+\),', read("compiler/backend/runtime/src/calls.rt"), re.M)
+        lookup = read("compiler/backend/arm64/src/darwin.rt").split("pub fn lookup_syscall", 1)[1]
+        mapped = re.findall(r'"([a-z0-9_]+)"', lookup.split("_ => CallKind::Enosys", 1)[0])
+        listed = read("bootstrap/macos/unmapped_calls.txt").split()
+        self.assertEqual(len(mapped), len(set(mapped)))
+        self.assertEqual([call for call in calls if call not in mapped], listed)
+        # Without this, dropping a mapping and listing the call would pass.
+        self.assertLessEqual(len(listed), 237, "a call that worked on a Mac no longer does")
+        self.assertIn(f"names {len(calls)} Linux system calls", read("bootstrap/macos/README.md"))
+        self.assertIn(f"On a Mac, {len(calls) - len(listed)} of them", read("bootstrap/macos/README.md"))
 
 
 if __name__ == "__main__":
