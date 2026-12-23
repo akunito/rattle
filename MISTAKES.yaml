@@ -28,6 +28,8 @@ enforcement:
   - test:.github/scripts/test_automerge_gate.py::test_open_review_thread_is_held
   bot-merged-code-ci-ok-never-tested:
   - test:.github/scripts/test_automerge_gate.py::test_antt_code_waits_for_the_landing_gate
+  branch-check-cancelled-as-an-orphan:
+  - test:.github/scripts/test_ci_queue.py::test_the_check_of_a_branch_without_a_pull_request_is_never_cancelled
   branch-switched-under-a-running-land:
   - gate:tools/maintainer/land-pr.sh
   build-output-committed:
@@ -331,6 +333,10 @@ lessons:
     cause: antt/crates/ is ownerless, so the bot could merge Rust there once ci-ok passed, yet ci-ok only builds antt on macOS; its tests run in the landing gate, which stays advisory and is usually cancelled
     prevention: Hold any antt code change until the landing gate itself passed on the head; when a gate joins ci-ok, drop the extra rule
     guards: [.github/scripts/test_automerge_gate.py untested tests in the repo checks job]
+  branch-check-cancelled-as-an-orphan:
+    cause: check-branch.yml checks a branch before it has a pull request, and the sweep cancels runs on a branch without one after 30 minutes; the check takes about 50, so none of the first nine finished (23 Dec 2026). The workflow was added without reading the rules that cancel runs
+    prevention: The sweep leaves check-branch.yml alone; it has a group of its own and a timeout. A new workflow that runs on branches is checked against GC.yaml first
+    guards: [.github/scripts/test_ci_queue.py in the repo checks job, its planted bug in ci_controls.py]
   branch-switched-under-a-running-land:
     cause: 'A fork PR''s land ran its antt tests for minutes in the background on branch land-595, and a new topic branch was made in the same checkout meanwhile; it started from land-595, so landing it (#599) merged #595 before its tests had passed, and the moved tree made those tests read the old files'
     prevention: Run one landing at a time in the one checkout, and start no branch while a background land is running; wait for its notice first

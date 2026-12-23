@@ -106,6 +106,9 @@ CONTROLS = [
     (Q, "if run[\"head_branch\"] not in branches and now - made > BRANCH_GRACE:",
         "if run[\"head_branch\"] not in branches:",
      "test_ci_queue", "test_a_branch_without_an_open_pull_request_runs_nothing"),
+    # The whole check of a branch is cancelled for having no pull request, before it can finish.
+    (Q, '.split("@")[0] == CHECK_BRANCH:', '.split("@")[0] is None:',
+     "test_ci_queue", "test_the_check_of_a_branch_without_a_pull_request_is_never_cancelled"),
     # A cancelled run of main counts as the newest verdict.
     (Q, 'if not on_main(run, repo) or run.get("conclusion") in ("cancelled", "skipped"):',
         'if not on_main(run, repo):',

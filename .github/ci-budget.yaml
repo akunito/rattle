@@ -74,6 +74,8 @@ workflows:
   landing.yml: long
   slow-kernel.yml: paths
   codegen-bench.yml: paths
+  crypto-proofs.yml: paths
+  rattle-programs.yml: paths
   platforms.yml: gated
   windows-tests.yml: own-file
   stack-cloud.yml: light

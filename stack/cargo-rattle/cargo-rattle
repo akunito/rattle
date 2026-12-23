@@ -3157,11 +3157,124 @@ def _test_scope(args, root):
     return tuple(scope)
 
 
+_TEST_RUN_SECONDS = 600
+_TEST_ATTRIBUTE = re.compile(r"\s*#\[\s*test\s*\]")
+
+
+def _test_packages(args):
+    """The folders of the packages whose `tests/` to run: the selected members of a workspace, or
+    the package that you are in. A program's list of packages has no crates, and no tests here."""
+    here = Path.cwd().resolve()
+    found = locate(here)
+    if found is not None:
+        folders = [m.folder for m in select_members(found[0], found[1], args)]
+    else:
+        package = package_root(here)
+        folders = [package] if package else []
+    kept = []
+    for folder in folders:
+        manifest = read_json(folder / MANIFEST)
+        if type(manifest) is dict and "crates" in manifest and (folder / "tests").is_dir():
+            kept.append(folder)
+    return kept
+
+
+def _attribute_line(text):
+    """The number of the first line with a `#[test]` outside of comments and strings, or None."""
+    in_block = False
+    for number, line in enumerate(text.splitlines(), 1):
+        code, in_block = _code_without_strings(line, in_block)
+        if _TEST_ATTRIBUTE.match(code):
+            return number
+    return None
+
+
+def integration_jobs(args):
+    """[(Build, [the crates of `tests/` to run])] for each package that has some. Nothing is built."""
+    jobs, found = [], []
+    for folder in _test_packages(args):
+        options = argparse.Namespace(manifest_path=str(folder / MANIFEST), compiler=args.compiler,
+                                     offline=False)
+        tests = sorted((c for c in load_project(options).crates.values() if c.group == "test"),
+                       key=lambda c: c.shown)
+        found += [t.shown for t in tests]
+        chosen = [t for t in tests if (not args.test or t.shown in args.test)
+                  and (not args.filter or args.filter in t.shown)]
+        for test in chosen:  # they would be built and never run, which looks like a pass
+            for file, _, text in module_files(test.root):
+                line = _attribute_line(text)
+                if line is not None:
+                    die("%s:%d has a `#[test]` function, and a file of `tests/` is run as a whole "
+                        "program: call the checks from its `main`, which panics when one fails "
+                        "(only Bazel's `rattle_test` runs `#[test]` functions)" % (file, line))
+        if chosen:
+            jobs.append((Build(options, "test"), chosen))
+    for wanted in args.test:
+        if wanted not in found:
+            die("no test named `%s` in tests/ (found: %s)" % (wanted, ", ".join(found) or "none"))
+    return jobs
+
+
+def run_integration_tests(jobs, args):
+    """Build every program of `tests/` that was chosen, then run each in its package's folder. It
+    passes when it ends with status 0. Exit 101 when one does not build, or fails."""
+    _safe_streams()
+    built = []
+    for job, tests in jobs:
+        for program in build_crates(job, [t.name for t in tests]):
+            built.append((job, program))
+        job.finish()
+    shown = [t.root.relative_to(t.package.folder).as_posix() for _, tests in jobs for t in tests]
+    if args.no_run:
+        for name, (_, program) in zip(shown, built):
+            print("  Executable %s (%s)" % (name, program))
+        return
+    print("\nrunning %d integration test%s" % (len(built), "" if len(built) == 1 else "s"))
+    failures = []
+    for name, (job, program) in zip(shown, built):
+        problem = _run_integration_test(program, job.project.folder)
+        print("test %s ... %s" % (name, "ok" if problem is None else "FAILED"))
+        if problem is not None:
+            failures.append((name, problem))
+    for name, problem in failures:
+        print("\n---- %s ----\n%s" % (name, problem.rstrip()))
+    print("\ntest result: %s. %d passed; %d failed" % ("FAILED" if failures else "ok",
+                                                      len(built) - len(failures), len(failures)))
+    if failures:
+        sys.exit(FAILED)
+
+
+def _run_integration_test(program, folder):
+    """None when the program ends with status 0, else what it did and what it printed."""
+    try:
+        ran = subprocess.run([str(program)], cwd=folder, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace", timeout=_TEST_RUN_SECONDS,
+                             check=False)
+    except subprocess.TimeoutExpired:
+        return "the test ran for more than %d seconds" % _TEST_RUN_SECONDS
+    except OSError as e:
+        return "the test could not be started: %s" % e
+    if ran.returncode == 0:
+        return None
+    return "the test %s (%s)\n%s" % ("panicked" if ran.returncode in _PANICKED else "ended",
+                                     exit_text(ran.returncode), _output_of(ran))
+
+
 def cmd_test(args):
-    """`cargo rattle test [FILTER] [--target LABEL] [--no-run] [--doc] [-- BAZEL-ARGS]`."""
+    """`cargo rattle test [FILTER] [--target LABEL] [--test NAME] [--no-run] [--doc]
+    [-- BAZEL-ARGS]`."""
     if args.doc:
         return run_doc_command(args)
-    root = bazel_module_root(Path.cwd().resolve())
+    jobs = [] if args.target else integration_jobs(args)  # refuse before anything runs
+    root = None if args.test else bazel_module_root(Path.cwd().resolve())
+    if root is None and jobs:
+        run_integration_tests(jobs, args)
+        if not args.test and not args.no_doc and not args.no_run:
+            run_doc_command(args, only_if_package=True)
+        return
+    if root is None and args.test:
+        die("no test in tests/ matches %r" % args.filter)
     if root is None:
         die("no MODULE.bazel in %s or above it: run this inside a Bazel module with Rattle "
             "crates (the stack/ crates run with stack/rattle.sh instead)" % Path.cwd())
@@ -3171,6 +3284,11 @@ def cmd_test(args):
         if scope is None or label.startswith(scope)]
     if args.filter:
         targets = [label for label in targets if args.filter in label]
+    if not targets and jobs:
+        run_integration_tests(jobs, args)
+        if not args.no_doc and not args.no_run:
+            run_doc_command(args, only_if_package=True)
+        return
     if not targets:
         die("no test target%s in %s; a crate has one when its BUILD.bazel calls `rattle_test`"
             % (" matches %r" % args.filter if args.filter else "", root))
@@ -3183,6 +3301,8 @@ def cmd_test(args):
             sys.exit(FAILED)
         print("cargo rattle: built %d test target%s"
               % (len(targets), "" if len(targets) == 1 else "s"))
+        if jobs:
+            run_integration_tests(jobs, args)
         return
     print("cargo rattle: running %d test target%s: %s"
           % (len(targets), "" if len(targets) == 1 else "s", " ".join(targets)))
@@ -3212,6 +3332,8 @@ def cmd_test(args):
             print("cargo rattle: bazel exited with status %d before the tests finished" % status,
                   file=sys.stderr)
         sys.exit(FAILED)
+    if jobs:
+        run_integration_tests(jobs, args)
     if not args.target and not args.no_doc:
         run_doc_command(args, only_if_package=True)
 
@@ -3459,8 +3581,8 @@ def module_files(root):
         except OSError:
             continue
         out.append((file, prefix, text))
-        # a module of lib.rt, main.rt or mod.rt has its children beside it, and one of foo.rt in foo/
-        folder = file.parent if file.stem in ("lib", "main", "mod") else file.parent / file.stem
+        # the crate's root and a mod.rt have their children beside them, and foo.rt has them in foo/
+        folder = file.parent if not prefix or file.stem == "mod" else file.parent / file.stem
         for inside, name in scan_doc_comments(text)[1]:
             where = folder.joinpath(*inside)
             for candidate in (where / (name + ".rt"), where / (name + ".rs"),
@@ -5396,11 +5518,26 @@ def compiler_or_die(option):
 # --- the project -----------------------------------------------------------
 
 class Crate:
-    """One crate: its root file, its folder, `bin` or `lib`, and the crates it needs."""
+    """One crate: its root file, its folder, `bin` or `lib`, and the crates it needs. A program
+    that a folder of the package holds (`Extra`) has the same parts."""
 
     def __init__(self, name, folder, root, kind, deps, package):
         self.name, self.folder, self.root, self.kind = name, folder, root, kind
         self.deps, self.package = deps, package
+        self.test_deps = []  # what only the package's own tests and examples may use besides
+        self.group, self.shown = "bin", name  # what `--bin` picks, and the name that a user sees
+        self.sources = folder / "src"  # every file below it counts for a build being fresh
+        self.output = (name,)  # the program's place in the profile's folder
+
+
+class Extra(Crate):
+    """A program of `src/bin/`, `examples/` or `tests/`: it is a crate of its own that sees the
+    package's libraries from outside, so only what they make `pub`."""
+
+    def __init__(self, name, shown, group, sources, root, deps, package):
+        super().__init__(name, package.folder, root, "bin", deps, package)
+        self.group, self.shown, self.sources = group, shown, sources
+        self.output = (shown,) if group == "bin" else (group + "s", shown)
 
 
 class Package:
@@ -5433,9 +5570,10 @@ def _read_crates(project, package, manifest, manifest_file):
         if type(entry) is not dict or not _CRATE_NAME.match(name):
             die("%s has to be an object, named with lowercase letters, digits and `_`" % where)
         folder = _crate_path(package.folder, entry.get("path", "."), where)
-        deps = entry.get("deps", [])
-        if type(deps) is not list or any(type(d) is not str for d in deps):
-            die("`deps` of %s has to be a list of crate names" % where)
+        deps, test_deps = entry.get("deps", []), entry.get("test_deps", [])
+        for key, names in (("deps", deps), ("test_deps", test_deps)):
+            if type(names) is not list or any(type(d) is not str for d in names):
+                die("`%s` of %s has to be a list of crate names" % (key, where))
         source_files(folder / "src", package.folder)  # dies on a link or a pipe, before anything runs
         found = [(kind, folder / "src" / (kind_file + ext))
                  for kind, kind_file in (("bin", "main"), ("lib", "lib")) for ext in (".rt", ".rs")
@@ -5449,6 +5587,73 @@ def _read_crates(project, package, manifest, manifest_file):
                 % (name, project.crates[name].package.name, package.name))
         kind, root = found[0]
         project.crates[name] = Crate(name, folder, root, kind, deps, package)
+        project.crates[name].test_deps = test_deps
+
+
+_PROGRAM_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
+
+
+def program_files(folder, package):
+    """[(name, file)] of the programs in a folder of a package, by name, as Cargo finds them:
+    `NAME.rt` and `NAME/main.rt` (and `.rs`). Another folder holds modules that they share."""
+    if not source_files(folder, package):  # dies on a link or a pipe
+        return []
+    found = {}
+    for entry in sorted(folder.iterdir()):
+        if entry.is_file() and entry.suffix in (".rt", ".rs"):
+            name, files = entry.stem, [entry]
+        elif entry.is_dir():
+            name = entry.name
+            files = [entry / ("main" + ext) for ext in (".rt", ".rs")
+                     if (entry / ("main" + ext)).is_file()]
+        else:
+            continue
+        for file in files:
+            if not _PROGRAM_NAME.match(name):
+                die("%s: a program is named with letters, digits, `_` and `-`, and starts with "
+                    "a letter" % file)
+            if name.lower() in found:  # one file on a disk that ignores case
+                die("two programs are named `%s`: %s and %s" % (name, found[name.lower()][1], file))
+            found[name.lower()] = (name, file)
+    return sorted(found.values())
+
+
+def _add_extras(project):
+    """Add the programs of `src/bin/`, `examples/` and `tests/` of the project's own package. Each
+    may use every library of the package, and what the package's crates name in their `deps`; a
+    test or an example also what they name in `test_deps`, which no other crate sees."""
+    package = project.package
+    own = [c for c in project.crates.values() if c.package is package]
+    libraries = sorted(c.name for c in own if c.kind == "lib")
+    others = {d for c in own for d in c.deps} - {c.name for c in own}
+    deps = libraries + sorted(others)
+    for_tests = deps + sorted({d for c in own for d in c.test_deps} - set(deps))
+    folders = []
+    for source in sorted({c.folder / "src" for c in own}):
+        # a crate's own module `bin` is not a folder of programs
+        if not any((source / file).is_file() for ext in (".rt", ".rs")
+                   for file in ("bin" + ext, "bin/mod" + ext)):
+            folders.append(("bin", source / "bin"))
+    folders.append(("example", package.folder / "examples"))
+    # with a build file, `tests/` is a Bazel package, whose `rattle_test` targets Bazel runs
+    if not any((package.folder / "tests" / file).exists() for file in ("BUILD.bazel", "BUILD")):
+        folders.append(("test", package.folder / "tests"))
+    programs = {c.name.lower(): c.root for c in own if c.kind == "bin"}
+    for group, folder in folders:
+        for shown, root in program_files(folder, package.folder):
+            if group == "bin":
+                if shown.lower() in programs:
+                    die("two programs are named `%s`: %s and %s"
+                        % (shown, programs[shown.lower()], root))
+                if shown.lower() in ("examples", "tests"):
+                    die("%s: `%s` is the name of a folder of the output" % (root, shown))
+                programs[shown.lower()] = root
+            # the compiler knows a crate by its name alone, and `examples/app.rt` may stand beside `app`
+            name = "%s_%s" % (group, shown.lower().replace("-", "_"))
+            while name in project.crates:
+                name += "_"
+            project.crates[name] = Extra(name, shown, group, folder, root,
+                                         deps if group == "bin" else for_tests, package)
 
 
 def _holds_archive(folder, data):
@@ -5582,7 +5787,8 @@ def load_project(args):
         _package_entry(project, dep, packages[dep], args)
     _read_crates(project, project.package, manifest, file)
     for crate in project.crates.values():
-        for dep in crate.deps:
+        # the tests of another package do not run here, so what they need may be missing
+        for dep in crate.deps + (crate.test_deps if crate.package is project.package else []):
             if dep in project.crates:
                 if project.crates[dep].kind != "lib":
                     die("the crate `%s` needs `%s`, which is a program, not a library"
@@ -5590,6 +5796,7 @@ def load_project(args):
             elif dep not in _DOC_LIBRARIES:
                 die("the crate `%s` needs `%s`, which is neither a crate of this project nor of the "
                     "standard library (%s)" % (crate.name, dep, ", ".join(_DOC_LIBRARIES)))
+    _add_extras(project)
     return project
 
 
@@ -5637,12 +5844,13 @@ def source_files(folder, root):
 
 
 def source_digest(project, order):
-    """One hash of the sources of these crates: every file below each crate's `src/`."""
+    """One hash of the sources of these crates: every file below each crate's `src/` (for a program
+    of `examples/` or `tests/`, below that folder)."""
     h = hashlib.sha256()
     for name in order:
         crate = project.crates[name]
         h.update(("crate %s %s\n" % (name, crate.kind)).encode("utf-8"))
-        for name, path in sorted(source_files(crate.folder / "src", crate.package.folder).items()):
+        for name, path in sorted(source_files(crate.sources, crate.package.folder).items()):
             h.update(name.encode("utf-8") + b"\0")
             h.update(sha256_file(path).encode("ascii"))
     return h.hexdigest()
@@ -5825,12 +6033,12 @@ class Build:
         leaves no half of a file. Returns the program's path, or None for a failure."""
         order = crate_order(self.project, [crate.name])
         suffix = ".exe" if self.compiler.windows else ""
-        final = self.made(crate.name + suffix)
+        final = self.made(*crate.output[:-1], crate.output[-1] + suffix)
         part = self.made(".%s.part%s" % (crate.name, suffix))
-        key = self.key(order, ["program", crate.name])
+        key = self.key(order, ["program", crate.name, self.path(crate.root)])
         if self.is_fresh(crate.name, key, [final]):
             return final
-        self.out.mkdir(parents=True, exist_ok=True)
+        final.parent.mkdir(parents=True, exist_ok=True)
         libraries = self.libraries()
         command = [str(self.compiler.exe), "build", "--unproved"]
         if self.compiler.windows:
@@ -5915,7 +6123,7 @@ class Build:
                   "`dnf install gcc`; Alpine: `apk add gcc musl-dev`) and build again"
                   % asked, file=sys.stderr)
             return False
-        say("Linking", "`%s` with libc through %s (%s)" % (crate.name, cc.name, asked), self.quiet)
+        say("Linking", "`%s` with libc through %s (%s)" % (crate.shown, cc.name, asked), self.quiet)
         if not self.steps(order, "object"):
             return False
         libs, std, name = self.libraries(), self.compiler.std, crate.name
@@ -6012,7 +6220,8 @@ class Build:
                     "%s v%s (%s)" % (package.name, package.version, shown), self.quiet)
 
     def fail(self, crate):
-        print("error: could not compile `%s`" % crate.name, file=sys.stderr)
+        group = " (%s)" % crate.group if crate.group != "bin" else ""
+        print("error: could not compile `%s`%s" % (crate.shown, group), file=sys.stderr)
 
     def finish(self):
         profile = "`release` profile [optimized]" if self.release else "`dev` profile"
@@ -6024,15 +6233,28 @@ class Build:
 
 
 def pick_targets(project, args, mode):
-    """The crates to build: --bin NAME, --lib, or every crate of the project's own package."""
+    """The crates to build: --bin NAME, --example NAME, --examples, --lib, or every library and
+    program of the project's own package but its examples and tests."""
     own = [c for c in project.crates.values() if c.package is project.package]
-    bins = sorted(c.name for c in own if c.kind == "bin")
+    programs = {c.shown: c.name for c in own if c.kind == "bin" and c.group == "bin"}
+    examples = {c.shown: c.name for c in own if c.group == "example"}
+    bins = sorted(programs)
     libs = sorted(c.name for c in own if c.kind == "lib")
     if getattr(args, "bin", None):
-        if args.bin not in bins:
+        if args.bin not in programs:
             die("no program named `%s`%s" % (args.bin, "; the programs are: " + ", ".join(bins)
                                              if bins else " (this package has none)"))
-        return [args.bin]
+        return [programs[args.bin]]
+    if getattr(args, "example", None):
+        if args.example not in examples:
+            die("no example named `%s`%s" % (args.example, "; the examples are: "
+                                             + ", ".join(sorted(examples)) if examples
+                                             else " (this package has no examples/NAME.rt)"))
+        return [examples[args.example]]
+    if getattr(args, "examples", False):
+        if not examples:
+            die("this package has no examples (examples/NAME.rt)")
+        return [examples[e] for e in sorted(examples)]
     if getattr(args, "lib", False):
         if mode == "run":
             die("--lib has no program to run")
@@ -6041,21 +6263,29 @@ def pick_targets(project, args, mode):
         return libs
     if mode == "run":
         if not bins:
-            die("a package with no program cannot run: a crate with src/main.rt is a program")
+            die("a package with no program cannot run: a crate with src/main.rt is a program, and so "
+                "is src/bin/NAME.rt; an example runs with --example NAME")
         if len(bins) > 1:
             die("`cargo rattle run` could not determine which program to run: use --bin NAME; "
                 "the programs are: %s" % ", ".join(bins))
-        return bins
-    return bins + libs
+    names = [programs[b] for b in bins]
+    return names if mode == "run" else names + libs
 
 
 def run_build(args, mode):
     """The part of build, run and check that they share. Returns (Build, programs built)."""
     _safe_streams()
     job = Build(args, mode)
-    wanted = pick_targets(job.project, args, mode)
+    programs = build_crates(job, pick_targets(job.project, args, mode))
+    job.finish()
+    return job, programs
+
+
+def build_crates(job, wanted):
+    """Build (or check) the crates that `wanted` names, and return the programs among them. A
+    failure ends the command."""
     try:
-        if mode == "check":
+        if job.mode == "check":
             order = crate_order(job.project, wanted)
             ok = job.steps(order, "bodies")
             programs = []
@@ -6076,8 +6306,7 @@ def run_build(args, mode):
         sys.exit(_BUILD_INTERRUPTED)
     if not ok:
         sys.exit(FAILED)
-    job.finish()
-    return job, programs
+    return programs
 
 
 def cmd_build(args):
@@ -6797,14 +7026,17 @@ def main():
         p.set_defaults(fn=lambda a: run_refusals(cmd_yank, a))
 
     p = sub.add_parser(
-        "test", help="run the tests of the crates in this Bazel module",
+        "test", help="run the tests of this package and of its Bazel module",
         description="Run the `rattle_test` targets of the Bazel module that you are in, with "
-                    "`bazel test`. Arguments after `--` go to Bazel. Unlike `cargo test`, FILTER "
+                    "`bazel test`, then each program of the package's `tests/` folder, which passes "
+                    "when it ends with status 0, then the doc tests. Arguments after `--` go to Bazel. Unlike `cargo test`, FILTER "
                     "picks test targets (a substring of the label), not single tests: Rattle's "
                     "harness cannot run one test alone.")
     p.add_argument("filter", nargs="?", help="only the test targets whose label has this text")
     p.add_argument("--target", action="append", default=[], metavar="LABEL",
                    help="run this test target (repeatable) instead of looking for them")
+    p.add_argument("--test", action="append", default=[], metavar="NAME",
+                   help="run only the program tests/NAME.rt (repeatable; no Bazel)")
     p.add_argument("--no-run", action="store_true",
                    help="build the tests (which proves them if the crate is proved), do not run")
     _select_flags(p)
@@ -6971,8 +7203,13 @@ def main():
         p.add_argument("-r", "--release", action="store_true",
                        help="build with every optimization pass (-O3); not for Windows yet")
         if programs:
-            p.add_argument("--bin", metavar="NAME", help="only this program")
-            p.add_argument("--lib", action="store_true", help="only the libraries")
+            one = p.add_mutually_exclusive_group()
+            one.add_argument("--bin", metavar="NAME", help="only this program: a crate with "
+                             "src/main.rt, or src/bin/NAME.rt")
+            one.add_argument("--example", metavar="NAME", help="only examples/NAME.rt")
+            if programs != "run":
+                one.add_argument("--examples", action="store_true", help="only the examples")
+            one.add_argument("--lib", action="store_true", help="only the libraries")
         p.add_argument("--manifest-path", metavar="FILE", help="the Rattle.json to read "
                        "(default: the nearest one, here or above)")
         p.add_argument("--target-dir", metavar="DIR", help="where the output goes "
@@ -7001,7 +7238,7 @@ def main():
         "run", help="build a program and run it",
         description="Build the package's program, as `build` does, and run it. Arguments after "
                     "`--` go to the program, whose exit status is this command's.")
-    build_flags(p)
+    build_flags(p, "run")
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser(

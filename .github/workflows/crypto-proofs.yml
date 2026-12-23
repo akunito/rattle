@@ -1,0 +1,158 @@
+# The proofs of stack/crypto (#1214). The `stack library tests` job builds
+# these crates with rustc only, so nothing else checks their proofs: a change
+# to a crate, to its specs or proofs, or to a contract of core or std that
+# they use could break them with no red check. This lane runs `bazel build`
+# on every target of stack/crypto/BUILD.bazel.
+#
+# It needs a Rattle compiler, and a free runner cannot bootstrap one. It takes
+# the one that compiler-proofs.yml (#1103) bootstraps and caches: the same
+# path, key and restore key, so both lanes read one cache entry. This lane only
+# restores it (actions/cache/restore) and never saves it, so no compiler is
+# ever stored under a key whose sources it was not built from.
+#
+#   - exact hit: the compiler was built from these sources;
+#   - restore-key hit: it was built from earlier sources, and checks this
+#     commit's core, std and crates. compiler-proofs.yml rebuilds it, which
+#     takes too long to repeat here; the job summary says which one it was;
+#   - nothing cached: no proof is checked. The job summary says so plainly. A
+#     pull request then passes with a notice; the nightly run on main, and a
+#     run started by hand, fail, so a lane that checks nothing cannot stay
+#     green unseen (noler-projects on #1214).
+name: crypto-proofs
+
+on:
+  pull_request:
+    paths:
+      - "stack/crypto/**"
+      - "rattle/library/core/**"
+      - "rattle/library/std/**"
+      - ".github/workflows/crypto-proofs.yml"
+  schedule:
+    # After compiler-proofs.yml's nightly run (03:29, up to 350 minutes) has
+    # had time to cache a compiler for main.
+    - cron: "47 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crypto-proofs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Nothing starts for a pull request nobody ran the checks on (pr_box.py).
+  ready:
+    name: the author ran the checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: The base's copy of the box check, never the pull request's own
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Its author ran tools/check.py (the line in the description)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B base/.github/scripts/pr_box.py "$PR"
+
+  proofs:
+    needs: ready
+    name: stack/crypto proofs
+    # The schedule runs in this repository only, not in every fork.
+    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-latest
+    # The first warm run, with an empty disk cache, took 15 minutes in
+    # December 2026 (13.5 of them checking the proofs).
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
+        run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
+      - uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
+      # Before the compiler: once build/rattle is on disk, rattle/** hashes differently.
+      - name: Restore the Bazel disk cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bazel-disk-cache
+          key: crypto-disk-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**', 'stack/crypto/**') }}
+          restore-keys: crypto-disk-${{ runner.os }}-
+      # Exactly compiler-proofs.yml's path, key and restore key: a cache entry
+      # is found only when all three match.
+      - name: Restore the compiler that compiler-proofs.yml bootstrapped
+        id: compiler
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/rattle
+          key: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
+          restore-keys: compiler-${{ runner.os }}-
+      - name: Say whether any proof can be checked
+        id: compiler_state
+        env:
+          EVENT: ${{ github.event_name }}
+          EXACT: ${{ steps.compiler.outputs.cache-hit }}
+          MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}
+        run: |
+          if [ -x rattle/build/rattle ]; then
+            if [ "$EXACT" = true ]; then
+              echo "The compiler was bootstrapped from these sources (\`$MATCHED\`)." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "The compiler was bootstrapped from earlier sources (\`$MATCHED\`); core, std and the crates are this commit's." >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          fi
+          {
+            echo "## No proof was checked"
+            echo
+            echo "No compiler is cached for this lane (compiler-proofs.yml fills the cache, #1103), so no proof of stack/crypto ran. This run says nothing about them."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EVENT" = pull_request ]; then
+            echo "::notice::no cached compiler: no proof of stack/crypto was checked (see the job summary)"
+            echo "cold=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::no cached compiler: no proof of stack/crypto was checked, and a run on main must check them"
+            exit 1
+          fi
+      # Every rattle_library and alias of BUILD.bazel, so a crate added there
+      # is checked with no change here. A crate in a package of its own is
+      # reached only through its alias, so a package with none is an error.
+      - name: Find the targets in stack/crypto/BUILD.bazel
+        id: targets
+        working-directory: stack/crypto
+        run: |
+          targets=$(awk '/^(rattle_library|alias)\(/ { rule = 1; next }
+            rule && /^[[:space:]]*name[[:space:]]*=/ { split($0, part, "\""); print "//:" part[2]; rule = 0 }' BUILD.bazel)
+          [ -n "$targets" ] || { echo "::error::found no rattle_library or alias in stack/crypto/BUILD.bazel"; exit 1; }
+          for build in */BUILD.bazel; do
+            package=${build%/BUILD.bazel}
+            grep -Eq "actual = \"//$package(:[^\"]*)?\"" BUILD.bazel ||
+              { echo "::error::stack/crypto/$package has no alias in stack/crypto/BUILD.bazel, so its proofs would not be checked"; exit 1; }
+          done
+          echo "$targets"
+          echo "targets=$(echo "$targets" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+      - name: Check the proofs
+        if: steps.compiler_state.outputs.cold != 'true'
+        working-directory: stack/crypto
+        env:
+          TARGETS: ${{ steps.targets.outputs.targets }}
+        run: |
+          # A free runner has 4 CPUs and 16 GB; keep Bazel below that.
+          # Bazel 9 dropped --local_ram_resources for --local_resources.
+          # shellcheck disable=SC2086 # TARGETS is one label per word
+          bazel build --disk_cache="$RUNNER_TEMP/bazel-disk-cache" \
+            --local_resources=memory="HOST_RAM*.5" --jobs=3 $TARGETS
+          echo "Checked the proofs of \`$TARGETS\`." >> "$GITHUB_STEP_SUMMARY"
