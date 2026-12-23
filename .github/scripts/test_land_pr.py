@@ -36,7 +36,7 @@ class Order(unittest.TestCase):
         self.assertIn("mistakes.py --resolve\n    git add MISTAKES.yaml", block)
         self.assertIn("redtest_checklist.py", block)
         # Keeping both sides of a rewritten row leaves its old reasons twice; --tidy says each once.
-        self.assertLess(block.index("keep_both"), block.index("fork_changes.py --tidy"))
+        self.assertLess(block.index("def keep_both"), block.index("fork_changes.py --tidy"))
         self.assertLess(block.index("fork_changes.py --tidy"), block.index("git add FORK-CHANGES.yaml"))
 
 
@@ -130,6 +130,7 @@ class Landing(unittest.TestCase):
             self.put(f".github/scripts/{name}", "")
         self.put("tools/maintainer/land-pr.sh", LAND.read_text())
         shutil.copy2(MAINTAINER / "ci_ok.py", self.work / "tools/maintainer/ci_ok.py")
+        shutil.copy2(MAINTAINER.parents[1] / ".github/scripts/keep_both.py", self.work / ".github/scripts/keep_both.py")
         for name in ("FUNCTIONALITY-CHECKLIST.yaml", "REDTEST-CHECKLIST.yaml", "a"):
             self.put(name, "1\n")
         self.git("remote", "add", "origin", "https://github.com/openrattleorg/rattle.git")
@@ -176,6 +177,37 @@ class Landing(unittest.TestCase):
         self.assertEqual(out.returncode, 1, out.stderr)
         self.assertIn("is not merged", out.stderr)
         self.assertEqual(self.git("branch", "--list", "land-*"), "")
+
+    def both_change(self, path, base, mine, yours):
+        """The pull request and main each change path, which the commit before both already has."""
+        self.git("switch", "-q", "main")
+        self.put(path, base)
+        self.commit("a list")
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-q", "topic")
+        self.git("merge", "-q", "main", "-m", "main")
+        self.put(path, mine)
+        self.reviewed = self.commit("mine")
+        self.git("push", "-q", "origin", "topic")
+        self.git("switch", "-q", "main")
+        self.put(path, yours)
+        self.commit("yours")
+        self.git("push", "-q", "origin", "main")
+
+    def test_rows_that_both_sides_add_need_no_person(self):
+        """cloud-save waited five hours for one row beside another."""
+        self.both_change("stack/test.sh", "a\nz\n", "a\nmine\nz\n", "a\nyours\nz\n")
+        out, merges = self.land(green="all")
+        self.assertEqual((out.returncode, len(merges)), (0, 1), out.stderr)
+        self.git("fetch", "-q", "origin", "topic")
+        self.assertEqual(self.git("show", "FETCH_HEAD:stack/test.sh"), "a\nmine\nyours\nz")
+
+    def test_a_row_that_both_sides_change_waits_for_a_person(self):
+        self.both_change("stack/test.sh", "a\nz\n", "mine\nz\n", "yours\nz\n")
+        out, merges = self.land(green="all")
+        self.assertEqual((merges, out.returncode), ([], 1), out.stderr)
+        self.assertIn("resolve these by hand", out.stderr)
+        self.assertEqual(self.git("ls-remote", "origin", "topic").split()[0], self.reviewed)
 
     def test_a_green_commit_is_merged_at_that_commit(self):
         out, merges = self.land(green="all")

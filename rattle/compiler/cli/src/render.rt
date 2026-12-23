@@ -75,6 +75,15 @@ pub fn with_count(report: &str, count: usize) -> String {
 
 /// An empty span at an item's start stands for that item, which its header shows best.
 pub fn diagnostic(path: &str, source: &SourceFile, span: Span, message: &str) -> String {
+    headed("error", path, source, span, message)
+}
+
+/// The same, for what doesn't stop the step.
+pub fn warning(path: &str, source: &SourceFile, span: Span, message: &str) -> String {
+    headed("warning", path, source, span, message)
+}
+
+fn headed(heading: &str, path: &str, source: &SourceFile, span: Span, message: &str) -> String {
     let shown = match source.as_str().as_bytes().get(span.start() as usize..) {
         Some(item) if span.len() == 0 => Span::new(
             span.start()
@@ -83,7 +92,7 @@ pub fn diagnostic(path: &str, source: &SourceFile, span: Span, message: &str) ->
         ),
         _ => span,
     };
-    format!("error: {message}\n{}\n", excerpt(path, source, shown, None))
+    format!("{heading}: {message}\n{}\n", excerpt(path, source, shown, None))
 }
 
 /// The length of the attributes that the text starts with, up to the next token.
