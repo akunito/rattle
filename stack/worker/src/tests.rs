@@ -9,6 +9,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 
 #[path = "../examples/routes.rs"]
 mod routes;
+mod store;
 
 /// Writes `bytes` where the host would. The one place that needs `unsafe`: the host is outside of Rust.
 fn put(bytes: &[u8]) {

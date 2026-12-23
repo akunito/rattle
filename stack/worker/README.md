@@ -1,6 +1,6 @@
 # worker
 
-Runs a stack app as a Cloudflare Worker, as the whole site or in front of one. You keep the `Router<Handler>` you pass to `server::serve` and hand it to `worker::start`. Tracking: [#1419](https://github.com/openrattleorg/rattle/issues/1419).
+Runs a stack app as a Cloudflare Worker, as the whole site or in front of one. You keep the `Router<Handler>` you pass to `server::serve` and hand it to `worker::start`. Tracking: [#1419](https://github.com/openrattleorg/rattle/issues/1419), and [#1420](https://github.com/openrattleorg/rattle/issues/1420) for state that lasts.
 
 ```rust
 #[unsafe(no_mangle)]
@@ -49,18 +49,74 @@ worker::start_in_front(Router::<Handler>::new().route("GET", "/members/:page", B
 
 A site may know more spellings than these. Let it check for itself what must stay private, and use the Worker's check as a first one. A `fallback` on the router gets every path that no route has, so nothing goes on that a handler did not pass; the app's body limit then holds for all of them.
 
+## State that lasts
+
+A handler returns at once, and a database takes time. So a handler that needs one returns a question, with a function that makes the answer from the rows. That function may ask again.
+
+```rust
+Box::new(|call| {
+    let find = Statement::new("SELECT text FROM notes WHERE id = ?").bind(call.param("id").unwrap_or_default());
+    worker::d1("DB", &[find], |rows| match rows {
+        Ok(rows) => match rows[0].first().and_then(|row| row.get("text")?.as_str()) {
+            Some(text) => Response::text(200, text),
+            None => Response::text(404, "no such note"),
+        },
+        Err(_) => Response::text(500, "internal server error"),
+    })
+})
+```
+
+| Call | What it does |
+|---|---|
+| `worker::d1(binding, statements, then)` | Runs the statements in a D1 database |
+| `worker::object(binding, name)` | Sends the request to the Durable Object with this name, whose answer is the client's |
+| `worker::storage(statements, then)` | Inside a Durable Object: runs the statements in the object's own database |
+
+The statements of one question all happen, or none of them when one fails. The SQL is text of the program itself (`&'static str`), so what a client sent can only go beside it, as a value. For a list of values, bind one JSON text and read it with `json_each(?)`.
+
+A class of Durable Objects has a router of its own, given in `worker_start`. Name the class for `build.py` too, which exports it from `index.js`: `build.py app.rs out Counter`.
+
+```rust
+worker::start(build_router());
+worker::start_object("Counter", build_counter()); // another Router<Handler>
+```
+
+The Worker's settings name the database and the class. This is `wrangler.json`, written from the service's documentation and not yet deployed by us:
+
+```json
+{
+  "name": "notes",
+  "main": "out/index.js",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [{ "binding": "DB", "database_name": "notes", "database_id": "YOUR-DATABASE-ID" }],
+  "durable_objects": { "bindings": [{ "name": "COUNTERS", "class_name": "Counter" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }]
+}
+```
+
+[`examples/state.rs`](examples/state.rs) is a whole Worker with both. What to know:
+
+- An object gets the client's request unchanged. Check who may ask before `worker::object`: the object does not know what the Worker checked.
+- Between a `storage` question and its answer no other request runs in the object, so reading a number and writing the next is safe. Each question is still a transaction of its own: when the second fails, the first has happened. A `d1` question in between lets other requests run.
+- Two requests to D1 can run at the same time. Read and write in one question, or let the SQL do both.
+- A whole number past 2^53 is refused when you bind it, and comes back rounded, as `Value::Real`. Keep such numbers as text.
+- A bound whole number reaches SQL as `real`. A column declared `INTEGER` stores it as an integer; elsewhere write `CAST(? AS INTEGER)` where the type matters.
+- All rows are in memory at once, so use `LIMIT`. Of two columns with one name only the last is there, so name them with `AS`.
+- `Failed` has the service's own words, which can name tables and columns. They are for the log.
+- A middleware that looks at the answer sees a stand-in with status 500 while a question is open. The headers it adds are set on the real answer.
+
 ## What is different from a server
 
 - A panic loses what the app kept in memory, and cuts the answers it was still streaming. Return an error instead (`server::fallible`). The service may also end or start an instance at any time, so keep nothing there that must last.
-- The module has no clock, no files, no sockets, no threads and no random bytes. `Instant::now`, `SystemTime::now` and `thread::sleep` panic, and crates that need any of these do not work here: `session`, `auth`, `client` and the databases among them.
-- A handler cannot make a request of its own or read the Worker's settings and secrets.
+- The module has no clock, no files, no sockets, no threads and no random bytes. `Instant::now`, `SystemTime::now` and `thread::sleep` panic, and crates that need any of these do not work here: `session`, `auth`, `client` and the crates for database servers among them. For a database see [State that lasts](#state-that-lasts).
+- Apart from those questions, a handler cannot make a request of its own or read the Worker's settings and secrets.
 - `Call::peer` is `None`, and a `101` (WebSocket) is answered with 501.
 
 ## Tests
 
 ```sh
 stack/test.sh worker
-WORKERD=/path/to/workerd python3 stack/worker/test.py
+WORKERD=/path/to/workerd MINIFLARE=/path/to/node_modules/miniflare python3 stack/worker/test.py
 ```
 
-The first compares the answers with those of a socket, without a Worker runtime. The second runs the module in `workerd`, the runtime that Cloudflare publishes, on this machine alone: no account, and the Worker can reach only the test's own server. `workerd` has no CDN cache, so what is tested is that a request goes on to the site or does not. No pull request check runs the second one yet, since the runners have no `workerd`.
+The first compares the answers with those of a socket, without a Worker runtime. The second runs the module in `workerd`, the runtime that Cloudflare publishes, on this machine alone: no account, and the Worker can reach only the test's own server. `workerd` has no CDN cache, so what is tested is that a request goes on to the site or does not. D1 and Durable Objects run in Miniflare, the service's own local simulator around `workerd`, which needs `node`. No pull request check runs the second one yet, since the runners have neither.

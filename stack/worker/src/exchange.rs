@@ -4,7 +4,8 @@
 //! HTTP/1.1, and the pieces of an answer.
 //! Never absorbs: routing and answering, which are `server::respond`'s.
 
-use crate::PASS;
+use crate::store::{asked, rows, Ask};
+use crate::{ASK, PASS};
 use http::response::{reason, Response};
 use http::router::{Found, Router};
 use json::Value;
@@ -15,10 +16,12 @@ pub struct Head {
     method: String,
     target: String,
     fields: String,
+    /// The class of the Durable Object that the request is in.
+    pub object: Option<String>,
 }
 
-/// Reads the head `{"method", "target", "headers": [[name, value], ...]}`. None when a field is missing or holds
-/// bytes that could end its line.
+/// Reads the head `{"method", "target", "headers": [[name, value], ...], "object"}`. None when a field is missing or
+/// holds bytes that could end its line.
 pub fn head(text: &[u8]) -> Option<Head> {
     let head = json::decode(std::str::from_utf8(text).ok()?).ok()?;
     let method = head.get("method")?.as_str()?;
@@ -48,7 +51,8 @@ pub fn head(text: &[u8]) -> Option<Head> {
     if !has_host {
         fields.push_str("Host: worker\r\n");
     }
-    Some(Head { method: method.to_owned(), target: target.to_owned(), fields })
+    let object = head.get("object").and_then(Value::as_str).map(str::to_owned);
+    Some(Head { method: method.to_owned(), target: target.to_owned(), fields, object })
 }
 
 impl Head {
@@ -61,11 +65,12 @@ impl Head {
 
     /// The app's answer to this head with `body`.
     pub fn answer(self, body: &[u8], router: &Router<Handler>) -> Answer {
-        let Head { method, target, fields } = self;
+        let Head { method, target, fields, .. } = self;
         let mut request = format!("{method} {target} HTTP/1.1\r\n{fields}Content-Length: {}\r\n\r\n", body.len()).into_bytes();
         request.extend_from_slice(body);
-        match server::respond(request, router) {
-            Ok((response, head)) => Answer::new(response, head),
+        let (said, ask) = asked(|| server::respond(request, router), |said| said.as_ref().ok().map(|(response, _)| response));
+        match said {
+            Ok((response, head_only)) => Answer { ask, ..Answer::new(response, head_only) },
             Err(_) => Answer::new(Response::text(500, "internal server error"), false),
         }
     }
@@ -93,11 +98,13 @@ pub struct Answer {
     first: Option<Piece>,
     /// The bytes given so far.
     sent: u64,
+    /// What the host does first. Until then the response only stands for the answer.
+    ask: Option<Ask>,
 }
 
 impl Answer {
     fn new(response: Response, head_only: bool) -> Answer {
-        let mut answer = Answer { response, head_only, first: None, sent: 0 };
+        let mut answer = Answer { response, head_only, first: None, sent: 0, ask: None };
         if answer.has_body() && answer.response.is_streamed() {
             answer.first = match answer.pull() {
                 Some(Err(_)) => return Answer::new(Response::text(500, "internal server error"), head_only),
@@ -105,6 +112,19 @@ impl Answer {
             };
         }
         answer
+    }
+
+    /// The answer that the app makes of what the host found. None when nothing was asked.
+    pub fn resume(self, found: &[u8]) -> Option<Answer> {
+        let then = self.ask?.then?;
+        let (response, ask) = asked(|| then(rows(found)), |response| Some(response));
+        // As in `server::respond`: only a socket can be handed over.
+        let mut response = if response.is_switching() { Response::text(501, "this connection cannot switch protocols") } else { response };
+        // What a middleware added to the answer that stood for this one.
+        for (name, value) in self.response.headers().iter().filter(|(name, _)| name != ASK) {
+            response = response.header(name, value).expect("it was a header before");
+        }
+        Some(Answer { ask, ..Answer::new(response, self.head_only) })
     }
 
     fn passes(&self) -> bool {
@@ -126,11 +146,13 @@ impl Answer {
         }
     }
 
-    /// The head: `{"pass", "status", "reason", "headers", "body", "length"}`. `body` says whether there is one.
+    /// The head: `{"ask", "pass", "status", "reason", "headers", "body", "length"}`. `body` says whether there is one.
+    /// With an `ask`, only that and `headers` count.
     pub fn head(&self) -> String {
         let text = |text: &str| Value::String(text.to_owned());
-        let headers = self.response.headers().iter().filter(|(name, _)| name != PASS);
+        let headers = self.response.headers().iter().filter(|(name, _)| name != PASS && name != ASK);
         json::encode(&Value::Object(vec![
+            ("ask".into(), self.ask.as_ref().map_or(Value::Null, |ask| ask.work.clone())),
             ("pass".into(), Value::Bool(self.passes())),
             ("status".into(), Value::Number(f64::from(self.response.status))),
             ("reason".into(), text(reason(self.response.status))),

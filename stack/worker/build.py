@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Builds an app of `worker` with rustc alone: the folder it writes is a whole Worker.
 
-    python3 build.py APP.rs OUTPUT_DIRECTORY
+    python3 build.py APP.rs OUTPUT_DIRECTORY [CLASS ...]
+
+Each CLASS is one of Durable Objects that the app starts with `worker::start_object`.
 
 It needs the target: rustup target add wasm32-unknown-unknown
 """
@@ -19,6 +21,8 @@ LIBRARIES = ["http", "http2", "runtime", "server", "json", "worker"]
 ENTRY = """import app from "./app.wasm";
 import { host } from "./worker.js";
 export default host(app);
+"""
+OBJECTS = """import { object } from "./worker.js";
 """
 
 
@@ -39,14 +43,15 @@ def compile_app(app, output, *, native=False):
         subprocess.run([*flags, app, "-o", output], check=True)
 
 
-def build(app, directory):
+def build(app, directory, classes=()):
     directory.mkdir(parents=True, exist_ok=True)
     compile_app(app, directory / "app.wasm")
     shutil.copyfile(HERE / "src/worker.js", directory / "worker.js")
-    (directory / "index.js").write_text(ENTRY)
+    objects = [f'export const {name} = object(app, "{name}");\n' for name in classes]
+    (directory / "index.js").write_text(ENTRY + "".join([OBJECTS, *objects] if objects else []))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("usage: python3 build.py APP.rs OUTPUT_DIRECTORY")
-    build(Path(sys.argv[1]), Path(sys.argv[2]))
+    if len(sys.argv) < 3:
+        sys.exit("usage: python3 build.py APP.rs OUTPUT_DIRECTORY [CLASS ...]")
+    build(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:])

@@ -2,7 +2,7 @@
 //!
 //! A Worker runs one request's code at a time, so the state is one thread's.
 
-use crate::exchange::{head, refused, Answer, Piece};
+use crate::exchange::{head, refused, Answer, Head, Piece};
 use http::router::Router;
 use server::{Handler, MAX_BODY};
 use std::cell::{OnceCell, RefCell};
@@ -21,6 +21,8 @@ struct State {
 }
 
 thread_local! {
+    /// The apps of Durable Objects, by the name of their class.
+    static OBJECTS: RefCell<Vec<(&'static str, Router<Handler>)>> = const { RefCell::new(Vec::new()) };
     static APP: OnceCell<App> = const { OnceCell::new() };
     static STATE: RefCell<State> = const { RefCell::new(State { buffer: Vec::new(), open: Vec::new() }) };
 }
@@ -44,6 +46,27 @@ pub fn start(router: Router<Handler>) {
 /// know still more spellings, so it should check what it must keep private itself.
 pub fn start_in_front(router: Router<Handler>) {
     set(router, true);
+}
+
+/// Serves `router` in the Durable Objects of `class`. Call it from `worker_start`, beside `start` or `start_in_front`.
+/// A handler of the Worker sends a request there with `object`, and a handler here reads and writes the object's own
+/// database with `storage`.
+pub fn start_object(class: &'static str, router: Router<Handler>) {
+    OBJECTS.with_borrow_mut(|objects| {
+        assert!(objects.iter().all(|(name, _)| *name != class), "the class was started before");
+        objects.push((class, router));
+    });
+}
+
+/// The answer to the request with the head `head`, by the app that it is for.
+fn answer(head: Head, body: &[u8]) -> Answer {
+    match head.object.clone() {
+        None => APP.with(|app| head.answer(body, &app.get().expect("worker_start starts the app").router)),
+        Some(class) => OBJECTS.with_borrow(|objects| {
+            let (_, router) = objects.iter().find(|(name, _)| *name == class).expect("worker_start starts the class");
+            head.answer(body, router)
+        }),
+    }
 }
 
 /// Makes the buffer `length` bytes long and says where it is. The address holds until the next call.
@@ -95,10 +118,7 @@ pub extern "C" fn worker_fetch(length: usize) -> usize {
     let text = take();
     let (first, body) = text.split_at(length.min(text.len()));
     // The state is not borrowed while the app runs.
-    let answer = APP.with(|app| {
-        let app = app.get().expect("worker_start starts the app");
-        head(first).map_or_else(refused, |head| head.answer(body, &app.router))
-    });
+    let answer = head(first).map_or_else(refused, |head| answer(head, body));
     STATE.with_borrow_mut(|state| {
         state.buffer = answer.head().into_bytes();
         let free = state.open.iter().position(Option::is_none).unwrap_or(state.open.len());
@@ -108,6 +128,20 @@ pub extern "C" fn worker_fetch(length: usize) -> usize {
         state.open[free] = Some(answer);
         free
     })
+}
+
+/// Goes on with answer `number`, whose head had an `ask`: the buffer has what the host found. Leaves the new head in the
+/// buffer, which may ask again. 0 when that answer asked nothing.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn worker_resume(number: usize) -> u32 {
+    let found = take();
+    let Some(answer) = STATE.with_borrow_mut(|state| state.open.get_mut(number)?.take()) else { return 0 };
+    let Some(answer) = answer.resume(&found) else { return 0 };
+    STATE.with_borrow_mut(|state| {
+        state.buffer = answer.head().into_bytes();
+        state.open[number] = Some(answer);
+    });
+    1
 }
 
 /// The next piece of answer `number`: 1 when it is in the buffer, 0 at the end, 2 when the body is cut. After 0 and 2

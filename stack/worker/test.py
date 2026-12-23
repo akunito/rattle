@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Runs `worker` in a local Worker runtime, `workerd`, and compares its answers with those of a socket.
+"""Runs `worker` in a local Worker runtime, `workerd`, and compares its answers with those of a socket. Then runs a
+Worker with a D1 database and Durable Objects in Miniflare, the simulator around `workerd`, which needs `node`.
 
-    WORKERD=/path/to/workerd python3 test.py
+    WORKERD=/path/to/workerd MINIFLARE=/path/to/node_modules/miniflare python3 test.py
 
 Everything stays on this machine: the Worker's own requests can only reach the server that this test starts.
-Without `workerd` nothing is tested, and the exit code is 2.
+What has no program to run it is not tested, and the exit code is then 2.
 """
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import http.client
 import http.server
@@ -189,15 +191,87 @@ def test_a_worker_in_front_of_a_site(workerd, work):
     print("ok: a Worker in front of a site answers its own paths and lets the others go on")
 
 
+@contextmanager
+def simulator(miniflare, folder, state):
+    """The port of the Worker in `folder`, whose databases are kept in `state`."""
+    process = subprocess.Popen(["node", HERE / "local.mjs", miniflare, folder, state], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        yield int(process.stdout.readline())
+    finally:
+        # It stops its runtime itself. Killed, it would leave that behind.
+        process.stdin.close()
+        process.wait(timeout=30)
+
+
+def say(port, method, target, body=None):
+    status, _, text, cut = ask(port, method, target, {}, body)
+    assert not cut
+    return status, text.decode()
+
+
+# Whole numbers past 2^53 come back rounded, so not as whole ones. A whole number arrives in SQL as `real`.
+VALUES = ('[("a", Null), ("b", Integer(-9007199254740991)), ("c", Real(0.5)), ("d", Text("grün\'; DROP TABLE notes; --")), '
+          '("e", Blob([0, 255])), ("f", Real(9007199254740992.0)), ("g", Text("real"))]')
+
+
+def test_a_d1_database_keeps_what_the_app_writes(miniflare, work):
+    folder, state = work / "state", work / "d1"
+    build(HERE / "examples/state.rs", folder, ["Counter"])
+    with simulator(miniflare, folder, state) as port:
+        assert say(port, "POST", "/notes", b"milk") == (201, "Some(1)")
+        evil = "eggs'); DROP TABLE notes; --"
+        assert say(port, "POST", "/notes", evil.encode()) == (201, "Some(2)")
+        assert say(port, "GET", "/last") == (200, evil)
+        assert ("x-added", "after") in ask(port, "GET", "/last")[1]
+        # The second of two statements fails, so the first did not happen either.
+        status, why = say(port, "POST", "/pairs", b"twice")
+        assert status == 500 and "UNIQUE" in why, why
+        assert say(port, "GET", "/last") == (200, evil)
+        assert say(port, "GET", "/values") == (200, VALUES)
+        assert say(port, "GET", "/no-binding") == (500, "no D1 database is bound as NOTHING")
+    with simulator(miniflare, folder, state) as port:
+        assert say(port, "GET", "/last") == (200, evil), "the notes are there after a new start"
+    print("ok: a D1 database keeps what the app writes")
+
+
+def test_a_durable_object_keeps_its_own_state(miniflare, work):
+    folder, state = work / "state", work / "objects"
+    build(HERE / "examples/state.rs", folder, ["Counter"])
+    with simulator(miniflare, folder, state) as port:
+        # Each request reads the number and writes the next. None sees a number that another is about to change.
+        with ThreadPoolExecutor(20) as many:
+            counted = list(many.map(lambda _: say(port, "POST", "/counters/a"), range(100)))
+        assert sorted(int(n) for _, n in counted) == list(range(1, 101)), counted
+        assert say(port, "GET", "/counters/a") == (200, "Some(100)")
+        assert say(port, "GET", "/counters/b") == (200, "Some(0)"), "another name is another object"
+        assert ("x-added", "by the Worker") in ask(port, "POST", "/counters/b")[1]
+        status, why = say(port, "POST", "/counters/a", b"fail")
+        assert status == 500 and "no such table" in why, why
+        assert say(port, "GET", "/counters/a") == (200, "Some(100)"), "a write beside one that failed did not happen"
+        assert say(port, "GET", "/counters/values") == (200, VALUES)
+        assert say(port, "GET", "/no-object") == (500, "internal server error")
+        assert say(port, "GET", "/no-storage") == (500, "only a Durable Object has storage")
+    with simulator(miniflare, folder, state) as port:
+        assert say(port, "GET", "/counters/a") == (200, "Some(100)"), "the number is there after a new start"
+    print("ok: a Durable Object keeps its own state")
+
+
 def main():
+    code = 0
     workerd = os.environ.get("WORKERD") or shutil.which("workerd")
-    if not workerd:
-        print("NOT RUN: no workerd. Name one with WORKERD=/path/to/workerd")
-        return 2
+    miniflare = os.environ.get("MINIFLARE")
     with tempfile.TemporaryDirectory() as work:
-        for test in (test_the_answers_are_those_of_a_socket, test_a_worker_in_front_of_a_site):
-            test(workerd, Path(work))
-    return 0
+        for program, name, tests in (
+            (workerd, "WORKERD=/path/to/workerd", (test_the_answers_are_those_of_a_socket, test_a_worker_in_front_of_a_site)),
+            (miniflare, "MINIFLARE=/path/to/node_modules/miniflare", (test_a_d1_database_keeps_what_the_app_writes, test_a_durable_object_keeps_its_own_state)),
+        ):
+            if not program:
+                print(f"NOT RUN: {', '.join(test.__name__ for test in tests)}. Name the program with {name}")
+                code = 2
+                continue
+            for test in tests:
+                test(program, Path(work))
+    return code
 
 
 if __name__ == "__main__":

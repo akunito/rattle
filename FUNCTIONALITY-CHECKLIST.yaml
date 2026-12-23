@@ -4580,13 +4580,19 @@ rows:
     area: cloud
     feature: "Cloudflare: D1, SQLite as a service"
     rust: "workers-rs"
-    openrattle: "No"
-    issue: 1420
-    reason: "No client yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/worker/src/store.rs, stack/worker/src/worker.js, stack/worker/examples/state.rs]
+    test_file: stack/worker/test.py
+    test_name: test_a_d1_database_keeps_what_the_app_writes
+    achieved_at: 2026-12-23
   - id: infra-cloudflare-durable-objects
     area: cloud
     feature: "Cloudflare: Durable Objects, state kept beside the code"
     rust: "workers-rs"
-    openrattle: "No"
-    issue: 1420
-    reason: "Needs infra-functions-cloudflare first."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/worker/src/store.rs, stack/worker/src/worker.js, stack/worker/examples/state.rs]
+    test_file: stack/worker/test.py
+    test_name: test_a_durable_object_keeps_its_own_state
+    achieved_at: 2026-12-23

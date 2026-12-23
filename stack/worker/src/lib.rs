@@ -1,4 +1,5 @@
-//! `worker`: runs a stack app as a Cloudflare Worker. See issue #1419.
+//! `worker`: runs a stack app as a Cloudflare Worker. See issues #1419 and
+//! #1420.
 //!
 //! Owns: the functions that a Wasm module exports to its JavaScript host
 //! (`src/worker.js`), and the conversion between the host's request and
@@ -15,6 +16,11 @@
 //! piece of the body there, so a streamed answer is made as the client reads
 //! it. No code of this crate is `unsafe`.
 //!
+//! A database (`store.rs`) answers later, and a handler can't wait. So the head
+//! of the answer may be a question for the host instead. The host does the work,
+//! puts what it found in the buffer and calls `worker_resume`, which leaves the
+//! next head there.
+//!
 //! The properties it keeps, tested in `tests.rs`: the answers are those of a
 //! socket; a method, target or header that could end its line is refused, and
 //! the app never sees it; the body's real length is the only one; each
@@ -28,13 +34,17 @@
 
 pub mod abi;
 mod exchange;
+mod store;
 
-pub use abi::{start, start_in_front};
+pub use abi::{start, start_in_front, start_object};
+pub use store::{d1, object, storage, Failed, Row, Rows, Statement, Value};
 
 use http::response::Response;
 
 /// Marks the answer of `pass`. The host never sends it on.
 const PASS: &str = "X-Worker-Pass";
+/// Marks an answer that stands for the one that comes after the host's work. The host never sends it on.
+const ASK: &str = "X-Worker-Ask";
 
 /// The answer of a handler that lets the request go on, unchanged, to what is behind the Worker: the cache, then the
 /// site. Headers added to it (`Response::header`) are set on the answer that comes back.
