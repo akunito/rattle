@@ -38,7 +38,6 @@ const ADMIN: &str = "admin";
 pub struct Signer {
     region: String,
     credentials: Credentials,
-    session_token: Option<String>,
 }
 
 impl fmt::Debug for Signer {
@@ -46,7 +45,6 @@ impl fmt::Debug for Signer {
         f.debug_struct("Signer")
             .field("region", &self.region)
             .field("credentials", &self.credentials)
-            .field("session_token", &self.session_token.as_ref().map(|_| "[redacted]"))
             .finish()
     }
 }
@@ -57,12 +55,12 @@ impl Signer {
         if region.is_empty() || region.len() > 32 || !region.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
             return Err("a region is lowercase letters, digits and hyphens");
         }
-        Ok(Signer { region: region.to_string(), credentials, session_token: None })
+        Ok(Signer { region: region.to_string(), credentials })
     }
 
     /// The third part of temporary keys, which a role gives. Keys of a user have none.
     pub fn session_token(mut self, token: &str) -> Signer {
-        self.session_token = Some(token.to_string());
+        self.credentials = self.credentials.with_token(token);
         self
     }
 
@@ -93,10 +91,7 @@ impl Signer {
         Ok(self.token("rds-db", &format!("{host}:{port}"), query, date))
     }
 
-    fn token(&self, service: &str, authority: &str, mut query: Vec<(String, String)>, date: &Date) -> String {
-        if let Some(token) = &self.session_token {
-            query.push(("X-Amz-Security-Token".into(), token.clone()));
-        }
+    fn token(&self, service: &str, authority: &str, query: Vec<(String, String)>, date: &Date) -> String {
         let signed = sigv4::presign_payload(
             &self.credentials,
             "GET",
@@ -110,8 +105,7 @@ impl Signer {
             EMPTY_PAYLOAD,
         );
         // `signed` has every `X-Amz-` parameter, the session token among them.
-        let mut all: Vec<Param> =
-            query.into_iter().filter(|(key, _)| !key.starts_with("X-Amz-")).map(|(key, value)| Param { key, value }).collect();
+        let mut all: Vec<Param> = query.into_iter().map(|(key, value)| Param { key, value }).collect();
         all.extend(signed);
         format!("{authority}/?{}", encode_query(&all))
     }
