@@ -29,7 +29,8 @@ enforcement:
   bot-merged-code-ci-ok-never-tested:
   - test:.github/scripts/test_automerge_gate.py::test_antt_code_waits_for_the_landing_gate
   branch-check-cancelled-as-an-orphan:
-  - test:.github/scripts/test_ci_queue.py::test_the_check_of_a_branch_without_a_pull_request_is_never_cancelled
+  - test:.github/scripts/test_ci_queue.py::test_a_run_started_by_hand_on_a_branch_is_never_cancelled
+  - test:.github/scripts/test_ci_queue.py::test_the_gates_that_the_sweep_knows_are_those_our_workflows_start_on_a_branch
   branch-switched-under-a-running-land:
   - gate:tools/maintainer/land-pr.sh
   build-output-committed:
@@ -165,6 +166,8 @@ enforcement:
   - test:.github/scripts/test_automerge_gate.py::test_a_failed_ci_ok_nothing_explains_is_red
   - test:.github/scripts/test_automerge_gate.py::test_a_dispatched_run_of_main_counts
   - test:.github/scripts/test_ci_slots.py::test_main_gets_a_run_when_its_newest_commit_has_no_verdict
+  modules-tested-in-one-scope:
+  - gate:stack/ui-web/test.py
   named-script-that-is-not-there:
   - test:.github/scripts/test_named_scripts.py::test_the_real_tree_has_no_dangling_script_name
   - test:.github/scripts/test_named_scripts.py::test_a_name_with_no_file_fails_and_names_file_and_script
@@ -343,8 +346,8 @@ lessons:
     prevention: Hold any antt code change until the landing gate itself passed on the head; when a gate joins ci-ok, drop the extra rule
     guards: [.github/scripts/test_automerge_gate.py untested tests in the repo checks job]
   branch-check-cancelled-as-an-orphan:
-    cause: check-branch.yml checks a branch before it has a pull request, and the sweep cancels runs on a branch without one after 30 minutes; the check takes about 50, so none of the first nine finished (23 Dec 2026). The workflow was added without reading the rules that cancel runs
-    prevention: The sweep leaves check-branch.yml alone; it has a group of its own and a timeout. A new workflow that runs on branches is checked against GC.yaml first
+    cause: check-branch.yml checks a branch before it has a pull request, and the sweep cancels runs on a branch without one after 30 minutes; the check takes about 50, so none of the first nine finished (23 Dec 2026). The workflow was added without reading the rules that cancel runs. The first fix named that one workflow, and hours later the sweep cancelled a build of the compiler (bootstrap.yml) on such a branch
+    prevention: Of the dispatched runs on a branch the sweep cancels only the pull request gates that our own workflows start there; every other one, new workflows included, is left to whoever started it, and a test wants a timeout on each of its jobs
     guards: [.github/scripts/test_ci_queue.py in the repo checks job, its planted bug in ci_controls.py]
   branch-switched-under-a-running-land:
     cause: 'A fork PR''s land ran its antt tests for minutes in the background on branch land-595, and a new topic branch was made in the same checkout meanwhile; it started from land-595, so landing it (#599) merged #595 before its tests had passed, and the moved tree made those tests read the old files'
@@ -490,6 +493,10 @@ lessons:
     cause: A macOS job of main that GitHub cancelled because no machine came (no runner name, no step) failed ci-ok, the merge bot read main as red and stopped every merge; it also ignored the runs it had dispatched itself, so main often had no finished result at all and stayed red for hours
     prevention: Judge main from the jobs of its runs, a real failure or a time limit is red, a job that never got a machine or a cancelled run says nothing and the bot reads on to the next run that has a verdict; dispatched runs of main count; the sweep starts a run of main when its newest commit has no verdict and none is under way
     guards: [.github/scripts/test_automerge_gate.py MainRed tests and their planted bugs in ci_controls.py in the repo checks job, ci_slots.py pump in .github/workflows/ci-sweep.yml]
+  modules-tested-in-one-scope:
+    cause: The browser test pasted ui.js and hydrate.js into one script, so hydrate.js could use childSpace, a name of ui.js that it neither imports nor is given; in a real page, where each file is a module, every repair that had to build an element ended in a ReferenceError and the app did not start (found 23 Dec 2026 by a test that serves the files)
+    prevention: A test loads a JavaScript module as a page does, as a module of its own, never pasted beside the code it is used with
+    guards: [stack/ui-web/test.py loads hydrate.js as its own module]
   named-script-that-is-not-there:
     cause: tools/check.py's docstring and the welcome message for newcomers named pr_box.py and test_check.py while both existed only in waiting pull requests, so main described a rule it did not have and a newcomer was told to run a check that was not there (issue 1379, 23 Dec 2026)
     prevention: A comment, a doc or a bot message names only a script that is in the tree at that commit; an example name is marked as one or listed in EXAMPLES in test_named_scripts.py
