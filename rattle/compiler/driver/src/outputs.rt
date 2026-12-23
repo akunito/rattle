@@ -509,7 +509,7 @@ fn at_field(module: ItemId, item: syntax::Item<'_>, failure: &Failure) -> Option
         return None;
     };
     let fields = match item.kind() {
-        ItemKind::Struct(it) => it.fields(),
+        ItemKind::Struct(it) | ItemKind::Union(it) => it.fields(),
         ItemKind::Enum(it) => it.variants().get(field.variant as usize)?.fields(),
         _ => return None,
     };

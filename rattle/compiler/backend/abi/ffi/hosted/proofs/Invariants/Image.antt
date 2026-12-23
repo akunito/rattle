@@ -42,6 +42,7 @@ image-impl-Image-all_segments = record {
 
 abbrev pub image-impl-Image-all_stubs : goal.image-impl-Image-all_stubs-given {0}
 image-impl-Image-all_stubs = record {
+  loop-name = λ now. loops.Counted now.name-iterator-initial now.name-iterator λ name-index. Unit;
   loop-entry =
       λ now. loops.Counted now.entry-iterator-initial now.entry-iterator λ entry-index. Unit;
 }
