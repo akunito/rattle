@@ -10,11 +10,13 @@ import datetime as dt
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import automerge_gate as G
 import ci_queue as Q
 
 HERE = Path(__file__).resolve().parent
@@ -192,9 +194,10 @@ def ago(minutes):
     return (NOW - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def a_run(id, event="pull_request", branch="topic", sha="s1", minutes=60, status="queued", repo=REPO, workflow=1):
+def a_run(id, event="pull_request", branch="topic", sha="s1", minutes=60, status="queued", repo=REPO, workflow=1,
+          path=".github/workflows/antt.yml"):
     return {"id": id, "event": event, "head_branch": branch, "head_sha": sha, "created_at": ago(minutes),
-            "status": status, "workflow_id": workflow, "name": f"w{workflow}",
+            "status": status, "workflow_id": workflow, "name": f"w{workflow}", "path": path,
             "head_repository": {"full_name": repo}}
 
 
@@ -278,21 +281,32 @@ class Sweep(unittest.TestCase):
         runs = [a_run(1, "workflow_dispatch", "land-7", minutes=31), a_run(2, "push", "land-7", minutes=31),
                 a_run(3, "workflow_dispatch", "land-7", minutes=29),      # the PR may be opened next
                 a_run(4, "workflow_dispatch", "upstream-sync", minutes=90),
-                a_run(5, "workflow_dispatch", "land-7", minutes=90, repo="fork/r")]
+                a_run(5, "workflow_dispatch", "land-7", minutes=90, repo="fork/r"),
+                a_run(6, "workflow_dispatch", "land-7", minutes=31, path=".github/workflows/trusted-base.yml@refs/heads/land-7")]
         got = planned(runs, open_prs=[a_pr(3, ref="upstream-sync"), a_pr(4, ref="land-7", repo="fork/r")])
-        self.assertEqual(sorted(got), [1, 2])
+        self.assertEqual(sorted(got), [1, 2, 6])
 
-    def test_the_check_of_a_branch_without_a_pull_request_is_never_cancelled(self):
-        # It takes most of an hour, longer than the grace period.
-        runs = [a_run(i, "workflow_dispatch", "topic", minutes=200, status="in_progress") for i in (1, 2, 3)]
-        runs[0]["path"] = ".github/workflows/check-branch.yml"
-        runs[1]["path"] = ".github/workflows/check-branch.yml@refs/heads/topic"
-        runs[2]["path"] = ".github/workflows/antt.yml"
-        self.assertEqual(sorted(planned(runs)), [3])
-        # The name the sweep knows is the workflow's, and that one bounds itself.
-        text = workflow_texts()[Path(Q.CHECK_BRANCH).name]
-        self.assertEqual(concurrency(text), ("check-branch-${{ github.ref }}", "true"))
-        self.assertRegex(text, r"(?m)^    timeout-minutes: \d+$")
+    def test_a_run_started_by_hand_on_a_branch_is_never_cancelled(self):
+        # They take longer than the grace period: the check of a branch hours, the compiler's build most of a day.
+        gates = {Path(gate).name for gate in Q.BRANCH_GATES}
+        by_hand = {name: text for name, text in workflow_texts().items()
+                   if "workflow_dispatch" in triggers(text) and name not in gates}
+        self.assertLessEqual({"check-branch.yml", "bootstrap.yml", "crypto-proofs.yml"}, set(by_hand))
+        paths = [f".github/workflows/{name}{ref}" for name in by_hand for ref in ("", "@refs/heads/topic")]
+        self.assertEqual(planned([a_run(i, "workflow_dispatch", "topic", minutes=200, status="in_progress", path=path)
+                                  for i, path in enumerate(paths, 1)]), {})
+        # Since the sweep leaves them alone, each of their jobs has to end by itself.
+        for name, text in by_hand.items():
+            for job, body in jobs(text).items():
+                if not re.search(r"(?m)^    uses: ", body):
+                    self.assertRegex(body, r"(?m)^    timeout-minutes: \d+$", f"{name}: {job}")
+
+    def test_the_gates_that_the_sweep_knows_are_those_our_workflows_start_on_a_branch(self):
+        texts = [*workflow_texts().values(), (HERE / "automerge_bot.py").read_text(encoding="utf-8")]
+        started = {name for text in texts for name, ref in re.findall(
+            r'gh"?,? "?workflow"?,? "?run"?,? "?([\w-]+\.yml)"?,? "?--ref"?,? "?([\w.$-]+)', re.sub(r"(?m)^ *#.*$", "", text))
+            if ref != "main"}
+        self.assertEqual(started, {Path(gate).name for gate in Q.BRANCH_GATES})
 
     def test_the_sweep_never_cancels_itself_or_a_finished_run(self):
         runs = [a_run(1, sha="gone"), a_run(2, sha="gone", status="completed")]
@@ -424,6 +438,31 @@ class GcYaml(unittest.TestCase):
         self.assertNotIn(self.rules(bad)["closed-pr-caches"], tests)
 
 
+class TheFileAlone(unittest.TestCase):
+    def test_a_sweep_needs_no_other_file(self):
+        # tools/gc/gc.py runs it from a folder that holds only this file and GC.yaml.
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp, ".github", "scripts")
+            scripts.mkdir(parents=True)
+            (scripts / "ci_queue.py").write_bytes(Path(Q.__file__).read_bytes())
+            Path(tmp, "GC.yaml").write_text(Q.GC_YAML.read_text(encoding="utf-8"), encoding="utf-8")
+            done = subprocess.run([sys.executable, "-I", "-B", str(scripts / "ci_queue.py"), "sweep"], text=True,
+                                  capture_output=True, env={k: v for k, v in os.environ.items() if k != "GH_REPO"})
+        self.assertEqual((done.returncode, done.stderr.strip()), (1, "GH_REPO is not set"))
+
+
+class Fetches(unittest.TestCase):
+    def test_the_required_checks_try_a_download_again(self):
+        # One failed download must not turn every open pull request red.
+        text = (WORKFLOWS / "antt.yml").read_text(encoding="utf-8")
+        curls = re.findall(r"^ *curl .*$", text, re.M)
+        self.assertTrue(curls)
+        for line in curls:
+            self.assertIn("--retry", line)
+        for before in re.findall(r"((?:.*\n){1})[^\n#]*git fetch[^\n]*https://", text):
+            self.assertRegex(before, r"^ *for wait in ")
+
+
 class PassedBase(unittest.TestCase):
     # The landing gate is advisory and red on main, so a run whose ci-ok
     # passed still ends `failure`: the job decides, not the run.
@@ -442,6 +481,16 @@ class PassedBase(unittest.TestCase):
     def test_cancelled_runs_tested_nothing(self):
         self.assertEqual(self.base([main_run(9, "cancelled"), main_run(1)]), "sha1")
         self.assertIsNone(self.base([main_run(1, "cancelled")]))
+
+    def test_passed_base_and_the_merge_bot_agree(self):
+        # One answer to "did main pass?": a run whose job got no machine says nothing to either.
+        jobs = {**self.JOBS, 3: [{"name": "ci-ok", "conclusion": "failure"},
+                                 {"name": "macos", "conclusion": "cancelled", "runner_name": "", "steps": []}]}
+        for ids in ([3, 1], [3, 2], [1, 2], [2, 1], [3], []):
+            runs = [main_run(i) for i in ids]
+            base = Q.passed_base(runs, REPO, lambda i: jobs[i])
+            self.assertEqual(base is None, G.main_red(runs, REPO, lambda i: jobs[i]), ids)
+        self.assertEqual(Q.passed_base([main_run(3), main_run(1)], REPO, lambda i: jobs[i]), "sha1")
 
     def test_only_runs_of_main_in_this_repo_count(self):
         for other in (main_run(1, branch="topic"), main_run(1, repo="fork/r"), main_run(1, event="pull_request")):
