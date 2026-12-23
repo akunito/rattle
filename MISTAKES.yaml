@@ -77,6 +77,8 @@ enforcement:
   - workflow:.github/workflows/codeql.yml
   common-feature-shown-as-only-one-has-it:
   - test:.github/scripts/test_support_matrix.py::test_sign_in_is_its_own_table_with_a_row_for_each_provider
+  deadline-missed-by-a-rounding-error:
+  - test:stack/ui-state/src/tests/gestures.rs::a_wake_at_the_deadline_is_a_long_press_whenever_the_touch_began
   edits-split-into-wrong-pr:
   - workflow:.github/workflows/antt.yml
   env-signal-across-forkserver:
@@ -387,6 +389,10 @@ lessons:
     cause: Signing in with GitHub and with Entra ID were listed under "only one provider has it", though nearly every provider offers sign-in (the owner, 22 Dec 2026)
     prevention: Sign-in has its own table with a row for each provider; a feature that several providers offer is compared across them and never goes in the table of things only one has
     guards: [.github/scripts/test_support_matrix.py test_sign_in_is_its_own_table_with_a_row_for_each_provider]
+  deadline-missed-by-a-rounding-error:
+    cause: The page set a timer for the start of a touch plus the length of a long press, and the gesture code asked whether now minus the start had reached that length; in floating point that difference is sometimes a rounding error short, so a long press was lost for good, and stack/ui-web/test.py failed at random with "the note went" (found 23 Dec 2026)
+    prevention: Code that is woken at a deadline allows a rounding error when it compares times, and its test tries many starting times, not one round number
+    guards: [stack/ui-state/src/tests/gestures.rs a_wake_at_the_deadline_is_a_long_press_whenever_the_touch_began]
   edits-split-into-wrong-pr:
     cause: 'The lib.rs and call.rs edits for the con.rs rename landed on the ci-platform-lanes branch (#30) instead of #34, so both failed with E0583'
     prevention: Before committing on a topic branch, check git diff --cached --stat names only that topic's files
