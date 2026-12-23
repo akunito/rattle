@@ -186,7 +186,7 @@ rows:
     rust: "build.rs"
     openrattle: "No"
     issue: 232
-    reason: "REFERENCE.md lists build scripts as missing; tied to the package manager design (rfcs/0000-packages.md)."
+    reason: "REFERENCE.md lists build scripts as missing; tied to the package manager design (rfcs/0157-packages.md)."
   - id: lang-ffi-c
     area: language
     feature: "Call C functions, and be called from C"
@@ -235,7 +235,7 @@ rows:
     rust: "rustc_codegen_llvm; rustc --target <triple>"
     openrattle: "No"
     issue: 779
-    reason: "RFC rfcs/0000-llvm-backend.md; step L1 (integer subset on x86-64 Linux, checked against the proved backend) is next."
+    reason: "RFC rfcs/0787-llvm-backend.md; step L1 (integer subset on x86-64 Linux, checked against the proved backend) is next."
     done_steps: [the written design]
     open_steps: [L1 integers on x86-64 Linux, L2 memory and structs, L3 ARM64 and RISC-V Linux, L4 macOS, L5 iOS, L6 Android, L7 WebAssembly, L8 Windows, L9 the compiler itself on macOS and Windows]
   - id: compiler-prebuilt-release
@@ -1672,7 +1672,7 @@ rows:
     test_file: stack/auth/src/tests.rs
     test_name: the_hs256_example_of_rfc_7515_verifies
     issue: 278
-    reason: "Passwords use PBKDF2-HMAC-SHA-256 (RFC 8018), not Argon2; tokens are HS256 only until the signatures of rfcs/0000-https.md land."
+    reason: "Passwords use PBKDF2-HMAC-SHA-256 (RFC 8018), not Argon2; tokens are HS256 only until the signatures of rfcs/0398-https.md land."
     achieved_at: 2026-12-20
   - id: server-graceful-shutdown
     area: backend
@@ -2054,7 +2054,7 @@ rows:
     rust: "PyO3, maturin"
     openrattle: "No"
     issue: 302
-    reason: "Designed in rfcs/0000-python-interop.md; needs repr(C)."
+    reason: "Designed in rfcs/0075-python-interop.md; needs repr(C)."
     done_steps: [the written design]
     open_steps: [C layout for structs, an extension module, a wheel]
   - id: python-pytorch-ops
@@ -4302,7 +4302,7 @@ rows:
     rust: "Rust GPU and Python crates"
     openrattle: "No"
     issue: 22
-    reason: "Planned as stack/gpu; see rfcs/0000-ptx-backend.md."
+    reason: "Planned as stack/gpu; see rfcs/0993-ptx-backend.md."
   - id: compute-profilers
     area: compute
     feature: "Rattle kernels show up in the chip maker's profiler"

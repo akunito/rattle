@@ -36,7 +36,9 @@ pub const MAX_DEVICE: usize = 64;
 
 /// One person's saves, on one device.
 pub trait Saves {
-    /// Every slot with something in it, by name.
+    /// Every slot with something in it, by name. One that the server finds damaged is there too, marked as `damaged`:
+    /// the person sees that it is not gone, and has their other slots. The data itself is not looked at, so damage
+    /// in it is first said by `load`.
     fn list(&self) -> Result<Vec<Slot>, Error>;
     /// Every version in the slot, the newest first. None: nothing was saved there. More than one: a conflict.
     fn load(&self, slot: &str) -> Result<Vec<Save>, Error>;
@@ -98,6 +100,9 @@ pub struct Save {
 pub struct Slot {
     pub name: String,
     pub versions: Vec<Version>,
+    /// The server cannot read the slot, so `versions` is empty although something was saved there. `load`, `save` and
+    /// `delete` refuse it until whoever runs the server has restored it.
+    pub damaged: bool,
 }
 
 /// Why something was not done. The slot is then as it was, except after `Unavailable` from `remote`: there an answer

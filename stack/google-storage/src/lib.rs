@@ -44,7 +44,8 @@ pub enum Error {
     NotFound,
     /// The object is not of the generation that the write asked for.
     Changed,
-    /// The data that arrived is not the data that is stored.
+    /// The data that arrived is not the data that is stored, or the answer to a write does not say that the service
+    /// stored what was sent.
     Damaged,
     /// Any other refusal: its status, and the reason in one word if there is one. For 429 and from 500 on, the same
     /// request may work after a while.

@@ -626,6 +626,33 @@ fn a_check_that_can_not_run_says_so() {
 }
 
 #[test]
+fn hover_uses_the_first_supported_format() {
+    let text = "struct A {\n    /// First.\n    x: u8,\n}\nstruct B { x: u16 }\nfn f(p: A) { p.x; }";
+    let plain = ("plaintext", "x: u8\n\nFirst.\n\nx: u16");
+    let markdown = ("markdown", "```rust\nx: u8\n```\n\nFirst.\n\n---\n\n```rust\nx: u16\n```");
+    for (formats, (kind, value)) in [
+        (r#"["plaintext"]"#, plain),
+        (r#"["plaintext","markdown"]"#, plain),
+        (r#"["markdown","plaintext"]"#, markdown),
+        (r#"["other","plaintext"]"#, plain),
+        (r#"["other"]"#, markdown),
+        ("[]", markdown),
+    ] {
+        let mut editor = Editor { server: Server::new(Vec::new()), folder: Folder::new(&[]), now: Instant::now() };
+        let can = format!(r#"{{"textDocument":{{"hover":{{"contentFormat":{formats}}}}}}}"#);
+        let root = uri_of(&editor.folder.0).unwrap();
+        editor.ask("initialize", &format!(r#"{{"rootUri":"{root}","capabilities":{can}}}"#));
+        editor.open("lib.rt", text);
+        let uri = editor.folder.uri("lib.rt");
+        let place = format!(r#"{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":5,"character":15}}}}"#);
+        let answer = json::decode(&editor.ask("textDocument/hover", &place)).unwrap();
+        let contents = answer.get("result").unwrap().get("contents").unwrap();
+        assert_eq!(contents.get("kind").and_then(Value::as_str), Some(kind), "{formats}");
+        assert_eq!(contents.get("value").and_then(Value::as_str), Some(value), "{formats}");
+    }
+}
+
+#[test]
 fn a_session_answers_each_request() {
     let mut editor = Editor::new(&[], &[("src/lib.rt", "")]);
     let uri = editor.folder.uri("src/lib.rt");

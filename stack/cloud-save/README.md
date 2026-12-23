@@ -48,9 +48,9 @@ A save is bytes that a client sent. It goes out as a download that a browser doe
 
 ## On the disk
 
-Each person has a folder and each slot a file: a line of JSON, then the data. The names are hashes, so a slot `A` and a slot `a` stay apart on every system. A change writes a new file, flushes it and renames it over the old one. This is not a [`db`](../db/README.md) database, because that one holds all its data in memory and writes all of it at each commit.
+Each person has a folder and each slot a file: a line of JSON, then the data. The folder's name is a hash of the person's, and the file's name is the slot's in hexadecimal digits, so a slot `A` and a slot `a` stay apart on every system. A change writes a new file, flushes it and renames it over the old one. This is not a [`db`](../db/README.md) database, because that one holds all its data in memory and writes all of it at each commit.
 
-A file that was damaged, in one byte or in its length, gives `Damaged` and is left as it is for you to restore; the client learns only that the server failed. Until then that person's `list` fails too, rather than leave the slot out as if it had never been. The data is not encrypted, and whoever can read the folder can read the saves.
+A file that was damaged, in one byte or in its length, gives `Damaged` and is left as it is for you to restore; the client learns only that the server failed. Until then that person's `list` still gives their other slots, and this one by its name with `damaged` set and no versions, rather than leave it out as if it had never been; `load`, `save` and `delete` refuse it, and your log says each time which file it is. `list` reads the first line and the length of each file and not the data, so a slot whose data alone is damaged looks whole in it until it is loaded. The data is not encrypted, and whoever can read the folder can read the saves.
 
 One process at a time has the folder open; the system's lock goes away with the process.
 

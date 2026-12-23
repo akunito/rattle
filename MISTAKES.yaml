@@ -77,6 +77,10 @@ enforcement:
   - workflow:.github/workflows/codeql.yml
   common-feature-shown-as-only-one-has-it:
   - test:.github/scripts/test_support_matrix.py::test_sign_in_is_its_own_table_with_a_row_for_each_provider
+  design-note-keeps-0000:
+  - test:.github/scripts/test_naming.py::test_a_second_design_note_without_its_number_is_refused
+  - test:.github/scripts/test_naming.py::test_a_design_note_missing_from_the_index_is_refused
+  - lint:.github/scripts/naming.py
   edits-split-into-wrong-pr:
   - workflow:.github/workflows/antt.yml
   env-signal-across-forkserver:
@@ -161,6 +165,11 @@ enforcement:
   - test:.github/scripts/test_automerge_gate.py::test_a_failed_ci_ok_nothing_explains_is_red
   - test:.github/scripts/test_automerge_gate.py::test_a_dispatched_run_of_main_counts
   - test:.github/scripts/test_ci_slots.py::test_main_gets_a_run_when_its_newest_commit_has_no_verdict
+  named-script-that-is-not-there:
+  - test:.github/scripts/test_named_scripts.py::test_the_real_tree_has_no_dangling_script_name
+  - test:.github/scripts/test_named_scripts.py::test_a_name_with_no_file_fails_and_names_file_and_script
+  - test:.github/scripts/test_named_scripts.py::test_a_made_up_name_fails_in_the_real_tree
+  - test:.github/scripts/test_named_scripts.py::test_every_scanned_kind_has_a_file
   new-lessons-all-went-to-the-same-lines:
   - test:.github/scripts/test_mistakes.py::test_keys_out_of_order_are_refused
   - test:.github/scripts/test_mistakes.py::test_a_key_written_twice_is_refused
@@ -385,6 +394,10 @@ lessons:
     cause: Signing in with GitHub and with Entra ID were listed under "only one provider has it", though nearly every provider offers sign-in (the owner, 22 Dec 2026)
     prevention: Sign-in has its own table with a row for each provider; a feature that several providers offer is compared across them and never goes in the table of things only one has
     guards: [.github/scripts/test_support_matrix.py test_sign_in_is_its_own_table_with_a_row_for_each_provider]
+  design-note-keeps-0000:
+    cause: Sixteen accepted design notes kept the placeholder number 0000 after they landed, so their names said nothing about where they were decided, and the index listed one note out of seventeen (22 Dec 2026)
+    prevention: Rename a design note to its pull request's number and add its row to rfcs/README.md before it lands; at most one note at a time waits for its number
+    guards: [.github/scripts/naming.py rfc_errors in the repo checks job, .github/scripts/test_naming.py]
   edits-split-into-wrong-pr:
     cause: 'The lib.rs and call.rs edits for the con.rs rename landed on the ci-platform-lanes branch (#30) instead of #34, so both failed with E0583'
     prevention: Before committing on a topic branch, check git diff --cached --stat names only that topic's files
@@ -477,6 +490,10 @@ lessons:
     cause: A macOS job of main that GitHub cancelled because no machine came (no runner name, no step) failed ci-ok, the merge bot read main as red and stopped every merge; it also ignored the runs it had dispatched itself, so main often had no finished result at all and stayed red for hours
     prevention: Judge main from the jobs of its runs, a real failure or a time limit is red, a job that never got a machine or a cancelled run says nothing and the bot reads on to the next run that has a verdict; dispatched runs of main count; the sweep starts a run of main when its newest commit has no verdict and none is under way
     guards: [.github/scripts/test_automerge_gate.py MainRed tests and their planted bugs in ci_controls.py in the repo checks job, ci_slots.py pump in .github/workflows/ci-sweep.yml]
+  named-script-that-is-not-there:
+    cause: tools/check.py's docstring and the welcome message for newcomers named pr_box.py and test_check.py while both existed only in waiting pull requests, so main described a rule it did not have and a newcomer was told to run a check that was not there (issue 1379, 23 Dec 2026)
+    prevention: A comment, a doc or a bot message names only a script that is in the tree at that commit; an example name is marked as one or listed in EXAMPLES in test_named_scripts.py
+    guards: [.github/scripts/test_named_scripts.py]
   new-lessons-all-went-to-the-same-lines:
     cause: 'Every fix adds a lesson to MISTAKES.yaml, and every one was added at the end of its map (mistakes.py --add-stubs did the same), so any two open pull requests with a lesson conflicted in the same lines: 14 of 76 open pull requests on 22 Dec 2026, each needing a hand merge by the one session that lands, and a pull request with a conflict gets no CI run'
     prevention: 'A file that many pull requests add to is kept in a fixed order (here: keys in alphabetical order, checked), so two additions land in different places and git merges them; the landing script resolves what still conflicts with mistakes.py --resolve, which keeps both sides and stops only when both changed one lesson'

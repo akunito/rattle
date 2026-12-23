@@ -140,7 +140,7 @@ impl Person<'_> {
 
     fn path(&self, slot: &str) -> Result<PathBuf, Error> {
         check_slot(slot)?;
-        Ok(self.folder().join(format!("{}.save", hex(&crypto::sha256(slot.as_bytes())))))
+        Ok(self.folder().join(format!("{}.save", hex(slot.as_bytes()))))
     }
 
     /// The files of the slots. What a save that was cut off left behind (`.partial`) is none.
@@ -175,7 +175,7 @@ impl Person<'_> {
         }
         let partial = path.with_extension("partial");
         let shown = |e| failed(&partial, e);
-        let mut line = json::encode(&head::to_json(&Slot { name: slot.to_string(), versions: versions(saves) }));
+        let mut line = json::encode(&head::to_json(&Slot { name: slot.to_string(), versions: versions(saves), damaged: false }));
         line.push('\n');
         let mut out = File::create(&partial).map_err(shown)?;
         out.write_all(line.as_bytes()).map_err(shown)?;
@@ -195,8 +195,13 @@ impl Saves for Person<'_> {
         let _turn = self.turn();
         let mut slots = Vec::new();
         for path in self.files()? {
-            let file = File::open(&path).map_err(|e| failed(&path, e))?;
-            slots.push(read_head(&mut BufReader::new(file), &path)?);
+            let name = slot_of(&path).ok_or_else(|| damaged(&path))?;
+            slots.push(match open(&path, &name) {
+                Ok(Some((_, head))) => head,
+                Ok(None) => continue,
+                Err(Error::Damaged(_)) => Slot { name, versions: Vec::new(), damaged: true },
+                Err(error) => return Err(error),
+            });
         }
         slots.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(slots)
@@ -255,6 +260,14 @@ fn unseen(before: Vec<Save>, seen: &[Id]) -> Vec<Save> {
 
 fn versions(saves: &[Save]) -> Vec<Version> {
     saves.iter().map(|save| save.version.clone()).collect()
+}
+
+/// The slot whose file this is, by its name alone, so that a damaged file still says which slot it was.
+fn slot_of(path: &Path) -> Option<String> {
+    let text = path.file_stem()?.to_str()?;
+    let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok()).collect();
+    let name = String::from_utf8(bytes?).ok()?;
+    (check_slot(&name).is_ok() && hex(name.as_bytes()) == text).then_some(name)
 }
 
 /// The slot's file after its head, and the head. `None`: there is no file.

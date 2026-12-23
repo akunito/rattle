@@ -85,7 +85,11 @@ impl Bucket {
         })
     }
 
-    /// Writes the object, over the one that is there. The service refuses data that arrives changed.
+    /// Writes the object, over the one that is there.
+    ///
+    /// The checksum of `data` goes along, for the service to refuse data that arrives changed. Whether it did is not
+    /// taken on trust: `Damaged` if the size or the checksum in its answer is not that of `data`, or if the answer has
+    /// no checksum. The bucket then holds what the service wrote; write the object again.
     pub fn put(&self, object: &str, data: &[u8], content_type: &str) -> Result<Info, Error> {
         self.write(object, data, content_type, String::new())
     }
@@ -113,12 +117,15 @@ impl Bucket {
         }
         let name = encoded_name(object)?;
         let url = format!("{}/upload/storage/v1/b/{}/o?uploadType=media&name={name}{only_if}", self.address, self.name);
-        let hash = format!("crc32c={}", encoded(crc32c(data)));
-        let written = info(&self.send(&|| {
+        let sum = encoded(crc32c(data));
+        let hash = format!("crc32c={sum}");
+        let response = self.send(&|| {
             let request = Request::new("POST", &url)?.header("Content-Type", content_type)?;
             Ok(request.header("x-goog-hash", &hash)?.body(data))
-        })?)?;
-        if written.size == data.len() as u64 { Ok(written) } else { Err(Error::Damaged) }
+        })?;
+        let written = info(&response)?;
+        let same = json(&response.body).and_then(|answer| Some(answer.get("crc32c")?.as_str()? == sum));
+        if same == Some(true) && written.size == data.len() as u64 { Ok(written) } else { Err(Error::Damaged) }
     }
 
     fn path(&self, object: &str) -> Result<String, Error> {

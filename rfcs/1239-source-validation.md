@@ -1,5 +1,5 @@
 - Start date: 2026-12-22
-- RFC PR: (fill in after opening)
+- RFC PR: #1239
 - Tracking issue: #
 
 # Summary

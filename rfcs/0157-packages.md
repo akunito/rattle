@@ -1,5 +1,6 @@
 - Start date: 2026-12-19
-- RFC PR: (fill in after opening)
+- RFC PR: #157
+- Status: accepted on 23 December 2026, with the three answers under [Decided questions](#decided-questions)
 - Tracking issue: #69
 
 # Summary
@@ -162,15 +163,17 @@ A package with axioms can't hide them: our rules already ask that a crate lists 
 
 One lesson from GitHub: the archives that it makes for a tag have no promise of stable bytes, and in January 2023 their [checksums changed](https://github.blog/changelog/2023-01-30-git-archive-checksums-may-change) for a while. A package's archive should be a file that its author uploads to a release. The docs have to say this, and the index can require it.
 
+# Decided questions
+
+Decided on 23 December 2026:
+
+- **A package can't bring foreign code at first.** Its own RFC can add that. Until then code that calls the kernel, such as the sockets of #69's stage B1, stays in this repository.
+- **The rule on names holds until crates have ids.** The index refuses more than this rule asks: a package's name there is lower-case letters and digits, so neither `_` nor `-` can make two names look alike.
+- **Libraries of AnTT alone come in the second version.** They need an `antt_library` and a `rattle_logic` in place of a `rattle_library`; the HTTP grammar of #155 is one.
+
 # Unresolved questions
 
-To settle here:
-
-- Is it right that a package can't bring foreign code at first? The sockets of #69's stage B1 call the kernel, so they might have to stay in this repository for longer.
-- Is the rule on names good enough until crates have ids?
-- Libraries of AnTT alone, such as the HTTP grammar of #155, need an `antt_library` and a `rattle_logic` in place of a `rattle_library`. Should they be in the first version?
-
-Can wait:
+These can wait:
 
 - Files that aren't code, such as test data.
 - Signatures, and who may publish under a name.
@@ -182,3 +185,4 @@ Can wait:
 - 2026-12-19: the name Buzztail.
 - 2026-12-21: names that follow Rust: `cargo rattle` (the program `cargo-rattle`), `Rattle.json`, `crates.bzl`, `crates.openrattle.org`.
 - 2026-12-19: step 2 takes a `.zip` with one folder, as above.
+- 2026-12-23: accepted, with the three questions decided.

@@ -5,7 +5,7 @@
 //!
 //! | Request | Answer |
 //! |---|---|
-//! | `GET /saves` | `{"slots": [SLOT, ..]}` |
+//! | `GET /saves` | `{"slots": [SLOT, ..]}`, each as below; one that is damaged has no versions and `"damaged": true` |
 //! | `GET /saves/SLOT` | `{"name": .., "versions": [{"id", "size", "saved_at", "device"}, ..]}`; no versions when nothing is there |
 //! | `GET /saves/SLOT/ID` | The data of that version, 404 when the slot does not hold it (any more) |
 //! | `PUT /saves/SLOT/ID?seen=ID,ID&device=NAME` | Saves the body, whose SHA-256 is ID. The slot as it is then |
@@ -41,11 +41,11 @@ pub type Report = Arc<dyn Fn(&Error) + Send + Sync>;
 /// A page of another site cannot use them with a person's cookie as long as you add no CORS header for it, since a
 /// browser asks first before it sends a `PUT` or a `DELETE` elsewhere.
 pub fn routes(router: Router<Handler>, prefix: &str, store: Arc<Store>, who: Who, report: Report) -> Router<Handler> {
-    let handler = |answer: fn(&Store, &str, &Call) -> Result<Response, Refusal>| -> Handler {
+    let handler = |answer: fn(&Store, &str, &Call, &Report) -> Result<Response, Refusal>| -> Handler {
         let (store, who, report) = (store.clone(), who.clone(), report.clone());
         Box::new(move |call| {
             let answered = match who(call) {
-                Some(person) => answer(&store, &person, call),
+                Some(person) => answer(&store, &person, call, &report),
                 None => Err(Refusal::Of(Error::NotSignedIn)),
             };
             private(answered.unwrap_or_else(|refusal| refuse(refusal, &report)))
@@ -85,19 +85,26 @@ impl From<Error> for Refusal {
     }
 }
 
-fn list(store: &Store, person: &str, _: &Call) -> Result<Response, Refusal> {
-    let slots = store.of(person, "")?.list()?;
+fn list(store: &Store, person: &str, _: &Call, report: &Report) -> Result<Response, Refusal> {
+    let person = store.of(person, "")?;
+    let slots = person.list()?;
+    for slot in slots.iter().filter(|slot| slot.damaged) {
+        // The person sees which slot it is, and whoever runs the server which file.
+        if let Err(error) = person.look(&slot.name) {
+            report(&error);
+        }
+    }
     Ok(answer(200, &Value::Object(vec![("slots".into(), Value::Array(slots.iter().map(head::to_json).collect()))])))
 }
 
-fn look(store: &Store, person: &str, call: &Call) -> Result<Response, Refusal> {
+fn look(store: &Store, person: &str, call: &Call, _: &Report) -> Result<Response, Refusal> {
     let slot = param(call, "slot")?;
     // A name that is no slot's is refused and not empty.
     let versions = store.of(person, "")?.look(slot)?;
     Ok(of_slot(slot, versions))
 }
 
-fn load(store: &Store, person: &str, call: &Call) -> Result<Response, Refusal> {
+fn load(store: &Store, person: &str, call: &Call, _: &Report) -> Result<Response, Refusal> {
     let id = Id::parse(param(call, "id")?).ok_or(Refusal::Request)?;
     let save = store.of(person, "")?.version(param(call, "slot")?, id)?.ok_or(Refusal::NoVersion)?;
     let mut response = Response::new(200);
@@ -105,7 +112,7 @@ fn load(store: &Store, person: &str, call: &Call) -> Result<Response, Refusal> {
     Ok(with(with(response, "Content-Type", "application/octet-stream"), "Content-Disposition", "attachment"))
 }
 
-fn save(store: &Store, person: &str, call: &Call) -> Result<Response, Refusal> {
+fn save(store: &Store, person: &str, call: &Call, _: &Report) -> Result<Response, Refusal> {
     let slot = param(call, "slot")?;
     let id = Id::parse(param(call, "id")?).ok_or(Refusal::Request)?;
     let Query { seen, device } = query(call)?;
@@ -116,7 +123,7 @@ fn save(store: &Store, person: &str, call: &Call) -> Result<Response, Refusal> {
     Ok(of_slot(slot, person.save(slot, call.body, &seen)?))
 }
 
-fn delete(store: &Store, person: &str, call: &Call) -> Result<Response, Refusal> {
+fn delete(store: &Store, person: &str, call: &Call, _: &Report) -> Result<Response, Refusal> {
     let slot = param(call, "slot")?;
     let Query { seen, device } = query(call)?;
     Ok(of_slot(slot, store.of(person, &device)?.delete(slot, &seen)?))
@@ -153,7 +160,7 @@ fn param<'a>(call: &'a Call, name: &str) -> Result<&'a str, Refusal> {
 }
 
 fn of_slot(slot: &str, versions: Vec<Version>) -> Response {
-    answer(200, &head::to_json(&Slot { name: slot.to_string(), versions }))
+    answer(200, &head::to_json(&Slot { name: slot.to_string(), versions, damaged: false }))
 }
 
 fn refuse(refusal: Refusal, report: &Report) -> Response {

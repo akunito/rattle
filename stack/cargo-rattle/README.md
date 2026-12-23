@@ -1,7 +1,7 @@
 # cargo rattle (command side)
 
-The command half of [Rattle's package design](../../rfcs/0000-packages.md)
-(RFC `0000-packages.md`). AlxcBTW's `rattle/bazel/crates.bzl` is the fetch
+The command half of [Rattle's package design](../../rfcs/0157-packages.md)
+(RFC `0157-packages.md`). AlxcBTW's `rattle/bazel/crates.bzl` is the fetch
 half: Bazel reads a package's manifest as data, checks the archive's sha256,
 and proves the crates from their source. This is the other half — the tools an
 author and a user run outside Bazel:
@@ -265,7 +265,7 @@ an entry unless the folder is in the repository too.
 
 ## Publishing to the index
 
-The package index ([rfcs/0000-package-index.md](../../rfcs/0000-package-index.md)) is a
+The package index ([rfcs/0554-package-index.md](../../rfcs/0554-package-index.md)) is a
 Git repository, `openrattleorg/crates-index`, with one JSON Lines file for each
 package. Publishing is adding one line to one file. `publish` and `yank` make that
 line and check it, on your machine, by the rules that the index's validator

@@ -8,7 +8,7 @@ Nothing in it runs when it is fetched: Bazel reads the manifest as data, checks
 the archive's sha256, and proves the crates from their source (rattle/bazel/
 crates.bzl, by AlxcBTW). This command is the other half: it packs a folder
 into the archive an author uploads, and adds an archive to a program by URL or, from
-the index, by name (`cargo rattle add http`, rfcs/0000-packages.md, step 5).
+the index, by name (`cargo rattle add http`, rfcs/0157-packages.md, step 5).
 
   cargo rattle new PATH         start a package in a new folder (--lib for a library)
   cargo rattle init [PATH]      start a package in the folder you are in
@@ -637,7 +637,7 @@ def cmd_proof_status(args):
 # what is read here as JSON, and `tree` draws it.
 #
 # The program's `Rattle.json` lists every package that the build needs, with a
-# url and a sha256, or a local `path` (rfcs/0000-packages.md, "Versions"). A
+# url and a sha256, or a local `path` (rfcs/0157-packages.md, "Versions"). A
 # package's own manifest, inside its archive, says which packages it `requires`.
 # Nothing is downloaded. A dependency's own manifest is read only when it is
 # already on this machine: a `path` folder, a `file:///` archive, or an archive
@@ -803,7 +803,7 @@ def _edges(requires, resolved):
 # the key `workspace`, so a root that was a program too could not be built, and the root
 # may therefore hold nothing but `workspace`. `Rattle.lock.json` is written at the root,
 # for all members. A workspace has one version of each package, as a program does
-# (rfcs/0000-packages.md, "Versions"): two members that list one package differently are
+# (rfcs/0157-packages.md, "Versions"): two members that list one package differently are
 # refused.
 
 WORKSPACE_KEYS = ("members", "exclude", "default-members")
@@ -1288,7 +1288,7 @@ def cmd_tree(args):
 # program's `Rattle.json`, and `--locked` checks that the two still agree.
 #
 # `packages` in `Rattle.json` is what a build reads, and it already pins each
-# package by version and sha256 (rfcs/0000-packages.md, "Versions"). It cannot
+# package by version and sha256 (rfcs/0157-packages.md, "Versions"). It cannot
 # hold more: `crates.bzl` refuses any other key. What it lacks is the part that
 # is only in the archives: which packages each one `requires`. The lock file
 # records that, so that the graph and its check need no archive. A build never
@@ -1730,7 +1730,7 @@ def cmd_vendor(args):
 
 # ---------------------------------------------------------------------------
 # Publishing: the author's side of the package index
-# (rfcs/0000-package-index.md). `publish` and `yank` build the exact line that
+# (rfcs/0554-package-index.md). `publish` and `yank` build the exact line that
 # the index expects and check it against the rules of the index's validator
 # (.github/scripts/crate_index.py) before anything leaves the machine. They
 # change nothing outside the current folder unless `--submit` is given. The
@@ -4549,7 +4549,7 @@ def cmd_fuzz_tmin(args):
 
 # ---------------------------------------------------------------------------
 # update: take newer versions of the packages in `packages`, as `cargo update`
-# does. `Rattle.json` is the lock (rfcs/0000-packages.md, "Versions"), so the
+# does. `Rattle.json` is the lock (rfcs/0157-packages.md, "Versions"), so the
 # command rewrites the `version`, `url` and `sha256` of the entries that move,
 # and then `Rattle.lock.json`. What a version requires is read from the index
 # (its records hold `requires`, built from the archive's own manifest), so no
@@ -4962,7 +4962,7 @@ def cmd_update(args):
 # ---------------------------------------------------------------------------
 # search: find packages by name or description, as `cargo search` does. The index
 # is one file for each package, and a file can only be asked for by its name
-# (rfcs/0000-package-index.md, "Reading it"), so an address cannot be searched
+# (rfcs/0554-package-index.md, "Reading it"), so an address cannot be searched
 # file by file. The site that is built from the index writes `search.json`, the
 # name, description, latest version and yanked mark of every package
 # (.github/scripts/crate_site.py), and `search` reads that. An index that is a
@@ -5285,7 +5285,7 @@ def install_from_index(name, version):
         die("%s is not a package name, or its version has not three numbers"
             % q(name + ("@" + version if version else "")))
     die("cannot install %s from the index yet: a package archive holds crates and no build "
-        "file, and nothing in rfcs/0000-packages.md says which program a package builds or "
+        "file, and nothing in rfcs/0157-packages.md says which program a package builds or "
         "where its build file comes from (an open question of the RFC). Build it from a folder instead: "
         "cargo rattle install --path DIR" % name)
 

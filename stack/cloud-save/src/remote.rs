@@ -50,7 +50,7 @@ impl Remote {
     /// The slot's versions as an answer gives them.
     fn slot(&self, name: &str, response: Response) -> Result<Vec<Version>, Error> {
         let slot = head::from_text(&response.body).and_then(|value| head::from_json(&value));
-        slot.filter(|slot| slot.name == name).map(|slot| slot.versions).ok_or_else(unreadable)
+        slot.filter(|slot| slot.name == name && !slot.damaged).map(|slot| slot.versions).ok_or_else(unreadable)
     }
 
     /// Every version, or `None` when one is gone since the list was read.

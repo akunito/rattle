@@ -38,14 +38,14 @@ A key file is a password that does not end by itself. Keep it out of the reposit
 
 | Rule | How |
 |---|---|
-| Cut or changed data is an error | Each side sends the CRC32C and the other compares it. A download without one is taken as it is |
+| Cut or changed data is an error | Upload: the CRC32C goes along, and the one in the service's answer and the size have to be those of what was sent; an answer without one is an error too. Download: the CRC32C that comes along has to be that of the data; without one the data is taken as it is |
 | A name reaches one object | It is encoded as a single part of the path, so a `/`, `..`, `?` or `&` in it stays a part of the name |
 | Nobody's write is lost | `put_if` names the generation that it replaces, or 0 for "only if there is none" |
 | Memory has a limit | No object over `Options::max_body`, to read or to write |
 
 An object that is stored compressed comes as it is stored, and `content_encoding` says so.
 
-Nothing is tried again but a refused token. `Service(429, _)` and `Service(500.., _)` may work after a while; when to ask again is for the caller to say. After `Connection` and `Unreadable` a write may have been done or not. `put` can simply be repeated; for `put_if`, look at the object first.
+Nothing is tried again but a refused token. `Service(429, _)` and `Service(500.., _)` may work after a while; when to ask again is for the caller to say. After `Connection`, `Unreadable` and `Damaged` a write may have been done or not. `put` can simply be repeated; for `put_if`, look at the object first.
 
 ## What it does not do
 

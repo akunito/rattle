@@ -21,7 +21,11 @@ pub fn to_json(slot: &Slot) -> Value {
             ("device".into(), Value::String(version.device.clone())),
         ])
     });
-    Value::Object(vec![("name".into(), Value::String(slot.name.clone())), ("versions".into(), Value::Array(versions.collect()))])
+    let mut fields = vec![("name".into(), Value::String(slot.name.clone())), ("versions".into(), Value::Array(versions.collect()))];
+    if slot.damaged {
+        fields.push(("damaged".into(), Value::Bool(true)));
+    }
+    Value::Object(fields)
 }
 
 pub fn from_json(value: &Value) -> Option<Slot> {
@@ -42,7 +46,12 @@ pub fn from_json(value: &Value) -> Option<Slot> {
         }
         versions.push(version);
     }
-    Some(Slot { name, versions })
+    let damaged = match value.get("damaged") {
+        None => false,
+        Some(Value::Bool(true)) if versions.is_empty() => true,
+        Some(_) => return None,
+    };
+    Some(Slot { name, versions, damaged })
 }
 
 pub fn from_text(text: &[u8]) -> Option<Value> {

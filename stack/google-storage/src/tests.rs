@@ -70,7 +70,7 @@ fn refusal(status: u16, reason: &str) -> String {
     answer(status, "", &format!(r#"{{"error":{{"errors":[{{"domain":"global","reason":"{reason}","message":"No."}}],"code":{status},"message":"No."}}}}"#))
 }
 
-const HELLO: &str = r#"{"kind":"storage#object","name":"a","size":"5","generation":"1712345678901234567","contentType":"text/plain"}"#;
+const HELLO: &str = r#"{"kind":"storage#object","name":"a","size":"5","generation":"1712345678901234567","contentType":"text/plain","crc32c":"mnG7TA=="}"#;
 
 fn hello() -> Info {
     Info { size: 5, generation: 1_712_345_678_901_234_567, content_type: "text/plain".into() }
@@ -163,8 +163,31 @@ fn an_object_that_arrives_changed_is_an_error() {
 
 #[test]
 fn an_object_that_is_stored_shorter_than_sent_is_an_error() {
-    let fake = Fake::new(vec![answer(200, "", HELLO)]);
+    // With the checksum of what was sent, so that the size alone tells.
+    let shorter = HELLO.replace("mnG7TA==", &encoded(crc32c(b"hello!")));
+    let fake = Fake::new(vec![answer(200, "", &shorter)]);
     assert_eq!(fake.bucket(tokens()).put("a", b"hello!", ""), Err(Error::Damaged));
+}
+
+#[test]
+fn an_object_that_is_stored_with_another_checksum_is_an_error() {
+    let fake = Fake::new(vec![answer(200, "", HELLO), answer(200, "", HELLO)]);
+    let bucket = fake.bucket(tokens());
+    // As long as what is stored, and not the same.
+    assert_eq!(bucket.put("a", b"jello", ""), Err(Error::Damaged));
+    assert_eq!(bucket.put_if("a", b"jello", "", 0), Err(Error::Damaged));
+}
+
+#[test]
+fn an_upload_whose_answer_has_no_checksum_is_an_error() {
+    let without = HELLO.replace(r#","crc32c":"mnG7TA==""#, "");
+    let number = HELLO.replace(r#""mnG7TA==""#, "5");
+    let fake = Fake::new(vec![answer(200, "", &without), answer(200, "", &number), answer(200, "", &without)]);
+    let bucket = fake.bucket(tokens());
+    assert_eq!(bucket.put("a", b"hello", ""), Err(Error::Damaged));
+    assert_eq!(bucket.put("a", b"hello", ""), Err(Error::Damaged));
+    // Looking at an object sends no data, so there is nothing to compare.
+    assert_eq!(bucket.head("a"), Ok(hello()));
 }
 
 #[test]

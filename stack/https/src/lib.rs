@@ -1,6 +1,6 @@
 //! `https`: HTTPS for `server`. It joins three crates that know nothing of each other: `tls` (the protocol, as
 //! bytes in and bytes out), `server` (HTTP over a stream, with its limits and its stop) and the operating system's
-//! socket. See [the plan](../../rfcs/0000-https.md), step 8.
+//! socket. See [the plan](../../rfcs/0398-https.md), step 8.
 //!
 //! ```text
 //!   let tls = https::Tls::from_pem_files(chain_path, key_path)?;      // read once, at start

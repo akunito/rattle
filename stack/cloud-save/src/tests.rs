@@ -4,7 +4,7 @@
 use crate::remote::Remote;
 use crate::routes::{by_session, routes};
 use crate::store::{Limits, Store, MAX_VERSIONS};
-use crate::{Error, Id, Save, Saves, Version, MAX_DEVICE, MAX_SLOT};
+use crate::{Error, Id, Save, Saves, Slot, Version, MAX_DEVICE, MAX_SLOT};
 use client::Options;
 use http::router::Router;
 use server::{Handler, Server, Stopper};
@@ -462,6 +462,52 @@ fn a_damaged_file_is_said_to_be_damaged() {
     let answer = site.ask(&site.cookie("7"), "GET", &format!("/saves/one/{}", Id::of(b"level 1")), "");
     assert!(answer.starts_with("HTTP/1.1 500 ") && answer.ends_with(r#"{"error":"server"}"#), "{answer}");
     assert_eq!(*site.reported.lock().unwrap(), [Error::Damaged(file.display().to_string())]);
+}
+
+#[test]
+fn a_damaged_slot_is_in_the_list_by_its_name() {
+    let site = Site::new();
+    let device = site.device("7", "");
+    device.save("One", b"level 1", &[]).unwrap();
+    let file = site.folder.files().remove(0);
+    let two = device.save("two", b"level 2", &[]).unwrap();
+    let whole = fs::read(&file).unwrap();
+    let other_slot = String::from_utf8(whole.clone()).unwrap().replace("One", "one");
+    for bad in [&b""[..], b"\0\0\0\0", &whole[..whole.len() - 1], other_slot.as_bytes()] {
+        fs::write(&file, bad).unwrap();
+        site.reported.lock().unwrap().clear();
+        let expected = [
+            Slot { name: "One".into(), versions: vec![], damaged: true },
+            Slot { name: "two".into(), versions: two.clone(), damaged: false },
+        ];
+        assert_eq!(device.list().unwrap(), expected, "{}", String::from_utf8_lossy(bad));
+        assert_eq!(*site.reported.lock().unwrap(), [Error::Damaged(file.display().to_string())]);
+        // It is not an empty slot, and nothing takes its place.
+        assert!(matches!(device.load("One"), Err(Error::Unavailable(_))));
+        assert!(matches!(device.save("One", b"new", &[]), Err(Error::Unavailable(_))));
+        assert!(matches!(device.delete("One", &[Id::of(b"level 1")]), Err(Error::Unavailable(_))));
+        assert_eq!(fs::read(&file).unwrap(), bad);
+    }
+    fs::write(&file, &whole).unwrap();
+    assert!(device.list().unwrap().iter().all(|slot| !slot.damaged && slot.versions.len() == 1));
+
+    // A file whose name is not one that the store gives is not passed over either.
+    fs::write(file.with_file_name("6F.save"), &whole).unwrap();
+    assert!(matches!(device.list(), Err(Error::Unavailable(_))));
+}
+
+#[test]
+fn a_damaged_slot_in_an_answer_is_never_an_empty_one() {
+    let marked = |text: Vec<u8>, mark: &str| [&text[..text.len() - 1], mark.as_bytes(), b"}"].concat();
+    let not_read = Err(Error::Unavailable("the server's answer is not one of cloud-save".into()));
+    let empty = || slot_of(&[]);
+    assert_eq!(answers(vec![(200, marked(empty(), r#","damaged":true"#))]).load("one"), not_read);
+    // A list says so in one way only, and never of a slot that has versions.
+    let list = |slot: Vec<u8>| answers(vec![(200, [b"{\"slots\":[", &slot[..], b"]}"].concat())]).list().map(|slots| slots[0].damaged);
+    assert_eq!(list(marked(empty(), r#","damaged":true"#)), Ok(true));
+    for bad in [marked(empty(), r#","damaged":false"#), marked(empty(), r#","damaged":1"#), marked(slot_of(&[b"a"]), r#","damaged":true"#)] {
+        assert_eq!(list(bad).err(), not_read.clone().err());
+    }
 }
 
 #[test]
