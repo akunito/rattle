@@ -7,9 +7,14 @@
 //! `ParameterStatus` and `BackendKeyData` until `ReadyForQuery`.
 //!
 //! What it keeps, each with a test:
-//! - A clear-text or MD5 password request is refused with a text that says
-//!   why: there is no TLS yet, so either one would be readable on the
-//!   network (MD5 only hides it as a hash that is itself good enough to log in).
+//! - A password never goes out in clear text or as MD5: such a request is
+//!   refused with a text that says why. Without TLS either one would be readable
+//!   on the network (MD5 only hides it as a hash that is itself good enough to
+//!   log in), and with TLS the server would still learn it.
+//! - A sign-in token is the one thing sent as it is, and only when the server asks
+//!   for clear text: that is how managed databases take one. It is made when it
+//!   is asked for. `Connection::connect` gives a `Login` a token only inside TLS
+//!   with the certificate checked.
 //! - After the client has started SCRAM, `AuthenticationOk` counts only once
 //!   the server's signature has been verified. A server that says "ok" at
 //!   that point has not proved it knows the password.
@@ -20,11 +25,13 @@ use crate::error::Error;
 use crate::frontend;
 use crate::message::{Backend, TxStatus};
 use crate::scram::{self, Awaiting, Scram};
-use crate::NonceSource;
+use crate::{NonceSource, TokenSource};
 
 enum State {
     /// Waiting for the first authentication message.
     Start,
+    /// The sign-in token is sent.
+    TokenSent,
     /// The first SCRAM message is sent.
     SaslSent(Scram),
     /// The proof is sent.
@@ -38,6 +45,7 @@ enum State {
 
 pub struct Login {
     password: Option<String>,
+    token: Option<TokenSource>,
     nonce: NonceSource,
     max_iterations: u32,
     state: State,
@@ -58,7 +66,14 @@ pub enum Step {
 
 impl Login {
     pub fn new(password: Option<String>, nonce: NonceSource, max_iterations: u32) -> Login {
-        Login { password, nonce, max_iterations, state: State::Start, params: Vec::new(), key: None }
+        Login { password, token: None, nonce, max_iterations, state: State::Start, params: Vec::new(), key: None }
+    }
+
+    /// Signing in with a token from `token` and no password. Only for a
+    /// connection inside TLS whose certificate has been checked: the token is
+    /// sent as it is.
+    pub fn with_token(token: TokenSource, nonce: NonceSource, max_iterations: u32) -> Login {
+        Login { token: Some(token), ..Login::new(None, nonce, max_iterations) }
     }
 
     pub fn on_message(&mut self, message: Backend) -> Result<Step, Error> {
@@ -80,9 +95,23 @@ impl Login {
                 self.state = State::SignedIn;
                 Ok(Step::Continue)
             }
-            (State::Start, Backend::AuthCleartext) => Err(Error::Unsupported(
-                "the server asked for a clear-text password; with no TLS the password would cross the network readable (set the server to scram-sha-256)",
-            )),
+            (State::Start, Backend::AuthCleartext) => {
+                let Some(source) = &self.token else {
+                    return Err(Error::Unsupported(
+                        "the server asked for a clear-text password, which this client never sends (set the server to scram-sha-256, or sign in with a token over TLS)",
+                    ));
+                };
+                let token = source().map_err(Error::Auth)?;
+                if token.is_empty() {
+                    return Err(Error::Auth("the sign-in token is empty"));
+                }
+                self.state = State::TokenSent;
+                Ok(Step::Send(frontend::clear_text(&token)?))
+            }
+            (State::TokenSent, Backend::AuthOk) => {
+                self.state = State::SignedIn;
+                Ok(Step::Continue)
+            }
             (State::Start, Backend::AuthMd5) => Err(Error::Unsupported(
                 "the server asked for an MD5 password; MD5 is weak and, with no TLS, the hash would be all an eavesdropper needs (set the server to scram-sha-256)",
             )),
@@ -92,6 +121,9 @@ impl Login {
             (State::Start, Backend::AuthSasl(mechanisms)) => {
                 if !mechanisms.iter().any(|m| m == scram::MECHANISM) {
                     return Err(Error::Unsupported("the server offers no SASL mechanism but SCRAM-SHA-256 variants this client lacks"));
+                }
+                if self.token.is_some() {
+                    return Err(Error::Auth("the server wants a password for this user, not a sign-in token"));
                 }
                 if self.password.is_none() {
                     return Err(Error::Auth("the server wants a password and none was given"));
