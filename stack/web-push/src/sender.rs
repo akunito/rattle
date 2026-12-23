@@ -1,0 +1,121 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The request to the push service (RFC 8030) and what its answer means.
+
+use crate::service::Service;
+use crate::vapid::is_contact;
+use crate::{encrypt, Error, Key, Subscription};
+use client::request::Request;
+use client::url::Url;
+use client::Options;
+
+/// How soon the message matters to the person (RFC 8030, section 5.3). A phone that saves its battery waits with the
+/// less urgent ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Urgency {
+    VeryLow,
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+/// One message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Message<'a> {
+    /// What the service worker gets: for the one of `ui-pwa`, a `Notice` as JSON.
+    pub text: &'a str,
+    /// For how many seconds the push service keeps it while the browser is away. 0: only if it is there now.
+    pub keep: u32,
+    pub urgency: Urgency,
+    /// A message that waits is replaced by a newer one with the same topic.
+    pub topic: Option<&'a str>,
+}
+
+/// What the push service did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// It took the message. Whether the person sees it is not known.
+    Sent,
+    /// The subscription is over, because the person took it back or the browser is gone. Delete it.
+    Gone,
+    /// Not now. Try again after so many seconds, or, without a number, later and later.
+    Busy { retry_after: Option<u32> },
+    /// It refuses this message or this server, with this status.
+    Refused(u16),
+}
+
+/// Sends messages in the app's name.
+#[derive(Clone, Debug)]
+pub struct Sender {
+    key: Key,
+    contact: String,
+    services: Vec<Service>,
+    options: Options,
+}
+
+impl Sender {
+    /// `contact` is a `mailto:` or `https:` address where a push service can reach the app's owner. `services` are
+    /// the push services that may be called, such as `https://push.example.net`, or `https://*.push.example.net` for
+    /// every host below that name. `options` holds the certificates to trust, without which no `https` address is called.
+    pub fn new(key: Key, contact: &str, services: &[&str], options: Options) -> Result<Sender, Error> {
+        if !is_contact(contact) {
+            return Err(Error::Contact);
+        }
+        let services = services.iter().map(|text| Service::read(text)).collect::<Result<_, _>>()?;
+        Ok(Sender { key, contact: contact.to_owned(), services, options })
+    }
+
+    /// Whether the subscription is at one of the listed services. Ask before keeping what a browser sent.
+    pub fn allows(&self, subscription: &Subscription) -> Result<(), Error> {
+        self.address(subscription).map(|_| ())
+    }
+
+    fn address(&self, subscription: &Subscription) -> Result<Url, Error> {
+        let url = Url::parse(subscription.endpoint()).map_err(Error::Client)?;
+        if !self.services.iter().any(|service| service.has(&url)) {
+            return Err(Error::NotListed);
+        }
+        Ok(url)
+    }
+
+    /// Encrypts the message for the subscription and hands it to its push service. This waits for the answer, for as
+    /// long as the options allow. `now` is in seconds since 1970.
+    pub fn send(&self, subscription: &Subscription, message: &Message<'_>, now: u64) -> Result<Outcome, Error> {
+        let url = self.address(subscription)?;
+        if message.topic.is_some_and(|topic| !is_topic(topic)) {
+            return Err(Error::Topic);
+        }
+        let body = encrypt(subscription, message.text.as_bytes())?;
+        let urgency = match message.urgency {
+            Urgency::VeryLow => "very-low",
+            Urgency::Low => "low",
+            Urgency::Normal => "normal",
+            Urgency::High => "high",
+        };
+        let request = Request::new("POST", subscription.endpoint())
+            .and_then(|r| r.header("Authorization", &self.key.header(&url, &self.contact, now)))
+            .and_then(|r| r.header("Content-Encoding", "aes128gcm"))
+            .and_then(|r| r.header("Content-Type", "application/octet-stream"))
+            .and_then(|r| r.header("TTL", &message.keep.to_string()))
+            .and_then(|r| r.header("Urgency", urgency))
+            .and_then(|r| match message.topic {
+                Some(topic) => r.header("Topic", topic),
+                None => Ok(r),
+            })
+            .map_err(Error::Client)?;
+        let answer = client::send(&request.body(&body), &self.options).map_err(Error::Client)?;
+        Ok(match answer.status {
+            200..=299 => Outcome::Sent,
+            404 | 410 => Outcome::Gone,
+            429 | 500..=599 => Outcome::Busy { retry_after: answer.header("Retry-After").and_then(|text| text.trim().parse().ok()) },
+            status => Outcome::Refused(status),
+        })
+    }
+}
+
+/// RFC 8030, section 5.4.
+fn is_topic(topic: &str) -> bool {
+    (1..=32).contains(&topic.len()) && topic.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}

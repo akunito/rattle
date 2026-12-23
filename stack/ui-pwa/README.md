@@ -35,14 +35,19 @@ write(Path::new("site"), &app, "index.html", &["index.html", "app.js", "pwa.js",
 | Gives a navigation it cannot fetch the shell page | A link opened offline still shows the app |
 | Is named by a digest of every file's name and bytes, each with its length | Any change, and only a change, makes a new version |
 | Deletes only older `ui-pwa-` caches when it takes over | The app's own caches are left alone |
+| Shows every push message as a notification, whatever is in it | A browser ends the subscription of a site that stays silent |
+| Opens a page of the app's own origin at a click, or brings it to the front | A message cannot lead to another site |
 | Waits until `apply()` is called, then the page reloads once | An update never interrupts what the user is doing |
 
 A path that is empty, absolute, climbs with `..`, or needs escaping in a URL is refused, and nothing is written. Each file is written beside its place and then moved there, so a host never serves half a worker.
+
+The page subscribes with [`ui_web::push`](../ui-web/README.md#push-messages) and the server sends with [`web-push`](../web-push/README.md), whose `Notice` is what the worker reads.
 
 ## Run the tests
 
 ```sh
 stack/test.sh ui-pwa
 python3 stack/ui-pwa/test.py     # installs it in headless Chrome, goes offline, updates it
+python3 stack/web-push/test.py   # push messages, from the server to the worker
 stack/controls.py ui-pwa
 ```

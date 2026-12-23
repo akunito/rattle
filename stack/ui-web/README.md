@@ -238,9 +238,30 @@ Listen with `data-on-<channel>` and read each detail with the module's own
 Browsers ask the person during a click or a key press, and only on HTTPS or
 loopback pages. A watch ends with its app; a notification stays. Chrome on
 Android shows notifications only through a service worker, which this does not
-have, so `show` answers `Failed` there. [The device example](examples/device.rs)
+have, so `show` answers `Failed` there; a [push message](#push-messages) is
+shown by one. [The device example](examples/device.rs)
 has a button for each call. `test.py` runs it against stand-ins for the two
 browser objects.
+
+## Push messages
+
+[`push`](src/push.rs) subscribes the browser to messages from your server, which
+arrive also when the site is not open. The page needs the service worker of
+[`ui-pwa`](../ui-pwa/README.md), which shows them, and the server sends them with
+[`web-push`](../web-push/README.md).
+
+| Call | Updates on the channel |
+|---|---|
+| `push::subscribe(channel, server_key)` | `Subscribed(json)`: send it to your server. Or `Denied`, `Dismissed`, `NoWorker`, `Unsupported`, `Failed(why)` |
+| `push::unsubscribe(channel)` | `Unsubscribed(address)`: tell your server to delete it |
+| `push::current(channel)` | What holds now: `Subscribed(json)`, `Unsubscribed(None)` or `Denied` |
+
+Only `subscribe` asks the person, so call it from a click on something that says
+what they will get. Browsers do not ask again after a no. Call `current` when the
+app starts and send your server what is `Subscribed`: a browser may change the
+address, and a person can take the permission back in its settings.
+[The news example](../web-push/examples/news.rs) has all of it, and
+`stack/web-push/test.py` runs it in Chrome.
 
 ## Print
 

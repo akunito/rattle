@@ -3769,9 +3769,14 @@ rows:
     area: frontend
     feature: "Push notifications"
     rust: "Rust UI libraries: push notification plugins"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1461
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/web-push/src/lib.rs, stack/ui-web/src/push.rs, stack/ui-pwa/src/lib.rs]
+    test_file: stack/web-push/test.py
+    test_name: main
+    achieved_at: 2026-12-23
+    reason: "In a browser: subscribes and unsubscribes, and the server sends encrypted, signed messages that the app's service worker shows; stack/web-push/test.py tries it in Chrome with a push service of its own."
   - id: ui-biometrics
     area: frontend
     feature: "Fingerprint and face sign-in"

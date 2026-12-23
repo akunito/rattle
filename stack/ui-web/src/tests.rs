@@ -375,6 +375,7 @@ mod geo;
 mod js;
 mod notify;
 mod print;
+mod push;
 mod share;
 mod stream;
 mod typed;

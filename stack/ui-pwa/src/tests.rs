@@ -141,3 +141,10 @@ fn the_worker_deletes_only_its_own_older_caches_and_keeps_other_origins_out() {
     assert!(sw.contains(r#"event.data === "ui-pwa:apply""#), "{sw}");
     assert!(sw.contains(r#"cache: "reload""#), "{sw}");
 }
+
+#[test]
+fn the_worker_shows_each_push_message_and_opens_only_its_own_pages() {
+    let sw = worker("0123456789abcdef", &["index.html".into()], "index.html");
+    assert!(sw.contains(r#"showNotification(text("title") || self.location.host, options)"#), "{sw}");
+    assert!(sw.contains("if (asked.origin === page.origin) page = asked;"), "{sw}");
+}

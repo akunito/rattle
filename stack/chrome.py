@@ -43,6 +43,8 @@ class Chrome:
         os.close(from_chrome_w)
         self.buffer = b""
         self.next_id = 0
+        # What Chrome tells unasked, once a domain is enabled, oldest first.
+        self.events = []
         target = self.send("Target.createTarget", {"url": "about:blank"})["targetId"]
         self.session = self.send("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
 
@@ -57,6 +59,8 @@ class Chrome:
             while b"\0" in self.buffer:
                 raw, self.buffer = self.buffer.split(b"\0", 1)
                 reply = json.loads(raw)
+                if "id" not in reply:
+                    self.events.append(reply)
                 if reply.get("id") == self.next_id:
                     if "error" in reply:
                         raise RuntimeError(f"{method}: {reply['error']}")
