@@ -49,7 +49,8 @@
 //!
 //! A handler must return an error, not panic. What is said here of a panic
 //! holds under rustc only: a program built with Rattle aborts on a panic, so
-//! one bad request would end the server (issue #1162).
+//! one bad request would end the server (issue #1162). `inherited` lets another
+//! process, the `supervisor` crate, hold the socket and start the server again.
 //!
 //! A shortage of the system costs the connection that meets it, never the
 //! server: an `accept` that fails (no file descriptors left, no memory) is
@@ -100,6 +101,11 @@ pub use asynch::{serve_async, AsyncConfig, MAX_ASYNC_CONNECTIONS};
 mod h2;
 
 pub use h2::MAX_STREAMS;
+
+#[cfg(unix)]
+mod inherit;
+#[cfg(unix)]
+pub use inherit::inherited;
 
 use http::chunked::{self, Decoder};
 use http::request::{parse, Framing, Parsed, Refused, Request, MAX_HEAD};

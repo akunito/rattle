@@ -1444,5 +1444,7 @@ mod h2;
 mod asynch;
 #[cfg(any(unix, windows))]
 mod drain;
+#[cfg(unix)]
+mod inherit;
 mod switch;
 mod transport;
