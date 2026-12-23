@@ -14,7 +14,10 @@
 //! and `}}` for literal `{` and `}`.
 
 mod choose;
+mod direction;
 pub mod plural;
+
+pub use direction::TextDirection;
 
 use std::collections::BTreeMap;
 
