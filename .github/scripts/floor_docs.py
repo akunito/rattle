@@ -6,7 +6,8 @@ and OPERATIONS.yaml each hold `enforcement:` (rule key -> refs) and `body:`
 ref that does not resolve (same forms as MISTAKES.yaml: test:PATH::NAME,
 gate:PATH, lint:PATH, workflow:PATH, RT-/OPT- id) fails. So do UPSTREAM.yaml,
 OWNERSHIP.yaml and UI-DESIGN.yaml. Each document in REQUIRED must exist and
-name itself in a `document:` line, and DEVELOPMENT-CHECKS.yaml must list every
+name itself in a `document:` line, none in RETIRED may come back, and
+DEVELOPMENT-CHECKS.yaml must list every
 check script in .github/scripts, and only those.
 
     python3 .github/scripts/floor_docs.py
@@ -22,11 +23,14 @@ DOCS = ("SECURITY.yaml", "PRIVACY.yaml", "ARCHITECTURE.yaml", "CICD.yaml", "LINT
         "UPSTREAM.yaml", "OWNERSHIP.yaml", "UI-DESIGN.yaml")
 
 # The YAML documents every checkout holds; each opens with `document: NAME`.
-REQUIRED = ("FOLDER", "ARCHITECTURE", "README", "DOCUMENTATION", "TODO", "AUDIT", "AUDIT-LOCK",
+REQUIRED = ("FOLDER", "ARCHITECTURE", "README", "DOCUMENTATION", "TODO", "AUDIT",
             "MISTAKES", "FIXLOG", "LINT-RULES", "OPERATIONS", "CICD", "SECURITY", "PRIVACY",
             "RELEASE_NOTES", "HIGHER-MODEL-OPINION", "UPSTREAM", "OWNERSHIP", "UI-DESIGN",
             "DEVELOPMENT-CHECKS", "EXTERNAL-IDENTITIES", "GUIDANCE-RATIONALE", "PLAN", "REFERENCE",
             "PROVIDER-SETUP", "DECISIONS", "PERFORMANCE", "REDTEST-RESUME")
+
+# Documents that are gone, and the one that holds their subject now.
+RETIRED = {"AUDIT-LOCK": "AUDIT"}
 
 
 def listed_scripts(text):
@@ -87,6 +91,9 @@ def check(root, required=REQUIRED):
             problems.append(f"{name}.yaml: missing, and every checkout holds it")
         elif not re.search(rf"^document: {re.escape(name)}$", path.read_text(encoding="utf-8"), re.M):
             problems.append(f"{name}.yaml: has no 'document: {name}' line")
+    for name, now in RETIRED.items():
+        if (root / f"{name}.yaml").exists():
+            problems.append(f"{name}.yaml: retired; {now}.yaml holds its subject")
     problems += script_problems(root)
     for name in DOCS:
         path = root / name

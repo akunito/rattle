@@ -128,7 +128,7 @@ pub fn sign(keys: &Keys, name: &str, payload: &[u8], now: u64) -> Result<String,
     }
     let mut body = now.to_be_bytes().to_vec();
     body.extend_from_slice(payload);
-    let mac = hmac_sha256(&keys.0[0], &mac_input(name, &body));
+    let mac = hmac_sha256(&keys.0[0], &mac_input(name, &body)); // no-panic-ok: Keys::new refuses an empty list and the field is private
     Ok(format!("{}.{}", base64url::encode(&body), base64url::encode(&mac)))
 }
 
@@ -153,14 +153,17 @@ pub fn verify(keys: &Keys, name: &str, value: &str, now: u64, policy: &Policy) -
         }
     }
     let key = signer.ok_or(Failure::Invalid)?;
-    let issued = u64::from_be_bytes(body[..TIME_LEN].try_into().unwrap());
+    let Some(issued) = body.get(..TIME_LEN).and_then(|time| <[u8; TIME_LEN]>::try_from(time).ok()).map(u64::from_be_bytes) else {
+        return Err(Failure::Invalid);
+    };
     if issued > now.saturating_add(policy.leeway) {
         return Err(Failure::Invalid);
     }
     if now > issued.saturating_add(policy.max_age) {
         return Err(Failure::Expired);
     }
-    Ok(Verified { payload: body[TIME_LEN..].to_vec(), issued, key })
+    let payload = body.get(TIME_LEN..).ok_or(Failure::Invalid)?.to_vec();
+    Ok(Verified { payload, issued, key })
 }
 
 /// The session in a request's cookies. A name that is sent twice is

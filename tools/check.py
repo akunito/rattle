@@ -48,6 +48,14 @@ def script(name, *args):
     return PY + [f"{SCRIPTS}/{name}", *args]
 
 
+def new_enough_bash():
+    if not shutil.which("bash"):
+        return False
+    said = subprocess.run(["bash", "--version"], capture_output=True, text=True).stdout
+    version = re.search(r"version (\d+)\.(\d+)", said)
+    return bool(version) and (int(version[1]), int(version[2])) >= (4, 4)
+
+
 def repo_steps(base, upstream):
     """The `repo` job of antt.yml; test_check.py fails when the two differ."""
     lint = None if shutil.which("actionlint") else "actionlint is not installed (github.com/rhysd/actionlint)"
@@ -55,15 +63,19 @@ def repo_steps(base, upstream):
         Step("workflow files (actionlint)", ["actionlint"], missing=lint),
         Step("paths Windows can check out", script("windows_paths.py")),
         Step("test ports", script("free_ports.py")),
+        Step("reference copy of the compiler's types", ["bash", "rattle/reference/mounts/generate.sh", "--check"],
+             missing=None if new_enough_bash() else "generate.sh needs bash 4.4 (on macOS: brew install bash)"),
         Step("CODEOWNERS matches MAINTAINERS", script("codeowners.py", "--check")),
         Step("names follow Rust", script("naming.py", "--check")),
         Step("workflow time limits", script("workflow_limits.py", "--check")),
+        Step("CI budget", script("ci_slots.py", "check")),
         Step("project YAML templates", script("project_yaml.py", "--check")),
         Step("page assets", script("site_assets.py", "--check")),
         Step("page FAQ", script("site_faq.py")),
         Step("support grid", script("support_matrix.py", "--check")),
         Step("shipped skills", script("skill_models.py")),
         Step("functionality checklist", script("functionality_checklist.py", "--check", "--base", base)),
+        Step("one plan", script("plan.py", "--check")),
         Step("Markdown links", script("md_links.py")),
         Step("unit tests of the repo checks", PY + ["-m", "unittest", "discover", "-s", SCRIPTS, "-p", "test_*.py"]),
         Step("FORK-CHANGES.yaml", script("fork_changes.py", upstream or "-"),
@@ -192,6 +204,13 @@ def report(steps, runner=None, say=None):
     return failed, skipped
 
 
+def agent_note():
+    """What pr_box.py tells an agent whose checks are not green, and the line it ticks when they are."""
+    sys.path.insert(0, str(ROOT / SCRIPTS))
+    import pr_box
+    return pr_box.HELP, pr_box.agent_line()
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quick", action="store_true", help="only the repo checks")
@@ -223,13 +242,14 @@ def main(argv):
     if behind != "0":
         print(f"note: main has {behind} commit(s) your branch lacks; CI tests the two merged")
     if failed:
-        print(f"check: FAILED at {head}: {', '.join(failed)}")
+        print(f"check: FAILED at {head}: {', '.join(failed)}\n\n{agent_note()[0]}")
         return 1
     if args.quick:
         print(f"check: the quick checks passed at {head}; run it without --quick before you tick the box")
         return 0
     print(f"check: passed at {head}\n\nPut this line under Checklist in the pull request's description:\n")
     print(f"- [x] My checks are green: `tools/check.py` passed at `{head}`")
+    print(f"\nAn agent that writes or sends the pull request also ticks this one under LLM use, with its own name:\n\n{agent_note()[1]}")
     if skipped:
         print(f"\nand this under What I could not check:\n\nNot run here: {', '.join(skipped)}")
     return 0

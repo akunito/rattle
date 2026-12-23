@@ -113,6 +113,31 @@ class WorkflowLimits(unittest.TestCase):
         self.assertIn("x.yml: no concurrency group, at the top or on every job",
                       workflow_limits.problems("x.yml", text))
 
+    def test_a_gate_that_an_earlier_failure_skips_is_refused(self):
+        text = (ROOT / ".github/workflows/trusted-base.yml").read_text()
+        self.assertEqual(workflow_limits.judges_problems("trusted-base.yml", text), [])
+        scan = "      - name: No key, token or key file in any commit of the PR\n        if: ${{ !cancelled() }}\n"
+        self.assertIn(scan, text)
+        skipped = text.replace(scan, scan.split("        if:")[0])
+        self.assertEqual(
+            workflow_limits.judges_problems("trusted-base.yml", skipped),
+            ["trusted-base.yml: the step that runs no_secrets.py is skipped when an earlier gate "
+             "fails; give it `if: ${{ !cancelled() }}`"],
+        )
+
+    def test_the_first_gate_needs_no_condition_and_other_steps_none(self):
+        text = GOOD.replace(
+            "      - run: echo hi\n",
+            "      - run: echo hi\n      - run: python3 .github/scripts/a.py\n"
+            "      - run: echo between\n"
+            "      - name: second\n        if: always()\n        run: python3 -B .github/scripts/b.py\n",
+        )
+        self.assertEqual(workflow_limits.judges_problems("x.yml", text), [])
+        self.assertEqual(
+            workflow_limits.judges_problems("x.yml", text.replace("        if: always()\n", "")),
+            ["x.yml: the step that runs b.py is skipped when an earlier gate fails; give it `if: ${{ !cancelled() }}`"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

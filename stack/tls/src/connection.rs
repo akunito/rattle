@@ -399,6 +399,15 @@ impl ServerConnection {
         }
     }
 
+    /// The application protocol that the handshake chose (RFC 7301), once it is done: also after the peer's
+    /// `close_notify`, when `status` says `Closing` and no longer says what was chosen.
+    pub fn alpn(&self) -> Option<&[u8]> {
+        match &self.state {
+            State::Connected { alpn, .. } => alpn.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn status(&self) -> Status {
         match (&self.failed, &self.state) {
             (Some(failed), _) => Status::Failed(*failed),

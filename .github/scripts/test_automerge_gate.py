@@ -492,6 +492,32 @@ class Workflow(unittest.TestCase):
         self.assertEqual(runs, [".github/scripts/redtest_checklist.py"])
 
 
+class ApproveCi(unittest.TestCase):
+    """The bot's own checklist branch is nobody's first contribution."""
+
+    def test_the_bots_own_branch_gets_no_first_contribution_note(self):
+        import automerge_bot as B
+        from unittest import mock
+
+        def pull(number, ref, login, kind, repo="o/r"):
+            return {"number": number, "head": {"sha": f"sha{number}", "ref": ref, "repo": {"full_name": repo}},
+                    "user": {"id": number, "login": login, "type": kind}}
+        prs = [pull(1, G.RECONCILE_BRANCH, "github-actions[bot]", "Bot"),
+               pull(2, "fix", "some-bot[bot]", "Bot", "x/r"),
+               pull(3, G.RECONCILE_BRANCH, "someone", "User", "x/r")]
+        said = []
+        with mock.patch.multiple(
+                B, REPO="o/r", base_context=lambda: {"policy": {}}, open_prs=lambda: prs,
+                gh_pages=lambda path: [{"id": 10 + p["number"], "head_sha": p["head"]["sha"]} for p in prs]
+                if "action_required" in path else [],
+                read_files=lambda *a: [], log=lambda msg: None,
+                say=lambda number, body, mark=None: said.append(number)), \
+                mock.patch.object(G, "ci_reasons", lambda facts, files, ctx: {"author"}):
+            self.assertEqual(B.approve_ci(), 0)
+        # A bot from elsewhere, and a person's fork using the same branch name, still hear why.
+        self.assertEqual(said, [2, 3])
+
+
 def run(id, conclusion="success", event="push", branch="main", repo="o/r"):
     return {"id": id, "conclusion": conclusion, "event": event, "head_branch": branch,
             "head_repository": {"full_name": repo}}

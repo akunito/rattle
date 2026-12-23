@@ -101,12 +101,14 @@ pub(crate) fn sniff(stream: &mut impl Read, life: &Life, buffer: &mut Vec<u8>) -
         }
         let n = match stream.read(&mut chunk) {
             Ok(n) => n,
-            Err(e) if buffer.is_empty() && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
-                if life.set_timeout.is_some() && !life.stopping.load(Ordering::SeqCst) && idle_since.elapsed() < life.timeout {
+            Err(e) if buffer.is_empty() && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                let again = life.set_timeout.is_some() || e.kind() == ErrorKind::Interrupted;
+                if again && !life.stopping.load(Ordering::SeqCst) && idle_since.elapsed() < life.timeout {
                     continue;
                 }
                 0
             }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue, // by a signal: `before_read` looks at the deadline
             Err(e) => return Err(e),
         };
         match (n, buffer.is_empty()) {
@@ -171,9 +173,9 @@ struct Session<'a, S> {
 }
 
 /// Serves the connection to its end. `early` are the bytes already read,
-/// which start with the preface. This is the whole of HTTP/2 for a stream
-/// that is known to speak it, however that was found out: the sniff of
-/// `run` today, ALPN `h2` on a TLS connection later.
+/// which start with the preface (none: the stream gives it). This is the whole
+/// of HTTP/2 for a stream that is known to speak it, however that was found
+/// out: the sniff of `run`, or `Transport::speaks_http2` (ALPN `h2`).
 pub(crate) fn serve(stream: &mut (impl Read + Write), router: &Router<Handler>, life: &Life, early: Vec<u8>) -> io::Result<()> {
     let config = Config { max_concurrent_streams: MAX_STREAMS, ..Config::default() };
     let conn = Connection::new(config).expect("the config is in range");
@@ -241,7 +243,8 @@ impl<S: Read + Write> Session<'_, S> {
     }
 
     /// One read from the stream, its frames put in the inbox. A wait that
-    /// ran out of time with nothing read is not an error here.
+    /// ran out of time, or that a signal ended, with nothing read is not an
+    /// error here.
     fn read(&mut self) -> io::Result<()> {
         let mut chunk = [0u8; 16 * 1024];
         match self.stream.read(&mut chunk) {
@@ -250,7 +253,7 @@ impl<S: Read + Write> Session<'_, S> {
                 let events = self.conn.recv(&chunk[..n]);
                 self.inbox.extend(events);
             }
-            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {}
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
             Err(e) => return Err(e),
         }
         Ok(())

@@ -50,10 +50,10 @@ pub fn resolve(prefix: &str, target: &str, dotfiles: bool) -> Result<Vec<String>
         return Err(Refusal::Outside);
     }
     // `rest` is empty or starts with the slash that follows the prefix.
-    let mut names: Vec<&str> = if decoded.is_empty() { Vec::new() } else { decoded[1..].split('/').collect() };
-    match names.last() {
+    let mut names: Vec<&str> = if decoded.is_empty() { Vec::new() } else { decoded.strip_prefix('/').ok_or(Refusal::Outside)?.split('/').collect() };
+    match names.last_mut() {
         None => names.push("index.html"),
-        Some(&"") => *names.last_mut().expect("not empty") = "index.html",
+        Some(last) if last.is_empty() => *last = "index.html",
         Some(_) => {}
     }
     for (i, name) in names.iter().enumerate() {
@@ -76,17 +76,17 @@ fn decode(s: &str) -> Result<String, Refusal> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = bytes.get(i + 1..i + 3).ok_or(Refusal::BadEncoding)?;
-            if !hex.iter().all(u8::is_ascii_hexdigit) {
+    while let Some(&byte) = bytes.get(i) {
+        if byte == b'%' {
+            let Some(&[high, low]) = bytes.get(i + 1..i + 3).map(<&[u8; 2]>::try_from).and_then(Result::ok) else {
                 return Err(Refusal::BadEncoding);
-            }
-            let hex = std::str::from_utf8(hex).expect("ASCII");
-            out.push(u8::from_str_radix(hex, 16).expect("two hex digits"));
+            };
+            let digit = |b: u8| char::from(b).to_digit(16);
+            let (Some(high), Some(low)) = (digit(high), digit(low)) else { return Err(Refusal::BadEncoding) };
+            out.push((high * 16 + low) as u8);
             i += 3;
         } else {
-            out.push(bytes[i]);
+            out.push(byte);
             i += 1;
         }
     }

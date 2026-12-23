@@ -24,12 +24,17 @@ fn options() -> Options {
 }
 
 #[test]
-fn a_websocket_url_is_ws_or_http_and_wss_is_refused() {
+fn a_websocket_url_is_ws_or_wss_or_the_http_forms_of_them() {
     let http = Url::parse("http://h:9/a?b").unwrap();
     assert_eq!(parse("ws://h:9/a?b"), Ok(http.clone()));
     assert_eq!(parse("WS://h:9/a?b"), Ok(http.clone()));
     assert_eq!(parse("http://h:9/a?b"), Ok(http));
-    assert!(matches!(parse("wss://h/"), Err(Error::BadUrl(_))));
+    let https = Url::parse("https://h:9/a?b").unwrap();
+    assert_eq!(parse("wss://h:9/a?b"), Ok(https.clone()));
+    assert_eq!(parse("WSS://h:9/a?b"), Ok(https.clone()));
+    assert_eq!(parse("https://h:9/a?b"), Ok(https));
+    assert_eq!(parse("wss://h/").unwrap().port, 443);
+    assert!(parse("wss://h/").unwrap().secure && !parse("ws://h/").unwrap().secure);
     assert!(matches!(parse("ftp://h/"), Err(Error::BadUrl(_))));
     assert!(matches!(parse("ws:/h/"), Err(Error::BadUrl(_))));
 }

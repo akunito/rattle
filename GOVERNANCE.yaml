@@ -10,7 +10,8 @@ body:
     - question: Does a PR merge?
       who-decides: The merge bot, for PRs touching only open paths; otherwise a maintainer of that area (MAINTAINERS)
       how: 'Bot: CI green and [automerge_gate.py](.github/scripts/automerge_gate.py) clean. Maintainer: review on the PR,
-        CI green; the lead for areas with nobody else'
+        CI green; the lead for areas with nobody else. A core maintainer ([MAINTAINERS](MAINTAINERS), "Core maintainers:") may
+        merge a green pull request on any path but the owner''s own'
     - question: Does an RFC get accepted?
       who-decides: The lead, after comments on the PR
       how: '[rfcs/README.md](rfcs/README.md)'

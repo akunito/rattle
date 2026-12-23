@@ -5,7 +5,7 @@ use crate::oid;
 
 /// Keeps the bytes for the rest of the test run, so that a parsed certificate can be returned from a closure.
 pub fn leak(bytes: Vec<u8>) -> &'static [u8] {
-    Box::leak(bytes.into_boxed_slice())
+    bytes.leak()
 }
 
 /// A DER length.
@@ -212,4 +212,44 @@ impl Parts {
         tbs.extend_from_slice(&self.tbs_tail);
         seq(&[&tlv(0x30, &tbs), &self.outer_alg, &self.signature])
     }
+}
+
+/// `basicConstraints`, critical as a CA must have it.
+pub fn basic_constraints(ca: bool, path_len: Option<u8>) -> Vec<u8> {
+    let mut items = Vec::new();
+    if ca {
+        items.push(boolean(true));
+    }
+    if let Some(n) = path_len {
+        items.push(int(&[n]));
+    }
+    let refs: Vec<&[u8]> = items.iter().map(|i| i.as_slice()).collect();
+    ext(oid::BASIC_CONSTRAINTS, true, &seq(&refs))
+}
+
+/// `keyUsage` with `keyCertSign` (bit 5) and nothing else.
+pub fn key_usage_cert_sign() -> Vec<u8> {
+    ext(oid::KEY_USAGE, true, &bits(2, &[0x04]))
+}
+
+/// `keyUsage` with `keyEncipherment` (bit 2) and nothing else.
+pub fn key_usage_key_encipherment() -> Vec<u8> {
+    ext(oid::KEY_USAGE, true, &bits(5, &[0x20]))
+}
+
+/// `extKeyUsage` with the given purposes.
+pub fn eku(purposes: &[&[u8]]) -> Vec<u8> {
+    let items: Vec<Vec<u8>> = purposes.iter().map(|p| oid_el(p)).collect();
+    let refs: Vec<&[u8]> = items.iter().map(|i| i.as_slice()).collect();
+    ext(oid::EXT_KEY_USAGE, false, &seq(&refs))
+}
+
+/// `nameConstraints` that exclude one host name.
+pub fn name_constraints_excluding(name: &str) -> Vec<u8> {
+    ext(oid::NAME_CONSTRAINTS, true, &seq(&[&tlv(0xA1, &seq(&[&dns(name)]))]))
+}
+
+/// `[7] iPAddress`
+pub fn ip_entry(octets: &[u8]) -> Vec<u8> {
+    tlv(0x87, octets)
 }

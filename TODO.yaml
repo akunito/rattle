@@ -3,22 +3,17 @@ document: TODO
 rule: Each row is open work with one done_when probe and live refs.
 items:
 - id: linux-ci-green
-  task: Get the Linux devloop --landing job green three runs in a row on a free runner, then add landing to ci-ok's needs (#5). Under Rosetta in the VM 282 of 287 test programs pass; the 5 address-space tests need native x86-64
+  task: Get the Linux devloop --landing job green three runs in a row on a free runner, then add landing to ci-ok's needs (#1194). Under Rosetta in the VM 282 of 287 test programs pass; the 5 address-space tests need native x86-64
   done_when:
     command: grep -Eq 'needs:\s*\[[^]]*landing' .github/workflows/antt.yml
   refs: [.github/workflows/antt.yml, antt/devloop.sh]
-- id: ci-ok-required
-  task: Once ci-ok is on main, require it through a ruleset with no bypass, drop the old per-job contexts, and say so in CONTRIBUTING.yaml
-  done_when:
-    command: gh api repos/openrattleorg/rattle/rulesets --jq '[.[] | select(.enforcement == "active")] | length' | grep -qv '^0$'
-  refs: [.github/workflows/antt.yml, CONTRIBUTING.yaml]
 - id: arm64-s0-probe
   task: ARM64 plan (openrattleorg/rattle#1) stage S0 - Rosetta probe in the Colima VM (AVX2/LZCNT/PDEP/FMA correctness, big PROT_NONE reservations, x86 musl AnTT check lib), then one x86 bootstrap with hashes recorded in a public doc
   done_when:
     command: test -f rattle/docs/rosetta-probe.md
   refs: [rattle/README.md, x86-model]
 - id: arm64-s2-model
-  task: ARM64 plan stage S2 - A64 integer user-mode model in Lean with AnTT twin, co-simulated on this Mac's native ARM64 and against Sail-arm (read its BSD-3-Clause-Clear license first)
+  task: ARM64 plan stage S2 (#7) - A64 integer user-mode model in Lean with AnTT twin, co-simulated on this Mac's native ARM64 and against Sail-arm (read its BSD-3-Clause-Clear license first)
   done_when:
     command: test -d arm-model
   refs: [x86-model/x86/lean]

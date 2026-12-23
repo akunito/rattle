@@ -50,12 +50,36 @@ impl Connection {
         }
     }
 
+    /// A server's end for a connection that negotiated `permessage-deflate`
+    /// (RFC 7692): RSV1 is accepted and compressed messages are decompressed
+    /// on the way in, and data messages are compressed on the way out. The
+    /// `max_message` limit applies after decompression.
+    pub fn server_deflate(limits: Limits) -> Connection {
+        Connection {
+            decoder: Decoder::new_deflate(Role::Server, limits),
+            encoder: Encoder::deflate(),
+            received_close: false,
+            failed: false,
+        }
+    }
+
     /// A client's end: it reads unmasked frames and masks what it writes
     /// with `keys` (see `Keys`).
     pub fn client(limits: Limits, keys: Keys) -> Connection {
         Connection {
             decoder: Decoder::new(Role::Client, limits),
             encoder: Encoder::client(keys),
+            received_close: false,
+            failed: false,
+        }
+    }
+
+    /// A client's end for a connection that negotiated `permessage-deflate`
+    /// (RFC 7692): see `server_deflate`.
+    pub fn client_deflate(limits: Limits, keys: Keys) -> Connection {
+        Connection {
+            decoder: Decoder::new_deflate(Role::Client, limits),
+            encoder: Encoder::client_deflate(keys),
             received_close: false,
             failed: false,
         }

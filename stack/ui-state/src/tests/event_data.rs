@@ -44,6 +44,7 @@ impl App for Everything {
             Event::Transition(_, transition) => format!("{} {}", transition.property, transition.elapsed),
             Event::Scroll(_, position) => format!("{},{}", position.left, position.top),
             Event::Selection(_, selection) => format!("{}..{} {}", selection.start, selection.end, selection.text),
+            Event::Gesture(_, gesture) => format!("{:?}", gesture.direction()),
             other => format!("{other:?}"),
         };
         log.push(format!("{listener}|{}|{detail}|{event:?}", event.name()));
@@ -90,6 +91,8 @@ fn every_event<'a>(transfer: &'a Transfer, files: &'a [FileInfo]) -> Vec<Event<'
     let selection = Selection { start: 1, end: 4, text: "éll" };
     all.extend(SelectionKind::ALL.iter().map(|&kind| Event::Selection(kind, selection)));
     all.extend(FormKind::ALL.iter().map(|&kind| Event::Form(kind, Form { value: "42", files })));
+    let gesture = Gesture { x: 1.0, y: 2.0, dx: -40.0, dy: 3.0, scale: 1.0, ended: true };
+    all.extend(GestureKind::ALL.iter().map(|&kind| Event::Gesture(kind, gesture)));
     all
 }
 
@@ -103,7 +106,7 @@ fn every_event_type_reaches_its_handler_with_typed_data() {
     let fired: Vec<&str> = table.iter().map(Event::name).collect();
     assert_eq!(fired, names());
     assert_eq!(fired.iter().collect::<BTreeSet<_>>().len(), fired.len());
-    assert_eq!(fired.len(), 83);
+    assert_eq!(fired.len(), 88);
 
     let mut app = Runtime::<Everything>::new(Vec::new());
     for event in &table {
@@ -130,6 +133,7 @@ fn every_event_type_reaches_its_handler_with_typed_data() {
     assert_eq!(detail("transitionend"), "opacity 0.2");
     assert_eq!(detail("scrollend"), "0,300");
     assert_eq!(detail("selectionchange"), "1..4 éll");
+    assert_eq!(detail("swipe"), "Left");
 }
 
 #[test]
@@ -140,4 +144,51 @@ fn a_renderer_reports_the_events_it_cannot_deliver() {
     let missing = unsupported(&["click", "input", "submit", "keydown"]);
     assert_eq!(missing.len(), names().len() - 4);
     assert!(!missing.contains(&"click") && missing.contains(&"keyup") && missing.contains(&"wheel"));
+}
+
+/// A field in a form, both listening for every event.
+struct Nested;
+
+impl App for Nested {
+    type State = Vec<String>;
+    type Msg = ();
+
+    fn view(_: &Vec<String>) -> Element {
+        let mut form = Node::new("form").unwrap();
+        let mut field = Node::new("input").unwrap();
+        for name in names() {
+            form = form.attr(&format!("data-on-{name}"), "form").unwrap();
+            field = field.attr(&format!("data-on-{name}"), "field").unwrap();
+        }
+        Element::node(form.child(Element::node(field)).unwrap())
+    }
+
+    fn message(_: &str) -> Option<()> {
+        None
+    }
+
+    fn update(_: &mut Vec<String>, _: (), _: &mut Outbox<()>) {}
+
+    fn on_event(log: &mut Vec<String>, listener: &str, _: Event<'_>, _: &mut Control, _: &mut Outbox<()>) {
+        log.push(listener.to_owned());
+    }
+}
+
+#[test]
+fn an_event_that_does_not_bubble_runs_only_the_targets_handler() {
+    let transfer = Transfer::new();
+    let mut still = Vec::new();
+    for event in every_event(&transfer, &[]) {
+        let mut app = Runtime::<Nested>::new(Vec::new());
+        assert!(app.event_at(&[0], event).patches.is_ok());
+        match app.state().iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["field", "form"] => {}
+            ["field"] => still.push(event.name()),
+            ref other => panic!("{}: {other:?}", event.name()),
+        }
+    }
+    let mut expected = vec!["pointerenter", "pointerleave", "mouseenter", "mouseleave", "focus", "blur"];
+    expected.extend(MediaKind::ALL.iter().map(|kind| kind.name()));
+    expected.extend(["scroll", "scrollend", "invalid"]);
+    assert_eq!(still, expected);
 }

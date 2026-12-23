@@ -36,3 +36,17 @@ entries:
   ruling: Recorded in OPTIMIZE.yaml layout-2026-12-19, which owns each finding's status.
   do_not_re_escalate: Layout decisions already ruled there.
   verify_instead: OPTIMIZE.yaml layout-2026-12-19.
+- id: 2026-12-23-look-around
+  kind: consultation
+  host: Claude
+  model: claude-mythos-5-2
+  date: 23 December 2026
+  subject: What is wrong with how this repository lands work, and which open questions can be decided without the owner?
+  context: Read-only look at the repository, its CI runs and its open pull requests on 22 December 2026, asked for by the
+    owner. Its five CI fixes come in a pull request of their own.
+  ruling: Red by design hid real failures, so the owner approves one exact commit with a status that a check reads, and
+    nothing red lands. PLAN.yaml alone sets the order of work. A hold stops merging only; a draft asks for no machine.
+    The merge bot does not settle conflicts in the ledgers. Environment variables take the smaller design first.
+    Starting a child process needs a design note before code. Package names treat _ and - as the same.
+  do_not_re_escalate: The rulings above.
+  verify_instead: .github/scripts/plan.py, .github/scripts/trusted_base.py and tools/maintainer/land-pr.sh.
