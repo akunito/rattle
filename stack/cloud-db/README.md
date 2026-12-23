@@ -22,6 +22,9 @@ match table.put(&item, If::Equals("Version", &seen)) {
 }
 ```
 
+On AWS Lambda, `Keys::from_env` finds the keys; in a container with a role,
+[`Keys::of`](../aws/README.md#keys) does.
+
 `If::Absent("ForumName")` writes only when there is no such item yet.
 `Query::all("ForumName", &forum)` asks for a partition; its fields choose a
 part of the sort keys, the order, the size of a page and where to go on.

@@ -16,12 +16,12 @@ use client::url::Url;
 use client::{Options, Response, Roots};
 use json::Value;
 use object_store::sigv4;
-use object_store::{Credentials, Header};
+use object_store::{role, Header};
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub use object_store::Date;
+pub use object_store::{Credentials, Date};
 
 pub mod base64;
 #[cfg(test)]
@@ -35,6 +35,8 @@ pub enum Error {
     BadAddress(&'static str),
     /// The account's key is missing or cannot be used. Says why.
     BadKey(&'static str),
+    /// The role of this container gave no keys. Nothing was sent.
+    Role(role::Error),
     /// The service refused: the status, and its word for it, such as `ThrottlingException`, or `""`.
     Refused(u16, String),
     /// No answer. The service may have done what was asked.
@@ -47,6 +49,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::BadAddress(why) | Error::BadKey(why) => f.write_str(why),
+            Error::Role(error) => error.fmt(f),
             Error::Refused(status, word) => write!(f, "the service answered {status} {word}"),
             Error::Connection(error) => write!(f, "no answer: {error:?}"),
             Error::Unreadable => f.write_str("the answer cannot be read"),
@@ -58,10 +61,7 @@ impl std::error::Error for Error {}
 
 /// The keys of an AWS account or role.
 #[derive(Clone)]
-pub struct Keys {
-    credentials: Credentials,
-    session: Option<String>,
-}
+pub struct Keys(Credentials);
 
 impl Keys {
     /// `session` is the session token that comes with temporary keys.
@@ -74,7 +74,17 @@ impl Keys {
         if secret_key.is_empty() {
             return Err(Error::BadKey("the secret key is empty"));
         }
-        Ok(Keys { credentials: Credentials::new(access_key, secret_key), session: session.map(str::to_string) })
+        let credentials = Credentials::new(access_key, secret_key);
+        Ok(Keys(match session {
+            Some(token) => credentials.with_token(token),
+            None => credentials,
+        }))
+    }
+
+    /// The keys that `object_store` has. Those of `Credentials::of_task_role`, for a container with a role, are replaced
+    /// before they run out, for all that have a clone of them.
+    pub fn of(credentials: Credentials) -> Keys {
+        Keys(credentials)
     }
 
     /// From `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary keys, `AWS_SESSION_TOKEN`, which a
@@ -172,9 +182,9 @@ impl Api {
 
     fn send(&self, action: &str, body: &[u8]) -> Result<Response, Error> {
         let mut headers = vec![Header::new("Content-Type", self.kind), Header::new("X-Amz-Target", action)];
-        headers.extend(self.keys.session.iter().map(|token| Header::new("X-Amz-Security-Token", token)));
-        let keys = &self.keys.credentials;
-        let signed = sigv4::sign(keys, "POST", "/", "", &headers, body, &(self.now)(), &self.region, self.service, &self.host);
+        let keys = self.keys.0.current().map_err(Error::Role)?;
+        headers.extend(keys.token_header());
+        let signed = sigv4::sign(&keys, "POST", "/", "", &headers, body, &(self.now)(), &self.region, self.service, &self.host);
         headers.push(Header::new("X-Amz-Date", &signed.amz_date));
         headers.push(Header::new("X-Amz-Content-Sha256", &signed.content_sha256));
         headers.push(Header::new("Authorization", &signed.authorization));

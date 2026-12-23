@@ -68,6 +68,8 @@ pub enum If<'a> {
 pub enum Error {
     /// The address, the region or the name of the table is not one that is used here. Says why.
     BadName(&'static str),
+    /// The role of this container gave no keys. Nothing was sent.
+    Role(object_store::role::Error),
     /// The condition of the write did not hold. Nothing was written.
     Changed,
     /// Too many requests for now. Nothing was written: the same can be sent again after a while.
@@ -89,6 +91,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::BadName(why) => f.write_str(why),
+            Error::Role(error) => error.fmt(f),
             Error::Changed => f.write_str("the condition of the write did not hold"),
             Error::Busy => f.write_str("too many requests for now"),
             Error::NoTable => f.write_str("no such table"),

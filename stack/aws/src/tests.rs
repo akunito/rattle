@@ -7,11 +7,11 @@
 use crate::{base64, Api, Date, Error, Keys};
 use client::Roots;
 use json::Value;
-use object_store::{sigv4, Credentials, Header};
+use object_store::{role, sigv4, Credentials, Header};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DATE: Date = Date { year: 2026, month: 12, day: 23, hour: 9, minute: 30, second: 0 };
 const KIND: &str = "application/x-amz-json-1.0";
@@ -113,6 +113,47 @@ fn the_signature_covers_the_body_and_every_field_of_ours() {
         assert_eq!(got.field("x-amz-content-sha256"), Some(signed.content_sha256.as_str()));
         assert!(signed.authorization.contains(&format!("SignedHeaders={covered},")), "{}", signed.authorization);
     }
+}
+
+/// The keys of a container's role: `first` for three seconds, then what `next` says.
+fn role_keys(next: Option<&'static str>) -> Credentials {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/keys", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for (id, left) in [(Some("FIRST"), 3), (next, 3600)] {
+            let end = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + left;
+            let end = datetime::DateTime::from_unix(end as i64, 0, datetime::zone::Offset::UTC).unwrap().rfc3339();
+            let id_or = id.unwrap_or("");
+            let answer = format!(r#"{{"AccessKeyId":"{id_or}","SecretAccessKey":"{SECRET_KEY}","Token":"TOKEN-{id_or}","Expiration":"{end}"}}"#);
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            let status = if id.is_some() { 200 } else { 403 };
+            write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n{answer}", answer.len()).unwrap();
+        }
+    });
+    Credentials::of_task_role_with(None, |name| (name == "AWS_CONTAINER_CREDENTIALS_FULL_URI").then(|| address.clone())).unwrap()
+}
+
+#[test]
+fn the_keys_of_a_role_are_those_of_the_moment() {
+    let (renewed, refused) = (role_keys(Some("SECOND")), role_keys(None));
+    std::thread::sleep(Duration::from_millis(3100));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Value::Object(Vec::new());
+    let api = |credentials| Api::at(&address, "sqs", KIND, "eu-central-1", Keys::of(credentials), Arc::new(Roots::new())).unwrap();
+    // Nobody serves yet: a request would end in another error.
+    let error = api(refused).tell(ACTION, &asked).unwrap_err();
+    assert_eq!(error, Error::Role(role::Error::Refused(403)));
+    assert_eq!(error.to_string(), "the address for the role's keys refused with status 403");
+
+    let served = std::thread::spawn(move || serve(&listener, 200, ""));
+    assert_eq!(api(renewed).tell(ACTION, &asked), Ok(()));
+    let got = served.join().unwrap();
+    assert!(got.field("authorization").unwrap().contains("Credential=SECOND/"));
+    assert!(got.field("authorization").unwrap().contains("x-amz-security-token;"));
+    assert_eq!(got.field("x-amz-security-token"), Some("TOKEN-SECOND"));
 }
 
 #[test]

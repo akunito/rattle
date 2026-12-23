@@ -34,6 +34,7 @@ impl From<aws::Error> for Error {
     fn from(error: aws::Error) -> Error {
         match error {
             aws::Error::BadAddress(why) | aws::Error::BadKey(why) => Error::BadQueue(why),
+            aws::Error::Role(error) => Error::Role(error),
             aws::Error::Refused(status, word) => Error::Service(status, word),
             aws::Error::Connection(error) => Error::Connection(error),
             aws::Error::Unreadable => Error::Unreadable,

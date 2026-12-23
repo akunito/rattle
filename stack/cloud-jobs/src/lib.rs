@@ -85,6 +85,8 @@ pub enum Error {
     BadJob(&'static str),
     /// There is no access token, or no signature. Says why.
     Token(String),
+    /// The role of this container gave no keys for AWS. Nothing was sent.
+    Role(object_store::role::Error),
     /// The queue refused: the status, and its word for it if there is one.
     Service(u16, String),
     /// No answer. A job may have been sent.
@@ -100,6 +102,7 @@ impl fmt::Display for Error {
         match self {
             Error::BadQueue(why) | Error::BadJob(why) => f.write_str(why),
             Error::Token(why) => write!(f, "cannot show who asks: {why}"),
+            Error::Role(error) => error.fmt(f),
             Error::Service(status, word) => write!(f, "the queue answered {status} {word}"),
             Error::Connection(error) => write!(f, "no answer: {error:?}"),
             Error::Unreadable => f.write_str("the answer cannot be read"),
