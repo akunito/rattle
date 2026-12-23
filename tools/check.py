@@ -68,6 +68,8 @@ def repo_steps(base, upstream):
         Step("test ports", script("free_ports.py")),
         Step("reference copy of the compiler's types", ["bash", "rattle/reference/mounts/generate.sh", "--check"],
              missing=None if new_enough_bash() else "generate.sh needs bash 4.4 (on macOS: brew install bash)"),
+        Step("names in Rattle's build files", script("rattle_refs.py")),
+        Step("the Windows model's functions", PY + ["win-model/win-user/docs/check_lists.py"]),
         Step("CODEOWNERS matches MAINTAINERS", script("codeowners.py", "--check")),
         Step("names follow Rust", script("naming.py", "--check")),
         Step("workflow time limits", script("workflow_limits.py", "--check")),
