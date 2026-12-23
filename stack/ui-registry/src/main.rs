@@ -1,0 +1,22 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `ui_registry`: ready-made components, copied into a project. The commands
+//! are in `command.rs`.
+
+use ui_registry::command::{run, USAGE};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(Some(out)) => print!("{out}"),
+        Ok(None) => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+        Err(refused) => {
+            eprintln!("ui_registry: {refused}");
+            std::process::exit(1);
+        }
+    }
+}

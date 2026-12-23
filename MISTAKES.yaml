@@ -33,6 +33,11 @@ enforcement:
   - test:.github/scripts/test_ci_queue.py::test_the_gates_that_the_sweep_knows_are_those_our_workflows_start_on_a_branch
   branch-switched-under-a-running-land:
   - gate:tools/maintainer/land-pr.sh
+  browser-tests-never-ran-on-a-runner:
+  - test:.github/scripts/test_check_branch.py::test_the_browser_tests_find_the_browser_target
+  - test:.github/scripts/test_stack_scope.py::test_antt_yml_feeds_the_stack_job_from_the_scope
+  - test:.github/scripts/test_check.py::test_the_browser_tests_of_ci_run_here
+  - gate:.github/scripts/ci_controls.py
   build-output-committed:
   - test:.github/scripts/test_tracked_binaries.py::test_a_staged_build_output_fails_and_is_named
   - test:.github/scripts/test_tracked_binaries.py::test_a_large_executable_is_refused
@@ -389,6 +394,10 @@ lessons:
     cause: 'A fork PR''s land ran its antt tests for minutes in the background on branch land-595, and a new topic branch was made in the same checkout meanwhile; it started from land-595, so landing it (#599) merged #595 before its tests had passed, and the moved tree made those tests read the old files'
     prevention: Run one landing at a time in the one checkout, and start no branch while a background land is running; wait for its notice first
     guards: [tools/maintainer/land-pr.sh refuses while another land-N branch is in the checkout]
+  browser-tests-never-ran-on-a-runner:
+    cause: check-branch.yml added the WebAssembly target only to the toolchain that antt/ pins, and check.py builds stack/ with the runner's default one, so every branch checked there reported its browser tests as NOT RUN and passed; no pull request job ran them either, and they ran only on a maintainer's computer (23 Dec 2026)
+    prevention: the stack job of antt.yml runs them for each change that reaches them, both workflows add the target to the toolchain that is used, and a test that opens Chrome is found by what it says instead of listed by hand
+    guards: [.github/scripts/stack_browser.py, .github/scripts/stack_scope.py, stack job of antt.yml]
   build-output-committed:
     cause: '#1069 was committed with `git add -A` in a checkout where the macOS bootstrap had left build/rattle and build/libantt_facade.dylib, so main took about 110 MB of binaries; removing them does not shrink a clone, since the history keeps them (found 22 Dec 2026 while merging #998)'
     prevention: tracked_binaries.py refuses, in the index, any ELF, Mach-O, PE or ar file over 64 KiB and any file over 8 MB; the pre-commit hook and the repo checks job both run it, and the macOS bootstrap's build/ folder is ignored

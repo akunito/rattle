@@ -167,7 +167,9 @@ whose app asked. A panel closes without an answer when that window's page starts
 
 ## Work that takes a while, and calls to a server
 
-A handler that waits holds up its page. `task::start` runs the work on a thread of its own and returns; when it is
+A handler that blocks holds up its page. What the page itself is to answer, a handler awaits with
+[`js::call_async`](../ui-web/README.md#call-javascript-with-typed-answers) in a future that it spawns; the window goes on
+meanwhile. For any other work, `task::start` runs the work on a thread of its own and returns; when it is
 done, the app gets an event with the name you give, on its root element, and takes the answer. That is how an app calls
 a server function of [`rpc`](../rpc/README.md), which blocks until the server answered
 ([#1160](https://github.com/openrattleorg/rattle/issues/1160)):
@@ -425,7 +427,9 @@ two clicks. After that it builds
 [examples/server.rs](examples/server.rs) as a server and as an app, on this Mac and over plain `http://`: the server
 holds its first answer back until the page has called three more times, and then come an answer, the function's own error,
 a server that is not there, work that panics and a task that was dropped. CI does not run `test.py` yet; the unit tests
-of `task`, which it does run, stand in for the page but not for the wake-up of the main thread.
+of `task`, which it does run, stand in for the page but not for the wake-up of the main thread. No test looks at a real
+window in full screen, minimized, in front of others or with the keyboard: `test.py` keeps its windows off the screen, and
+the unit tests only check that the call is made.
 
 `native.py` packages [examples/native.rs](examples/native.rs) with `app package` and runs it off the screen: a component
 puts a label on the Dock icon and takes it away, and the camera is declared where the microphone is not. It never asks

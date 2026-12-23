@@ -32,6 +32,8 @@
 //! `..attrs` spreads a component's caller-given [`crate::props::Attrs`]
 //! onto the tag: the tag's own attributes win, and `class` joins both.
 //!
+//! `island: value` puts an interactive part on the tag (`crate::island`).
+//!
 //! Names that are Rust keywords are written raw: `r#type`, `r#for`,
 //! `r#loop`, `r#async`, `r#use`. Names with a dash use `_` (`aria_label`,
 //! `http_equiv`). Any other name, such as `data-id`, is written as a string,
@@ -42,6 +44,7 @@
 //! that reaches the recursion limit needs `#![recursion_limit = "256"]`.
 
 use crate::element::{BuildError, Element, Node};
+use crate::island::Island;
 
 /// The tags `markup!` accepts. Each constant is the name the node gets.
 #[allow(non_upper_case_globals)]
@@ -284,13 +287,14 @@ pub struct Builder {
     key: Option<String>,
     attrs: Vec<(String, String)>,
     spread: Vec<(String, String)>,
+    island: Option<Island>,
     children: Vec<Element>,
     error: Option<BuildError>,
 }
 
 impl Builder {
     pub fn new(tag: &'static str) -> Builder {
-        Builder { tag, key: None, attrs: Vec::new(), spread: Vec::new(), children: Vec::new(), error: None }
+        Builder { tag, key: None, attrs: Vec::new(), spread: Vec::new(), island: None, children: Vec::new(), error: None }
     }
 
     pub fn key(&mut self, key: impl std::fmt::Display) {
@@ -320,6 +324,15 @@ impl Builder {
         }
     }
 
+    /// Makes the tag the host of an island (`island: value`), its only child.
+    pub fn island(&mut self, island: Result<Island, BuildError>) {
+        match island {
+            Ok(island) if self.island.is_none() => self.island = Some(island),
+            Ok(island) => self.error = self.error.take().or(Some(BuildError::BadIsland(island.source))),
+            Err(error) => self.error = self.error.take().or(Some(error)),
+        }
+    }
+
     /// The node, built with the same checks as by hand: names, repeated
     /// attributes, children of void tags and repeated keys.
     pub fn finish(mut self) -> Result<Element, BuildError> {
@@ -343,7 +356,11 @@ impl Builder {
         for (name, value) in &self.attrs {
             node = node.attr(name, value)?;
         }
-        Ok(Element::node(node.with_children(self.children)?))
+        node = node.with_children(self.children)?;
+        if let Some(island) = self.island {
+            node = island.on(node)?;
+        }
+        Ok(Element::node(node))
     }
 }
 
@@ -363,6 +380,10 @@ macro_rules! markup {
     };
     (@body $b:ident; key : $value:expr $(, $($rest:tt)*)?) => {
         $b.key($value);
+        $crate::markup!(@body $b; $($($rest)*)?);
+    };
+    (@body $b:ident; island : $value:expr $(, $($rest:tt)*)?) => {
+        $b.island($value);
         $crate::markup!(@body $b; $($($rest)*)?);
     };
     (@body $b:ident; $name:ident : $value:expr $(, $($rest:tt)*)?) => {
