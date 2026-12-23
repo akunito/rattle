@@ -132,6 +132,26 @@ The app says in its `app.json` why it wants a permission, and `app package` puts
 ([`camera` and `microphone`](../app/README.md#a-macos-app)). Without it, or outside an app, the permission is
 `Undeclared` and `ask` does nothing, because macOS ends a program that asks without a reason.
 
+### Notices
+
+A notice is a plugin that needs `Permission::Notices`. That one needs no reason in `app.json`, only an app:
+
+```rust
+("remind", _) => native::ask(Permission::Notices), // macOS asks once, at a moment that you pick
+("done", _) => {
+    let notice = Notice { name: "order".into(), title: "Ready".into(), body: "Table 4".into() };
+    state.said = native::call(notice); // Ok(true): macOS took it. Err(denied) without the user's yes
+}
+```
+
+| Good to know | |
+|---|---|
+| A notice with the `name` of an earlier one takes its place | So a count goes up and does not pile up |
+| It shows while the app is in front too | macOS leaves that to the program, which says yes here |
+| `Ok(true)` does not say that anybody saw it | The user can turn banners off, or have a focus on; then it is in the list only |
+| `access` asks another process | It takes a moment, and is `Unsupported` if macOS says nothing for two seconds |
+| A click on it brings the app to the front, and the app hears nothing | No buttons, sounds or pictures, no later time and no taking back either |
+
 ### Opening and saving files
 
 The system's own panels are plugins too ([`ui_desktop::dialog`](src/dialog.rs)). `call` shows one and returns; the
@@ -161,7 +181,8 @@ whose app asked. A panel closes without an answer when that window's page starts
 | What is there | What is not |
 |---|---|
 | The panels for files | A first folder, files and folders in one panel, a file input in the page |
-| The Dock label; how the camera and the microphone stand, and asking for them | Taking a picture or a sound, location, Bluetooth, notifications |
+| The Dock label; how the camera and the microphone stand, and asking for them | Taking a picture or a sound, location, Bluetooth |
+| Notices that the app itself shows | An event for a click on one; those that a server sends |
 | macOS | iOS and Android, Windows and Linux: every permission is `Unsupported` |
 | A plugin's `NEEDS`, checked when it is called | Copying `NEEDS` into `app.json` by itself: you write the reason there |
 
@@ -392,6 +413,9 @@ a server that is not there, work that panics and a task that was dropped. CI doe
 of `task`, which it does run, stand in for the page but not for the wake-up of the main thread.
 
 `native.py` packages [examples/native.rs](examples/native.rs) with `app package` and runs it off the screen: a component
-puts a label on the Dock icon and takes it away, and the camera is declared where the microphone is not. It never asks
-for the camera, which would put a question on the screen, so the question itself and the answers `Allowed` and
-`Refused` are not tested on a real Mac.
+puts a label on the Dock icon and takes it away, and the camera is declared where the microphone is not. macOS
+says how notices stand for the app, and without the user's yes none is shown. It never asks for the camera or for
+notices, which would put a question on the screen, so the question itself and the answers `Allowed` and `Refused` are
+not tested on a real Mac, and neither is a notice on the screen: what the table says about one that is shown is what
+Apple documents. The unit tests read back what would be handed over, and ask the program as macOS does whether to show
+one while it is in front.

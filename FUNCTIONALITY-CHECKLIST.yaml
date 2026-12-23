@@ -1310,7 +1310,7 @@ rows:
     rust: "Rust UI libraries: native platform calls"
     openrattle: "No"
     issue: 350
-    reason: "On macOS a component calls the Dock label, the panels for opening and saving files (stack/ui-desktop/test.py) and the camera and microphone permissions through ui_desktop::native, with reasons declared in app.json (stack/ui-desktop/native.py); iOS, Android, other platform calls and adding a plugin's permissions by itself are missing."
+    reason: "On macOS a component calls the Dock label, the panels for opening and saving files (stack/ui-desktop/test.py) and the camera and microphone permissions through ui_desktop::native, with reasons declared in app.json, and can show a notice once the user allows it (stack/ui-desktop/native.py, which never asks the user, so no notice on the screen is tested); iOS, Android, other platform calls and adding a plugin's permissions by itself are missing."
   - id: ui-web-components
     area: frontend
     feature: "Use custom elements and web components"
