@@ -36,6 +36,7 @@ Each component is a plain state value with a `key` method for the keyboard and a
 | [`src/data_table.rs`](src/data_table.rs) | A table whose column names sort up, down and not at all, with a filter under each; equal rows keep their order, empty cells come last |
 | [`src/tree_view.rs`](src/tree_view.rs) | Names inside names: Right opens or goes in, Left closes or goes out, a letter finds a visible name |
 | [`src/toast.rs`](src/toast.rs) | Toasts in a polite region, errors in an assertive one, closing on time, by button or by Escape |
+| [`src/rich_text.rs`](src/rich_text.rs) | A rich text editor's document, caret and undo: bold, italic, links, headings and lists; pasted HTML keeps only those |
 | [`src/roving.rs`](src/roving.rs) | The shared arrow, Home/End and typeahead model, skipping disabled items |
 | [`src/key.rs`](src/key.rs) | `Key`, read from the platform's key names |
 | `src/tests.rs` and [`src/tests/`](src/tests/) | Keyboard and accessibility-tree tests, one file per component |
@@ -71,6 +72,30 @@ The components hold state and markup; the app passes them what happened. For tho
 | Resizable panels | `drag` with the position of the pointer, and `resize` with the room for the panels, without the dividers |
 | Carousel | Pointer and focus going in and out, the time that passed (`tick`), whether the user asks for less motion, and clicks: `press_play`, `previous`, `next`, `show` |
 | Tree view | A click on a name (`click`) or beside it, where the stylesheet draws the open or closed mark (`toggle`) |
+
+## Rich text
+
+A `RichText` holds the text of an editor as lines (paragraphs, three sizes of heading, items of two kinds of list) with bold, italic and links in them. The renderer tells it what the person does, with places as a line and a number of characters:
+
+```rust
+use ui_primitives::rich_text::{Kind, Link, Place, RichText};
+
+let mut editor = RichText::default();
+editor.insert("Read this");
+editor.select(Place::new(0, 5), Place::new(0, 9));
+editor.toggle_bold();
+editor.set_link(Link::new("https://example.com"));
+assert_eq!(Link::new("javascript:alert(1)"), None); // it leads nowhere safe
+editor.select(Place::new(0, 9), Place::new(0, 9));
+editor.split();
+editor.set_kind(Kind::Bullet);
+editor.paste("<b onclick='x()'>one</b><script>x()</script>");
+assert_eq!(editor.document().text(), "Read this\none");
+editor.undo();
+assert_eq!(editor.document().text(), "Read this\n");
+```
+
+HTML never becomes elements. A paste is read into the document, which has no room for a script, a handler or a style; the view is built from the document alone. The same reader opens a saved text: keep `document().view()` rendered with `ui::render::render_to_string`, and `RichText::from_html` gives the same document again. Undo goes back a word at a time, up to 200 steps. A place that no longer exists becomes the nearest one.
 
 ## Right to left
 
