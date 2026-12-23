@@ -85,13 +85,13 @@ fn foundation() -> *mut c_void {
     unsafe { dlopen(FOUNDATION.as_ptr(), RTLD_LAZY) }
 }
 
-fn refused(why: &str) -> Failure {
+pub(crate) fn refused(why: &str) -> Failure {
     Failure { domain: String::new(), code: 0, text: why.into() }
 }
 
 /// # Safety
 /// `error` is null or an `NSError`.
-unsafe fn failure(error: Id) -> Failure {
+pub(crate) unsafe fn failure(error: Id) -> Failure {
     if error.is_null() {
         return refused("the system gave no reason");
     }

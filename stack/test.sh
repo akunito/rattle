@@ -64,7 +64,7 @@ CRATES=(
   "https:https:http,crypto,tls,server,ws"
   "metrics:metrics:http,server,no_panic"
   "client:client:http,ws,server,tls,x509,crypto"
-  "games:games:json,crypto,client"
+  "games:games:foreign,json,crypto,x509,client"
   "middleware:middleware:http,server,compress,no_panic"
   "object-store:object_store:http,crypto,tls,x509,server,https,client"
   "log:log:http,json,server,datetime"

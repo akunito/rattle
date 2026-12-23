@@ -28,7 +28,7 @@ type CopyValue = unsafe extern "C" fn(Id, Id, *mut Id) -> Id;
 type Release = unsafe extern "C" fn(Id);
 
 /// The function `name` of the framework at `path`, or `None` when there is none.
-fn found(path: &CStr, name: &CStr) -> Option<*mut c_void> {
+pub(crate) fn found(path: &CStr, name: &CStr) -> Option<*mut c_void> {
     // SAFETY: both are C strings, and each answer is checked. A framework is never closed.
     let function = unsafe {
         let library = dlopen(path.as_ptr(), RTLD_LAZY);

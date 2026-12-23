@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `games`: the scores and achievements of a player, whatever service keeps
-//! them. See issue #1435.
+//! them. See issues #1435 and #1436.
 //!
 //! Owns: `Games`, the interface that a game is written against; `google`,
-//! Google Play Games over its web API; `outbox`, which keeps what the player did
+//! Google Play Games over its web API; `apple`, Game Center on a Mac; `identity`,
+//! with which a server checks who a player of Game Center is; `outbox`, which keeps what the player did
 //! while the service could not be reached, and sends it later.
-//! Never absorbs: who is signed in (the caller gives a `client::bearer::Bearer`),
+//! Never absorbs: the sign-in (the caller gives a `client::bearer::Bearer`; for
+//! Game Center it is the system's),
 //! how the scores are shown, and whether a score was honestly won: a service
 //! believes the game that posts it.
 //!
@@ -25,7 +27,9 @@
 //! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
 //! them today; contracts come when a file is renamed to `.rt`.
 
+pub mod apple;
 pub mod google;
+pub mod identity;
 pub mod outbox;
 
 /// The most entries that `scores` gives.
@@ -120,5 +124,8 @@ pub trait Games: Send + Sync {
     fn scores(&self, board: &str, span: Span, among: Among, places: Places, limit: usize) -> Result<Vec<Score>, Error>;
 }
 
+/// The example names the crate as an app does, and the tests run it.
+#[cfg(test)]
+extern crate self as games;
 #[cfg(test)]
 mod tests;
