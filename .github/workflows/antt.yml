@@ -105,7 +105,7 @@ jobs:
             # must still count. After a red run, or with none, run everything.
             BASE=$(python3 -B .github/scripts/ci_queue.py passed-base antt.yml) || everything
             git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null || everything
-            files=$(git diff --name-only "$BASE" HEAD); tree=HEAD
+            files=$(git diff --name-only --no-renames "$BASE" HEAD); tree=HEAD
           else
             # A run dispatched on a branch other than main (the auto-merge bot's
             # checklist PR, upstream-sync) is judged by what it changes from main.
@@ -116,8 +116,9 @@ jobs:
             fi
             # Judge what the merge itself changes: a three-dot diff reads from one
             # merge base and, with two, can hide files. A conflict runs everything.
+            # --no-renames: a moved file counts at its old path too.
             tree=$(git merge-tree --write-tree --no-messages "$BASE" "$HEAD") || everything
-            files=$(git diff --name-only "$BASE" "$tree")
+            files=$(git diff --name-only --no-renames "$BASE" "$tree")
           fi
           # GitHub is short of Macs for hours at a time, so one is asked for only
           # when antt/ changed, or what the Mac job does (not when it starts).
@@ -131,7 +132,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           # main runs every control; a pull request only those its change can break.
           all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi
-          printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py $all >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" $all >> "$GITHUB_OUTPUT"
 
   # The landing gate (devloop --landing, over an hour) is landing.yml: here
   # it kept main's one run, and the bot's verdict on main, open for hours.
@@ -177,9 +178,10 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
     runs-on: ubuntu-latest
     # The first part builds and tests every crate; each part runs its share of
-    # the controls: 9 to 14 minutes in December 2026, so 15 cut off parts whose every
-    # control passed. More time costs no extra runner, unlike more parts.
-    timeout-minutes: 25
+    # the controls: 9 to 17 minutes in December 2026, and a limit of 15 cut off parts
+    # whose every control passed. More time costs no extra runner, unlike more parts.
+    # The daily report names a job over half its limit (ci_slots.py report).
+    timeout-minutes: 35
     # The negative controls are split over this many runners; each takes every
     # PARTS-th control (stack/controls.py --shard). The one key `part` only
     # makes the jobs: which part a job runs comes from strategy.job-index, so
@@ -234,7 +236,7 @@ jobs:
           SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
         run: |
           f="actionlint_${VERSION}_linux_amd64.tar.gz"
-          curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/$f"
+          curl -fsSLO --retry 5 --retry-all-errors "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/$f"
           echo "$SHA256  $f" | sha256sum -c -
           tar xzf "$f" actionlint
           ./actionlint -color
@@ -287,7 +289,11 @@ jobs:
         run: python3 -B .github/scripts/ci_controls.py
       - name: FORK-CHANGES.yaml lists every upstream file we change
         run: |
-          git fetch --quiet --filter=blob:none https://github.com/anthropics/rattle.git main
+          for wait in 5 20 60 0; do
+            git fetch --quiet --filter=blob:none https://github.com/anthropics/rattle.git main && break
+            [ "$wait" != 0 ] || exit 1
+            sleep "$wait"
+          done
           python3 .github/scripts/fork_changes.py FETCH_HEAD
       - name: Every rule in the floor documents names a check that exists
         run: python3 -B .github/scripts/floor_docs.py

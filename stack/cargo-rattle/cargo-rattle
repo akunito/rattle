@@ -205,6 +205,14 @@ def crate_names_from_build(root):
     return re.findall(r"rattle_(?:library|binary)\(\s*name\s*=\s*\"([^\"]+)\"", text)
 
 
+def _package_table(t, path):
+    """The `[package]` table of a rattle.toml read at PATH, or die."""
+    pkg = t.get("package", {})
+    if type(pkg) is not dict:
+        die("`package` of %s has to be a table" % path)
+    return pkg
+
+
 def package_manifest(folder):
     """The package's manifest. `Rattle.json` if the author wrote one; else a
     best-effort one synthesised from rattle.toml + BUILD.bazel, so an existing
@@ -219,12 +227,16 @@ def package_manifest(folder):
             "crates)" % (MANIFEST, folder, MANIFEST))
     with open(rt, "rb") as f:
         t = tomllib.load(f)
-    pkg = t.get("package", {})
+    pkg = _package_table(t, rt)
     crates = {c: {"path": "."} for c in crate_names_from_build(folder)}
     # A package is named by its crate (a package name), not by its repo: the
     # repo may carry a dash (rattle-json), the crate may not (json). Prefer a
     # crate name when one exists and the repo name is not itself a package name.
-    name = pkg.get("name") or folder.name
+    name = pkg.get("name")
+    if name is None:
+        name = folder.name
+    if type(name) is not str:
+        die("`package.name` of %s has to be text" % rt)
     if not _NAME_OK.match(name):
         crate = next((c for c in sorted(crates) if _NAME_OK.match(c)), None)
         if crate is None:
@@ -233,7 +245,11 @@ def package_manifest(folder):
                 "name the package by its crate, not by its repo"
                 % (name, folder))
         name = crate
-    version = pkg.get("version") or "0.1.0"
+    version = pkg.get("version")
+    if version is None:
+        version = "0.1.0"
+    if type(version) is not str:
+        die("`package.version` of %s has to be text" % rt)
     if not crates:
         crates = {name: {"path": "."}}
     return {"name": name, "version": version, "crates": crates}, True
@@ -505,6 +521,9 @@ def cmd_add(args):
     name, version = manifest.get("name"), manifest.get("version")
     if not name or not version:
         die("the manifest inside has no name/version")
+    problem = _entry_problem(name, version)
+    if problem:
+        die("the manifest inside names %s %s, and %s" % (q(name), q(version), problem))
 
     prog = Path.cwd() / PROGRAM_MANIFEST
     prog_manifest = read_json(prog) if prog.exists() else {"packages": {}}
@@ -630,11 +649,17 @@ def cmd_proof_status(args):
         die("no rattle.toml in %s" % root)
     with open(rt, "rb") as f:
         t = tomllib.load(f)
-    pkg = t.get("package", {})
+    pkg = _package_table(t, rt)
+    name = pkg.get("name", ".")
+    if type(name) is not str:
+        die("`package.name` of %s has to be text" % rt)
     proved = pkg.get("proved", False)
     if not isinstance(proved, bool):
         die("package.proved must be a TOML boolean")
-    rows = [(pkg.get("name", "."), proved, t.get("proof"))]
+    proof = t.get("proof")
+    if proof is not None and type(proof) is not dict:
+        die("`proof` of %s has to be a table" % rt)
+    rows = [(name, proved, proof)]
     if args.json:
         out = [{"package": n, "proved": p, "proof": pr} for n, p, pr in rows]
         print(json.dumps(out, indent=2))
@@ -1795,6 +1820,9 @@ def add_from_git(args):
         data = repo.archive(files, folder, manifest)
     manifest = read_archive_manifest(data)  # the rules of every archive
     name, version = manifest["name"], manifest["version"]
+    problem = _entry_problem(name, version)
+    if problem:
+        die("the manifest in %s names %s %s, and %s" % (args.git, q(name), q(version), problem))
     if len(data) > MOST_BYTES:
         die("the package is %d bytes; a package can have %d" % (len(data), MOST_BYTES))
     entry = {"version": version, "git": args.git, "commit": commit}
