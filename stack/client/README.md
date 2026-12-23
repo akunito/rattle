@@ -2,7 +2,7 @@
 
 An HTTP/1.1 client for the Rattle back end, on `std::net`: it connects, writes one request and reads the answer. Every decision lives in pure modules with no I/O (`url`, `request`, `response`, `cookie`), so they can be proved; what remains in `lib.rs` is a small amount of trusted I/O. Tracking: [#280](https://github.com/openrattleorg/rattle/issues/280).
 
-`http://` is plain: use it for services on a private network, never across the internet. **`https://` and `wss://` are TLS 1.3 ([#271](https://github.com/openrattleorg/rattle/issues/271)) and need `Options.tls`, the roots to trust** (DER certificates, `client::Roots`). Without them the URL is refused with `BadUrl` before any connection is made: there is no way to ask for no check, and nothing is downgraded to plain. The server's certificate must chain to one of the roots, be for the host of the URL (the name that is checked, as written there), and be valid now (the system clock, read once for each handshake); a chain has to come in the order that the server signed it (the server's certificate, then its issuer, and so on), because path building comes with the second part of `x509::verify`. **This code has had no outside review** (see `tls` and `x509`). The client offers ChaCha20-Poly1305 only, with X25519 or P-256 key exchange, so a server that needs AES-GCM cannot be reached yet.
+`http://` is plain: use it for services on a private network, never across the internet. **`https://` and `wss://` are TLS 1.3 ([#271](https://github.com/openrattleorg/rattle/issues/271)) and need `Options.tls`, the roots to trust** (DER certificates, `client::Roots`). Without them the URL is refused with `BadUrl` before any connection is made: there is no way to ask for no check, and nothing is downgraded to plain. The server's certificate must chain to one of the roots, be for the host of the URL (the name that is checked, as written there), and be valid now (the system clock, read once for each handshake); a chain has to come in the order that the server signed it (the server's certificate, then its issuer, and so on), because path building comes with the second part of `x509::verify`. **This code has had no outside review** (see `tls` and `x509`). The client offers ChaCha20-Poly1305 and, after it, AES-128-GCM, with X25519 or P-256 key exchange; a server that needs AES-256-GCM cannot be reached yet.
 
 ```rust
 use client::{request::Request, send, Options, Roots};
@@ -51,7 +51,7 @@ let request = Request::new("GET", "http://10.0.0.5:8080/notes")?;
 let answer = pool.send(&request, &Options::default())?;
 ```
 
-Not here yet: certificate paths that are built (a chain in another order is refused), the system's roots, AES-GCM for servers that need it, a request body that streams, proxies. Looking up a host name has no deadline (`std` cannot bound it); an address needs none.
+Not here yet: certificate paths that are built (a chain in another order is refused), the system's roots, AES-256-GCM for servers that have nothing else, a request body that streams, proxies. Looking up a host name has no deadline (`std` cannot bound it); an address needs none.
 
 ```sh
 stack/test.sh client

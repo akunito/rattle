@@ -63,6 +63,7 @@ use crate::handshake::{Message, MessageReader, types as handshake_types};
 use crate::reader::Reader;
 use crate::recordlayer::{Event, RecordLayer};
 use crate::schedule::TrafficSecret;
+use crate::suite::Suite;
 
 pub use crate::negotiate::CIPHER_SUITE;
 
@@ -131,6 +132,25 @@ impl Layer {
         match self {
             Layer::Records(records) => records.next(),
             Layer::Quic(crypto) => crypto.next(),
+        }
+    }
+
+    /// The suites that this side offers or takes, the preferred one first.
+    pub(crate) fn suites(&self) -> &'static [Suite] {
+        Suite::preferred(self.is_quic())
+    }
+
+    /// The suite that the handshake chose. (QUIC has one, and protects its packets itself.)
+    pub(crate) fn set_suite(&mut self, suite: Suite) {
+        if let Layer::Records(records) = self {
+            records.set_suite(suite);
+        }
+    }
+
+    pub(crate) fn suite(&self) -> Suite {
+        match self {
+            Layer::Records(records) => records.suite(),
+            Layer::Quic(_) => Suite::ChaCha20Poly1305,
         }
     }
 
