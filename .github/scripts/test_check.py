@@ -42,7 +42,7 @@ class SameAsCi(unittest.TestCase):
             self.assertIn(cmd, here)
 
     def test_every_stack_test_of_ci_runs_here(self):
-        here = words(C.stack_steps(["stack/test.sh"]))
+        here = words(C.stack_steps(["stack/test.sh"], "BASE"))
         for path in re.findall(r"stack/[\w./-]+", self.jobs["stack"].split("steps:")[1]):
             if not path.endswith("/"):
                 self.assertIn(path, here)
