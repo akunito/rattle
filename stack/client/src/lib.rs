@@ -60,6 +60,7 @@
 //! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
 //! them today; contracts come when a file is renamed to `.rt`.
 
+pub mod bearer;
 pub mod cookie;
 pub mod pool;
 pub mod request;
