@@ -14,11 +14,11 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-struct Kept {
-    id: String,
-    name: String,
-    bytes: Vec<u8>,
-    made: u64,
+pub(super) struct Kept {
+    pub id: String,
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub made: u64,
 }
 
 struct Model {
@@ -41,15 +41,15 @@ struct Google {
     model: Arc<Mutex<Model>>,
 }
 
-struct Asked {
-    method: String,
-    target: String,
+pub(super) struct Asked {
+    pub method: String,
+    pub target: String,
     fields: Vec<(String, String)>,
-    body: Vec<u8>,
+    pub body: Vec<u8>,
 }
 
 impl Asked {
-    fn read(stream: &mut TcpStream) -> Option<Asked> {
+    pub fn read(stream: &mut TcpStream) -> Option<Asked> {
         let mut head = Vec::new();
         while !head.ends_with(b"\r\n\r\n") {
             let mut byte = [0];
@@ -68,7 +68,7 @@ impl Asked {
         Some(Asked { method, target, fields, body })
     }
 
-    fn field(&self, name: &str) -> &str {
+    pub fn field(&self, name: &str) -> &str {
         self.fields.iter().find(|(field, _)| field == name).map_or("", |(_, value)| value)
     }
 }
@@ -222,7 +222,7 @@ fn each_call_to_drive_is_the_documented_one() {
 }
 
 /// Where nobody answers: one end of a connection that stays open, so no other test gets this port.
-fn nowhere() -> String {
+pub(super) fn nowhere() -> String {
     static HELD: OnceLock<(TcpListener, TcpStream)> = OnceLock::new();
     let (_, held) = HELD.get_or_init(|| {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

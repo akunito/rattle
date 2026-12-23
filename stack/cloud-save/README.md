@@ -1,6 +1,6 @@
 # cloud-save
 
-Saves that follow a person from one device to the next: a game's progress, an app's settings, a document. Tracking: [#1434](https://github.com/openrattleorg/rattle/issues/1434). It is the shared interface that an app is written against, and two services behind it: your own server, with the people who sign in there through [`session`](../session/README.md), and the person's own Google Drive ([#1435](https://github.com/openrattleorg/rattle/issues/1435)), with no server of yours.
+Saves that follow a person from one device to the next: a game's progress, an app's settings, a document. Tracking: [#1434](https://github.com/openrattleorg/rattle/issues/1434). It is the shared interface that an app is written against, and four services behind it: your own server, with the people who sign in there through [`session`](../session/README.md), and, with no server of yours, the person's own Google Drive ([#1435](https://github.com/openrattleorg/rattle/issues/1435)), OneDrive ([#1437](https://github.com/openrattleorg/rattle/issues/1437)) or, from a Mac app, iCloud ([#1436](https://github.com/openrattleorg/rattle/issues/1436)).
 
 On the server:
 
@@ -38,6 +38,14 @@ let saves = google::Drive::new(access, options);
 
 The sign-in is the app's: ask it for the scope `google::SCOPE` (with [`openid`](../openid/README.md), whose `renew` gives the next access token; keep the refresh token that comes with it). With that scope the app reaches its own folder and no other file of the person.
 
+The person's OneDrive takes the same, with `microsoft::SCOPE` and `microsoft::OneDrive::new(access, options)`.
+
+A Mac app needs no sign-in for iCloud, since the person did that in System Settings:
+
+```rust
+let saves = apple::ICloud::new(None);    // the first container in the app's entitlements, or Some(id)
+```
+
 An app takes `&dyn Saves`, so where the saves are kept is one line of it. `Folder::of(person)` is the same interface on the server itself. A service that only keeps files needs the four calls of `apart::Files` and gets the rules below from `apart`.
 
 ## What it keeps
@@ -63,6 +71,41 @@ An app takes `&dyn Saves`, so where the saves are kept is one line of it. `Folde
 - **What Google decides.** The person can't see the files in Drive, but can delete the app's data there, and then the saves are gone. They count in the person's storage.
 - **Never run against the real Google.** The tests use a stand-in that was written from Google's pages.
 
+## In OneDrive
+
+The rules are those of Google Drive above; this is what differs.
+
+- **A name is there once.** OneDrive is told to refuse a second file with the same name. When two requests bring the same save, the second is told that it is there, and its file is taken as the answer.
+- **The person sees the folder**, in `Apps` in their OneDrive. They can rename, change and delete files there. What was changed is `Damaged`, a file with another name is not ours, and folders are left alone.
+- **Deleted means the recycle bin.** What `delete` removes and what a save replaces goes there first.
+- **A download has an address of its own.** OneDrive answers with an address that opens the file for whoever has it. It is asked at once, over `https://` only, without the token, and is in no error. `options.tls` needs the roots for that host too.
+- **The list stays at one address.** Each page names the next one, and a page at another address is refused, since the token would go there.
+- **Limits.** 50 pages of files in the folder, of 200 each when OneDrive fills them.
+- **Never run against the real OneDrive.** The tests use a stand-in that was written from Microsoft's pages.
+
+## In iCloud
+
+The rules are those of Google Drive above; this is what differs. `examples/icloud.rs` is a small program that lists, loads and saves.
+
+- **It needs a signed app.** Apple opens a container only to an app with an App ID and a container from an Apple developer account, signed with a provisioning profile and the entitlements `com.apple.developer.icloud-services` (with `CloudDocuments`), `com.apple.developer.icloud-container-identifiers` and `com.apple.developer.ubiquity-container-identifiers`. An unsigned program, or one whose signature names no developer, can't use any of it: every call is `Refused`, and the text says that the entitlements are missing. Writing them into such a signature doesn't help, since macOS then ends the program when it starts.
+- **Not signed in is an answer.** When nobody is signed in to iCloud, or iCloud Drive is off, every call is `NotSignedIn`. When the container is closed to the app, it is `Refused` with the container's id.
+- **A save is made when it is on this Mac.** It works without a network, and the system sends it later. `uploaded()` says whether iCloud has everything, and is `Full` when the person's iCloud has no room left.
+- **A conflict can be heard later.** A device sees what has arrived there. Two devices that saved without a network both answer without `conflict()`; once the files have arrived, both find both versions, and nothing is lost.
+- **A save that is only in iCloud is fetched** when it is loaded. Without a network that is `Unavailable`.
+- **Files are read and written in turn with the system**, through its file coordination, and a new one is written beside its place and renamed.
+- **The person doesn't see the folder**: it is `saves` in the container, outside `Documents`. They can delete the app's data in the settings of iCloud, and then the saves are gone.
+- **The date is that of the file**, by the clock of the device that wrote it. It only orders the versions.
+- **Not from the thread that draws.** Opening the container and fetching a save can take a while.
+- **Never run against the real iCloud.** The tests use a stand-in that was written from Apple's pages, the system's own file coordination on files of this Mac, and what the real system tells a program without entitlements.
+
+To build the example, from `stack/`:
+
+```sh
+STACK_BUILD_ONLY=1 STACK_OUT=/tmp/stack bash test.sh cloud-save
+rustc --edition 2024 -L /tmp/stack --extern cloud_save=/tmp/stack/libcloud_save.rlib cloud-save/examples/icloud.rs -o /tmp/stack/icloud
+/tmp/stack/icloud list    # says that the entitlements are missing, until it is in an app that is signed with them
+```
+
 ## What it is not
 
 - **Not a merge.** A save is bytes to this crate. Only the app or the person can join two of them.
@@ -70,5 +113,7 @@ An app takes `&dyn Saves`, so where the saves are kept is one line of it. `Folde
 - **Not encrypted on the disk, and not a backup.** Whoever reads the folder reads the saves. A damaged slot needs you: put back its file from a backup, or remove it.
 - **No limit on how often.** Put [`middleware`](../middleware/README.md)'s limit in front of the routes.
 - **Not the saves of Play Games.** Google's web API only reads those, so an app without Google's Android library can't make one.
-- **No other service yet.** Apple, Microsoft and Steam are tracked in [#1436](https://github.com/openrattleorg/rattle/issues/1436), [#1437](https://github.com/openrattleorg/rattle/issues/1437) and [#1438](https://github.com/openrattleorg/rattle/issues/1438).
-- **Tested, not proved, and with no outside review.** `stack/test.sh cloud-save` runs two devices against a real server with real sessions and files, and against a stand-in for Drive on this machine. `stack/controls.py cloud-save` plants a bug in each guard and requires that its test fails.
+- **Not the saves of Game Center**, which are files in the person's iCloud too, by another way in. Tracked in [#1436](https://github.com/openrattleorg/rattle/issues/1436).
+- **iCloud from a Mac only.** An iPhone app isn't covered.
+- **No other service yet.** Steam is tracked in [#1438](https://github.com/openrattleorg/rattle/issues/1438).
+- **Tested, not proved, and with no outside review.** `stack/test.sh cloud-save` runs two devices against a real server with real sessions and files, and against stand-ins for Drive, OneDrive and iCloud on this machine. `stack/controls.py cloud-save` plants a bug in each guard and requires that its test fails.

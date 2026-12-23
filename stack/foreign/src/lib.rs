@@ -3,8 +3,9 @@
 //!
 //! Owns: `prng` (on Windows, `ProcessPrng` of `bcryptprimitives.dll`, the system's random bytes),
 //! `webview` (on macOS and Windows, windows with the system's web view), `platform` (on macOS, the permission
-//! for the camera and the microphone, and the Dock icon's label) and `panel` (on macOS, the panels for
-//! choosing files).
+//! for the camera and the microphone, and the Dock icon's label), `panel` (on macOS, the panels for
+//! choosing files), `entitlement` (on macOS, what the program's signature opens to it) and `icloud` (on macOS,
+//! the files that a program keeps in iCloud).
 //! Never absorbs: any logic. A module here is one declaration, one `unsafe` block with its `SAFETY`
 //! comment, and a safe function that says what it does and does not promise; what to do with the
 //! answer belongs to the caller (`crypto::random` decides what a failure means). No crates.
@@ -14,6 +15,10 @@
 //!
 //! On any other system the crate is empty: it compiles and has nothing to call.
 
+#[cfg(target_os = "macos")]
+pub mod entitlement;
+#[cfg(target_os = "macos")]
+pub mod icloud;
 #[cfg(windows)]
 pub mod prng;
 #[cfg(target_os = "macos")]
