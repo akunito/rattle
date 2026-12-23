@@ -1,5 +1,5 @@
 //! Tests of `foreign`. Each module is for one system, so its tests run only there: `prng` on Windows
-//! (`stack\test.ps1 foreign`), `webview` on macOS. On any other system the crate is empty.
+//! (`stack\test.ps1 foreign`), `webview` on macOS, `exchange` on macOS and Linux. On any other system the crate is empty.
 
 #[cfg(target_os = "macos")]
 mod webview {
@@ -147,5 +147,29 @@ mod prng {
         // `crypto::random`): finds a source that is broken in an obvious way, nothing finer.
         let ones: u64 = tail.iter().map(|b| u64::from(b.count_ones())).sum();
         assert!(ones.abs_diff(4_194_304) < 8_700, "{ones} one bits in a MiB");
+    }
+}
+
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+mod exchange {
+    use crate::exchange::exchange;
+    use std::fs;
+
+    #[test]
+    fn two_folders_change_places_and_a_missing_one_changes_nothing() {
+        let folder = std::env::temp_dir().join(format!("rattle-exchange-{}", std::process::id()));
+        let (a, b) = (folder.join("a"), folder.join("b"));
+        for path in [&a, &b] {
+            fs::create_dir_all(path).unwrap();
+            fs::write(path.join("name"), path.file_name().unwrap().as_encoded_bytes()).unwrap();
+        }
+        let names = || [&a, &b].map(|path| fs::read_to_string(path.join("name")).unwrap());
+        let changed = exchange(&a, &b).map(|()| names());
+        let missing = exchange(&a, &folder.join("c")).map_err(|e| e.kind());
+        let after = names();
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(changed.unwrap(), ["b", "a"]);
+        assert_eq!(missing, Err(std::io::ErrorKind::NotFound));
+        assert_eq!(after, ["b", "a"]);
     }
 }

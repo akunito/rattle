@@ -85,6 +85,7 @@ words:
   - {"word": "toml", "meaning": "TOML, a configuration file format"}
   - {"word": "trusted", "meaning": "Trusted code"}
   - {"word": "ui", "meaning": "User interface"}
+  - {"word": "update", "meaning": "An app that replaces itself with a newer version"}
   - {"word": "uuid", "meaning": "Universally unique identifiers (RFC 9562), as in Rust's uuid crate"}
   - {"word": "web", "meaning": "The web and browsers"}
   - {"word": "ws", "meaning": "WebSockets"}
