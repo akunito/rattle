@@ -104,6 +104,71 @@ class Fences(unittest.TestCase):
         self.assertEqual(found[0][2], "if true {\n    f();\n}\n")
 
 
+class LongComments(unittest.TestCase):
+    """`/** */` and `/*! */`, which rustdoc reads as it reads `///` and `//!`."""
+
+    def test_the_example_is_read_without_the_column_of_stars(self):
+        found = examples('''\
+            /** Text.
+             *
+             * ```
+             * if true {
+             *     f();
+             * }
+             * ```
+             */
+            fn f() {}
+            ''')
+        self.assertEqual(found, [(3, set(), "if true {\n    f();\n}\n")])
+
+    def test_no_stars_are_needed(self):
+        found = examples('''\
+            /**
+                ```no_run
+                let a = 2
+                    * 3;
+                ```
+            */
+            fn f() {}
+            ''')
+        self.assertEqual(found, [(2, {"no_run"}, "let a = 2\n    * 3;\n")])
+
+    def test_it_ends_at_its_own_end_and_code_may_follow(self):
+        found = examples('''\
+            /**
+            ```
+            let a = /* one */ 1;
+            ```
+            */ fn f() {}
+            /// ```
+            /// let b = 2;
+            /// ```
+            fn g() {}
+            ''')
+        self.assertEqual([(line, code) for line, _, code in found],
+                         [(2, "let a = /* one */ 1;\n"), (6, "let b = 2;\n")])
+
+    def test_it_is_named_by_its_item_and_an_inner_one_by_its_module(self):
+        blocks, _ = cargo_rattle.scan_doc_comments(textwrap.dedent('''\
+            pub mod inner {
+                /*! The module. */
+                /** One. */
+                pub fn one() {}
+                /** Two. */ pub fn two() {}
+            }
+            fn last() {} /// not reached
+            '''))
+        self.assertEqual([(b.line, b.path, b.lines) for b in blocks], [
+            (2, ("inner",), ["The module. "]), (3, ("inner", "one"), ["One. "]),
+            (5, ("inner", "two"), ["Two. "])])
+
+    def test_other_comments_are_not_docs(self):
+        for text in ("/* ```\nx\n``` */\n", "/***\n```\nx\n```\n*/\n", "/**/\n// ```\n"):
+            self.assertEqual(examples(text + "fn f() {}\n"), [], text)
+        found = examples("/**/\n/// ```\n/// let a = 1;\n/// ```\nfn f() {}\n")
+        self.assertEqual([line for line, _, _ in found], [2])
+
+
 class Wrapper(unittest.TestCase):
     def test_a_body_goes_into_main(self):
         self.assertEqual(cargo_rattle.wrap_example("let a = 1;\n"), "fn main() {\nlet a = 1;\n}\n")
@@ -115,6 +180,18 @@ class Wrapper(unittest.TestCase):
     def test_inner_attributes_and_extern_crate_go_above_main(self):
         wrapped = cargo_rattle.wrap_example("#![allow(unused)]\nextern crate x;\nlet a = 1;\n")
         self.assertEqual(wrapped, "#![allow(unused)]\nextern crate x;\nfn main() {\nlet a = 1;\n}\n")
+
+
+    def test_an_example_that_ends_with_a_result_may_use_a_question_mark(self):
+        for end in ("Ok::<(), String>(())\n", "Ok::<(), String>(()) \n\n"):
+            wrapped = cargo_rattle.wrap_example("#![allow(unused)]\nf()?;\n" + end)
+            self.assertEqual(wrapped, "#![allow(unused)]\nfn main() {\n"
+                             "fn _inner() -> core::result::Result<(), impl std::fmt::Debug> {\n"
+                             "f()?;\n" + end + "}\n_inner().unwrap()\n}\n")
+
+    def test_a_unit_result_in_the_middle_changes_nothing(self):
+        code = "assert_eq!(f(), Ok(()));\nlet a = Some(());\n"
+        self.assertEqual(cargo_rattle.wrap_example(code), "fn main() {\n" + code + "}\n")
 
 
 class Names(unittest.TestCase):
@@ -459,7 +536,7 @@ class AfterTheTargets(unittest.TestCase):
 REAL = os.environ.get("RATTLE_COMPILER")
 
 
-@unittest.skipUnless(REAL and sys.platform.startswith("linux"),
+@unittest.skipUnless(REAL and sys.platform != "win32",
                      "set RATTLE_COMPILER to a compiler package (rattle and std/) to run these")
 class WithTheRealCompiler(unittest.TestCase):
     """Real builds and runs: every example is compiled by `rattle` and its program is run."""
@@ -510,6 +587,23 @@ class WithTheRealCompiler(unittest.TestCase):
                 a * 2
             }
         }
+
+        /** Half of an even number.
+         *
+         * ```
+         * let half = tiny::half(8)?;
+         * assert_eq!(half, 4);
+         * # Ok::<(), String>(())
+         * ```
+         *
+         * ```should_panic
+         * tiny::half(3)?;
+         * Ok::<(), String>(())
+         * ```
+         */
+        pub fn half(a: u32) -> Result<u32, String> {
+            if a % 2 == 0 { Ok(a / 2) } else { Err(String::from("odd")) }
+        }
         ''')
 
     def setUp(self):
@@ -534,7 +628,9 @@ class WithTheRealCompiler(unittest.TestCase):
         self.assertIn("src/lib.rt - add (line 23) ... ignored", out)
         self.assertIn("src/lib.rt - add (line 27) ... ok", out)
         self.assertIn("src/lib.rt - inner::twice (line 39) ... ok", out)
-        self.assertIn("test result: ok. 6 passed; 0 failed; 1 ignored; 0 filtered out", out)
+        self.assertIn("src/lib.rt - half (line 49) ... ok", out)
+        self.assertIn("src/lib.rt - half (line 55) ... ok", out)
+        self.assertIn("test result: ok. 8 passed; 0 failed; 1 ignored; 0 filtered out", out)
 
     def test_a_wrong_example_fails_and_exits_101(self):
         (self.package / "src" / "lib.rt").write_text(
@@ -543,7 +639,7 @@ class WithTheRealCompiler(unittest.TestCase):
         code, out, _ = self.run_doc()
         self.assertEqual(code, 101)
         self.assertIn("src/lib.rt - inner::twice (line 39) ... FAILED", out)
-        self.assertIn("test result: FAILED. 5 passed; 1 failed; 1 ignored", out)
+        self.assertIn("test result: FAILED. 7 passed; 1 failed; 1 ignored", out)
 
 
 if __name__ == "__main__":
