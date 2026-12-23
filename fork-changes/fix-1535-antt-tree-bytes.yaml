@@ -1,0 +1,4 @@
+# The rows of one pull request, kept out of FORK-CHANGES.yaml so open pull
+# requests that each add a row never conflict at the end of its list.
+files:
+  - {"path": "antt/crates/antt-tree/src/bytes.rs", "change": "edited", "why": "Refuse a bool byte other than 0 or 1 in the byte decoder, with a test (#1535)"}

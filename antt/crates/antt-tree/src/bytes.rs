@@ -85,7 +85,11 @@ impl Bytes for bool {
         w.push(u8::from(*self))
     }
     fn take(r: &mut &[u8]) -> Option<bool> {
-        Some(u8::take(r)? != 0)
+        match u8::take(r)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
     }
 }
 
@@ -291,6 +295,15 @@ pub use {bytes_enum, bytes_struct};
 #[cfg(test)]
 mod tests {
     use super::Bytes;
+
+    #[test]
+    fn a_bool_is_only_zero_or_one() {
+        assert_eq!(bool::take(&mut &[0u8][..]), Some(false));
+        assert_eq!(bool::take(&mut &[1u8][..]), Some(true));
+        for byte in [2u8, 0x80, 0xff] {
+            assert_eq!(bool::take(&mut &[byte][..]), None);
+        }
+    }
 
     #[test]
     fn leb128_u64_rejects_overflow_past_64_bits() {
