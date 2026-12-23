@@ -51,7 +51,7 @@ class InAMerge(unittest.TestCase):
                                   env=env, check=check, capture_output=True, text=True).stdout
 
         def put(text):
-            (Path(folder.name) / path).parent.mkdir(exist_ok=True)
+            (Path(folder.name) / path).parent.mkdir(parents=True, exist_ok=True)
             (Path(folder.name) / path).write_text(text)
             git("add", "-A")
             git("commit", "-q", "-m", "m")
@@ -81,13 +81,18 @@ class InAMerge(unittest.TestCase):
         self.assertEqual((code, left), (1, ["NAMING.yaml"]))
         self.assertIn("<<<<<<<", text)
 
+    def test_two_planted_bugs_of_one_crate_both_stay(self):
+        got = self.merge("stack/ws/controls.py", "R = [\n]\n", "R = [\n    (1,),\n]\n", "R = [\n    (2,),\n]\n")
+        self.assertEqual(got, (0, "R = [\n    (1,),\n    (2,),\n]\n", []))
+
     def test_rows_that_do_not_fit_together_stay_stopped(self):
-        code, _, left = self.merge("stack/controls.py", "R = [\n]\n", "R = [\n    (1,\n]\n", "R = [\n    2)),\n]\n")
-        self.assertEqual((code, left), (1, ["stack/controls.py"]))
+        code, _, left = self.merge("stack/ws/controls.py", "R = [\n]\n", "R = [\n    (1,\n]\n", "R = [\n    2)),\n]\n")
+        self.assertEqual((code, left), (1, ["stack/ws/controls.py"]))
 
     def test_no_other_file_is_touched(self):
         with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(keep_both.main(["stack/db/src/lib.rs"]), 2)
+            for path in ("stack/db/src/lib.rs", "stack/controls.py", "stack/db/src/controls.py"):
+                self.assertEqual(keep_both.main([path]), 2, path)
 
 
 if __name__ == "__main__":

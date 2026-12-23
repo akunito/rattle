@@ -14,11 +14,13 @@ The order may still be wrong (stack/test.sh wants a crate after those it uses).
 CI runs on the result before anything merges.
 """
 
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-LISTS = ("NAMING.yaml", "stack/README.md", "stack/test.sh", "stack/controls.py")
+# land-pr.sh picks the files by the same words. The runner stack/controls.py is a program, not a list.
+LISTS = re.compile(r"NAMING\.yaml|stack/README\.md|stack/test\.sh|stack/[^/]+/controls\.py")
 OURS, BASE, THEIRS, END = "<<<<<<<", "|||||||", "=======", ">>>>>>>"
 
 
@@ -55,8 +57,8 @@ def resolve(text, by_line=True):
 
 
 def main(argv):
-    if len(argv) != 1 or argv[0] not in LISTS:
-        print("keep_both: name one of " + ", ".join(LISTS), file=sys.stderr)
+    if len(argv) != 1 or not LISTS.fullmatch(argv[0]):
+        print("keep_both: name one of " + LISTS.pattern, file=sys.stderr)
         return 2
     path = argv[0]
     # The file as the merge left it may lack the common version, which tells an addition from a change.

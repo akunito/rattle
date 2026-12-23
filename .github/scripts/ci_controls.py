@@ -39,6 +39,9 @@ CONTROLS = [
     ("scripts/keep_both.py", "if sides[BASE] is None or sides[BASE]:", "if sides[BASE] is None:",
      "test_keep_both", ("test_an_edit_of_the_same_row_is_left_as_a_conflict", "test_one_edit_among_additions_leaves_all_of_it",
                         "test_a_merge_with_a_changed_row_stays_stopped")),
+    # Two pull requests that each plant a bug in one crate wait for a person again.
+    ("scripts/keep_both.py", "|stack/[^/]+/controls", "|stack/[^/]+/control",
+     "test_keep_both", ("test_two_planted_bugs_of_one_crate_both_stay", "test_rows_that_do_not_fit_together_stay_stopped")),
     # A row that a stacked branch and main both bring stays twice.
     ("scripts/keep_both.py", "[line for line in theirs if line not in ours]", "[line for line in theirs]",
      "test_keep_both", "test_a_row_both_sides_added_stays_once"),

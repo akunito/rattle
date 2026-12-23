@@ -35,6 +35,8 @@ class Order(unittest.TestCase):
         self.assertIn("grep -vxF " + " ".join("-e " + name for name in automerge_gate.SELF_MERGING) + " ", block)
         self.assertIn("mistakes.py --resolve\n    git add MISTAKES.yaml", block)
         self.assertIn("redtest_checklist.py", block)
+        import keep_both
+        self.assertIn("grep -xE '" + keep_both.LISTS.pattern + "'", block)
         # Keeping both sides of a rewritten row leaves its old reasons twice; --tidy says each once.
         self.assertLess(block.index("def keep_both"), block.index("fork_changes.py --tidy"))
         self.assertLess(block.index("fork_changes.py --tidy"), block.index("git add FORK-CHANGES.yaml"))
