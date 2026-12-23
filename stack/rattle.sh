@@ -12,6 +12,8 @@
 # core.rtc, core.rtg and core.rts for each of its seven crates): rattle-std.sh makes one from a compiler. Nothing is
 # proved: every build is --unproved, so run this in a sandbox and trust no result as a theorem. No Bazel and no network.
 # rattle-compiler.sh gets the compiler that CI uses, and calls rattle-std.sh.
+# It runs on x86-64 Linux, and on a Mac with Apple silicon, where the programs are ARM64 ones for macOS. There the
+# compiler is the one that you built (rattle/bootstrap/macos/README.md), and macOS's own bash 3.2 is enough.
 # STACK_OUT names the folder for the outputs (default: a new one). STACK_JOBS (a positive integer, default 4) is how many
 # crates run their tests side by side, STACK_TEST_TIMEOUT (default 60) the seconds that one test may take.
 #
@@ -123,34 +125,39 @@ if ! [ "$jobs_limit" -gt 0 ] 2>/dev/null; then
   exit 2
 fi
 
+[ "$(uname -sm)" = "Darwin arm64" ] && is_mac=yes || is_mac=
 rattle=$package/rattle
 std=$package/std
 libraries=core,os,access,heap,global,alloc,std
 harness_source=$(cd ../rattle/bazel/harness && pwd)
-out=$(realpath -m "${STACK_OUT:-$(mktemp -d)}")
+out=${STACK_OUT:-$(mktemp -d)}
 mkdir -p "$out"/{lib,tests,run,log,harness,programs}
+out=$(cd "$out" && pwd -P)
 cp "$harness_source/plain.rt" "$harness_source/protocol.rt" "$out/harness/"
 here=$(pwd)
 
-declare -A folder_of deps_of
-for spec in "${CRATES[@]}"; do
-  IFS=: read -r folder name deps <<< "$spec"
-  folder_of[$name]=$folder
-  deps_of[$name]=$deps
-done
+# The direct dependencies of a crate, with spaces between them.
+deps_of() {
+  local spec name deps
+  for spec in "${CRATES[@]}"; do
+    IFS=: read -r _ name deps <<< "$spec"
+    if [ "$name" = "$1" ]; then echo "${deps//,/ }"; return; fi
+  done
+}
 
-# The interface options for a crate: the standard library's, and each direct dependency's from $2.
+# Sets opts to the interface options for a crate: the standard library's, and each direct dependency's from $2.
 interfaces() {
   local name=$1 where=$2 dep
-  for dep in core alloc std; do printf '%s\n' --interface "$std/$dep.rti" --codegen-interface "$std/$dep.rtc"; done
-  for dep in ${deps_of[$name]//,/ }; do printf '%s\n' --interface "$where/$dep.rti" --codegen-interface "$where/$dep.rtc"; done
+  opts=()
+  for dep in core alloc std; do opts+=(--interface "$std/$dep.rti" --codegen-interface "$std/$dep.rtc"); done
+  for dep in $(deps_of "$name"); do opts+=(--interface "$where/$dep.rti" --codegen-interface "$where/$dep.rtc"); done
 }
 
 # The crates below one, in build order, without it.
 below_seen=
 below_walk() {
   local dep
-  for dep in ${deps_of[$1]//,/ }; do below_walk "$dep"; done
+  for dep in $(deps_of "$1"); do below_walk "$dep"; done
   [[ " $below_seen " == *" $1 "* ]] || below_seen+=" $1"
 }
 below() { below_seen=; below_walk "$1"; local c; for c in $below_seen; do [ "$c" = "$1" ] || echo "$c"; done; }
@@ -159,14 +166,35 @@ below() { below_seen=; below_walk "$1"; local c; for c in $below_seen; do [ "$c"
 build_crate() {
   local name=$1 root=$2 where=$3 tests=${4:-} dep
   local common=(--library-crates "$libraries" --crate-name "$name" ${tests:+$tests})
-  local opts=(); mapfile -t opts < <(interfaces "$name" "$out/lib")
+  local opts; interfaces "$name" "$out/lib"
   local exports=() lib; for lib in ${libraries//,/ }; do exports+=("$std/$lib.rtg"); done
   for dep in $(below "$name"); do exports+=("$out/lib/$dep.rtg"); done
   mkdir -p "$where"
   "$rattle" interface "${common[@]}" --output "$where/$name.rti" --codegen-output "$where/$name.rtc" "${opts[@]}" "$root" &&
-  "$rattle" bodies "${common[@]}" --output "$where/$name.rtb" --export-output "$where/$name.rtg" "${opts[@]}" "$root" &&
+  "$rattle" bodies "${common[@]}" --output "$where/$name.rtb" --export-output "$where/$name.rtg" "${opts[@]}" "$root" || return
+  [ -z "$is_mac" ] || return 0
   "$rattle" object "${common[@]}" --output "$where/$name.rto" "$where/$name.rtb" "${exports[@]}" &&
   ln -sfn "$name.rto" "$where/$name.rts"
+}
+
+# The last steps of link_program on a Mac, where the compiler makes the code of a whole program at once, from the .rti,
+# .rtc and .rtb of each crate.
+link_mac_program() {
+  local name=$1 direct=$2 tested=$3 dep lib where seen=
+  local crates=("core=$std/core.rti" "os=$std/os.rti,core" "global=$std/global.rti,core" "access=$std/access.rti,core,os"
+    "alloc=$std/alloc.rti,core,global" "heap=$std/heap.rti,core,os,access,alloc"
+    "std=$std/std.rti,core,os,access,heap,global,alloc")
+  for dep in $direct; do
+    for lib in $(below "$dep") "$dep"; do
+      [[ " $seen " == *" $lib "* ]] && continue
+      seen+=" $lib"
+      where=$out/lib; [ "$lib" = "$tested" ] && where=$out/tests
+      local below_it; below_it=$(deps_of "$lib")
+      crates+=("$lib=$where/$lib.rti,core,alloc,std${below_it:+,${below_it// /,}}")
+    done
+  done
+  "$rattle" build --unproved --target arm64-macos --threads 1 --library-crates "$libraries" --crate-name "$name" \
+    --output "$out/programs/$name" "${crates[@]}" "$name=$out/programs/$name.rti,core,alloc,std,$(tr -s ' ' , <<< "${direct% }")"
 }
 
 # link_program NAME ROOT DIRECT_DEPENDENCIES TESTS_CRATE_DIR: a program (or harness) crate NAME, linked to every crate below
@@ -186,9 +214,18 @@ link_program() {
     done
   done
   "$rattle" interface "${common[@]}" --output "$out/programs/$name.rti" --codegen-output "$out/programs/$name.rtc" "${opts[@]}" "$root" &&
-  "$rattle" bodies "${common[@]}" --output "$out/programs/$name.rtb" --export-output "$out/programs/$name.rtg" "${opts[@]}" "$root" &&
+  "$rattle" bodies "${common[@]}" --output "$out/programs/$name.rtb" --export-output "$out/programs/$name.rtg" "${opts[@]}" "$root" || return
+  if [ -n "$is_mac" ]; then link_mac_program "$name" "$direct" "$tested"; return; fi
   "$rattle" object "${common[@]}" --output "$out/programs/$name.rto" "$out/programs/$name.rtb" "${exports[@]}" &&
   "$rattle" link --unproved "${common[@]}" --output "$out/programs/$name" "${objects[@]}" "$out/programs/$name.rto"
+}
+
+# limited SECONDS PROGRAM [ARGUMENT...]: 124 when it took longer. macOS has no timeout, but it has perl.
+limited() {
+  if [ -z "$is_mac" ]; then timeout "$@"; return; fi
+  perl -e 'my $s = shift; my $p = fork; if (!$p) { exec @ARGV; exit 127 }
+    $SIG{ALRM} = sub { kill 9, $p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
 }
 
 first_error() { grep -m1 '^error' "$1" | cut -c1-200; }
@@ -220,7 +257,7 @@ run_crate() {
   if ! build_crate "$name" "$here/$folder/src/lib.rs" "$out/tests" --tests > "$log.tests.log" 2>&1; then
     echo "failed to build" > "$log.tests"; first_error "$log.tests.log" >> "$log.tests"; return
   fi
-  local opts=(); mapfile -t opts < <(interfaces "$name" "$out/lib")
+  local opts; interfaces "$name" "$out/lib"
   if ! "$rattle" test-list --library-crates "$libraries" --crate-name "$name" --tests --output "$log.list" "${opts[@]}" "$here/$folder/src/lib.rs" > "$log.list.log" 2>&1; then
     # A crate whose tests are all for other systems (foreign) has none to run.
     if grep -qxF "error: \`$name\` has no tests" "$log.list.log"; then : > "$log.results"; echo ran > "$log.tests"; return; fi
@@ -233,7 +270,7 @@ run_crate() {
   while read -r id test expected text; do
     if [ "$expected" = ignored ]; then echo "ignored $test" >> "$log.results"; continue; fi
     status=0
-    { timeout "${STACK_TEST_TIMEOUT:-60}" "$out/programs/${name}_tests" "$id" < /dev/null > "$log.$id.out" 2>&1; } 2> /dev/null || status=$?
+    { limited "${STACK_TEST_TIMEOUT:-60}" "$out/programs/${name}_tests" "$id" < /dev/null > "$log.$id.out" 2>&1; } 2> /dev/null || status=$?
     reason=
     case $status in
       50) ;;
@@ -258,7 +295,7 @@ for spec in "${CRATES[@]}"; do
   selected "$folder" || continue
   run_crate "$folder" "$name" "$deps" &
   # a few at a time
-  while [ "$(jobs -rp | wc -l)" -ge "$jobs_limit" ]; do wait -n; done
+  while [ "$(jobs -rp | wc -l)" -ge "$jobs_limit" ]; do sleep 0.2; done
 done
 wait
 
@@ -286,7 +323,7 @@ if [ "$(cat "$out/log/notes.main" 2>/dev/null)" = ok ]; then
   for _ in $(seq 1 50); do
     if exec 3<> "/dev/tcp/127.0.0.1/$port" 2> /dev/null; then
       printf 'GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' >&3
-      answer=$(timeout 5 cat <&3); exec 3>&-
+      answer=$(limited 5 cat <&3); exec 3>&-
       break
     fi
     sleep 0.1

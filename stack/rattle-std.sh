@@ -7,8 +7,11 @@
 # from: a compiler refuses the library of another commit when the two disagree.
 #
 # For each of the seven crates it writes what rattle/bazel/rules.bzl ships: .rti (interface), .rtc (layouts and
-# inline functions), .rtg (generic and inline bodies) and .rts (the code, at O3). Nothing is proved.
+# inline functions), .rtg (generic and inline bodies) and .rts (the code, at O3). Nothing is proved. On a Mac with Apple
+# silicon there is no .rts: the compiler makes ARM64 code for a whole program, from the .rtb (the bodies) of each crate.
 set -euo pipefail
+
+[ "$(uname -sm)" = "Darwin arm64" ] && is_mac=yes || is_mac=
 
 if [ $# -ne 3 ] || [ ! -x "$1" ] || [ ! -f "$2/library/std/src/lib.rt" ]; then
   echo "usage: rattle-std.sh COMPILER RATTLE PACKAGE   (RATTLE is the rattle/ folder that COMPILER was built from)" >&2
@@ -43,8 +46,10 @@ for crate in "${libraries[@]}"; do
   # The ${a[@]+..} is for an empty list under set -u in an old bash.
   "$compiler" interface "${common[@]}" --output "$std/$crate.rti" --codegen-output "$std/$crate.rtc" ${options[@]+"${options[@]}"} "$root"
   "$compiler" bodies "${common[@]}" --output "$std/$crate.rtb" --export-output "$std/$crate.rtg" ${options[@]+"${options[@]}"} "$root"
-  "$compiler" object "${common[@]}" -O3 --output "$std/$crate.rts" "$std/$crate.rtb" ${bodies[@]+"${bodies[@]}"}
+  [ -n "$is_mac" ] || "$compiler" object "${common[@]}" -O3 --output "$std/$crate.rts" "$std/$crate.rtb" ${bodies[@]+"${bodies[@]}"}
   echo "  $crate"
 done
 install -m 755 "$compiler" "$package/rattle"
+# The compiler for macOS loads this from its own folder.
+[ -z "$is_mac" ] || install -m 755 "$(dirname "$compiler")/libantt_facade.dylib" "$package/libantt_facade.dylib"
 echo "rattle-std.sh: $package holds the compiler and its standard library"
