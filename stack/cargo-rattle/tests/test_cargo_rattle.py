@@ -226,6 +226,40 @@ class PackTests(unittest.TestCase):
             self.assertEqual(manifest["version"], "0.2.0")
             self.assertEqual(list(manifest["crates"]), ["demo"])
 
+    def test_pack_refuses_a_rattle_toml_whose_package_is_not_a_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg", with_manifest=False)
+            (folder / "rattle.toml").write_text("package = 5\n", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("`package` of", err)
+            self.assertNotIn("Traceback", err)
+
+    def test_pack_refuses_a_package_name_that_is_not_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg", with_manifest=False)
+            (folder / "rattle.toml").write_text("[package]\nname = 5\n", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("`package.name` of", err)
+            self.assertNotIn("Traceback", err)
+
+    def test_pack_refuses_a_falsy_name_or_version_that_is_not_text(self):
+        for key, value, before in (("name", "0", ""), ("name", "false", ""),
+                                   ("version", "0", 'name = "demo"\n'),
+                                   ("version", "false", 'name = "demo"\n')):
+            with self.subTest(key=key, value=value), tempfile.TemporaryDirectory() as directory:
+                folder = make_package(Path(directory) / "pkg", with_manifest=False)
+                (folder / "rattle.toml").write_text(
+                    "[package]\n%s%s = %s\n" % (before, key, value), encoding="utf-8")
+                with _cwd(folder):
+                    code, out, err = run_cargo_rattle("pack")
+                self.assertEqual(code, 1)
+                self.assertIn("`package.%s` of" % key, err)
+                self.assertNotIn("Traceback", err)
+
     def test_pack_refuses_a_non_package_name(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = make_package(Path(directory) / "pkg", name="Bad-Name")
@@ -416,6 +450,19 @@ class ProofStatusTests(unittest.TestCase):
                         self.assertEqual(code, 1)
                         self.assertEqual(out, "")
                         self.assertIn("package.proved", err)
+
+    def test_proof_status_refuses_a_package_or_proof_that_is_not_a_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for text, word in (("package = 5\n", "`package` of"),
+                               ("[package]\nname = 5\n", "`package.name` of"),
+                               ("proof = 5\n[package]\nproved = true\n", "`proof` of")):
+                with self.subTest(text=text), _cwd(root):
+                    (root / "rattle.toml").write_text(text, encoding="utf-8")
+                    code, out, err = run_cargo_rattle("proof-status")
+                    self.assertEqual(code, 1)
+                    self.assertIn(word, err)
+                    self.assertNotIn("Traceback", err)
 
     def test_proof_status_absent_or_false(self):
         with tempfile.TemporaryDirectory() as directory:
