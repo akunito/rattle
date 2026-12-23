@@ -12,7 +12,8 @@
 //! `source` and `lookup`, which read the text alone. They go by names and
 //! scopes and never by types, so they can offer more than one answer. `uses`
 //! finds references and renames, and refuses a rename that it is not sure of;
-//! `symbols` lists what a file declares.
+//! `symbols` lists what a file declares. `signature` shows the parameters of a
+//! call, only where `resolve` is sure of the one function that it calls.
 //!
 //! No text in a workspace chooses what is run: the check command comes from the
 //! editor's own settings only.
@@ -23,8 +24,10 @@ mod lexer;
 mod lookup;
 mod place;
 mod report;
+mod resolve;
 mod server;
 mod shadow;
+mod signature;
 mod source;
 mod symbols;
 mod uses;

@@ -16,6 +16,7 @@ with it over standard input and output. AnTT files have
 | Find references | The same, over the workspace if the name is public |
 | Document symbols: fields in their type, methods in their `impl` | The text of the file |
 | Rename | The same as references, and only where no place is in doubt |
+| Signature help: the parameters of the call that you type | The text of the crate, and only where one function is certain |
 
 ## Errors
 
@@ -69,9 +70,27 @@ you have typed since. An editor that can't take versions gets the changes alone.
 Expect a refusal for most fields and for many methods. A name that only a macro's output has is not seen, so build the
 crate after a rename.
 
+## Signature help
+
+A wrong list of parameters is worse than none, so there is an answer only if
+the text of the crate says which one function is called:
+
+- a function, by the rules of scope: blocks, modules, `use` with `as`, `{}` and
+  `*`, `crate::`, `self::` and `super::`;
+- `Type::name`, `Trait::name` and `Self::name`;
+- a method of `self`, or of a variable whose type is written out, as in
+  `x: &Point`.
+
+There is none for a function of another crate, a method of any other value,
+such as `a().b` or `let x = Point::new()`, a type alias or a generic parameter,
+two declarations that differ (one for each system, say), a tuple struct or
+variant, or a call in a macro other than the likes of `println!` and
+`assert_eq!`. Items that a macro writes are not seen, so a method that a macro
+adds to a type is not either.
+
 ## What it does not know
 
-It has no types. `x.len` therefore leads to every field and method `len` of the
+It has no types. Outside signature help, `x.len` therefore leads to every field and method `len` of the
 crate, and completion after `x.` offers those of all types; after `self.` and
 `Self::` only the type's own. Items that a macro writes, names renamed with `as`
 and generic parameters are not found. When the crate has no such name, the rest
@@ -92,8 +111,8 @@ program, so they belong in your own settings and not in a project's.
 ### VS Code
 
 [editor/](editor) is an extension without dependencies. It gives `.rt` files
-highlighting, and starts the program for errors, hover, go to definition and
-completion. It is not published anywhere; start the editor with it:
+highlighting, and starts the program for errors, hover, go to definition,
+completion and signature help. It is not published anywhere; start the editor with it:
 
 ```
 code --extensionDevelopmentPath=/path/to/rattle/stack/lsp/editor /path/to/project

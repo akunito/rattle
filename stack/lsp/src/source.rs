@@ -60,6 +60,10 @@ pub struct Impl {
     pub head: Range<usize>,
     pub whole: Range<usize>,
     pub is_of_trait: bool,
+    /// The token of its first brace.
+    pub open: usize,
+    /// The token of the last name of its type, `Type` of `some::Type<T>`.
+    pub of: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -150,6 +154,11 @@ impl Source {
             at = self.pairs[before];
         }
         None
+    }
+
+    /// The token after this one, or after its group if it opens one.
+    pub fn after(&self, token: usize) -> usize {
+        self.pairs.get(token).map_or(token, |&pair| pair.max(token)) + 1
     }
 
     pub fn word(&self, token: usize) -> Option<&str> {
@@ -485,7 +494,7 @@ impl<'a> Reader<'a> {
                     Some("for") => (of, is_of_trait) = (None, true),
                     Some("where") => break,
                     Some("dyn" | "mut" | "const") | None => {}
-                    name => of = name,
+                    Some(name) => of = Some((i, name)),
                 }
             }
         }
@@ -493,7 +502,10 @@ impl<'a> Reader<'a> {
             head: self.start(start)..self.end(open - 1),
             whole: self.start(first)..self.end(close),
             is_of_trait,
+            open,
+            of: of.map(|(at, _)| at),
         });
+        let of = of.map(|(_, name)| name);
         if let Some(of) = of {
             self.owners.push((of.to_owned(), self.start(open)..self.start(close)));
         }
