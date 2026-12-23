@@ -4,7 +4,7 @@
 //! OneDrive, played by a server on loopback that was written from Microsoft's
 //! documentation. It keeps files, checks each request, and can lose an answer.
 
-use super::drive::{Asked, Kept};
+use super::drive::{nowhere, Asked, Kept};
 use super::{bytes, two_devices, NOW};
 use crate::microsoft::OneDrive;
 use crate::{Error, Saves, MAX_BYTES};
@@ -231,11 +231,7 @@ fn a_save_whose_answer_was_lost_is_in_onedrive_once() {
     assert_eq!(bytes(&ann.load("main").unwrap()), [b"2"]);
     assert_eq!(microsoft.model.lock().unwrap().files.len(), 1);
     // Offline altogether, and back.
-    let nowhere = {
-        let gone = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", gone.local_addr().unwrap())
-    };
-    let offline = OneDrive::at(&nowhere, Bearer::new(|| Ok(Some("good".into()))), client::Options::default());
+    let offline = OneDrive::at(&nowhere(), Bearer::new(|| Ok(Some("good".into()))), client::Options::default());
     assert!(matches!(offline.save("trip", b"3", &[]), Err(Error::Unavailable(_))));
     assert!(!ann.save("trip", b"3", &[]).unwrap().conflict());
     assert_eq!(microsoft.model.lock().unwrap().files.len(), 2);
@@ -348,8 +344,7 @@ fn a_download_goes_without_the_token_and_only_where_nobody_reads_along() {
         assert_eq!(ann.load("main"), Err(Error::Unavailable(format!("the download says status {status}"))));
     }
     // Nobody is there, and the address, which is a secret, is not told.
-    let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    let Err(Error::Unavailable(said)) = load(302, &format!("http://{gone}/download?secret=1")) else { panic!() };
+    let Err(Error::Unavailable(said)) = load(302, &format!("{}/download?secret=1", nowhere())) else { panic!() };
     assert!(!said.contains("secret"), "{said}");
     assert_eq!(bytes(&ann.load("main").unwrap()), [b"1"]);
 }
