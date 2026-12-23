@@ -1,11 +1,11 @@
 //! `Transport`: a connection is set up by its transport before its first request, within `HANDSHAKE_TIMEOUT`;
 //! `MAX_HANDSHAKES` at a time; a stop does not wait for one that is still being set up; a transport that is not
-//! raw gets no `101` and no answer in HTTP when it is turned away. The transport here is a small greeting (the
+//! raw is handed over by a `101` as it is, and gets no answer in HTTP when it is turned away. The transport here is a small greeting (the
 //! client sends `HELLO`, the server answers `WELCOME`), so that a connection can be left half set up.
 
-use super::{read_answer, router, HEAVY};
+use super::{read_answer, router, heavy};
 use crate::{Call, Handler, Handshakes, Plain, PlainStream, Report, Server, Stopper, Transport, HANDSHAKE_TIMEOUT, MAX_CONNECTIONS, MAX_HANDSHAKES, TIMEOUT};
-use http::response::Response;
+use http::response::{Response, Wire};
 use http::router::Router;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -59,6 +59,16 @@ impl Write for Noting {
     }
 }
 
+impl Wire for Noting {
+    fn set_read_timeout(&self, wait: Option<Duration>) -> std::io::Result<()> {
+        self.socket.set_read_timeout(wait)
+    }
+
+    fn set_write_timeout(&self, wait: Option<Duration>) -> std::io::Result<()> {
+        self.socket.set_write_timeout(wait)
+    }
+}
+
 impl Transport for Greeting {
     type Stream = Noting;
     const RAW: bool = false;
@@ -107,7 +117,16 @@ struct Running {
 }
 
 fn routes() -> Router<Handler> {
-    router(Arc::new(AtomicUsize::new(0))).route("GET", "/up", Box::new(|_: &Call| Response::new(101).switching(|_, _| {})) as Handler)
+    router(Arc::new(AtomicUsize::new(0))).route("GET", "/up", Box::new(|_: &Call| Response::new(101).switching(|mut stream, early| {
+            // the transport's own stream: it says what it was given, then answers each byte upper-cased
+            let _ = stream.write_all(&[b"switched:".as_slice(), &early].concat());
+            let mut byte = [0u8; 1];
+            while let Ok(1) = stream.read(&mut byte) {
+                if stream.write_all(&byte.to_ascii_uppercase()).is_err() {
+                    return;
+                }
+            }
+        })) as Handler)
 }
 
 fn greeting_server(secure: bool) -> Running {
@@ -325,19 +344,35 @@ fn a_stop_lets_a_connection_that_was_set_up_finish_its_request() {
 }
 
 #[test]
-fn a_101_on_a_transport_that_is_not_raw_gets_the_501_that_handle_gives() {
+fn a_101_on_a_transport_that_is_not_raw_hands_over_the_stream_of_the_transport_with_its_read_timeout_off() {
     let running = greeting_server(true);
     let mut stream = welcomed(running.address);
-    stream.write_all(b"GET /up HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
-    let out = String::from_utf8(until_closed(&mut stream)).unwrap();
-    assert!(out.starts_with("HTTP/1.1 501 "), "{out}");
-    assert!(out.contains("Connection: close\r\n") && out.ends_with("this connection cannot switch protocols"), "{out}");
+    // bytes after the request (the first of the new protocol) reach the takeover as `early`
+    stream.write_all(b"GET /up HTTP/1.1\r\nHost: a\r\n\r\nxy").unwrap();
+    stream.set_read_timeout(Some(LONG)).unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0u8];
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    assert!(head.starts_with(b"HTTP/1.1 101 "), "{}", String::from_utf8_lossy(&head));
+    let mut said = [0u8; 11];
+    stream.read_exact(&mut said).unwrap();
+    assert_eq!(&said, b"switched:xy");
+    // the read timeout of the server's tick is off: a pause longer than it does not end the new protocol
+    std::thread::sleep(Duration::from_millis(300));
+    stream.write_all(b"q").unwrap();
+    let mut back = [0u8];
+    stream.read_exact(&mut back).unwrap();
+    assert_eq!(&back, b"Q");
+    drop(stream);
     stop(running);
 }
 
 #[test]
 fn a_connection_turned_away_for_the_limit_is_closed_unanswered_when_the_transport_is_not_raw_and_answered_when_it_is() {
-    let _heavy = HEAVY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _heavy = heavy();
     let running = greeting_server(false);
     let held: Vec<TcpStream> = (0..MAX_CONNECTIONS).map(|_| welcomed(running.address)).collect();
     let mut over = connect(running.address);

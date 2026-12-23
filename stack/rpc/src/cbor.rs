@@ -6,7 +6,8 @@
 //! It reads any head length, and refuses what has no `Value`: byte strings,
 //! tags, `undefined` and the other simple values, map keys that are not
 //! text, indefinite lengths, a repeated key, nesting deeper than
-//! `json::MAX_DEPTH`, and bytes after the value.
+//! `json::MAX_DEPTH`, lengths that together promise more items than the
+//! input has bytes, and bytes after the value.
 
 use crate::format::{number, Malformed, Number, Object, Reader};
 use json::{Value, MAX_DEPTH};
@@ -72,7 +73,7 @@ fn write(value: &Value, out: &mut Vec<u8>) {
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Value, Malformed> {
-    let mut reader = Reader { bytes, at: 0 };
+    let mut reader = Reader::new(bytes);
     let value = read(&mut reader, 0)?;
     reader.end()?;
     Ok(value)
@@ -129,15 +130,15 @@ fn read(reader: &mut Reader, depth: usize) -> Result<Value, Malformed> {
         2 => Err(Malformed { at: start, why: "a byte string" }),
         3 => Ok(Value::String(reader.text(n)?)),
         4 => {
-            let mut items = Vec::with_capacity(reader.count(n)?);
+            let mut items = Vec::with_capacity(reader.heads(n)?);
             for _ in 0..n {
                 items.push(read(reader, depth + 1)?);
             }
             Ok(Value::Array(items))
         }
         5 => {
-            // A pair takes at least two bytes.
-            reader.count(n.saturating_mul(2))?;
+            // A pair has two heads, its key's and its value's.
+            reader.heads(n.saturating_mul(2))?;
             let mut object = Object::new();
             for _ in 0..n {
                 let key_at = reader.at;

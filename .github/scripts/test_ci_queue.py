@@ -44,9 +44,18 @@ def triggers(text):
 
 
 def concurrency(text):
-    """(group, cancel-in-progress) as written at the top level, or None."""
+    """(group, cancel-in-progress) as written at the top level, or, when
+    every job has the same one, on the jobs; else None."""
     m = re.search(r"^concurrency:\n  group: (.+)\n(?:  #.*\n)*(?:  cancel-in-progress: (.+)\n)?", text, re.M)
-    return (m[1].strip(), (m[2] or "false").strip()) if m else None
+    if m:
+        return (m[1].strip(), (m[2] or "false").strip())
+    found = set()
+    for body in jobs(text).values():
+        j = re.search(r"^    concurrency:\n      group: (.+)\n(?:      cancel-in-progress: (.+)\n)?", body, re.M)
+        if not j:
+            return None
+        found.add((j[1].strip(), (j[2] or "false").strip()))
+    return found.pop() if len(found) == 1 else None
 
 
 def jobs(text):
@@ -272,6 +281,18 @@ class Sweep(unittest.TestCase):
                 a_run(5, "workflow_dispatch", "land-7", minutes=90, repo="fork/r")]
         got = planned(runs, open_prs=[a_pr(3, ref="upstream-sync"), a_pr(4, ref="land-7", repo="fork/r")])
         self.assertEqual(sorted(got), [1, 2])
+
+    def test_the_check_of_a_branch_without_a_pull_request_is_never_cancelled(self):
+        # It takes most of an hour, longer than the grace period.
+        runs = [a_run(i, "workflow_dispatch", "topic", minutes=200, status="in_progress") for i in (1, 2, 3)]
+        runs[0]["path"] = ".github/workflows/check-branch.yml"
+        runs[1]["path"] = ".github/workflows/check-branch.yml@refs/heads/topic"
+        runs[2]["path"] = ".github/workflows/antt.yml"
+        self.assertEqual(sorted(planned(runs)), [3])
+        # The name the sweep knows is the workflow's, and that one bounds itself.
+        text = workflow_texts()[Path(Q.CHECK_BRANCH).name]
+        self.assertEqual(concurrency(text), ("check-branch-${{ github.ref }}", "true"))
+        self.assertRegex(text, r"(?m)^    timeout-minutes: \d+$")
 
     def test_the_sweep_never_cancels_itself_or_a_finished_run(self):
         runs = [a_run(1, sha="gone"), a_run(2, sha="gone", status="completed")]
@@ -604,7 +625,10 @@ class Workflows(unittest.TestCase):
     def test_every_workflow_that_can_pile_up_has_a_group(self):
         for name, on in self.on.items():
             if set(on) & {"push", "pull_request", "schedule", "workflow_run"}:
-                self.assertIsNotNone(concurrency(self.texts[name]), f"{name} has no concurrency group")
+                each = jobs(self.texts[name]).values()
+                self.assertTrue(concurrency(self.texts[name])
+                                or all(re.search(r"^    concurrency:\n      group: .", body, re.M) for body in each),
+                                f"{name} has no concurrency group, at the top or on every job")
 
     def test_the_required_checks_always_report(self):
         # Never a path filter on the workflow of a required check: the check
@@ -622,7 +646,9 @@ class Workflows(unittest.TestCase):
     def test_the_repo_checks_job_runs_these_tests(self):
         repo = jobs(self.texts["antt.yml"])["repo"]
         self.assertIn("python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'", repo)
-        self.assertNotIn("\n    if:", repo)
+        # It runs on everything but a pull request that `changes` sent back, where ci-ok is red already.
+        self.assertEqual(re.findall(r"(?m)^    if: (.+)$", repo), [
+            "${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}"])
 
     def test_a_run_on_main_asks_which_commit_passed(self):
         changes = jobs(self.texts["antt.yml"])["changes"]

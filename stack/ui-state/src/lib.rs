@@ -19,6 +19,7 @@ pub mod devtools;
 pub mod events;
 pub mod files;
 pub mod forms;
+pub mod gestures;
 pub mod globals;
 pub mod i18n;
 pub mod keyed;

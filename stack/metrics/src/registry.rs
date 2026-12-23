@@ -154,8 +154,11 @@ impl Histogram {
             return;
         }
         let i = self.0.bounds.partition_point(|b| *b < x);
-        saturating_add(&self.0.counts[i], 1);
-        add_float(&self.0.sum, x);
+        // `partition_point` is at most `bounds.len()`, and `counts` has one more entry (the `+Inf` bucket).
+        if let Some(count) = self.0.counts.get(i) {
+            saturating_add(count, 1);
+            add_float(&self.0.sum, x);
+        }
     }
     /// How many values were observed.
     pub fn count(&self) -> u64 {
@@ -238,7 +241,7 @@ impl CounterVec {
     pub fn with(&self, values: &[&str]) -> Result<Counter, Error> {
         match self.0.cell(values)? {
             Cell::Counter(c) => Ok(c),
-            _ => unreachable!("a counter family holds counters"),
+            _ => unreachable!("a counter family holds counters"), // no-panic-ok: the kind of a family is fixed when it is made, and the field is private
         }
     }
 }
@@ -247,7 +250,7 @@ impl GaugeVec {
     pub fn with(&self, values: &[&str]) -> Result<Gauge, Error> {
         match self.0.cell(values)? {
             Cell::Gauge(g) => Ok(g),
-            _ => unreachable!("a gauge family holds gauges"),
+            _ => unreachable!("a gauge family holds gauges"), // no-panic-ok: the kind of a family is fixed when it is made, and the field is private
         }
     }
 }
@@ -256,7 +259,7 @@ impl HistogramVec {
     pub fn with(&self, values: &[&str]) -> Result<Histogram, Error> {
         match self.0.cell(values)? {
             Cell::Histogram(h) => Ok(h),
-            _ => unreachable!("a histogram family holds histograms"),
+            _ => unreachable!("a histogram family holds histograms"), // no-panic-ok: the kind of a family is fixed when it is made, and the field is private
         }
     }
 }
@@ -300,7 +303,7 @@ impl Registry {
         let registry = Registry { state: Arc::new(Mutex::new(state)), max_series, refused: mine };
         let family = registry
             .family(REFUSED, "Label combinations refused because a metric had too many series.", &[], Kind::Counter)
-            .expect("constant name");
+            .expect("constant name"); // no-panic-ok: REFUSED is a constant that name_ok accepts, so every test that makes a registry shows it
         family.series.write().unwrap_or_else(|p| p.into_inner()).insert(Vec::new(), Cell::Counter(refused));
         registry
     }
@@ -317,14 +320,14 @@ impl Registry {
             let bad = !name_ok(label, false)
                 || label.starts_with("__")
                 || (histogram && *label == "le")
-                || labels[..i].contains(label);
+                || labels.iter().take(i).any(|earlier| earlier == label);
             if bad {
                 return Err(Error::BadLabel(label.to_string()));
             }
         }
         if let Kind::Histogram(bounds) = &kind {
             let finite = bounds.iter().all(|b| b.is_finite());
-            if !finite || bounds.windows(2).any(|w| w[0] >= w[1]) {
+            if !finite || bounds.windows(2).any(|pair| matches!(pair, [low, high] if low >= high)) {
                 return Err(Error::BadBuckets(name.to_string()));
             }
         }

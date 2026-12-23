@@ -31,7 +31,7 @@ def build(out):
     subprocess.run([STACK / "test.sh", "app"], check=True, env=env, cwd=STACK)
     program = out / "app"
     externs = []
-    for name in ["http", "json", "crypto", "assets", "server", "datetime", "files", "app"]:
+    for name in ["http", "json", "crypto", "assets", "server", "datetime", "files", "compress", "app"]:
         externs += ["--extern", f"{name}={out / f'lib{name}.rlib'}"]
     subprocess.run(["rustc", "--edition", "2024", "-D", "warnings", "-L", out, *externs,
                     HERE / "src/main.rs", "-o", program], check=True)

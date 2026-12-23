@@ -293,3 +293,22 @@ fn a_three_page_site_builds_to_files_and_one_page_regenerates_alone() {
     assert_eq!(file_for(&dir, "/", &[]), Ok(home));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_refused_header_is_a_500_and_not_a_panic() {
+    let refused = super::with_field(Response::new(302), "location", "/a\r\nSet-Cookie: x=y");
+    assert_eq!(refused.status, 500);
+    assert_eq!(refused.body, b"internal server error");
+    assert!(refused.headers().iter().all(|(name, _)| !name.eq_ignore_ascii_case("location")));
+    let kept = super::with_field(Response::new(302), "location", "/ok");
+    assert_eq!((kept.status, kept.headers().len()), (302, 1));
+}
+
+#[test]
+fn no_page_answer_can_panic_by_construction() {
+    // A program built with Rattle aborts on a panic, so the code that answers a page must not have a way to one.
+    for (file, source) in [("lib.rs", include_str!("lib.rs")), ("site.rs", include_str!("site.rs"))] {
+        let found = no_panic::sites(source);
+        assert!(found.is_empty(), "{file} can panic here: {found:?}");
+    }
+}

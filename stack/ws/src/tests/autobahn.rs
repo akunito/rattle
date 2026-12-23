@@ -6,8 +6,9 @@
 //!
 //! Not covered: 8 (`fuzzingclient` does not have it; it is about the
 //! server that drops a connection with no close), 12 and 13 (permessage-
-//! deflate: no extension here) and the parts of cases that wait for a
-//! second or a close of the TCP connection, which are the caller's.
+//! deflate: the echo server of these tests does not negotiate the
+//! extension) and the parts of cases that wait for a second or a close of
+//! the TCP connection, which are the caller's.
 //!
 //! Each case sends what the suite sends, in the chunks it sends it, to an
 //! echo server built from `Connection` as the suite expects one to behave,

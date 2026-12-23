@@ -7,8 +7,14 @@ and proves the crates from their source. This is the other half — the tools an
 author and a user run outside Bazel:
 
 ```console
+$ cargo rattle new NAME         # start a package in a new folder (init: in this one)
+$ cargo rattle run [-- ARGS]    # build the program with its dependencies, and run it
+$ cargo rattle build            # build, with no proofs (also: check, clean)
 $ cargo rattle pack [FOLDER]    # make NAME-VERSION.zip; print its sha256
 $ cargo rattle add URL          # download, check sha256, write the dependency entry
+$ cargo rattle add NAME[@VERSION] # write the entry that the index has for a package
+$ cargo rattle remove NAME...    # take dependencies out of Rattle.json, as cargo remove does
+$ cargo rattle add --path DIR   # use a package's folder, in place of the entry of that name
 $ cargo rattle proof-status     # render the verdict table: what proved what
 $ cargo rattle metadata [FOLDER] # the package and its dependencies, as JSON
 $ cargo rattle tree [FOLDER]     # print the dependency graph, as cargo tree does
@@ -21,9 +27,13 @@ $ cargo rattle publish [FOLDER] # check a package against the index's rules; pri
 $ cargo rattle yank NAME VERSION REASON   # the entry that yanks a version (or --undo)
 $ cargo rattle install --path DIR  # build a program of a Bazel module; put it in ROOT/bin
 $ cargo rattle uninstall NAME      # remove a program that install put there
+$ cargo rattle toolchain install|link|list|default|show|which|uninstall   # keep several compilers, choose one
 ```
 
-New to packages? [GUIDE.md](GUIDE.md) goes from an empty folder to a published package, in order. This page is the reference.
+Short names for commands, and other indexes than the public one, go in
+[`.rattle/config.toml`](#settings).
+
+New to packages? [GUIDE.md](GUIDE.md) goes from an empty folder to a published package, in order. This page is the reference. To go from a downloaded compiler to a running program, read [Start a program](#start-a-program).
 
 ## Install
 
@@ -47,15 +57,190 @@ The first argument `rattle` that Cargo adds is optional, so these are the same
 commands as `cargo rattle add URL` and `cargo rattle pack`. `add` takes
 `file:///C:/dir/pkg.zip` as well as `https://` URLs.
 
+Two files here shorten that. `cargo-rattle.cmd`, kept beside the script, runs it from a
+Command Prompt as `cargo-rattle new hello` (it finds `python\python.exe` beside it, then `py`,
+then `python`, in the folders of `PATH` only and never one under the current folder, which a cloned
+project could fill; `launcher.rs` below does the same and skips empty and relative `PATH` entries). It cannot make `cargo rattle new hello` work, because Cargo does not find a
+`.cmd`. For that, build `cargo-rattle.exe` from [`windows/launcher.rs`](windows/launcher.rs), a
+one-file program of about 250 KB that starts the script:
+`rustc --edition 2021 -O -C panic=abort windows\launcher.rs -o cargo-rattle.exe`. Put it and the script in the
+same folder, on `PATH`. A Windows without Python needs one: either install it
+(<https://www.python.org/downloads/>), or unpack the embeddable package of Python 3.11 or later
+into a folder `python` beside `cargo-rattle.exe`, which both files look for first (10 MB).
+Cargo itself is not needed for `cargo-rattle new hello`, only for `cargo rattle new hello`.
+
+## Start a program
+
+`new`, `init`, `build`, `run`, `check` and `clean` need no Bazel and no checkout of this
+repository. They need the compiler as a package that anyone can download: a folder with `rattle`
+(`rattle.exe` on Windows) and `std/`, the standard library already compiled
+(`rattle/bootstrap/release.sh` makes them; the packages are `rattle-x86_64-linux.tar.gz` and
+`rattle-x86_64-windows.zip`). Unpack it anywhere and:
+
+```console
+$ cargo rattle new hello
+     Created binary (application) `hello` package
+$ cd hello
+$ cargo rattle run
+   Compiling hello v0.1.0 (/home/you/hello)
+    Finished `dev` profile target(s) in 0.32s
+note: nothing was proved, so the program comes with no guarantee.
+     Running `target/debug/hello`
+Hello, Rattle! Twice 21 is 42.
+```
+
+`new` writes three files and nothing else: `Rattle.json`, `src/main.rt` (a function `double` with a
+contract, and a `main` that calls it) and `.gitignore` (`/target`). `new PATH --lib` writes
+`src/lib.rt` instead, and `init [PATH]` does the same in a folder that exists, keeping the files that
+are there: without `--bin` or `--lib` it goes by `src/` (a lone `lib.rt` or `lib.rs` makes a
+library, a lone `main.*` or neither file a program, both is refused). A package name is lowercase letters and digits, starting with a letter (`--name` gives one
+when the folder's name is not).
+
+**Which compiler.** In this order: `--compiler PATH` (the folder, or its `rattle`), `$RATTLE_COMPILER`
+(the same variable that `test --doc` and `bench` read), the `rattle` on `PATH` (with `std/` beside it,
+also through a link), then an unpacked package called `rattle-x86_64-linux` or `rattle-x86_64-windows`
+beside this script, in `~/.rattle`, in `~/Downloads` or in `~`. A zip that was unpacked twice
+(`rattle-x86_64-windows\rattle-x86_64-windows`) is found too. `$RATTLE_STD` names another `std/`.
+The current folder and the folders above it are never searched, and neither is an empty or relative
+entry of `PATH` (on Windows the system's own search would take a `rattle.exe` from the current
+folder): whoever clones a project must not start a compiler that lies in it. If a package does lie
+there, the command does not start it and names the exact `--compiler` line to use if you trust it.
+With no compiler at all it says where to get one and stops. The compiler folder is only read, so it
+may be read-only.
+
+**The manifest** is the `Rattle.json` that `pack` reads:
+
+```json
+{
+  "name": "app",
+  "version": "0.1.0",
+  "crates": {
+    "app":       {"path": ".", "deps": ["std", "app_greet", "app_shout"]},
+    "app_greet": {"path": "crates/app_greet", "deps": ["std"]},
+    "app_shout": {"path": "crates/app_shout", "deps": ["std", "app_greet"]}
+  }
+}
+```
+
+A crate with `src/main.rt` (or `.rs`) is a program, one with `src/lib.rt` a library, and a crate
+has one of the two. A name in `deps` is a crate of the standard library or another crate of the
+project, which is built before the crates that need it, and a circle is refused. A manifest may also
+have `packages` (see `add`), each with a `path`, or a `url` and `sha256`: the crates of those packages
+are crates of the project, by their names. An archive is checked as `vendor` checks it, unpacked into
+`target/packages/NAME-VERSION`, and kept beside that folder. Nothing there is trusted: each build
+checks the archive's `sha256` against the entry and the folder against the archive, and fetches or
+unpacks again what differs (`--offline` forbids to fetch). Bazel
+refuses a manifest that has both `crates` and `packages`, so a package that uses `packages` this way is
+built here and not by `rattle_binary`; Bazel and these commands do not read each other's files.
+
+**Build.** `build` makes every program (`--bin NAME` one, `--lib` the libraries) in `target/debug`,
+or `target/release` with `--release`, which passes `-O3` (not on Windows: the Windows compiler has
+only its baseline generator and refuses `-O3`, so `--release` stops there before it starts). A program
+is one `rattle build --unproved` of the program and the crates below it; the standard library is not
+compiled again. The output is written under a temporary name and moved into place, so a build that is
+stopped leaves no half of a program, and a build that fails leaves the old one. A build whose sources
+(every file below each crate's `src/`), compiler, standard library and options are the ones of the last
+build is not run again: the second `cargo rattle run` prints no `Compiling`. This counts only for what
+your own builds made and nobody changed since: each record in `target` is sealed with a key that the
+first build puts in `~/.rattle/build-key`, so a `target` that came with a project, or from another
+computer, is built again. Where that key cannot be kept, every build runs. The compiler's own
+`--incremental` is a process that keeps running and builds again for each line it reads, and a build
+that ends has no use for it. A library is built by the compiler's steps (`interface`, `bodies`,
+`object`) into `target/debug/NAME.rti` and its companions. `check` runs `interface` and `bodies` only,
+into `target/check`: it reads the code and checks its types, which is what a type error needs, and
+makes no program. `clean` removes `target` (`--release`: only `target/release`) and says how much; a
+`target` that is a link is unlinked and what it points to is left alone.
+
+**Links.** A project from somewhere else can bring links, so no command writes through one below the
+project's folder (`target`, `Rattle.json`, `Rattle.lock.json`, `vendor` and so on): it stops and names the
+link. To build on another disk, name the folder with `--target-dir`. `pack` refuses a link in the package,
+and a build refuses a link or a pipe among the sources.
+
+**A program that calls the C library** (an `unsafe extern "C"` block, as `getpid` or `__errno_location`)
+cannot be linked by the compiler alone: it needs an image, a program with the C library in it, which the
+Bazel rules make with the system's linker. `build` and `run` do the same steps when `cc`, `gcc` or
+`clang` is in `PATH`, and only for such a program: the compiler's own `build` step runs first, and only
+its refusal (`needs an --image`, or at `-O3` `calls a function that no object defines`) starts the longer
+way, so every other program is built exactly as before. The longer way is `interface`, `bodies` and
+`object` for each crate (at `-O3` with `--release`, so a release build is optimized like any other),
+`imports`, the C compiler on its output with `-lc`, and `link --unproved --image`. It says `Linking`
+with the name of the C compiler and of the function that made it necessary, and the note that nothing
+was proved. The C compiler is looked for as the Rattle compiler is: only in the absolute entries of
+`PATH`, never in the project's folder. With none, the build stops with a message that says what is
+missing and how to install it. Only libc is linked: another C library (`-lsqlite3`) and a C source file
+need a place in `Rattle.json`, which is not decided, so a program that needs one stops in the C linker,
+and the message says so. `test`, `bench`, `fuzz` and doc tests have no such step yet, and Windows has
+none for `build` (the message says so).
+
+**Nothing is proved.** The compiler packages hold no proofs of the standard library, so every build is
+`--unproved`: no contract is checked, and the compiler has no way to say otherwise. After each build the
+command says so in one line (`-q` keeps that line). The compiler's own
+note about that is dropped, so the line is said once. The compiler is the same program that proves; what
+it lacks here is the proofs of the library and the logic (`rattle theorem` stops with `needs
+--logic-hashes`), and a package has no mark that says so, so there is nothing to test for. A proved
+build is the Bazel route (`rattle_binary`, `bazel build`).
+
+**Exit status and Ctrl+C.** A failed build exits with 101, a refusal before it (no manifest, a bad name,
+no compiler) with 1, and `run` with the program's status, after `error: process didn't exit successfully:
+...` and a status or signal as Cargo words it (a signal gives 101). Ctrl+C during a build stops the
+compiler, removes the half of a program and exits with 130. During a run it reaches the program, which
+decides, and the command ends with the program. No command uses a shell; a path with spaces or letters
+outside ASCII is one argument. The compiler splits `NAME=ROOT,DEPENDENCY` at commas, so a crate's root file with a comma in its path
+(counted from the project's folder) is refused.
+
+Not yet: other C libraries and C sources for a program that calls foreign code, `fix`, `--features`, `test_deps`, workspaces for `build`, a build of a program
+and a library in one crate, a cache across crates (each build compiles the crates below the program
+again; for a small program that is 0.3 seconds), and a dependency's `requires`.
+
 A package is a `.zip` of source files with a manifest, `Rattle.json`, at the
 root of its one top folder. Nothing in it runs when it is fetched.
 
+## Add
+
+`cargo rattle add` writes one entry into the `packages` of `Rattle.json` in the current
+folder (it makes the file if there is none). It takes either of two things.
+
+- **A URL** (`https://` or `file:///`): it downloads the archive, takes its sha256, reads
+  the manifest inside, and writes the entry for that package and version.
+- **A name** from the index, `NAME` or `NAME@VERSION`: it reads the package's file in the
+  index (`--index`, a folder or an address, as for `search` and `update`) and writes the
+  entry that the record gives, `version`, `url` and `sha256`. With no version it takes the
+  newest that is not yanked. Nothing is downloaded: `vendor` and the build check the archive
+  against the record's sha256. A yanked version that you name is added with a warning. A
+  package that the index lacks, a version it lacks, and a package with every version yanked
+  are refused, and nothing is written. If the record has `requires`, a note names them and
+  `cargo rattle update` adds what is missing.
+
+```console
+$ cargo rattle add tiny
+cargo rattle: added tiny 0.1.1, from the index
+  sha256: d19c...
+```
+
 ## Why this crate exists first
 
-`cargo rattle add` takes a URL because there is no index yet (that is issue #405's
+`cargo rattle add` took only a URL at first, because there was no index (issue #405's
 job). The fetch half already ships in `crates.bzl`; the command half has no
 home, and without it a package author has no way to produce the archive Bazel
 expects. Landing it under `stack/` keeps the two halves of one design together.
+
+## Replacing a dependency
+
+```console
+$ cargo rattle add --path ../tiny
+cargo rattle: added tiny 0.1.1 (../tiny)
+  it replaces tiny 0.1.0 (https://github.com/you/tiny/releases/download/v0.1.0/tiny-0.1.0.zip) for every package that uses it
+  to go back: cargo rattle add https://github.com/you/tiny/releases/download/v0.1.0/tiny-0.1.0.zip
+  a build reads the folder as it is: there is no sha256 to check
+```
+
+`cargo add --path` adds a folder, and `[patch]` puts one in place of a dependency anywhere in
+the graph. Here one command does both, because `packages` of `Rattle.json` is the list for the
+whole graph: a package has one entry, whoever uses it. So there is no `[patch]` table. The
+folder needs its own `Rattle.json`, with `name`, `version` and `crates`, and the entry holds the
+path from the program's folder. A fork is replaced the same way: clone it and give its folder.
+The version is the folder's, and `cargo rattle tree` shows the graph with it. Do not commit such
+an entry unless the folder is in the repository too.
 
 ## Publishing to the index
 
@@ -98,7 +283,8 @@ other thing that calls `gh` is `gh api user`, a read, to learn your numeric id. 
 `--owner ID=LOGIN` to work without `gh`.
 
 The index is read from `--index`: a folder (a checkout of the index repository) or an
-address (default: the `main` of the repository on `raw.githubusercontent.com`). What
+address (default: the `main` of the repository on `raw.githubusercontent.com`). A folder
+that is not there is refused (`index-missing`) before any file of it is looked for. What
 is checked: the record's every field (version, URL spelling, sha256, size 22 bytes to
 32 MiB, crates named after the package, `requires`, `rattle`, description, SPDX
 license, repository); the manifest's keys; the names in the archive (V5: one top
@@ -111,6 +297,45 @@ both until step 3 of the RFC for packages, so no one could build the package). W
 can check is left to it, and `publish` says so: the contents of the zip beyond its
 names, a name's likeness to others when the index is an address, and what the URL
 serves for the bot.
+
+## Remove
+
+```console
+$ cargo rattle remove NAME... [-p MEMBER] [--dry-run] [--archives DIR]
+```
+
+`remove` takes packages out of the `Rattle.json` in this folder, as `cargo remove` does:
+each `NAME` out of `packages`, and out of the program's own `requires` if it is there. It
+reads local files only.
+
+```console
+$ cargo rattle remove http
+cargo rattle: removing http from `packages`
+cargo rattle: note: no listed package requires ascii any more; if you do not use it either, remove it too
+cargo rattle: wrote Rattle.json
+  take it out of `use_repo` in MODULE.bazel and out of `deps` too, if it is there
+```
+
+- **All or nothing.** If `Rattle.json` lists one `NAME` nowhere, the command says so and
+  writes nothing.
+- **A package that another one needs stays.** `packages` holds the whole closure, not only
+  what you use yourself, and Bazel stops the build when a required package is not listed. So
+  `remove ascii` is refused while `http` requires it, and `remove http ascii` is not. When
+  `ascii` is in your `requires` too, that line goes and the entry stays, as Cargo keeps such
+  a package in `Cargo.lock`.
+- **What a package requires** comes from its own manifest when that is on this machine (a
+  `path`, a `file:///` archive, or one in `--archives`), and else from `Rattle.lock.json`.
+  When neither knows, the command removes what you named and warns that it could not check.
+- **`-p MEMBER`** picks the workspace member to change. At the root of a workspace it is
+  needed, since the root lists no packages.
+- **`--dry-run`** prints what would change and writes nothing.
+
+Unlike Cargo, it does not write the lock file, as `add` does not: run `cargo rattle lock`.
+It does not remove what nothing needs any more, because a program without `requires` does not say
+which packages it uses itself. The note suggests only dependencies of removed packages that
+neither the program's `requires` nor any remaining package lists. If any remaining package's
+dependencies are unknown, the command warns and skips the suggestion. `--dev`, `--build` and `--target` are
+not there, because the manifest has no such tables. `MODULE.bazel` and `BUILD` files are not read.
 
 ## Metadata
 
@@ -283,8 +508,8 @@ cargo rattle: vendored 2 package(s) into /work/app/vendor; put the `packages` pr
 stdout in place of the one in Rattle.json, and the build needs no network
 ```
 
-- **Using it.** Cargo prints a source replacement for `.cargo/config.toml`. Rattle has no
-  such file: `crates.bzl` already builds a package from a `path`, so the printed `packages`
+- **Using it.** Cargo prints a source replacement for `.cargo/config.toml`. Rattle needs
+  none, and a build reads no settings: `crates.bzl` already builds a package from a `path`, so the printed `packages`
   names each vendored folder by `path` (from the folder of `Rattle.json`), and you put it in
   place of the `packages` of `Rattle.json`. Bazel then fetches nothing. `path` entries are
   printed as they were.
@@ -376,10 +601,47 @@ Where it differs, and why:
   `NAME`, as the positional `NAME` does. In a workspace, `update` changes the packages of every
   member (see "Workspaces").
 
+## Settings
+
+```toml
+# .rattle/config.toml
+[alias]
+up = "update --dry-run"                  # cargo rattle up
+find = ["search", "--registry", "work"]  # or a list, when an argument has a space
+
+[registries.work]
+index = "../work-index"                  # a folder, or an https:// address
+
+[registry]
+default = "work"                         # used when there is no --index or --registry
+```
+
+As Cargo does with `.cargo/config.toml`, `cargo rattle` reads the file of the folder you are
+in, of every folder above it, and of your home folder. The nearest file wins, key by key. A
+relative `index` starts at the folder that holds `.rattle`. A file that is not TOML, or a value
+of the wrong type, ends the command; a key that is not read gets a warning.
+
+- **Aliases** stand for a `cargo rattle` command and its arguments, never for a program of the
+  system. What follows the alias is kept. An alias may use another alias; one that goes round
+  is refused. A real command always wins, so an alias cannot change what `publish` does. A settings
+  file can come with a project, so an alias from any file but the one of your home folder may not
+  name a place outside the folder you are in, `--compiler` or `--submit`, nor stand for `install`,
+  `uninstall` or `toolchain`. What you type after the alias is not limited.
+- **Registries** are other indexes, in the form of the public one (a checkout of it is one).
+  `publish`, `yank`, `unyank`, `search` and `update` take `--registry NAME`. `--index` beats
+  the default, and the two flags together are refused.
+- **`--submit` works for the public index only.** With another registry, by flag or by default,
+  it is refused before anything is read or sent, so a private package is not shown to everyone.
+  Without `--submit` you get the line to add to your index.
+
+A command reads one index: a dependency cannot say which registry it is from, because
+`Rattle.json` has no key for it. There are no tokens. A build reads no settings: it takes the
+`url` and `sha256` of `Rattle.json`.
+
 ## Search
 
 ```console
-$ cargo rattle search [QUERY...] [--limit N] [--index INDEX]
+$ cargo rattle search [QUERY...] [--limit N] [--index INDEX | --registry NAME]
 $ cargo rattle search parser
 http = "0.1.1"    # An HTTP/1.1 parser
 ```
@@ -485,6 +747,10 @@ Where it differs from Cargo, and why:
   and digits starting with a letter; dashes (the `rattle-*` repo convention)
   are refused, so a package is named by its crate, not by its repo. `pack`
   says so when it refuses.
+- **`pack` checks the name and the version before it writes.** Both become the archive's file
+  name, so a name that is not lowercase letters and digits, or a version with a slash, a space
+  or a control character, is refused with a message. Whether the version is three numbers is
+  the index's rule, and `publish` says so (`vers-form`).
 - **`pack` synthesises a manifest** from `rattle.toml` + `BUILD.bazel` when no
   `Rattle.json` is present, so an existing repo can be packed today without
   first adopting the new format.
@@ -494,6 +760,11 @@ Where it differs from Cargo, and why:
 - **`add` writes what Bazel re-checks.** The dependency entry holds the
   archive's sha256; Bazel checks the hash at build time, so nothing in the
   manifest has to be believed.
+  Before it writes, `add` applies the rules to the archive that `publish` and
+  `vendor` apply (one top folder `NAME-VERSION`, names that no system reads
+  differently, no link, a manifest of the right form), so it never writes an
+  entry that `vendor` would refuse. A download has a time limit and a size
+  limit, and a download that fails says why and writes nothing.
 - **32 MiB cap** mirrors `crates.bzl`'s `MOST_BYTES`: a package is source
   code, not a binary distribution.
 - **`pack` is reproducible.** Every entry has a fixed time and mode, the system that
@@ -722,6 +993,55 @@ Differences from `cargo install`, each deliberate:
 | reinstalling the same version is ignored | it is refused unless `--force`, whatever the version |
 | a program is `NAME.exe` on Windows | Rattle programs are Linux executables; the file is named after the target |
 
+## Toolchains
+
+`cargo rattle toolchain` keeps several compilers and chooses one, as rustup does. A toolchain is
+a compiler package: a folder with `rattle` and `std/`, the one that `--compiler` names. **No
+compiler is published yet**, so you link one that you built, or install an archive that someone
+gives you with its sha256.
+
+```console
+$ cargo rattle toolchain link dev /work/compiler                  # a folder; it stays where it is
+$ cargo rattle toolchain install a1 a1.tar.gz --sha256 988fe8...  # a file or an https:// URL
+$ cargo rattle toolchain list
+a1 (default)
+dev -> /work/compiler
+$ cargo rattle +dev bench                                         # for one command
+$ cargo rattle toolchain default dev
+$ cargo rattle toolchain show
+dev (default)
+```
+
+A folder pins its compiler with a `rattle-toolchain.toml`, in it or above it:
+
+```toml
+[toolchain]
+channel = "a1"
+url = "https://example.org/a1.tar.gz"   # optional; needs sha256
+sha256 = "988fe8..."                    # optional
+```
+
+- **The order.** `--compiler`, then `+NAME`, then `$RATTLE_COMPILER`, then the nearest
+  `rattle-toolchain.toml`, then the default. `show` says which one it was, and `which` prints
+  the path of its `rattle`. A pinned toolchain that is missing is an error, never the default.
+- **What uses it.** The commands that run a compiler: `build`, `run`, `check`, `test --doc`,
+  `bench` and `fuzz`. With nothing chosen, `build`, `run` and `check` look on `PATH` and in the
+  folders of a downloaded package, as before. A Bazel build does not use it: it uses the
+  compiler that its module names.
+- **`install` with no name** installs what the file pins. It is the only command that downloads,
+  so entering a folder with a pin fetches nothing. With a `sha256` in the file, a toolchain of
+  that name from another archive, or a linked one, is refused.
+- **What is checked.** The sha256 first. Then the archive (`.tar.gz`, `.tar.xz` or `.tar.bz2`,
+  with or without one top folder) may hold only files and folders, at paths inside it, each once.
+  The toolchain appears whole or not at all, and `--force` keeps the old one if the new one is
+  refused. The `._NAME` entries that the `tar` of macOS adds are left out.
+- **The sha256 says that you have the archive that was meant, not that it is good.** A compiler
+  runs with your rights: install one only from people you trust.
+- **Where.** `~/.rattle/toolchains/NAME`, and the default in `~/.rattle/settings.toml`.
+- **Not there:** `stable` and other published versions, `update`, targets, components,
+  `override set` (use the file) and `run` (use `which`). `link` makes a symbolic link, which
+  Windows allows only in developer mode or to an administrator.
+
 ## Fuzzing
 
 ```console
@@ -808,6 +1128,12 @@ $ python3 -m unittest discover -s tests -v
 `tests/test_test_command.py` covers `test`: the targets it picks, the filter, `--no-run`,
 the summary line and the exit statuses, against a fake `run_bazel` that records its
 calls (no test starts Bazel or the compiler).
+`tests/test_build.py` covers `new`, `init`, `build`, `run`, `check` and `clean`: the three files of a new package,
+the names it refuses, the finding of the compiler, the command line of each step (Linux's and Windows's), the
+order of crates, what makes a build fresh, a failed build and Ctrl+C, paths with spaces, commas and non-ASCII
+letters, packages by path and by archive, and the status lines. The compiler is a stand-in (`run_compiler`),
+so no test needs the real one; with `RATTLE_COMPILER` set to a Linux compiler package it also builds and runs
+real programs.
 `tests/test_doc_tests.py` covers the doc tests: the fences, hidden lines, the wrapper, the names (also in
 nested modules), each attribute and the refusals, against a stand-in compiler (a shell script); with
 `RATTLE_COMPILER` set to a compiler package it also builds and runs real examples.
@@ -821,6 +1147,9 @@ program, the refusals that come before a build, `--force`, the record and its re
 root, and that a failed build or a missing output changes nothing. A fake `run_bazel` answers
 and blocks nothing else; the network is blocked.
 
+`tests/test_toolchain.py` covers `toolchain`: the archives that are refused and that nothing is left of them, `--force`,
+the order of the choice, the pin and its sha256, and links. Its compilers are stand-ins, and its downloads a fake.
+
 `tests/test_fuzz.py` covers `fuzz`: each mutator, the shrinking and the loop as pure functions with fixed seeds, the
 running against a stand-in compiler (a crash, a signal, a hang, `--seed`, the corpus, `tmin`, each refusal); with
 `RATTLE_COMPILER` set it also finds and shrinks a real panic.
@@ -831,6 +1160,11 @@ running against a stand-in compiler (a crash, a signal, a hang, `--seed`, the co
 `tests/test_update.py` covers `update`: the bounds, yanked versions, what a version
 requires, `--precise`, `--recursive` and `--dry-run`, and that a refusal writes nothing. The index
 is a folder that each test fills.
+
+`tests/test_config.py` covers `.rattle/config.toml`: which file wins, registries, aliases, and
+that `--submit` is refused for another registry.
+`tests/test_remove.py` covers `remove`: both tables, the refusals (each leaves the file as it was), what is
+needed by a package that stays, the three sources of that, `--dry-run`, and workspace members.
 
 `tests/test_search.py` covers `search`: what matches and in which order, the display, the
 cleaning of text, and both sources (a folder, and a `search.json` that a fake serves).
@@ -848,7 +1182,6 @@ first files (see `NOTE.txt` there).
 
 ## Status
 
-v0.1.0. `add` is URL-only until the reader of the index lands (`add NAME`,
-`update`); `publish` and `yank` make the index's entries. The receipt format (issue #4,
-`rattle-pm`) and the index (issue #405) are the next two steps, and this crate is
-the surface both land on.
+v0.1.0. `add` takes a URL or a name from the index (`add NAME[@VERSION]`),
+`update` moves entries to newer compatible versions, and `publish` and `yank`
+make the index's entries.

@@ -50,13 +50,25 @@ before replacing a draft. Ordinary inputs keep their existing behavior.
 - The app exports `ui_start` and calls `ui_web::start::<MyApp>(initial_state)`.
   The [Rust side](src/lib.rs) sends the initial tree as JSON. Text is a string.
   An element is `[tag, attributes, children]`. Keys stay in the runtime.
-- The [host](src/ui.js) delegates click, input, submit and keydown events
-  (`DELIVERED`); `unsupported()` names the other standard events, which
-  it does not send yet.
-  The first two little-endian u32 words give the event kind (0 to 3 in
-  that order) and the number of child indices. Each index is a u32.
+- The [host](src/ui.js) delivers every event in `ui_state::events::names()`
+  that an element listens for, and `unsupported()` is empty.
+  The first two little-endian u32 words give the event kind and the number
+  of child indices. Each index is a u32. Kinds 0 to 3 are click, input,
+  submit and keydown (`DELIVERED`).
   A click adds two signed 32-bit coordinates. Input and keydown append
-  the value or key as UTF-8. Submit adds nothing. `Runtime::event_at`
+  the value or key as UTF-8. Submit adds nothing. Kind 4 is a
+  [custom event](#custom-elements-and-web-components). From 5 (`TYPED`) on,
+  the kind is 5 plus the event's place in `names()`, and its
+  [data](src/typed.rs) follows: a count of numbers and one of texts, the
+  numbers as f64, then each text after its length. Kind 65,536 (`CONTACT`)
+  is one finger going down, moving or lifting, with its time. The host sends
+  it from the first touch on an element with a gesture listener to the last
+  finger lifted; Rust answers with the patches of the
+  [gesture](../ui-state/README.md#touch-gestures) it made, if any. Give an
+  element that hears `swipe` or `pinch` the style `touch-action: none` (or
+  `pan-y` to keep scrolling), or the browser takes the touch for a scroll or
+  a zoom and no gesture comes. A tap is still followed by the browser's
+  `click`. `Runtime::event_at`
   bubbles the event through the tree. The host honors stop and
   prevent-default flags before applying the returned patches. Input
   from a custom element during a patch could target the wrong row.
@@ -97,7 +109,8 @@ camelCase attributes in effect, and a bar's height updated in place. HTML
 in an SVG `title` or `desc` is HTML, and `xml:lang` on an HTML node is a
 plain name, as the parser has them.
 The size check requires the sum of the separately gzipped HTML, JS and Wasm
-files of the counter to stay below 50,000 bytes. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. [The interop example](examples/interop.rs) fetches a `data:` URL, hears a page timer call back three times, and calls `Math.max`. No server or package install is needed for
+files of the counter to stay below 50,000 bytes. An app that sends out no
+value of its own (`emit`, `script::post`) carries no floating-point formatting. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. [The interop example](examples/interop.rs) fetches a `data:` URL, hears a page timer call back three times, and calls `Math.max`. [The every example](examples/every.rs) listens for all 83 standard events on a field and its form, and prints each with its data. [The gestures example](examples/gestures.rs) is touched by one finger, two and a pen, all sent by the test's own script. No server or package install is needed for
 the test.
 
 ## Custom elements and web components
@@ -105,8 +118,10 @@ the test.
 Markup can use any custom element, with its own attributes, and listen to
 its own events: `data-on-dial-change="turn"` on an `<x-dial>` delivers that
 element's `dial-change` event as `Event::Custom { name, detail }`, with
-`detail` as JSON (`null` if JSON cannot carry it). Every listener name other
-than the delivered four arrives this way, on frame kind 4 (`CUSTOM`). The
+`detail` as JSON (`null` if JSON cannot carry it). Every listener name that is not
+a standard event's arrives this way, on frame kind 4 (`CUSTOM`), and so does
+a `CustomEvent` that has a standard name, such as a component's own
+`change`; the four in `DELIVERED` are always the standard event. The
 host listens while the event captures, so an event that does not bubble
 still reaches the app. Event names are lowercase letters, digits and `-`.
 
@@ -134,6 +149,23 @@ define("rattle-dial", () => new WebAssembly.Instance(module).exports, {attribute
 | Dispatches each emitted event from itself, bubbling and composed | A page or another app listens as it would to any element |
 | Keeps its app when moved, stops it when removed | A move is a disconnect and a connect in one task |
 
+## The user's languages
+
+`ui_web::languages()` gives the browser's list, `navigator.languages`, with
+the best first. The host hands it over before `ui_start` or `ui_hydrate`, so
+the first frame can already be in the right language:
+
+```rust
+let mut messages = Translations::new(catalog, "en");
+messages.choose_locale(languages().iter().map(String::as_str));
+```
+
+When the user changes the list while the app runs, its root element gets a
+`languagechange` event: listen with `data-on-languagechange` and choose again.
+[The languages example](examples/languages.rs) does both. A page that starts
+from server HTML should keep the locale the server chose, in its snapshot,
+so that both render the same text. The list is empty outside a browser.
+
 ## Run JavaScript and talk to it
 
 A handler runs a snippet of JavaScript with
@@ -153,6 +185,8 @@ Until the snippet ends, a handler can answer it with
 `ui_web::script::post(channel, value)`, which calls `channel.onmessage(value)`.
 Posts wait until the snippet sets `onmessage`, as with a message port. A new
 run on a channel takes it over, so later posts reach only the new snippet.
+`channel.signal`, an `AbortSignal`, then aborts for the old one, as it does
+when the app stops: a snippet that holds on to something lets go of it there.
 [The scripts example](examples/scripts.rs) returns `6 * 7`, and counts to
 three, replies, then returns the reply.
 
@@ -182,6 +216,28 @@ made on its owner, so `document.getElementById` keeps its `this`. The rules
 of `script` apply: a custom channel, and only during an event `ui-web`
 delivered. There are no handles to live JavaScript objects yet: values cross
 as JSON.
+
+## Notifications and location
+
+[`notify`](src/notify.rs) and [`geo`](src/geo.rs) use the same channels.
+Listen with `data-on-<channel>` and read each detail with the module's own
+`Update::read(detail)`:
+
+| Call | Updates on the channel |
+|---|---|
+| `notify::request(channel)` | `Permission(Granted)`, `Denied`, `NotAsked` or `Unsupported` |
+| `notify::show(channel, &notification)` | `Shown`, `Clicked`, then `Closed`; without permission, only `Permission(…)` |
+| `notify::close(channel)` | Takes away the last one shown there |
+| `geo::locate(channel, &options)` | One of `At(position)`, `Denied`, `Unavailable` or `TimedOut` |
+| `geo::watch(channel, &options)` | `At(position)` for each new place, until `Denied` |
+| `geo::stop(channel)` | `Stopped`, the end of the watch |
+
+Browsers ask the person during a click or a key press, and only on HTTPS or
+loopback pages. A watch ends with its app; a notification stays. Chrome on
+Android shows notifications only through a service worker, which this does not
+have, so `show` answers `Failed` there. [The device example](examples/device.rs)
+has a button for each call. `test.py` runs it against stand-ins for the two
+browser objects.
 
 ## Log to the console
 

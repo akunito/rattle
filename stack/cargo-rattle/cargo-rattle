@@ -7,13 +7,23 @@ A package is a .zip archive of source files with a manifest, `Rattle.json`.
 Nothing in it runs when it is fetched: Bazel reads the manifest as data, checks
 the archive's sha256, and proves the crates from their source (rattle/bazel/
 crates.bzl, by AlxcBTW). This command is the other half: it packs a folder
-into the archive an author uploads, and adds an archive to a program by URL.
-There is no index yet, so `add` takes a URL; `cargo rattle add http` comes with the
-index (rfcs/0000-packages.md, step 5).
+into the archive an author uploads, and adds an archive to a program by URL or, from
+the index, by name (`cargo rattle add http`, rfcs/0000-packages.md, step 5).
 
+  cargo rattle new PATH         start a package in a new folder (--lib for a library)
+  cargo rattle init [PATH]      start a package in the folder you are in
+  cargo rattle build            build the package with its dependencies (no proofs)
+  cargo rattle run [-- ARGS]    build the program and run it
+  cargo rattle check            check the package and make no program
+  cargo rattle clean            remove target/
   cargo rattle pack [FOLDER]    make NAME-VERSION.zip from a folder; print its sha256
   cargo rattle add URL          download an archive, check its sha256, read the
                                 manifest inside, and write the dependency entry
+  cargo rattle add NAME[@VERSION]
+                                write the entry that the index has for a package
+  cargo rattle remove NAME...   take dependencies out of Rattle.json, as `cargo remove`
+  cargo rattle add --path DIR   use the package in a folder, in place of any other
+                                version of it
   cargo rattle proof-status     render the verdict table: what proved what
   cargo rattle metadata [FOLDER]
                                 print the package and its dependencies as JSON,
@@ -34,7 +44,13 @@ index (rfcs/0000-packages.md, step 5).
                                 build the program of a Bazel module, install it into
                                 ROOT/bin; --list shows what is installed
   cargo rattle uninstall NAME   remove a program that install put there
+  cargo rattle toolchain install|link|list|default|show|which|uninstall
+                                keep several compilers and choose one, as rustup does;
+                                rattle-toolchain.toml pins one for a folder
   cargo rattle fuzz list|run|tmin   fuzz the programs in fuzz/fuzz_targets/, as `cargo fuzz` does
+
+Short names for commands and other indexes (--registry NAME) are read from
+`.rattle/config.toml`, as Cargo reads `.cargo/config.toml`.
 
 Installed on PATH as `cargo-rattle`, Cargo runs it for `cargo rattle ...`, as it
 does every `cargo-NAME` program, and passes `rattle` as the first argument.
@@ -44,17 +60,21 @@ import argparse
 import base64
 import fnmatch
 import hashlib
+import hmac
 import io
 import json
+import lzma
 import math
 import os
 import posixpath
 import random
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import tomllib
@@ -62,8 +82,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 VERSION = "0.1.0"
@@ -74,7 +95,7 @@ MOST_BYTES = 32 << 20
 # A package name: lowercase letters and digits, starting with a letter. What
 # crates.bzl accepts. Dashes (the rattle-* repo convention) are refused there,
 # so a package is named by its crate, not by its repo.
-_NAME_OK = re.compile(r"^[a-z][a-z0-9]*$")
+_NAME_OK = re.compile(r"^[a-z][a-z0-9]*\Z")  # `$` would let a last newline by
 # Build wiring, in lowercase, the files crates.bzl's _sources refuses inside a
 # crate folder (it regenerates the build file from the manifest, so a package
 # carries none). Plus .git. Everything else is package content and goes in.
@@ -112,6 +133,61 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+# A project that was cloned or unpacked can bring links: what is written through one lands
+# in another place of the user's disk, and what is read through one is not the project's.
+# So a command writes below the project only where no link is on the way.
+
+def is_link(path):
+    """Whether `path` itself is a symbolic link, or a junction (Windows). A path that is not
+    there is none."""
+    try:
+        found = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(found.st_mode) or getattr(found, "st_reparse_tag", 0) == 0xA0000003
+
+
+def own_path(path, root, why="nothing is written through one: put a file or a folder of the "
+             "project in its place"):
+    """`path`, which has to be below `root`, or die if it or a folder between the two is a link."""
+    path, at = Path(path), Path(root)
+    for part in path.relative_to(root).parts:  # from the top, so nothing is asked through a link
+        at = at / part
+        if is_link(at):
+            die("%s is a link, and %s" % (at, why))
+    return path
+
+
+def own_file(path, root):
+    """`own_path` for a file that is about to be written: a pipe or a device is refused too."""
+    own_path(path, root)
+    if path.exists() and not path.is_file():
+        die("%s is not a file, so it cannot be written" % path)
+    return path
+
+
+def write_own(path, root, text):
+    """Write `text` (as UTF-8, with the line ends that it has) or bytes to a file of the project."""
+    own_file(path, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text if type(text) is bytes else text.encode("utf-8"))
+
+
+def named_folder(text):
+    """The folder that an argument names, resolved. A relative one is a place in the current
+    folder, so no link may be on the way to it; an absolute one is taken as it is."""
+    if not os.path.isabs(text):
+        here = Path.cwd()
+        path = Path(os.path.normpath(here / text))
+        if here in path.parents:
+            own_path(path, here, "a command writes only below the current folder there: name the "
+                     "folder that it leads to by its absolute path")
+    return Path(text).resolve()
+
+
+_IN_SOURCES = "a build reads only the files of the project: put what it leads to in its place"
+
+
 def read_json(path):
     with open(path, "rb") as f:
         return json.load(f)
@@ -136,8 +212,8 @@ def package_manifest(folder):
         return read_json(bt), False
     rt = folder / "rattle.toml"
     if not rt.exists():
-        die("no %s and no rattle.toml in %s — run `cargo rattle new`, or write a %s"
-            % (MANIFEST, folder, MANIFEST))
+        die("no %s and no rattle.toml in %s — write a %s (a package: its name, version and "
+            "crates)" % (MANIFEST, folder, MANIFEST))
     with open(rt, "rb") as f:
         t = tomllib.load(f)
     pkg = t.get("package", {})
@@ -169,14 +245,23 @@ def pack_folder(folder):
     manifest, synth = package_manifest(folder)
     name = manifest.get("name")
     version = manifest.get("version")
-    if not name or not version:
-        die("the manifest needs a name and a version")
-    if not _NAME_OK.match(name):
+    if not name or not version or type(name) is not str or type(version) is not str:
+        die("the manifest needs a name and a version, both as texts")
+    if not _NAME_OK.fullmatch(name):
         die("package name %r is not a package name (lowercase letters and "
             "digits, starting with a letter) — name the package by its crate, "
             "not by its repo" % name)
+    # The version is part of the archive's file name, so it is checked before anything is
+    # written: a `/` in it would make the name a path. Whether it is three numbers is the
+    # index's rule (`vers-form`), which `publish` reports.
+    if not re.fullmatch(r"[0-9A-Za-z._+-]+", version):
+        die("version %r is not a version: it has to be three numbers, like 0.1.0, and no "
+            "slash, space or other character that a file name cannot have" % version)
     top = "%s-%s" % (name, version)
     out = Path(top + ".zip")
+    own_file(Path.cwd() / out, Path.cwd())
+    in_package = "a package holds files and folders only: put what it leads to in its place"
+    own_path(folder / MANIFEST, folder, in_package)
 
     # The bytes of an archive depend on the folder's contents and on nothing else:
     # not on the files' times or modes (a fresh checkout has new times, and Windows
@@ -190,8 +275,16 @@ def pack_folder(folder):
     # stored size, which is what a user downloads.
     members = []
     for path in folder.rglob("*"):
-        if path.is_dir() or _skip(path, folder) or path == folder / MANIFEST:
+        if _skip(path, folder) or path == folder / MANIFEST:
             continue  # the manifest is written first, from what we just read
+        if path.parent == folder and is_link(path) and (
+                path.name == "target" or path.name.startswith("bazel-")):
+            continue  # build output, which is no part of a package: Bazel makes these links
+        own_path(path, folder, in_package)
+        if path.is_dir():
+            continue
+        if not path.is_file():  # reading a pipe would never end
+            die("%s is neither a file nor a folder, and a package holds nothing else" % path)
         # The archive being written, and an earlier one of this package beside it,
         # are no part of the package: packing "." in the package folder would
         # otherwise put the archive inside itself.
@@ -230,32 +323,166 @@ def cmd_pack(args):
     print("  upload it to a release, then: cargo rattle add <its-url>")
 
 
+def write_program_entry(name, entry):
+    """Put `entry` into the `packages` of ./Rattle.json under `name`, as `add` does."""
+    prog = Path.cwd() / PROGRAM_MANIFEST
+    prog_manifest = read_json(prog) if prog.exists() else {"packages": {}}
+    prog_manifest.setdefault("packages", {})[name] = entry
+    write_own(prog, prog.parent, json.dumps(prog_manifest, indent=2) + "\n")
+
+
+def add_from_index(args):
+    """`add NAME` and `add NAME@VERSION`: the entry is the index's record of the version,
+    the newest one that is not yanked when none is named. The url and sha256 are the
+    record's, so nothing is downloaded; `vendor` and the build check the archive against
+    that sha256."""
+    name, at, wanted = args.url.partition("@")
+    if not _INDEX_NAME.fullmatch(name) or (at and not _VERS.fullmatch(wanted)):
+        die("add takes the archive's URL (https:// or file:///), or a package name from "
+            "the index, like `tiny` or `tiny@0.1.0`, not %r" % args.url)
+    file = read_package(IndexSource(args.index), name)
+    if file is None:
+        raise Refusal("add-unknown", "the index has no package %s (`cargo rattle search` "
+                      "looks for one)" % q(name))
+    if at:
+        record = _release(file, wanted)
+        if record is None:
+            raise Refusal("add-unknown", "%s has no version %s in the index (it has %s)"
+                          % (name, wanted, ", ".join(sorted(
+                              (v for v in file.versions if type(v) is str and _VERS.fullmatch(v)),
+                              key=_number))))
+        if wanted in file.yanked:
+            print("cargo rattle: warning: %s %s is yanked; a yanked version is not "
+                  "recommended" % (name, wanted))
+    else:
+        usable = [v for v in file.versions if _usable(file, v)]
+        if not usable:
+            raise Refusal("add-yanked", "every version of %s is yanked or unreadable; name "
+                          "one with %s@VERSION if you must" % (name, name))
+        record = _release(file, max(usable, key=_number))
+    entry = _record_entry(record, name)
+    requires = _record_requires(record, name)
+    write_program_entry(name, entry)
+    print("cargo rattle: added %s %s, from the index" % (name, entry["version"]))
+    print("  sha256: %s" % entry["sha256"])
+    if requires:
+        print("  note: it requires %s; `cargo rattle update` adds what is missing"
+              % ", ".join("%s %s" % kv for kv in sorted(requires.items())))
+    print("  wrote the entry into %s; nothing was downloaded, and `cargo rattle vendor` or "
+          "the build checks the archive against this sha256" % PROGRAM_MANIFEST)
+
+
+def refuse_add_at_workspace_root():
+    """`add` writes `packages` into the manifest here, and a workspace root holds only
+    `workspace`: refuse before the package is resolved or the manifest is changed."""
+    prog = Path.cwd() / PROGRAM_MANIFEST
+    if not prog.is_file():
+        return
+    try:
+        data = read_json(prog)
+    except (OSError, ValueError):
+        return  # the command that reads it reports what is wrong with it
+    if type(data) is dict and "workspace" in data:
+        die("%s is a workspace root: run `cargo rattle add` in a member folder" % prog)
+
+
+def cmd_add_any(args):
+    """`add`: an archive URL, a package name of the index, or --path DIR."""
+    if (args.url is None) == (args.path is None):
+        die("add takes the archive's URL, or --path DIR for a folder, and one of the two")
+    refuse_add_at_workspace_root()
+    if args.path is not None:
+        return add_folder(args.path)
+    if re.match(r"^(https://|file:///)", args.url):
+        return cmd_add(args)
+    return add_from_index(args)
+def _text_field(manifest, key, where):
+    value = manifest.get(key) if type(manifest) is dict else None
+    if type(value) is not str or not value:
+        die("%s has no `%s`, or it is not a text" % (where, key))
+    return value
+
+
+def add_folder(given):
+    """`add --path DIR`: the entry names a folder of this machine. `packages` is one list for
+    the whole graph, so this replaces the package for everything that uses it, as `[patch]`
+    does in Cargo. Bazel reads the folder's own Rattle.json, so the folder needs one."""
+    here = Path.cwd().resolve()
+    folder = Path(given).resolve()
+    file = folder / MANIFEST
+    if folder == here:
+        die("%s is the folder of the program itself" % folder)
+    if not file.is_file():
+        die("%s has no %s, which a build reads from a package's folder" % (folder, MANIFEST))
+    try:
+        manifest = read_json(file)
+    except (OSError, ValueError) as e:
+        die("%s is not valid JSON: %s" % (file, e))
+    name = _text_field(manifest, "name", file)
+    version = _text_field(manifest, "version", file)
+    if not _NAME_OK.match(name):
+        die("%s names the package %r; a build takes lowercase letters and digits, starting "
+            "with a letter" % (file, name))
+    if type(manifest.get("crates")) is not dict or not manifest["crates"]:
+        die("%s has no `crates`, so it is not a package that a build can use" % file)
+    try:
+        # From the folder of the program's manifest, with `/`, as crates.bzl reads it.
+        path = Path(os.path.relpath(folder, here)).as_posix()
+    except ValueError:
+        die("%s is on another drive than %s, and an entry holds a relative path"
+            % (folder, here))
+
+    prog = here / PROGRAM_MANIFEST
+    try:
+        program = read_json(prog) if prog.exists() else {}
+    except (OSError, ValueError) as e:
+        die("%s is not valid JSON: %s" % (prog, e))
+    if type(program) is not dict or type(program.setdefault("packages", {})) is not dict:
+        die("%s has to be a JSON object, and its `packages` too" % prog)
+    old = program["packages"].get(name)
+    new = {"version": version, "path": path}
+    if old == new:
+        print("cargo rattle: %s %s is %s already" % (name, version, path))
+        return
+    program["packages"][name] = new
+    write_own(prog, here, json.dumps(program, indent=2) + "\n")
+    print("cargo rattle: added %s %s (%s)" % (name, version, path))
+    if type(old) is dict:
+        print("  it replaces %s %s (%s) for every package that uses it"
+              % (name, old.get("version"), old.get("path") or old.get("url")))
+        if "url" in old:
+            print("  to go back: cargo rattle add %s" % old["url"])
+    print("  a build reads the folder as it is: there is no sha256 to check")
+
+
 def cmd_add(args):
     url = args.url
     if not re.match(r"^(https://|file:///)", url):
         die("add takes the archive's URL (https:// or file:///), not %r — an "
             "index comes later, so until then give the URL, not a name" % url)
-    with tempfile.TemporaryDirectory() as tmp:
-        archive = Path(tmp) / "package.zip"
-        if url.startswith("file:///"):
-            shutil.copyfile(file_url_path(url), archive)
-        else:
-            urllib.request.urlretrieve(url, archive)
-        size = archive.stat().st_size
-        if size > MOST_BYTES:
-            die("the archive is %d bytes; a package can have %d" % (size, MOST_BYTES))
-        digest = sha256_file(archive)
+    if url.startswith("file:///"):
+        path = Path(file_url_path(url))
         try:
-            with zipfile.ZipFile(archive) as z:
-                names = z.namelist()
-                inner = next((n for n in names if n.endswith("/" + MANIFEST)), None)
-                if inner is None:
-                    die("the archive has no %s inside its top folder" % MANIFEST)
-                manifest = json.loads(z.read(inner))
-        except zipfile.BadZipFile:
-            die("%s is not a zip archive" % url)
-        except json.JSONDecodeError as e:
-            die("the %s inside %s is not valid JSON: %s" % (MANIFEST, url, e))
+            if path.stat().st_size > MOST_BYTES:
+                die("the archive is %d bytes; a package can have %d"
+                    % (path.stat().st_size, MOST_BYTES))
+            data = path.read_bytes()
+        except OSError as e:
+            die("could not read %s: %s" % (url, e))
+    else:
+        # fetch has a time limit and a size limit, and says why a download failed.
+        try:
+            data = fetch(url, MOST_BYTES)
+        except Refusal as refusal:
+            die("refused (%s): %s" % (refusal.code, refusal.detail))
+    digest = hashlib.sha256(data).hexdigest()
+    # The rules that `publish` and `vendor` apply, so that `add` does not write an entry
+    # that `vendor` would refuse: one top folder NAME-VERSION, names that no system reads
+    # differently, no link, a manifest of the right form.
+    try:
+        manifest = read_archive_manifest(data)
+    except Refusal as refusal:
+        die("refused (%s): %s" % (refusal.code, refusal.detail))
     name, version = manifest.get("name"), manifest.get("version")
     if not name or not version:
         die("the manifest inside has no name/version")
@@ -264,12 +491,114 @@ def cmd_add(args):
     prog_manifest = read_json(prog) if prog.exists() else {"packages": {}}
     prog_manifest.setdefault("packages", {})[name] = {
         "version": version, "url": url, "sha256": digest}
-    prog.write_text(json.dumps(prog_manifest, indent=2) + "\n",
-                    encoding="utf-8", newline="\n")
+    write_own(prog, prog.parent, json.dumps(prog_manifest, indent=2) + "\n")
     print("cargo rattle: added %s %s" % (name, version))
     print("  sha256: %s" % digest)
     print("  wrote the entry into %s; Bazel fetches the archive and checks the"
           " hash at build time, so nothing here has to be believed" % PROGRAM_MANIFEST)
+
+
+def _removal_manifest(args):
+    """(manifest file, workspace or None) that `remove` changes: the one here, or that of
+    the workspace member that `-p` names. One file, as `cargo remove` changes one."""
+    here = Path.cwd()
+    if not (here / MANIFEST).is_file():
+        die("no %s in %s" % (MANIFEST, here))
+    found = locate(here)
+    if found is None:
+        name = _json_object(here / MANIFEST).get("name")
+        if args.package is not None and args.package != name:
+            die("no package %s here: %s is not in a workspace" % (q(args.package), here))
+        return here / MANIFEST, None
+    ws, member = found
+    if args.package is not None:
+        member = next((m for m in ws.members if m.name == args.package), None) or \
+            next((m for m in ws.members if m.path == args.package), None)
+        if member is None:
+            die("no member %s in the workspace %s; its members are: %s"
+                % (q(args.package), ws.root, ", ".join(m.label for m in ws.members)))
+    if member is None:
+        die("this is the root of a workspace, which lists no packages: name the member to "
+            "change with -p; its members are: %s" % ", ".join(m.label for m in ws.members))
+    return member.manifest_path, ws
+
+
+def cmd_remove(args):
+    """Take packages out of `packages` and `requires`, or change nothing at all. An entry
+    that another listed package needs stays, since a build would stop without it."""
+    path, ws = _removal_manifest(args)
+    data = _json_object(path)
+    packages, requires = data.get("packages", {}), data.get("requires", {})
+    for key, value in (("packages", packages), ("requires", requires)):
+        if type(value) is not dict:
+            die("`%s` of %s has to be an object" % (key, path))
+    names = list(dict.fromkeys(args.name))
+    absent = [n for n in names if n not in packages and n not in requires]
+    if absent:
+        listed = sorted(set(packages) | set(requires))
+        die("%s has no dependency %s; it lists %s. Nothing was changed"
+            % (path, ", ".join(q(n) for n in absent), ", ".join(listed) or "none"))
+
+    # What each package that stays requires: from its own manifest if that is on this
+    # machine, else from the lock file, if it is about the same version and source.
+    archives = Path(args.archives) if args.archives else None
+    old = _read_lock(lock_folder(path.parent) / LOCK_FILE)
+    known = {p["name"]: p for p in old["packages"]} if old else None
+    graph = _lock_from_graph(read_graph(path.parent, archives), known, False)[0]
+    needs = {p["name"]: p["requires"] for p in graph["packages"] if p["name"] in packages}
+
+    # An entry stays while a package that stays needs it. Keeping one can keep another.
+    gone = {n for n in names if n in packages}
+    while True:
+        kept = {n for n in gone if any(n in (needs.get(p) or {}) for p in packages
+                                       if p not in gone)}
+        if not kept:
+            break
+        gone -= kept
+    users = {n: sorted(p for p in packages if p not in gone and p != n
+                       and n in (needs.get(p) or {})) for n in names}
+    # Only `requires` can lose a name that is still needed; with no such line there is
+    # nothing to take away.
+    stuck = [n for n in names if n not in gone and n not in requires]
+    if stuck:
+        die("other packages still need %d of these; remove them too, or keep it. Nothing "
+            "was changed:\n%s" % (len(stuck), "\n".join(
+                "  %s is required by %s" % (n, ", ".join(users[n])) for n in stuck)))
+
+    lines = []
+    for name in names:
+        where = [k for k, has in (("packages", name in gone), ("requires", name in requires))
+                 if has]
+        lines.append("cargo rattle: removing %s from %s"
+                     % (name, " and ".join("`%s`" % k for k in where)))
+        if name in packages and name not in gone:
+            lines.append("  it stays in `packages`: %s requires it" % ", ".join(users[name]))
+    for name in gone:
+        del packages[name]
+    for name in names:
+        requires.pop(name, None)
+    unknown = sorted(p for p in packages if needs.get(p) is None)
+    if gone and unknown:
+        lines.append("cargo rattle: warning: what %s requires is not known here, so it may "
+                     "still need what was removed; --archives or `cargo rattle lock` can tell"
+                     % ", ".join(unknown))
+    freed = {d for n in gone for d in (needs.get(n) or {}) if d in packages}
+    unused = sorted(d for d in freed if d not in requires
+                    and not any(d in (needs.get(p) or {}) for p in packages))
+    if unused and not unknown:
+        lines.append("cargo rattle: note: no listed package requires %s any more; if you do "
+                     "not use it either, remove it too" % ", ".join(unused))
+    for line in lines:
+        print(line)
+    if args.dry_run:
+        print("cargo rattle: warning: not writing %s, because of --dry-run" % MANIFEST)
+        return
+    write_own(path, ws.root if ws else path.parent, json.dumps(data, indent=2) + "\n")
+    print("cargo rattle: wrote %s" % (path.relative_to(ws.root).as_posix() if ws else path.name))
+    if gone:
+        print("  take it out of `use_repo` in MODULE.bazel and out of `deps` too, if it is there")
+    if old is not None:
+        print("  %s is not changed: run `cargo rattle lock`" % LOCK_FILE)
 
 
 def cmd_proof_status(args):
@@ -385,17 +714,20 @@ def _archive_manifest(path, sha256):
             return None, "unreadable", "the archive is over %d bytes" % MOST_BYTES
         if sha256_file(path) != sha256:
             return None, "sha256-mismatch", "%s has another sha256" % path.name
-        with zipfile.ZipFile(path) as z:
-            inner = [i for i in z.infolist()
-                     if re.fullmatch(r"[^/]+/" + re.escape(MANIFEST), i.filename)]
-            if len(inner) != 1 or inner[0].file_size > MOST_MANIFEST:
-                return None, "unreadable", "no one %s in the top folder" % MANIFEST
-            manifest = json.loads(z.read(inner[0]))
-    except (OSError, ValueError, zipfile.BadZipFile) as e:
+        return read_archive_manifest(path.read_bytes()), "archive", None
+    except Refusal as refusal:
+        return None, "unreadable", "%s: %s" % (path.name, refusal.detail)
+    except OSError as e:
         return None, "unreadable", "%s: %s" % (path.name, e)
-    if type(manifest) is not dict:
-        return None, "unreadable", "the %s is not a JSON object" % MANIFEST
-    return manifest, "archive", None
+
+
+def _entry_problem(name, version):
+    """Why an entry of `packages` cannot name an archive, or None. Its name and its version
+    go into the name of a file, so no path may be made of them."""
+    if _NAME_OK.fullmatch(name) and _VERS.fullmatch(version):
+        return None
+    return ("a name has only lowercase letters and digits, and a version three numbers, as in "
+            "1.2.3, not %r %r" % (name, version))
 
 
 def _load_dependency(name, entry, base, archives, problems):
@@ -419,7 +751,12 @@ def _load_dependency(name, entry, base, archives, problems):
     elif type(entry.get("url")) is str and type(entry.get("sha256")) is str:
         url = entry["url"]
         info["source"] = {"kind": "url", "url": url, "sha256": entry["sha256"]}
-        if url.startswith("file:///"):
+        why = _entry_problem(name, entry["version"])
+        if why:
+            info["status"] = "unreadable"
+            problems.append({"package": name, "message": why})
+            candidate = None
+        elif url.startswith("file:///"):
             candidate = Path(urllib.request.url2pathname(urllib.parse.urlparse(url).path))
         elif archives is not None:
             candidate = archives / ("%s-%s.zip" % (name, entry["version"]))
@@ -1090,7 +1427,7 @@ def _fresh_lock(folder, archives, offline, fetch, known, comparing=False):
                     continue
                 entry = {"version": node["version"], "url": node["source"]["url"],
                          "sha256": node["source"]["sha256"]}
-                body, why = _vendor_fetch(node["name"], entry, archives, offline, tmp)
+                body, why = _vendor_fetch(node["name"], entry, archives, offline)
                 if body is None:
                     # Offline, the old lock may still say what is required.
                     if not (offline and known is not None):
@@ -1157,10 +1494,11 @@ def cmd_lock(args):
     known = {p["name"]: p for p in old["packages"]} if old else None
     lock = _fresh_lock(folder, archives, args.offline, True, known)
     text = _lock_text(lock)
+    own_file(path, path.parent)
     if path.is_file() and path.read_text(encoding="utf-8") == text:
         print("cargo rattle: %s is unchanged (%d package(s))" % (path.name, len(lock["packages"])))
         return
-    path.write_text(text, encoding="utf-8", newline="\n")
+    write_own(path, path.parent, text)
     print("cargo rattle: wrote %s (%d package(s))" % (path.name, len(lock["packages"])))
 
 
@@ -1179,11 +1517,14 @@ VENDOR_FOLDER = "vendor"
 CHECKSUM_FILE = ".cargo-checksum.json"
 
 
-def _vendor_fetch(name, entry, archives, offline, tmp):
+def _vendor_fetch(name, entry, archives, offline):
     """(bytes, None) of the archive that an entry names, or (None, why). The
     archive is taken from a `file:///` url, then from NAME-VERSION.zip in the
-    `archives` folder, then downloaded (unless `offline`). Its sha256 has to be
-    the entry's."""
+    `archives` folder, then downloaded (unless `offline`), with the limits of
+    `fetch`. Its sha256 has to be the entry's. Nothing is written."""
+    why = _entry_problem(name, entry["version"])
+    if why:
+        return None, why
     url = entry["url"]
     spelled = "%s-%s.zip" % (name, entry["version"])
     if url.startswith("file:///"):
@@ -1193,17 +1534,18 @@ def _vendor_fetch(name, entry, archives, offline, tmp):
     elif offline:
         return None, "its archive is not here and --offline allows no download of %s" % url
     elif url.startswith("https://"):
-        source = Path(tmp) / spelled
-        try:
-            urllib.request.urlretrieve(url, source)
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            return None, "could not download %s: %s" % (url, e)
+        source = None
     else:
         return None, "its url has to start with https:// or file:///, not %s" % q(url)
     try:
-        if source.stat().st_size > MOST_BYTES:
+        if source is None:
+            data = fetch(url, MOST_BYTES)
+        elif source.stat().st_size > MOST_BYTES:
             return None, "%s is over %d bytes" % (source.name, MOST_BYTES)
-        data = source.read_bytes()
+        else:
+            data = source.read_bytes()
+    except Refusal as refusal:
+        return None, "could not download %s: %s" % (url, refusal.detail)
     except OSError as e:
         return None, "could not read %s: %s" % (source, e)
     digest = hashlib.sha256(data).hexdigest()
@@ -1218,20 +1560,23 @@ def _vendor_unpack(data, name, version, stage):
     names, no link, a manifest that says the same name and version) and write
     the files below that folder into `stage`. None, or why not."""
     try:
-        manifest = read_archive_manifest(data)
+        manifest, files = read_archive(data)
     except Refusal as refusal:
         return "the archive is refused (%s): %s" % (refusal.code, refusal.detail)
     if manifest.get("name") != name or manifest.get("version") != version:
         return ("its manifest says %s %s, but the entry names %s %s"
                 % (q(manifest.get("name")), q(manifest.get("version")), name, version))
-    prefix = "%s-%s/" % (name, version)
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        for info in z.infolist():
-            if info.filename.endswith("/"):
-                continue
-            target = stage / info.filename[len(prefix):]
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(z.read(info))
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for rel, info in files:
+                target = stage.joinpath(*rel.split("/"))
+                if ".." in target.parts or stage not in target.parents:  # the names are checked: never so
+                    return "the entry %s leaves the folder of the package" % q(rel)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with open(target, "xb") as out:
+                    out.write(entry_bytes(z, info))
+    except _ZIP_ERRORS as e:
+        return "the archive cannot be read: %s" % e
     return None
 
 
@@ -1254,11 +1599,20 @@ def _same_files(a, b):
         left[k].read_bytes() == right[k].read_bytes() for k in left)
 
 
+def no_program_manifest(given, path):
+    """Why a command that reads a program's Rattle.json cannot: `given` is --manifest-path."""
+    if given is None:
+        return ("there is no %s in this folder (%s): run the command in the folder of your "
+                "program, where `cargo rattle add` makes one, or name the file with "
+                "--manifest-path" % (MANIFEST, Path.cwd()))
+    return "--manifest-path has to be a %s that exists, not %s" % (MANIFEST, path)
+
+
 def cmd_vendor(args):
     manifest_file = Path(args.manifest_path or MANIFEST)
     if manifest_file.name != MANIFEST or not manifest_file.is_file():
-        die("--manifest-path has to be a %s that exists, not %s" % (MANIFEST, manifest_file))
-    base = manifest_file.resolve().parent
+        die(no_program_manifest(args.manifest_path, manifest_file))
+    base = manifest_file.parent.resolve()  # its own folder, also when the manifest is a link
     found = locate(base)
     if found is not None:
         # All members, one folder: the paths are those from the root of the workspace.
@@ -1270,7 +1624,7 @@ def cmd_vendor(args):
         members = None
         if type(packages) is not dict:
             die("`packages` of %s has to be an object" % manifest_file)
-    out = Path(args.path or VENDOR_FOLDER).resolve()
+    out = named_folder(args.path or VENDOR_FOLDER)
     archives = Path(args.archives) if args.archives else None
     offline = args.offline or args.frozen
     if args.locked or args.frozen:
@@ -1310,7 +1664,7 @@ def cmd_vendor(args):
         for name, entry in todo:
             if any(p[0] == name for p in problems):
                 continue
-            body, why = _vendor_fetch(name, entry, archives, offline, tmp)
+            body, why = _vendor_fetch(name, entry, archives, offline)
             if body is not None:
                 stage = Path(tmp) / "stage" / name
                 stage.mkdir(parents=True)
@@ -1919,16 +2273,52 @@ def central_names(data):
     return names
 
 
+# What Python's zip reader raises for an archive that is damaged, or packed in a way it does not know.
+_ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, struct.error, EOFError, ValueError, RuntimeError)
+
+
+def _has_unicode_path(extra):
+    """Whether an entry's extra field has a Unicode path (0x7075), a second name that some readers
+    take in place of the first (Python does, from 3.13 on). The index refuses it as well."""
+    at = 0
+    while at + 4 <= len(extra):
+        ident, length = struct.unpack_from("<HH", extra, at)
+        if ident == 0x7075:
+            return True
+        at += 4 + length
+    return False
+
+
+def entry_bytes(z, info):
+    """The bytes of one entry, read up to the size that the directory gives and one more: a deflate
+    stream can hold a thousand times what its entry says, and `ZipFile.read` would make all of it."""
+    with z.open(info) as f:
+        data = f.read(info.file_size + 1)
+    if len(data) != info.file_size:
+        raise zipfile.BadZipFile("the entry %s has another size than the archive says" % q(info.filename))
+    return data
+
+
 def read_archive_manifest(data):
-    """The manifest of an archive's bytes: the file `NAME-VERSION/Rattle.json` of its
-    one top folder. The names in the archive are checked too."""
+    """The manifest of an archive's bytes (see `read_archive`)."""
+    return read_archive(data)[0]
+
+
+def read_archive(data):
+    """(manifest, files) of an archive's bytes: the manifest is `NAME-VERSION/Rattle.json` of its one top
+    folder, and `files` has every file by its path below that folder, as (path, entry). These are the
+    names that were checked. Whoever writes or compares files takes them from here, and never from
+    `infolist()`, which can give an entry another name than the one that was checked."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             infos = z.infolist()
             names = central_names(data)
-            if names is not None and len(names) == len(infos):
-                for info, name in zip(infos, names):
-                    info.filename = name
+            if names is None or len(names) != len(infos):
+                raise Refusal("zip-structure", "the names in the archive's directory cannot be read "
+                              "in one way only")
+            read_as = [info.filename for info in infos]
+            for info, name in zip(infos, names):
+                info.filename = name
             inner = [i for i in infos if i.filename.count("/") == 1
                      and i.filename.endswith("/" + MANIFEST)]
             if len(inner) != 1:
@@ -1939,9 +2329,13 @@ def read_archive_manifest(data):
             if info.file_size > MOST_MANIFEST:
                 raise Refusal("manifest-form", "the manifest has more than %d bytes"
                               % MOST_MANIFEST)
-            raw = z.read(info)
-    except zipfile.BadZipFile:
-        raise Refusal("zip-bad", "the file is not a zip archive") from None
+            for it in infos:
+                if it.flag_bits & 0x41 or it.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise Refusal("zip-feature", "the entry %s is encrypted, or packed in another way than "
+                                  "stored or deflate" % q(it.filename))
+            raw = entry_bytes(z, info)
+    except _ZIP_ERRORS:
+        raise Refusal("zip-bad", "the file is not a zip archive that can be read") from None
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -1952,7 +2346,12 @@ def read_archive_manifest(data):
         raise Refusal("manifest-identity", "the folder is %s, and the manifest is for %s "
                       "%s" % (q(top), q(name), q(vers)))
     check_archive_names(infos, name, vers)
-    return manifest
+    for info, other in zip(infos, read_as):
+        if _has_unicode_path(info.extra) or other.replace("\\", "/") != info.filename:
+            raise Refusal("zip-feature", "the entry %s has a second name, %s: readers differ on which "
+                          "one they take" % (q(info.filename), q(other)))
+    return manifest, [(info.filename[len(top) + 1:], info) for info in infos
+                      if not info.filename.endswith("/")]
 
 
 # --- Reading the index, and the network.
@@ -2000,6 +2399,10 @@ class IndexSource:
         self.local = not where.startswith("https://")
         if not self.local and not where.endswith("/"):
             self.where += "/"
+        if self.local and not Path(where).is_dir():
+            raise Refusal("index-missing", "%s is not a folder: the index is a checkout of "
+                          "openrattleorg/crates-index, or the https:// address that serves "
+                          "its files" % q(where, 100))
 
     def read(self, rel):
         """The bytes of a file of the index, or None if there is none."""
@@ -2102,17 +2505,151 @@ def read_reserved(index):
     return read_lines(data, "reserved.txt")
 
 
+# --- Settings: `.rattle/config.toml`, as Cargo has `.cargo/config.toml`. Read from the
+# folder you are in and every folder above it, then from your home folder; the nearest
+# file wins, key by key. It names other indexes and gives commands short names. A build
+# never reads it: what it chooses ends up in Rattle.json, as a url and a sha256.
+
+CONFIG_FILE = (".rattle", "config.toml")
+# The tables that are read, and the keys of each (None: any name).
+CONFIG_TABLES = {"alias": None, "registry": ("default",), "registries": None}
+
+
+def config_files(folder, home):
+    """The settings files that count in FOLDER, the nearest first."""
+    folder = Path(folder).resolve()
+    folders = [folder] + list(folder.parents)
+    if home is not None and Path(home).resolve() not in folders:
+        folders.append(Path(home).resolve())
+    return [f for f in (d.joinpath(*CONFIG_FILE) for d in folders) if f.is_file()]
+
+
+def _home():
+    try:
+        return Path.home()
+    except RuntimeError:
+        return None
+
+
+class ProjectAlias(list):
+    """The words of an alias from a settings file that is not in the home folder: it may have come
+    with a project, so `check_alias` limits what it can stand for."""
+    path = None
+
+
+def check_alias(name, words):
+    """Die when an alias of a project leaves the project, chooses the compiler that runs, sends
+    something in the user's name, or changes what is installed. What the user types is theirs."""
+    bad = words[0] if words[0] in ("install", "uninstall", "toolchain") else None
+    for word in words:
+        option, _, value = word.partition("=")
+        place = PureWindowsPath(value if word.startswith("-") else word)  # reads both kinds of path
+        if place.drive or place.root or ".." in place.parts or str(place).startswith("~") or \
+                len(option) > 2 and any(o.startswith(option) for o in ("--compiler", "--submit")):
+            bad = bad or word
+    if bad is not None:
+        die("the alias `%s` of %s has %s: an alias that can come with a project may not name a place "
+            "outside it, a compiler, --submit, or a command that installs. Type the whole command, "
+            "or put the alias into .rattle/config.toml of your home folder" % (name, words.path, q(bad)))
+
+
+def read_config(folder, home):
+    """{"alias": {NAME: [ARG...]}, "registries": {NAME: INDEX}, "default": NAME or None}
+    from the settings files of FOLDER, or die with the file and the key that is wrong. An
+    unknown key gets a warning, as in Cargo."""
+    config = {"alias": {}, "registries": {}, "default": None}
+    own = None if home is None else Path(home).resolve().joinpath(*CONFIG_FILE)
+    for path in config_files(folder, home):
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            die("%s cannot be read as TOML: %s" % (path, e))
+        for table, keys in sorted(CONFIG_TABLES.items()):
+            if type(data.get(table, {})) is not dict:
+                die("`%s` of %s has to be a table" % (table, path))
+            data.setdefault(table, {})
+            if keys is not None:
+                for key in sorted(set(data[table]) - set(keys)):
+                    _config_warning(path, "%s.%s" % (table, key))
+        for key in sorted(set(data) - set(CONFIG_TABLES)):
+            _config_warning(path, key)
+        for name, value in data["alias"].items():
+            words = value.split() if type(value) is str else value
+            if type(words) is not list or not words or any(type(w) is not str for w in words):
+                die("`alias.%s` of %s has to be a text or a list of texts, and not empty"
+                    % (name, path))
+            if name not in config["alias"]:
+                config["alias"][name] = words if path == own else ProjectAlias(words)
+                if path != own:
+                    config["alias"][name].path = path
+        for name, value in data["registries"].items():
+            index = value.get("index") if type(value) is dict else None
+            if type(index) is not str or not index:
+                die("`registries.%s` of %s needs an `index`, a text: a folder or an https:// "
+                    "address" % (name, path))
+            for key in sorted(set(value) - {"index"}):
+                _config_warning(path, "registries.%s.%s" % (name, key))
+            if "://" not in index:
+                # From the folder that holds `.rattle`, as Cargo reads a path in its file.
+                index = str(path.parent.parent / index)
+            config["registries"].setdefault(name, index)
+        default = data["registry"].get("default")
+        if default is not None and type(default) is not str:
+            die("`registry.default` of %s has to be a text" % path)
+        if config["default"] is None:
+            config["default"] = default
+    return config
+
+
+def _config_warning(path, key):
+    print("cargo rattle: warning: unused key %s in %s" % (q(key), path), file=sys.stderr)
+
+
+def choose_index(args, config):
+    """Sets `args.index` and `args.registry` for a command that reads an index: --index,
+    else the index of --registry, else that of `registry.default`, else the public one."""
+    if args.index is not None:
+        if args.registry is not None:
+            die("--index and --registry cannot be used together")
+        return
+    name = args.registry if args.registry is not None else config["default"]
+    if name is None:
+        args.index = args.public_index
+        return
+    if name not in config["registries"]:
+        die("no registry %s: a .rattle/config.toml has to give its index, as [registries.%s] "
+            "index = \"...\"; known here: %s"
+            % (q(name), name, ", ".join(sorted(config["registries"])) or "none"))
+    args.registry, args.index = name, config["registries"][name]
+
+
+def expand_alias(argv, commands, aliases):
+    """ARGV with an alias in the place of the command replaced by what it stands for. A
+    command that exists is never replaced, so an alias cannot change what one does."""
+    seen = []
+    while argv and argv[0] not in commands and argv[0] in aliases:
+        if argv[0] in seen:
+            die("the alias `%s` never ends in a command: %s"
+                % (seen[0], " -> ".join(seen + [argv[0]])))
+        seen.append(argv[0])
+        if isinstance(aliases[argv[0]], ProjectAlias):
+            check_alias(argv[0], aliases[argv[0]])
+        argv = aliases[argv[0]] + argv[1:]
+    return argv
+
+
 # --- Who the author is.
 
 def run_gh(args, stdin=None):
     """Run `gh` (the user's own login) and return its output. Only `--submit` and
     the question who you are call it."""
-    try:
-        done = subprocess.run(["gh"] + list(args), input=stdin, capture_output=True,
-                              text=True, encoding="utf-8", timeout=120)
-    except FileNotFoundError:
+    program = program_on_path("gh")
+    if program is None:
         raise Refusal("gh-missing", "the GitHub command line, `gh`, is not on PATH; "
-                      "install it and sign in with `gh auth login`") from None
+                      "install it and sign in with `gh auth login`")
+    try:
+        done = subprocess.run([program] + list(args), input=stdin, capture_output=True,
+                              text=True, encoding="utf-8", timeout=120)
     except subprocess.TimeoutExpired:
         raise Refusal("gh-failed", "`gh %s` took more than two minutes"
                       % " ".join(args[:2])) from None
@@ -2360,6 +2897,10 @@ def finish(plan, header, args):
     for line in plan.lines:
         print(line)
     print()
+    if args.registry is not None:
+        print("Nothing was sent: this is for the registry %s (%s). Add it there yourself."
+              % (q(args.registry), args.index))
+        return
     if not args.submit:
         print("To send it by hand: fork %s, add %s to %s, and open a pull request."
               % (INDEX_REPO, "the lines" if many else "the line", plan.path))
@@ -2407,7 +2948,17 @@ def _package_settings(folder):
         return {}
 
 
+def refuse_submit_elsewhere(args):
+    """`--submit` knows one index, the public one. For another registry it would show a
+    private package to everyone, so it stops before anything else happens."""
+    if args.submit and args.registry is not None:
+        die("--submit opens a pull request on %s, and the index here is the registry %s. "
+            "Nothing was sent; run it without --submit for the line to add yourself"
+            % (INDEX_REPO, q(args.registry)))
+
+
 def cmd_publish(args):
+    refuse_submit_elsewhere(args)
     data, url, folder, from_url = _source(args)
     settings = _package_settings(folder)
     license = args.license or settings.get("license")
@@ -2449,6 +3000,7 @@ def cmd_publish(args):
 
 
 def cmd_yank(args):
+    refuse_submit_elsewhere(args)
     undo = getattr(args, "undo", False) or args.cmd == "unyank"
     if undo and args.reason:
         die("an undo has no reason: the index's `unyank` record has none")
@@ -2468,9 +3020,16 @@ def run_refusals(fn, args):
         die("refused (%s): %s" % (refusal.code, refusal.detail))
 
 
+def _which_index(p, public):
+    p.add_argument("--index", metavar="INDEX", help="the index: a folder (a checkout of "
+                   "openrattleorg/crates-index) or an https:// address (default: %s)" % public)
+    p.add_argument("--registry", metavar="NAME", help="the index that [registries.NAME] of a "
+                   ".rattle/config.toml gives (default: its `registry.default`, if any)")
+    p.set_defaults(public_index=public)
+
+
 def _index_flags(p):
-    p.add_argument("--index", default=INDEX, help="the index: a folder (a checkout of "
-                   "openrattleorg/crates-index) or an https:// address (default: %(default)s)")
+    _which_index(p, INDEX)
     p.add_argument("--owner", metavar="ID=LOGIN", help="your numeric GitHub id and login "
                    "(default: ask `gh api user`)")
     p.add_argument("--submit", action="store_true", help="open the pull request on the "
@@ -2511,14 +3070,20 @@ def run_bazel(args, cwd, capture=False):
 
     Output goes to the terminal unless `capture` is set. Bazelisk installed as `bazel` is the
     way that rattle/README.md asks for."""
-    program = os.environ.get("BAZEL", "bazel")
+    named = os.environ.get("BAZEL") or "bazel"
+    if os.path.dirname(named):
+        program = os.path.abspath(named)  # from this folder, as a shell takes it, not from `cwd`
+    else:
+        program = program_on_path(named)
     try:
+        if program is None:
+            raise FileNotFoundError(named)
         done = subprocess.run([program] + list(args), cwd=str(cwd), check=False,
                               stdout=subprocess.PIPE if capture else None,
                               stderr=subprocess.PIPE if capture else None,
                               text=True, encoding="utf-8", errors="replace")
     except FileNotFoundError:
-        die("%s is not installed; `cargo rattle test` runs Bazel (see rattle/README.md)" % program)
+        die("%s is not installed; `cargo rattle test` runs Bazel (see rattle/README.md)" % named)
     if capture and done.returncode != 0:
         sys.stderr.write(done.stderr or "")
     return done.returncode, done.stdout or ""
@@ -2923,7 +3488,9 @@ def doc_crates(package):
     found = []
     for name in sorted(crates):
         entry = crates[name] if type(crates[name]) is dict else {}
-        folder = package / str(entry.get("path", "."))
+        folder = _crate_path(package, entry.get("path", "."), "the crate `%s` of %s"
+                             % (name, package / MANIFEST))
+        source_files(folder / "src", package)  # dies on a link or a pipe
         root = next((folder / "src" / ("lib" + ext) for ext in (".rt", ".rs")
                      if (folder / "src" / ("lib" + ext)).is_file()), None)
         if root is not None:
@@ -2949,11 +3516,15 @@ def collect_doc_tests(package):
 
 
 def find_compiler(option):
-    """The folder with `rattle` and `std/`, from --compiler or $RATTLE_COMPILER, or None."""
-    folder = option or os.environ.get("RATTLE_COMPILER")
-    if not folder:
-        return None
-    folder = Path(folder)
+    """The folder with `rattle` and `std/`, from --compiler or the toolchain that is active in
+    this folder (see `active_toolchain`), or None."""
+    if option:
+        folder = Path(option)
+    else:
+        active = active_toolchain(Path.cwd().resolve())
+        if active is None:
+            return None
+        folder = active[1]
     if not (folder / "rattle").is_file() or not (folder / "std" / "std.rti").is_file():
         die("%s has no `rattle` and `std/std.rti`: --compiler names the folder of a compiler "
             "package (see stack/rattle.sh)" % folder)
@@ -3067,15 +3638,16 @@ def run_doc_tests(package, args):
     """Run the examples of every library of the package. Returns (passed, failed, ignored)."""
     tests = collect_doc_tests(package)
     crates = {name: (root, deps) for name, root, deps in doc_crates(package)}
-    compiler = find_compiler(args.compiler)
     chosen_of = {name: [t for t in found if not args.filter or args.filter in t.name]
                  for name, found in tests.items()}
+    # A pinned toolchain that is not installed is an error only when something needs it.
+    compiler = find_compiler(args.compiler) if args.compiler or any(chosen_of.values()) else None
     for name, chosen in chosen_of.items():  # refuse before the first line of output
         todo = [t for t in chosen if t.flags.isdisjoint({"ignore", "test_harness"})]
         if todo and compiler is None:
             die("%d doc test%s in `%s`, and no compiler to run them: name a compiler package "
-                "(`rattle` and `std/`) with --compiler or $RATTLE_COMPILER, or leave them out "
-                "with --no-doc" % (len(todo), "" if len(todo) == 1 else "s", name))
+                "(`rattle` and `std/`) with --compiler or $RATTLE_COMPILER, choose one with "
+                "`cargo rattle toolchain`, or leave them out with --no-doc" % (len(todo), "" if len(todo) == 1 else "s", name))
         unknown = [d for d in crates[name][1] if d not in crates and d not in _DOC_LIBRARIES]
         if todo and unknown:
             die("`%s` depends on %s, which is not a crate of this package or of the compiler's "
@@ -3136,7 +3708,7 @@ def bench_targets(package):
     """[(name, file)] of the benchmark programs of a package, by name: `benches/NAME.rt` and
     `benches/NAME/main.rt` (and `.rs`), as Cargo finds its bench targets."""
     folder = package / "benches"
-    if not folder.is_dir():
+    if not source_files(folder, package):
         return []
     found = {}
     for entry in sorted(folder.iterdir()):
@@ -3314,10 +3886,9 @@ def read_saved_samples(path):
 
 
 def write_saved_samples(path, name, samples):
-    path.parent.mkdir(parents=True, exist_ok=True)
     record = {"format": _BENCH_FORMAT, "bench": name, "unit": "ns",
               "samples_ns": [max(1, round(x)) for x in samples]}
-    path.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8", newline="\n")
+    write_own(path, path.parent, json.dumps(record, indent=1) + "\n")
 
 
 def _run_once(program, folder):
@@ -3394,14 +3965,18 @@ def cmd_bench(args):
     compiler = find_compiler(args.compiler)
     if compiler is None:
         die("%d benchmark%s, and no compiler to build them: name a compiler package (`rattle` and "
-            "`std/`) with --compiler or $RATTLE_COMPILER" % (len(chosen), "" if len(chosen) == 1
+            "`std/`) with --compiler or $RATTLE_COMPILER, or choose one with `cargo rattle "
+            "toolchain`" % (len(chosen), "" if len(chosen) == 1
                                                               else "s"))
     unknown = sorted({d for _, _, deps in doc_crates(package) for d in deps
                       if d not in crates and d not in _DOC_LIBRARIES})
     if unknown:
         die("the package depends on %s, which is not a crate of this package or of the compiler's "
             "std, so its benchmarks cannot be built here" % ", ".join(unknown))
-    folder = package.joinpath(*_BENCH_FOLDER)
+    folder = own_path(package.joinpath(*_BENCH_FOLDER), package)
+    for name, _file in chosen:
+        own_file(folder / (name + ".bin"), package)
+        own_file(_saved_path(package, name), package)
     folder.mkdir(parents=True, exist_ok=True)
     encoding = getattr(sys.stdout, "encoding", None)
     micro = "\u00b5" if _printable("\u00b5", encoding) == "\u00b5" else "u"
@@ -3463,7 +4038,7 @@ _FUZZ_WINDOWS_EXCEPTION = 0xC0000000  # an NTSTATUS error code: the process died
 def fuzz_targets(package):
     """[(name, file)] of `fuzz/fuzz_targets/NAME.rt` (and `.rs`), by name."""
     folder = package.joinpath(*_FUZZ_TARGETS)
-    if not folder.is_dir():
+    if not source_files(folder, package):
         return []
     found = {}
     for entry in sorted(folder.iterdir()):
@@ -3504,7 +4079,7 @@ def fuzz_run_input(program, folder, data, seconds):
     """Run `program` on `data` (written to a file that is its first argument).
     Returns (kind, status, digest of stdout, tail of stderr); kind is "timeout" over `seconds`."""
     path = folder / "input"
-    path.write_bytes(data)
+    write_own(path, folder, data)
     try:
         done = subprocess.run([str(program), str(path)], cwd=folder, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=seconds,
@@ -3698,15 +4273,18 @@ def _fuzz_build(package, name, file, args):
     compiler = find_compiler(args.compiler)
     if compiler is None:
         die("the fuzz target `%s` needs a compiler to build it: name a compiler package (`rattle` "
-            "and `std/`) with --compiler or $RATTLE_COMPILER" % name)
+            "and `std/`) with --compiler or $RATTLE_COMPILER, or choose one with `cargo rattle "
+            "toolchain`" % name)
     unknown = sorted({d for _, _, deps in doc_crates(package) for d in deps
                       if d not in crates and d not in _DOC_LIBRARIES})
     if unknown:
         die("the package depends on %s, which is not a crate of this package or of the compiler's "
             "std, so its fuzz targets cannot be built here" % ", ".join(unknown))
+    for place in (("fuzz", "corpus", name), ("fuzz", "artifacts", name)):
+        own_path(package.joinpath(*place), package)  # said now, and not after a long run
     work = package.joinpath(*_FUZZ_WORK, name)
+    program = own_file(work / "target.bin", package)
     work.mkdir(parents=True, exist_ok=True)
-    program = work / "target.bin"
     command = app_command(compiler, crates, sorted(crates), file, program)
     try:
         built = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -3726,10 +4304,10 @@ def _fuzz_read_dir(folder, max_len):
     return [f.read_bytes()[:max_len] for f in sorted(folder.iterdir()) if f.is_file()]
 
 
-def _fuzz_save(folder, prefix, data):
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / (prefix + hashlib.sha1(data).hexdigest())
-    path.write_bytes(data)
+def _fuzz_save(package, kind, name, prefix, data):
+    """Write `data` to a file of its own in fuzz/KIND/NAME (KIND: `corpus` or `artifacts`)."""
+    path = package / "fuzz" / kind / name / (prefix + hashlib.sha1(data).hexdigest())
+    write_own(path, package, data)
     return path
 
 
@@ -3772,7 +4350,6 @@ def cmd_fuzz_run(args):
     folders = [Path(p) for p in args.path if not Path(p).is_file()]
     for missing in [p for p in folders if not p.is_dir()]:
         die("%s is neither a file nor a folder" % missing)
-    artifacts = package / "fuzz" / "artifacts" / args.target
     if files:  # replay: no mutation, no new corpus
         for one in files:
             data = one.read_bytes()
@@ -3780,7 +4357,8 @@ def cmd_fuzz_run(args):
             print("Running: %s (%d bytes): %s" % (one, len(data), kind))
             if fuzz_crash_key(kind, status):
                 _fuzz_report(package, args.target, _fuzz_save(
-                    artifacts, "timeout-" if kind == "timeout" else "crash-", data),
+                    package, "artifacts", args.target,
+                    "timeout-" if kind == "timeout" else "crash-", data),
                     kind, status, text)
                 sys.exit(FAILED)
         return
@@ -3798,7 +4376,7 @@ def cmd_fuzz_run(args):
     def keep(data):
         if hashlib.sha1(data).hexdigest() not in known:
             known.add(hashlib.sha1(data).hexdigest())
-            _fuzz_save(corpus_folder, "", data)
+            _fuzz_save(package, "corpus", args.target, "", data)
 
     until = began + args.max_total_time if args.max_total_time is not None else None
     try:
@@ -3810,7 +4388,8 @@ def cmd_fuzz_run(args):
     if found:
         data, kind, status, text = found
         _fuzz_report(package, args.target, _fuzz_save(
-            artifacts, "timeout-" if kind == "timeout" else "crash-", data), kind, status, text)
+            package, "artifacts", args.target, "timeout-" if kind == "timeout" else "crash-", data),
+            kind, status, text)
         sys.exit(FAILED)
     print("Done %d runs in %d second(s)" % (count, round(time.monotonic() - began)))
 
@@ -3838,10 +4417,9 @@ def cmd_fuzz_tmin(args):
     if wanted is None:
         die("%s does not crash the target (it ran and ended normally)" % start)
     small = fuzz_shrink(data, lambda c: outcome(c) == wanted, args.runs)
-    folder = package / "fuzz" / "artifacts" / args.target
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / ("minimized-from-" + hashlib.sha1(data).hexdigest())
-    path.write_bytes(small)
+    path = package / "fuzz" / "artifacts" / args.target / (
+        "minimized-from-" + hashlib.sha1(data).hexdigest())
+    write_own(path, package, small)
     shown = path.relative_to(package).as_posix()
     print("Minimized from %d to %d bytes (%s):\n\n\t%s\n" % (len(data), len(small), wanted, shown))
     print("Reproduce with:\n\n\tcargo rattle fuzz run %s %s\n" % (args.target, shown))
@@ -4230,8 +4808,8 @@ def plan_update(folder, index, names, precise, recursive):
 def cmd_update(args):
     manifest_file = Path(args.manifest_path or MANIFEST)
     if manifest_file.name != MANIFEST or not manifest_file.is_file():
-        die("--manifest-path has to be a %s that exists, not %s" % (MANIFEST, manifest_file))
-    folder = manifest_file.resolve().parent
+        die(no_program_manifest(args.manifest_path, manifest_file))
+    folder = manifest_file.parent.resolve()  # its own folder, also when the manifest is a link
     names = list(dict.fromkeys(args.package + args.spec))
     if args.precise is not None and (len(names) != 1 or args.recursive):
         die("--precise needs exactly one NAME, and cannot be used with --recursive")
@@ -4245,15 +4823,17 @@ def cmd_update(args):
         print("cargo rattle: warning: not writing %s or %s, because of --dry-run"
               % (MANIFEST, LOCK_FILE))
         return
-    for file, data in writes:
-        file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
-        print("cargo rattle: wrote %s" % file.relative_to(lock_folder(folder)).as_posix())
     path = lock_folder(folder) / LOCK_FILE
+    for file in [file for file, _data in writes] + [path]:  # all, before the first is changed
+        own_file(file, path.parent)
+    for file, data in writes:
+        write_own(file, path.parent, json.dumps(data, indent=2) + "\n")
+        print("cargo rattle: wrote %s" % file.relative_to(path.parent).as_posix())
     text = _lock_text(lock)
     if path.is_file() and path.read_text(encoding="utf-8") == text:
         print("cargo rattle: %s is unchanged (%d package(s))" % (LOCK_FILE, len(lock["packages"])))
     else:
-        path.write_text(text, encoding="utf-8", newline="\n")
+        write_own(path, path.parent, text)
         print("cargo rattle: wrote %s (%d package(s))" % (LOCK_FILE, len(lock["packages"])))
 
 
@@ -4611,6 +5191,1472 @@ def cmd_uninstall(args):
         print("cargo rattle: removed %s" % name)
 
 
+# ---------------------------------------------------------------------------
+# new, init, build, run, check, clean: from a downloaded compiler to a running program.
+#
+# This half needs no Bazel and no checkout of this repository. The compiler is a package that
+# anyone can download: a folder with `rattle` (`rattle.exe` on Windows) and `std/`, the standard
+# library already compiled (rattle/bootstrap/release.sh makes them). A project is a folder with a
+# `Rattle.json` that `pack` already reads: `name`, `version` and `crates`, each crate with its
+# `path` and its `deps` (the standard library's crates by name, and the crates of the package, or of
+# the packages in `packages`, by name). A crate with `src/main.rt` (or `.rs`) is a program, one with
+# `src/lib.rt` a library.
+#
+# Every build is `rattle build --unproved`: no contract is checked, because these packages hold no
+# proofs of the standard library. `build` says so after each build. Where the output goes: `target/`
+# beside `Rattle.json`, which `clean` removes. Nothing here uses a shell.
+
+IS_WINDOWS = os.name == "nt"
+RELEASES = "https://github.com/openrattleorg/rattle/releases"
+NOT_PROVED = "note: nothing was proved, so the program comes with no guarantee."
+NOT_CHECKED = "note: nothing was proved: this read the code and checked its types, not its contracts."
+# The compiler prints its own note about this on every build; ours says it once, so that one goes.
+_COMPILER_NOTE = re.compile(r"^note: this build checks no proof\b")
+_STD_NEEDED = ("core", "alloc", "std")  # the standard library crates that a library crate sees
+_STD_PROGRAM = ("core", "std")  # and a program
+_CRATE_NAME = re.compile(r"^[a-z][a-z0-9_]*\Z")
+_BUILD_SECONDS = 3600  # a build that takes longer is a hang
+# What the compiler says of a program that calls the C library (rattle/compiler/cli/src/messages.rt,
+# `needs_image`; an -O3 build says the second one, from its whole-program step): such a program is
+# linked through an image, which a C compiler makes. The function is in the first group.
+_NEEDS_IMAGE = (
+    re.compile(r"the program calls foreign code through `([^`\n]*)`, so it needs an `--image`"),
+    re.compile(r"^error: `([^`\n]*)` calls a function that no object defines, and a proved "
+               r"program has no foreign code$", re.M),
+)
+_C_COMPILERS = ("cc", "gcc", "clang")  # looked for in this order, only in absolute folders of PATH
+_BUILD_INTERRUPTED = 130  # 128 + SIGINT, what a shell reports for a command that Ctrl+C stopped
+
+
+def compiler_names():
+    """(executable, package folder, target) for the system that this runs on."""
+    if IS_WINDOWS:
+        return "rattle.exe", "rattle-x86_64-windows", "x86_64-windows"
+    return "rattle", "rattle-x86_64-linux", "x86_64-linux"
+
+
+class Compiler:
+    """A compiler package: `exe` is the compiler, `std` the folder of the standard library."""
+
+    def __init__(self, exe, std):
+        self.exe, self.std = Path(exe), Path(std)
+        self.target = compiler_names()[2]
+
+    @property
+    def windows(self):
+        return self.target == "x86_64-windows"
+
+    def libraries(self):
+        """The standard library's crates that this package has, in the order of the package."""
+        return [lib for lib in _DOC_LIBRARIES if (self.std / (lib + ".rti")).is_file()]
+
+    def identity(self):
+        """What makes a build out of date when it changes: the compiler and its library."""
+        parts = []
+        for file in (self.exe, self.std / "std.rti"):
+            try:
+                info = file.stat()
+                parts.append("%s %d %d" % (file, info.st_size, info.st_mtime_ns))
+            except OSError:
+                parts.append(str(file))
+        return "\n".join(parts)
+
+
+def _compiler_in(folder):
+    """The Compiler that `folder` holds, or None."""
+    exe = Path(folder) / compiler_names()[0]
+    std = Path(os.environ.get("RATTLE_STD") or (Path(folder) / "std"))
+    if exe.is_file() and (std / "std.rti").is_file():
+        return Compiler(exe, std)
+    return None
+
+
+def _named_compiler(text, where):
+    """The compiler that a --compiler option or $RATTLE_COMPILER names: its folder, or its program."""
+    path = Path(text)
+    folder = path.parent if path.is_file() else path
+    found = _compiler_in(folder)
+    if found is None:
+        die("%s names %s, which has no `%s` and no `std/std.rti` (the folder of a compiler package)"
+            % (where, folder, compiler_names()[0]))
+    return found
+
+
+def _with_unpacked(bases):
+    """Each base, and the package folder in it, also when the zip was unpacked twice."""
+    name = compiler_names()[1]
+    seen = []
+    for base in bases:
+        for candidate in (base, base / name, base / name / name):
+            if candidate not in seen:
+                seen.append(candidate)
+    return seen
+
+
+def _package_folders():
+    """Where an unpacked compiler package is looked for, besides the options: beside this
+    script, then ~/.rattle, ~/Downloads and ~. Never the current folder or above it: whoever
+    clones a stranger's project must not start a `rattle` that lies in it."""
+    home = Path.home()
+    return _with_unpacked([Path(__file__).resolve().parent, home / ".rattle",
+                           home / "Downloads", home])
+
+
+def compiler_nearby():
+    """A compiler package in the current folder or three above it, which is named in a message
+    and never started."""
+    here = Path.cwd().resolve()
+    for folder in _with_unpacked([here] + list(here.parents)[:3]):
+        found = _compiler_in(folder)
+        if found is not None:
+            return found
+    return None
+
+
+def which_on_path(name, runnable=False):
+    """`name` in a folder of PATH, as an absolute path. `shutil.which` also looks in the current
+    folder on Windows, and in a relative or empty entry of PATH on every system: a project
+    could then supply the program. Only an absolute entry counts here. With `runnable`, a file
+    that this user may not start is passed over."""
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        entry = entry.strip('"')
+        if not entry or not os.path.isabs(entry):
+            continue
+        candidate = Path(entry) / name
+        if candidate.is_file() and (not runnable or os.access(candidate, os.X_OK)):
+            return candidate
+    return None
+
+
+def program_on_path(name):
+    """The program `name` (`gh`, `bazel`) by `which_on_path`, as text, or None. A bare name
+    is never given to the system to look up."""
+    if IS_WINDOWS and not name.lower().endswith(".exe"):
+        name += ".exe"
+    found = which_on_path(name, runnable=True)
+    return None if found is None else str(found)
+
+
+def find_c_compiler():
+    """The C compiler that links a program with libc: `cc`, `gcc` or `clang` in an absolute folder of
+    PATH (the same search as the Rattle compiler's, so that a project cannot supply it), or None."""
+    for name in _C_COMPILERS:
+        found = which_on_path(name, runnable=True)
+        if found is not None:
+            return found
+    return None
+
+
+def locate_compiler(option):
+    """The Compiler to use: --compiler, +NAME, $RATTLE_COMPILER, the toolchain that
+    rattle-toolchain.toml or `toolchain default` chooses, the `rattle` on PATH, then an unpacked
+    package (see _package_folders). None if there is none."""
+    if option:
+        return _named_compiler(option, "--compiler")
+    if _plus_toolchain is None and os.environ.get("RATTLE_COMPILER"):
+        return _named_compiler(os.environ["RATTLE_COMPILER"], "$RATTLE_COMPILER")
+    active = active_toolchain(Path.cwd().resolve())  # the same choice as `test`, `bench` and `fuzz`
+    if active is not None:
+        return _named_compiler(str(active[1]), "the toolchain %s (%s)" % (active[0], active[2]))
+    on_path = which_on_path(compiler_names()[0])
+    if on_path:
+        found = _compiler_in(on_path.resolve().parent)  # a link into a package finds its std/
+        if found is not None:
+            return found
+    for folder in _package_folders():
+        found = _compiler_in(folder)
+        if found is not None:
+            return found
+    return None
+
+
+def _quote_argument(text):
+    """`text` as one word of a command line, for a message."""
+    if re.fullmatch(r"[A-Za-z0-9_./:\\@%+=,-]+", text):
+        return text
+    return '"%s"' % text if IS_WINDOWS else "'%s'" % text.replace("'", "'\\''")
+
+
+def compiler_or_die(option):
+    found = locate_compiler(option)
+    if found is None:
+        near = compiler_nearby()
+        if near is not None:
+            die("no Rattle compiler found, and a package in %s is not started on its own, since a "
+                "project must not supply its own compiler: if you trust it, run again with "
+                "--compiler %s" % (near.exe.parent, _quote_argument(str(near.exe.parent))))
+        name = compiler_names()[1] + (".zip" if IS_WINDOWS else ".tar.gz")
+        die("no Rattle compiler found: download %s from %s, unpack it, and name its folder "
+            "with --compiler or $RATTLE_COMPILER (or leave it in ~/Downloads or ~/.rattle)%s"
+            % (name, RELEASES, "" if sys.platform in ("linux", "win32") else
+               "; there is none for this system yet, only for Linux and Windows on x86-64"))
+    return found
+
+
+# --- the project -----------------------------------------------------------
+
+class Crate:
+    """One crate: its root file, its folder, `bin` or `lib`, and the crates it needs."""
+
+    def __init__(self, name, folder, root, kind, deps, package):
+        self.name, self.folder, self.root, self.kind = name, folder, root, kind
+        self.deps, self.package = deps, package
+
+
+class Package:
+    def __init__(self, name, version, folder, source):
+        self.name, self.version, self.folder, self.source = name, version, folder, source
+
+
+class Project:
+    def __init__(self, folder, package):
+        self.folder, self.package = folder, package
+        self.packages = [package]  # the others first, the project's own last
+        self.crates = {}
+
+
+def _crate_path(folder, text, where):
+    if type(text) is not str or not text or text.startswith("/") or "\\" in text \
+            or ":" in text or any(part in ("", "..") for part in text.split("/")):
+        die("%s needs a `path` inside its package, like \".\" or \"crates/util\", not %s"
+            % (where, q(text)))
+    return folder if text == "." else folder.joinpath(*[p for p in text.split("/") if p != "."])
+
+
+def _read_crates(project, package, manifest, manifest_file):
+    crates = manifest.get("crates")
+    if type(crates) is not dict or not crates:
+        die("`crates` of %s has to be an object with at least one crate" % manifest_file)
+    for name in sorted(crates):
+        where = "the crate `%s` of %s" % (name, manifest_file)
+        entry = crates[name]
+        if type(entry) is not dict or not _CRATE_NAME.match(name):
+            die("%s has to be an object, named with lowercase letters, digits and `_`" % where)
+        folder = _crate_path(package.folder, entry.get("path", "."), where)
+        deps = entry.get("deps", [])
+        if type(deps) is not list or any(type(d) is not str for d in deps):
+            die("`deps` of %s has to be a list of crate names" % where)
+        source_files(folder / "src", package.folder)  # dies on a link or a pipe, before anything runs
+        found = [(kind, folder / "src" / (kind_file + ext))
+                 for kind, kind_file in (("bin", "main"), ("lib", "lib")) for ext in (".rt", ".rs")
+                 if (folder / "src" / (kind_file + ext)).is_file()]
+        if len({kind for kind, _ in found}) > 1:
+            die("%s has both src/main and src/lib: give the program a crate of its own" % where)
+        if not found:
+            die("%s has no src/main.rt and no src/lib.rt in %s" % (where, folder))
+        if name in project.crates:
+            die("two crates are named `%s` (%s and %s): a crate is known by its name alone"
+                % (name, project.crates[name].package.name, package.name))
+        kind, root = found[0]
+        project.crates[name] = Crate(name, folder, root, kind, deps, package)
+
+
+def _holds_archive(folder, data):
+    """Whether `folder` holds the files of the archive `data` and nothing else, none of them by a link."""
+    try:
+        files = read_archive(data)[1]
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            want = {rel: entry_bytes(z, info) for rel, info in files}
+        have = {p.relative_to(folder).as_posix(): p for p in folder.rglob("*")
+                if p.is_symlink() or not p.is_dir()}
+        return not folder.is_symlink() and have.keys() == want.keys() \
+            and all(not p.is_symlink() and p.read_bytes() == want[k] for k, p in have.items())
+    except (OSError, Refusal, *_ZIP_ERRORS):
+        return False
+
+
+def _put_away(path):
+    """Remove what is at `path`, a link itself and not what it leads to."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _unpacked_package(name, entry, folder, args):
+    """Make `folder` hold the archive that `entry` names by its url and sha256.
+
+    Nothing in `target` is trusted: it may be left from another sha256, or have come with a cloned
+    project. So the archive stays beside the folder, and each build checks its sha256 and that the
+    folder holds its files; what differs is fetched and unpacked again."""
+    archive = folder.with_name(folder.name + ".zip")
+    try:
+        data = archive.read_bytes()
+    except OSError:
+        data = b""
+    fresh = hashlib.sha256(data).hexdigest() != entry["sha256"]
+    if not fresh and _holds_archive(folder, data):
+        return
+    with tempfile.TemporaryDirectory(prefix="cargo-rattle-") as tmp:
+        if fresh:
+            data, why = _vendor_fetch(name, entry, None, getattr(args, "offline", False))
+            if data is None:
+                die("the package `%s`: %s" % (name, why))
+            say("Downloading", "%s v%s" % (name, entry["version"]), getattr(args, "quiet", False))
+        stage = Path(tmp) / "stage"
+        why = _vendor_unpack(data, name, entry["version"], stage)
+        if why:
+            die("the package `%s`: %s" % (name, why))
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        for old in (folder, archive):
+            _put_away(old)
+        shutil.move(str(stage), str(folder))
+        archive.write_bytes(data)
+
+
+def _package_entry(project, name, entry, args):
+    """Make the package that an entry of `packages` names available, and read its crates."""
+    if type(entry) is not dict or type(entry.get("version")) is not str:
+        die("the entry for %r in `packages` needs a `version` text" % name)
+    if "path" in entry:
+        folder = (project.folder / str(entry["path"])).resolve()
+        source = "path"
+    elif type(entry.get("url")) is str and type(entry.get("sha256")) is str:
+        # Both go into a path.
+        why = _entry_problem(name, entry["version"])
+        if why:
+            die("the entry for %r in `packages`: %s" % (name, why))
+        root, target = target_root(project, args)
+        folder = own_path(target / "packages", root) / ("%s-%s" % (name, entry["version"]))
+        source = entry["url"]
+        _unpacked_package(name, entry, folder, args)
+    else:
+        die("the entry for `%s` in `packages` needs a `path`, or a `url` with its `sha256`" % name)
+    file = folder / MANIFEST
+    try:
+        manifest = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        die("the package `%s`: %s is not readable: %s" % (name, file, e))
+    if type(manifest) is not dict or manifest.get("name") != name \
+            or manifest.get("version") != entry["version"]:
+        die("the package `%s` %s: %s says another name or version"
+            % (name, entry["version"], file))
+    package = Package(name, entry["version"], folder, source)
+    project.packages.insert(len(project.packages) - 1, package)
+    _read_crates(project, package, manifest, file)
+
+
+def find_manifest(manifest_path):
+    if manifest_path:
+        file = Path(manifest_path)
+        if file.name != MANIFEST or not file.is_file():
+            die("--manifest-path has to be a %s that exists, not %s" % (MANIFEST, manifest_path))
+        return file.parent.resolve() / MANIFEST  # its own folder, also when the manifest is a link
+    folder = package_root(Path.cwd().resolve())
+    if folder is None:
+        die("could not find `%s` in %s or any parent folder: `cargo rattle new NAME` starts a "
+            "package" % (MANIFEST, Path.cwd()))
+    return folder / MANIFEST
+
+
+def target_root(project, args):
+    """(root, folder of the output): below `root` no link is followed. The folder that
+    --target-dir names is the user's choice and may be a link; the project's `target` may not."""
+    if getattr(args, "target_dir", None):
+        folder = named_folder(args.target_dir)
+        return folder, folder
+    return project.folder, project.folder / "target"
+
+
+def load_project(args):
+    file = find_manifest(getattr(args, "manifest_path", None))
+    try:
+        manifest = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        die("%s is not readable: %s" % (file, e))
+    if type(manifest) is not dict:
+        die("%s is not a JSON object" % file)
+    if "workspace" in manifest:
+        die("%s is a workspace root: go into a member, or name one with --manifest-path" % file)
+    name, version = manifest.get("name"), manifest.get("version")
+    if "crates" not in manifest:
+        die("%s has no `crates`: it is a program's list of packages, which Bazel builds, and "
+            "`cargo rattle build` builds a package (`cargo rattle new NAME` writes one)" % file)
+    if type(name) is not str or type(version) is not str or not _NAME_OK.match(name):
+        die("%s needs a `name` (lowercase letters and digits) and a `version`, both text" % file)
+    project = Project(file.parent, Package(name, version, file.parent, "path"))
+    packages = manifest.get("packages", {})
+    if type(packages) is not dict:
+        die("`packages` of %s has to be an object" % file)
+    for dep in sorted(packages):
+        _package_entry(project, dep, packages[dep], args)
+    _read_crates(project, project.package, manifest, file)
+    for crate in project.crates.values():
+        for dep in crate.deps:
+            if dep in project.crates:
+                if project.crates[dep].kind != "lib":
+                    die("the crate `%s` needs `%s`, which is a program, not a library"
+                        % (crate.name, dep))
+            elif dep not in _DOC_LIBRARIES:
+                die("the crate `%s` needs `%s`, which is neither a crate of this project nor of the "
+                    "standard library (%s)" % (crate.name, dep, ", ".join(_DOC_LIBRARIES)))
+    return project
+
+
+def crate_order(project, wanted):
+    """The crates that `wanted` names and the crates below them, each after its dependencies."""
+    order, active = [], []
+
+    def visit(name):
+        if name in order:
+            return
+        if name in active:
+            die("the crates need each other in a circle: %s"
+                % " -> ".join(active[active.index(name):] + [name]))
+        active.append(name)
+        for dep in project.crates[name].deps:
+            if dep in project.crates:
+                visit(dep)
+        active.pop()
+        order.append(name)
+
+    for name in wanted:
+        visit(name)
+    return order
+
+
+def source_files(folder, root):
+    """{path below `folder`: file} for every file there, or die on a link and on what is neither a
+    file nor a folder: through a link a file from another place gets into a build, and a pipe never
+    ends. Nothing is opened here. `root`: the package, down from which no link is followed."""
+    own_path(folder, root, _IN_SOURCES)
+    found, todo = {}, [folder] if folder.is_dir() else []
+    while todo:
+        for path in todo.pop().iterdir():
+            if path.name.startswith(".#") and is_link(path) and not path.exists():
+                continue  # Emacs's mark for a file that is being changed: it leads to no file
+            own_path(path, folder, _IN_SOURCES)
+            mode = os.lstat(path).st_mode
+            if stat.S_ISDIR(mode):
+                todo.append(path)
+            elif stat.S_ISREG(mode):
+                found[path.relative_to(folder).as_posix()] = path
+            else:
+                die("%s is neither a file nor a folder, so it cannot be a source" % path)
+    return found
+
+
+def source_digest(project, order):
+    """One hash of the sources of these crates: every file below each crate's `src/`."""
+    h = hashlib.sha256()
+    for name in order:
+        crate = project.crates[name]
+        h.update(("crate %s %s\n" % (name, crate.kind)).encode("utf-8"))
+        for name, path in sorted(source_files(crate.folder / "src", crate.package.folder).items()):
+            h.update(name.encode("utf-8") + b"\0")
+            h.update(sha256_file(path).encode("ascii"))
+    return h.hexdigest()
+
+
+# --- running the compiler --------------------------------------------------
+
+def say(verb, text, quiet=False):
+    """A status line, as Cargo prints them: the verb right-aligned, on stderr."""
+    if not quiet:
+        print("%12s %s" % (verb, text), file=sys.stderr)
+
+
+def _safe_streams():
+    """Text that the console's code page cannot show (a path in Chinese) must not stop a build."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
+
+
+def run_compiler(command, cwd):
+    """Run the compiler: (status, stdout, stderr). Ctrl+C stops it, and then this raises
+    KeyboardInterrupt. Nothing goes through a shell."""
+    try:
+        proc = subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as e:
+        die("could not start the compiler %s: %s" % (command[0], e))
+    try:
+        out, err = proc.communicate(timeout=_BUILD_SECONDS)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        die("the compiler took more than %d seconds" % _BUILD_SECONDS)
+    except BaseException:  # Ctrl+C: the compiler has been sent it as well; make sure it ends
+        proc.kill()
+        proc.wait()
+        raise
+    return (proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace"))
+
+
+def _rel(path, base):
+    """`path` as text, from `base` when it is below it (the compiler runs in `base`)."""
+    try:
+        return Path(path).relative_to(base).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _build_secret():
+    """32 random bytes in ~/.rattle/build-key, made by the first build, or None if they cannot be
+    kept. `target` can come with a project; a record in it counts only with this key in it."""
+    try:
+        file = Path.home() / ".rattle" / "build-key"
+        if not file.is_file() or file.stat().st_size != 32:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            handle, temp = tempfile.mkstemp(dir=str(file.parent), prefix=".build-key.", suffix=".tmp")
+            try:  # mkstemp makes a file that only its owner reads
+                with os.fdopen(handle, "wb") as f:
+                    f.write(os.urandom(32))
+                os.replace(temp, file)
+            except BaseException:
+                os.unlink(temp)
+                raise
+        secret = file.read_bytes()
+    except (OSError, RuntimeError):
+        return None
+    return secret if len(secret) == 32 else None
+
+
+class Build:
+    """What one `build`, `run` or `check` knows: the project, the compiler and the options."""
+
+    def __init__(self, args, mode):
+        self.args, self.mode = args, mode
+        self.quiet = getattr(args, "quiet", False)
+        self.verbose = getattr(args, "verbose", False)
+        self.release = getattr(args, "release", False)
+        self.project = load_project(args)
+        self.compiler = compiler_or_die(getattr(args, "compiler", None))
+        if self.release and self.compiler.windows:
+            die("--release is not available for Windows yet: the Windows compiler has only its "
+                "baseline code generator, and refuses -O3")
+        self.profile = "release" if self.release else "debug"
+        self.root, self.target = target_root(self.project, args)
+        self.out = own_path(self.target / ("check" if mode == "check" else self.profile), self.root)
+        self.started = time.monotonic()
+        self.announced = []
+        self.secret = _build_secret()
+
+    # the options that every step of one build shares
+    def libraries(self):
+        return self.compiler.libraries()
+
+    def target_flags(self):
+        return ["--target", self.compiler.target] if self.compiler.windows else []
+
+    def visible(self, crate):
+        """The standard library crates that `crate` may name: its `deps` that are the library's
+        and the usual ones (all of them on Windows, as the package's build.cmd gives them)."""
+        usual = _STD_PROGRAM if crate.kind == "bin" else _STD_NEEDED
+        wanted = list(self.libraries()) if self.compiler.windows else list(usual)
+        wanted += [d for d in crate.deps if d in _DOC_LIBRARIES and d not in wanted]
+        return [lib for lib in wanted if lib in self.libraries()]
+
+    def own_deps(self, crate):
+        return [d for d in crate.deps if d in self.project.crates]
+
+    def show(self, command):
+        if self.verbose:
+            print("     Running `%s`" % " ".join(command), file=sys.stderr)
+
+    def compile(self, command):
+        """Run one compiler command in the project's folder. Its messages are shown, but the note
+        about proofs, which `NOT_PROVED` says once. True when it succeeded."""
+        status, out, err = self.run(command)
+        self.show_output(out, err)
+        return status == 0
+
+    def run(self, command, cwd=None):
+        """Run one command and keep what it says: (status, stdout, stderr)."""
+        self.show(command)
+        return run_compiler(command, cwd or self.project.folder)
+
+    def show_output(self, out, err):
+        for text, stream in ((out, sys.stdout), (err, sys.stderr)):
+            kept = [line for line in text.splitlines() if not _COMPILER_NOTE.match(line)]
+            if kept:
+                print("\n".join(kept), file=stream)
+
+    def path(self, path):
+        return _rel(path, self.project.folder)
+
+    def made(self, *names):
+        """The path of a file that a build writes below `out`: never through a link."""
+        return own_file(self.out.joinpath(*names), self.root)
+
+    def key_file(self, name):
+        return self.made(".fingerprint", name)
+
+    def seal(self, *parts):
+        """What only a build of this user can write for these texts, or None without a key."""
+        if self.secret is None:
+            return None
+        return hmac.new(self.secret, json.dumps(parts).encode("utf-8"), "sha256").hexdigest()
+
+    def record(self, name, key, outputs):
+        """The record of a finished step: its key and the bytes of all that it wrote."""
+        return self.seal("made", name, key, [[p.name, sha256_file(p)] for p in outputs])
+
+    def is_fresh(self, name, key, outputs):
+        """Whether an earlier build of this user made `outputs` from the same key, and they are
+        unchanged. A `target` that someone else filled passes for nothing."""
+        try:
+            kept = self.key_file(name).read_bytes()
+            made = self.record(name, key, outputs)
+        except OSError:
+            return False
+        return made is not None and hmac.compare_digest(kept, made.encode("ascii"))
+
+    def remember(self, name, key, outputs):
+        made = self.record(name, key, outputs)
+        if made is not None:
+            write_own(self.key_file(name), self.root, made)
+
+    def key(self, order, extra):
+        h = hashlib.sha256()
+        for part in (self.compiler.identity(), self.profile, source_digest(self.project, order),
+                     json.dumps(extra)):
+            h.update(part.encode("utf-8") + b"\0")
+        return h.hexdigest()
+
+    # one program, in one `rattle build`
+    def build_program(self, crate):
+        """Build the program `crate` and every crate below it. The program is made under a
+        temporary name and moved into place when the compiler succeeds: a build that is stopped
+        leaves no half of a file. Returns the program's path, or None for a failure."""
+        order = crate_order(self.project, [crate.name])
+        suffix = ".exe" if self.compiler.windows else ""
+        final = self.made(crate.name + suffix)
+        part = self.made(".%s.part%s" % (crate.name, suffix))
+        key = self.key(order, ["program", crate.name])
+        if self.is_fresh(crate.name, key, [final]):
+            return final
+        self.out.mkdir(parents=True, exist_ok=True)
+        libraries = self.libraries()
+        command = [str(self.compiler.exe), "build", "--unproved"]
+        if self.compiler.windows:
+            command += ["--baseline"] + self.target_flags()
+        elif self.release:
+            command += ["-O3"]
+        if getattr(self.args, "jobs", None):
+            command += ["--threads", str(self.args.jobs)]
+        command += ["--crate-name", crate.name, "--output", self.path(part),
+                    "--library-crates", ",".join(libraries)]
+        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libraries]
+        for name in order:
+            member = self.project.crates[name]
+            root = self.path(member.root)
+            if "," in root:
+                die("the path %s has a comma, which the compiler reads as the end of a name" % root)
+            command.append("%s=%s" % (name, ",".join([root] + self.visible(member)
+                                                     + self.own_deps(member))))
+        self.announce(order)
+        foreign = self.known_foreign(crate, key)
+        try:
+            if foreign is None:
+                status, out, err = self.run(command)
+                found = next(filter(None, (m.search(err) for m in _NEEDS_IMAGE)), None) \
+                    if status != 0 else None
+                if found is None:  # the usual way: nothing changes for a program with no foreign code
+                    self.show_output(out, err)
+                    if status != 0:
+                        self.fail(crate)
+                        return None
+                else:
+                    foreign = found.group(1).rpartition("::")[2]
+            if foreign is not None:
+                self.mark_foreign(crate, key, foreign)
+                if not self.build_with_image(crate, order, part, foreign):
+                    return None
+            try:
+                os.replace(part, final)
+            except PermissionError:
+                die("cannot replace %s: is the program still running? Stop it and build again"
+                    % self.path(final))
+        finally:
+            if part.exists():
+                part.unlink()  # a stopped or failed build leaves no half of a program
+        self.remember(crate.name, key, [final])
+        return final
+
+    # a program that calls the C library
+    def foreign_marker(self, crate):
+        return self.made(".fingerprint", crate.name + ".foreign")
+
+    def known_foreign(self, crate, key):
+        """The function through which an earlier build of this very source called foreign code, so
+        that this build goes to the image route at once, or None."""
+        try:
+            first, _, function = self.foreign_marker(crate).read_text(encoding="utf-8").partition("\n")
+        except (OSError, UnicodeDecodeError):
+            return None
+        sealed = self.seal("foreign", crate.name, key, function)
+        return function if sealed is not None and hmac.compare_digest(
+            first.encode("utf-8"), sealed.encode("ascii")) else None
+
+    def mark_foreign(self, crate, key, function):
+        sealed = self.seal("foreign", crate.name, key, function)
+        if sealed is not None:
+            write_own(self.foreign_marker(crate), self.root, sealed + "\n" + function)
+
+    def build_with_image(self, crate, order, part, function):
+        """Link a program that calls foreign code, as the Bazel rules do: every crate's object (at -O3
+        for --release), `imports` names the foreign functions, a C compiler links those with libc into
+        an image, and `link --image` puts the program's code into it. Only libc is linked: no other C
+        library, and no C source file of the project. True when `part` is written."""
+        asked = "the program calls foreign code through `%s`" % function
+        if self.compiler.windows:
+            print("error: %s, so it needs an image, and `cargo rattle` makes none for Windows yet"
+                  % asked, file=sys.stderr)
+            return False
+        cc = find_c_compiler()
+        if cc is None:
+            print("error: %s, so linking it needs a C compiler (`cc`, `gcc` or `clang`), and none "
+                  "is in PATH\nhelp: install one (Debian and Ubuntu: `apt install gcc`; Fedora: "
+                  "`dnf install gcc`; Alpine: `apk add gcc musl-dev`) and build again"
+                  % asked, file=sys.stderr)
+            return False
+        say("Linking", "`%s` with libc through %s (%s)" % (crate.name, cc.name, asked), self.quiet)
+        if not self.steps(order, "object"):
+            return False
+        libs, std, name = self.libraries(), self.compiler.std, crate.name
+        objects = [str(self.out / (n + ".rto")) for n in reversed(order)]
+        objects += [str(std / (lib + ".rts")) for lib in libs]
+        missing = [o for o in objects if not Path(o).is_file()]
+        if missing:
+            print("error: %s is missing from the compiler package" % missing[0], file=sys.stderr)
+            return False
+        exe = str(self.compiler.exe)
+        common = ["--library-crates", ",".join(libs), "--crate-name", name]
+        if getattr(self.args, "jobs", None):
+            common += ["--threads", str(self.args.jobs)]
+        imports = self.made(".%s.imports.o" % name)
+        image = self.made(".%s.image" % name)
+        try:
+            ok = self.compile([exe, "imports"] + common + ["--output", str(imports)] + objects)
+            if ok:
+                status, out, err = self.run([str(cc), "-o", str(image), str(imports), "-lc"], self.out)
+                self.show_output(out, err)
+                ok = status == 0
+                if not ok:
+                    print("error: %s could not link the foreign code of `%s` with libc\nhelp: only libc "
+                          "is linked here; a program that needs another C library or C code of its "
+                          "own cannot be built by `cargo rattle` yet" % (cc.name, name), file=sys.stderr)
+            ok = ok and self.compile([exe, "link", "--unproved"] + common
+                                     + ["--image", str(image), "--output", self.path(part)] + objects)
+        finally:
+            for file in (imports, image):
+                if file.exists():
+                    file.unlink()
+        if not ok:
+            self.fail(crate)
+        return ok
+
+    # a library, or a check: the steps of the compiler, each crate after its dependencies
+    def steps(self, order, upto):
+        """Run `interface`, `bodies` and (for `upto` == "object") `object` for each crate.
+        True when all succeeded."""
+        self.out.mkdir(parents=True, exist_ok=True)
+        libs = self.libraries()
+        std = self.compiler.std
+        for name in order:
+            crate = self.project.crates[name]
+            below = [n for n in crate_order(self.project, [name]) if n != name]
+            outs = {ext: self.made(name + ext) for ext in (".rti", ".rtc", ".rtb", ".rtg", ".rto")}
+            key = self.key(below + [name], [upto, "steps"])
+            wanted = [p for ext, p in outs.items() if ext != ".rto" or upto == "object"]
+            if self.is_fresh(name, key, wanted):
+                continue
+            self.announce([name])
+            common = ["--library-crates", ",".join(libs), "--crate-name", name] + self.target_flags()
+            interfaces = []
+            for lib in [l for l in _STD_NEEDED if l in libs]:
+                interfaces += ["--interface", str(std / (lib + ".rti")),
+                               "--codegen-interface", str(std / (lib + ".rtc"))]
+            for dep in self.own_deps(crate):
+                interfaces += ["--interface", self.path(self.out / (dep + ".rti")),
+                               "--codegen-interface", self.path(self.out / (dep + ".rtc"))]
+            root = self.path(crate.root)
+            exe = str(self.compiler.exe)
+            commands = [
+                [exe, "interface"] + common + ["--output", self.path(outs[".rti"]),
+                                               "--codegen-output", self.path(outs[".rtc"])]
+                + interfaces + [root],
+                [exe, "bodies"] + common + ["--output", self.path(outs[".rtb"]),
+                                            "--export-output", self.path(outs[".rtg"])]
+                + interfaces + [root]]
+            if upto == "object" and self.compiler.windows:
+                # the baseline generator, the only one for Windows, takes the crate's source
+                commands.append([exe, "object", "--baseline"] + common
+                                + ["--output", self.path(outs[".rto"])] + interfaces + [root])
+            elif upto == "object":
+                exports = [str(std / (lib + ".rtg")) for lib in libs]
+                exports += [self.path(self.out / (n + ".rtg")) for n in below]
+                commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
+                                + ["--output", self.path(outs[".rto"]), self.path(outs[".rtb"])] + exports)
+            for command in commands:
+                if not self.compile(command):
+                    self.fail(crate)
+                    return False
+            self.remember(name, key, wanted)
+        return True
+
+    def announce(self, names):
+        """`Compiling` for each package that has a crate in `names`, once."""
+        for package in self.project.packages:
+            if any(self.project.crates[n].package is package for n in names) \
+                    and package not in self.announced:
+                self.announced.append(package)
+                where = self.path(package.folder) if package.source == "path" else package.source
+                shown = self.project.folder if package is self.project.package else where
+                say("Checking" if self.mode == "check" else "Compiling",
+                    "%s v%s (%s)" % (package.name, package.version, shown), self.quiet)
+
+    def fail(self, crate):
+        print("error: could not compile `%s`" % crate.name, file=sys.stderr)
+
+    def finish(self):
+        profile = "`release` profile [optimized]" if self.release else "`dev` profile"
+        if self.mode == "check":
+            profile = "`check`"
+        say("Finished", "%s target(s) in %.2fs" % (profile, time.monotonic() - self.started),
+            self.quiet)
+        print(NOT_CHECKED if self.mode == "check" else NOT_PROVED, file=sys.stderr)
+
+
+def pick_targets(project, args, mode):
+    """The crates to build: --bin NAME, --lib, or every crate of the project's own package."""
+    own = [c for c in project.crates.values() if c.package is project.package]
+    bins = sorted(c.name for c in own if c.kind == "bin")
+    libs = sorted(c.name for c in own if c.kind == "lib")
+    if getattr(args, "bin", None):
+        if args.bin not in bins:
+            die("no program named `%s`%s" % (args.bin, "; the programs are: " + ", ".join(bins)
+                                             if bins else " (this package has none)"))
+        return [args.bin]
+    if getattr(args, "lib", False):
+        if mode == "run":
+            die("--lib has no program to run")
+        if not libs:
+            die("this package has no library (a crate with src/lib.rt)")
+        return libs
+    if mode == "run":
+        if not bins:
+            die("a package with no program cannot run: a crate with src/main.rt is a program")
+        if len(bins) > 1:
+            die("`cargo rattle run` could not determine which program to run: use --bin NAME; "
+                "the programs are: %s" % ", ".join(bins))
+        return bins
+    return bins + libs
+
+
+def run_build(args, mode):
+    """The part of build, run and check that they share. Returns (Build, programs built)."""
+    _safe_streams()
+    job = Build(args, mode)
+    wanted = pick_targets(job.project, args, mode)
+    try:
+        if mode == "check":
+            order = crate_order(job.project, wanted)
+            ok = job.steps(order, "bodies")
+            programs = []
+        else:
+            ok, programs = True, []
+            for name in wanted:
+                crate = job.project.crates[name]
+                if crate.kind == "bin":
+                    made = job.build_program(crate)
+                    ok = ok and made is not None
+                    programs.append(made)
+                else:
+                    ok = job.steps(crate_order(job.project, [name]), "object") and ok
+                if not ok:
+                    break
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        sys.exit(_BUILD_INTERRUPTED)
+    if not ok:
+        sys.exit(FAILED)
+    job.finish()
+    return job, programs
+
+
+def cmd_build(args):
+    run_build(args, "build")
+
+
+def cmd_check(args):
+    run_build(args, "check")
+
+
+def exit_text(code):
+    """How Cargo words the end of a program: (exit status: 3), (signal: 11, SIGSEGV), 0xc0000005."""
+    if code < 0:
+        try:
+            import signal
+            return "signal: %d, %s" % (-code, signal.Signals(-code).name)
+        except (ValueError, ImportError):
+            return "signal: %d" % -code
+    if code > 255 and IS_WINDOWS:
+        return "exit code: 0x%08x" % (code & 0xFFFFFFFF)
+    return "exit status: %d" % code
+
+
+def cmd_run(args):
+    job, programs = run_build(args, "run")
+    program = programs[0]
+    shown = os.path.relpath(program) if _same_drive(program) else str(program)
+    say("Running", "`%s`" % shown, job.quiet)
+    try:
+        proc = subprocess.Popen([str(program)] + list(args.rest))
+    except OSError as e:
+        die("could not start %s: %s" % (program, e))
+    while True:
+        try:  # Ctrl+C reaches the program as well; it decides what to do, and so do we after it
+            code = proc.wait()
+            break
+        except KeyboardInterrupt:
+            continue
+    if code != 0:
+        print("error: process didn't exit successfully: `%s` (%s)" % (shown, exit_text(code)),
+              file=sys.stderr)
+        sys.exit(code if 0 < code < 256 else FAILED)
+
+
+def _same_drive(path):
+    return not IS_WINDOWS or os.path.splitdrive(path)[0].lower() == os.path.splitdrive(os.getcwd())[0].lower()
+
+
+def cmd_clean(args):
+    project = load_project_for_clean(args)
+    root, target = target_root(project, args)
+    if args.release:
+        target = own_path(target, root) / "release"
+    if not target.exists() and not target.is_symlink():
+        say("Removed", "0 files", False)
+        return
+    files, size = 0, 0
+    if target.is_symlink() or not target.is_dir():
+        target.unlink()
+    else:
+        for path in target.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                files += 1
+                size += path.stat().st_size
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(target, onexc=_make_writable)
+        else:
+            shutil.rmtree(target, onerror=_make_writable)
+    say("Removed", "%d file%s, %s total" % (files, "" if files == 1 else "s", _bytes(size)), False)
+
+
+def load_project_for_clean(args):
+    """`clean` needs only where the project is, so a broken `crates` does not stop it."""
+    file = find_manifest(getattr(args, "manifest_path", None))
+    return Project(file.parent, Package("", "", file.parent, "path"))
+
+
+def _make_writable(function, path, _error):
+    """A read-only file (Windows keeps the flag on what it copies) must not stop `clean`."""
+    os.chmod(path, 0o700)
+    function(path)
+
+
+def _bytes(count):
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if count < 1024 or unit == "GiB":
+            return ("%d%s" % (count, unit)) if unit == "B" else "%.1f%s" % (count, unit)
+        count /= 1024.0
+
+
+# --- new and init ----------------------------------------------------------
+
+MAIN_RT = """\
+// `requires` and `ensures` are the contract of `double`. A build with proofs checks it.
+// `cargo rattle build` does not, and says so.
+#[total]
+fn double(x: u8) -> u8
+    requires { x < 128 }
+    ensures { result \u2261 x + x }
+{
+    x + x
+}
+
+fn main() {
+    println!("Hello, Rattle! Twice 21 is {}.", double(21));
+}
+"""
+LIB_RT = """\
+// `requires` and `ensures` are the contract of `double`. A build with proofs checks it.
+// `cargo rattle build` does not, and says so.
+#[total]
+pub fn double(x: u8) -> u8
+    requires { x < 128 }
+    ensures { result \u2261 x + x }
+{
+    x + x
+}
+"""
+GITIGNORE = "/target\n"
+
+
+def package_name_problem(name):
+    """Why `name` is not a package name, or None."""
+    if _NAME_OK.match(name) and name not in _DOC_LIBRARIES:
+        return None
+    if name in _DOC_LIBRARIES:
+        return "`%s` is a crate of the standard library" % name
+    guess = re.sub(r"[^a-z0-9]", "", name.lower())
+    hint = " (try `%s`)" % guess if _NAME_OK.match(guess) and guess not in _DOC_LIBRARIES else ""
+    return ("`%s` is not a package name: use lowercase letters and digits, starting with a "
+            "letter%s" % (name, hint))
+
+
+def _write_new(folder, name, library):
+    """Write the files of a new package into `folder`, and leave alone what is there."""
+    manifest = folder / MANIFEST
+    if manifest.exists():
+        die("%s is a package already (%s exists)" % (folder, MANIFEST))
+    source = folder / "src" / ("lib.rt" if library else "main.rt")
+    other = folder / "src" / ("main.rt" if library else "lib.rt")
+    for file in (other, other.with_suffix(".rs")):
+        if file.exists():
+            die("%s is there already, so this cannot be a %s" % (file, "library" if library else "program"))
+    text = json.dumps({"name": name, "version": "0.1.0",
+                       "crates": {name: {"path": ".", "deps": ["std"]}}}, indent=2) + "\n"
+    files = [(manifest, text)]
+    if not source.exists() and not source.with_suffix(".rs").exists():
+        files.append((source, LIB_RT if library else MAIN_RT))
+    ignore = folder / ".gitignore"
+    if not ignore.exists():
+        files.append((ignore, GITIGNORE))
+    elif GITIGNORE.strip() not in ignore.read_text(encoding="utf-8").split():
+        old = ignore.read_text(encoding="utf-8")
+        files.append((ignore, old + ("" if old.endswith("\n") or not old else "\n") + GITIGNORE))
+    for file, _content in files + [(source, "")]:  # all, before the first is written
+        own_file(file, folder)
+    (folder / "src").mkdir(parents=True, exist_ok=True)
+    for file, content in files:  # LF on every system: the same bytes everywhere
+        write_own(file, folder, content)
+    say("Created", "%s `%s` package" % ("library" if library else "binary (application)", name), False)
+
+
+def cmd_new(args):
+    folder = Path(args.path)
+    if folder.exists():
+        die("destination `%s` already exists: use `cargo rattle init` to make a package in it"
+            % folder)
+    name = args.name or folder.resolve().name
+    problem = package_name_problem(name)
+    if problem:
+        die(problem + ("" if args.name else "; name it with --name"))
+    folder.mkdir(parents=True)
+    _write_new(folder, name, args.lib)
+
+
+def cmd_init(args):
+    folder = named_folder(args.path or ".")
+    if not folder.is_dir():
+        die("%s is not a folder" % folder)
+    name = args.name or folder.name
+    problem = package_name_problem(name)
+    if problem:
+        die(problem + ("" if args.name else "; name it with --name"))
+    library = args.lib
+    if not args.lib and not args.bin:
+        # No flag: go by the folder. A lone src/lib.* makes a library; a lone src/main.*, or
+        # neither, a program (as in Cargo); both is refused by _write_new.
+        def has(stem):
+            return any((folder / "src" / (stem + ext)).is_file() for ext in (".rt", ".rs"))
+        library = has("lib") and not has("main")
+    _write_new(folder, name, library)
+
+
+# toolchain: keep several compilers and pick one, as rustup does. A toolchain is
+# the folder that --compiler names: `rattle` and `std/`. No compiler is published
+# yet, so `install` takes an archive (a file or an https:// URL) with its sha256,
+# and `link` takes a folder that you built. Nothing of an archive runs here; it is
+# checked before anything is written, and the folder appears whole or not at all.
+
+TOOLCHAIN_FILE = "rattle-toolchain.toml"  # rustup's is rust-toolchain.toml
+TOOLCHAIN_RECORD = ".rattle-toolchain.json"  # in an installed toolchain: where it is from
+TOOLCHAIN_FORMAT_VERSION = 1
+MOST_TOOLCHAIN_ARCHIVE = 2 << 30  # bytes of an archive
+MOST_TOOLCHAIN_UNPACKED = 8 << 30
+MOST_TOOLCHAIN_ENTRIES = 100_000
+_TOOLCHAIN_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_plus_toolchain = None  # NAME of `cargo rattle +NAME ...`
+
+
+def _toolchains_home():
+    """~/.rattle, which holds toolchains/NAME and settings.toml, as ~/.rustup does."""
+    try:
+        return Path.home() / ".rattle"
+    except RuntimeError as e:
+        die("no home folder, so no toolchains: %s" % e)
+
+
+def _toolchain_name(name):
+    if type(name) is not str or not _TOOLCHAIN_NAME.fullmatch(name) \
+            or name.split(".")[0].lower() in _WINDOWS_DEVICES:
+        die("%s cannot name a toolchain: use up to 64 letters, digits, dots, dashes and "
+            "underscores, with a letter or a digit first and no dot last" % q(name))
+    return name
+
+
+def toolchain_folder(name):
+    return _toolchains_home() / "toolchains" / _toolchain_name(name)
+
+
+def _sha256_flag(text, where):
+    if type(text) is not str or not _SHA256.fullmatch(text):
+        die("%s: a sha256 is 64 digits 0-9 and a-f, not %s" % (where, q(text)))
+    return text
+
+
+def _read_toml(path):
+    try:
+        if path.stat().st_size > MOST_FILE:
+            raise ValueError("it is over %d bytes" % MOST_FILE)
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        die("%s cannot be read: %s" % (path, e))
+
+
+def read_toolchain_file(start):
+    """(path, channel, url, sha256) of the nearest rattle-toolchain.toml at or above the
+    folder `start`, or None. A key that this tool does not know is refused: a pin that is
+    only half followed is worse than none."""
+    for folder in (start, *start.parents):
+        path = folder / TOOLCHAIN_FILE
+        if path.is_file():
+            break
+    else:
+        return None
+    data = _read_toml(path)
+    pin = data.get("toolchain")
+    if type(pin) is not dict or set(data) != {"toolchain"}:
+        die("%s has to hold one table, [toolchain]" % path)
+    unknown = sorted(set(pin) - {"channel", "url", "sha256"})
+    if unknown:
+        die("%s: %s is not supported; the keys are channel, url and sha256"
+            % (path, ", ".join(q(k) for k in unknown)))
+    if "channel" not in pin:
+        die("%s: [toolchain] has no channel, the name of the toolchain" % path)
+    if "sha256" in pin:
+        _sha256_flag(pin["sha256"], path)
+    if "url" in pin and (type(pin["url"]) is not str or "sha256" not in pin
+                         or not pin["url"].startswith("https://")):
+        die("%s: url has to be an https:// address, with the sha256 of what it serves" % path)
+    return path, _toolchain_name(pin["channel"]), pin.get("url"), pin.get("sha256")
+
+
+def read_default_toolchain():
+    path = _toolchains_home() / "settings.toml"
+    if not path.exists():
+        return None
+    data = _read_toml(path)
+    if set(data) - {"default_toolchain"}:
+        die("%s has a setting that this version does not know: %s"
+            % (path, ", ".join(q(k) for k in sorted(set(data) - {"default_toolchain"}))))
+    name = data.get("default_toolchain")
+    return None if name is None else _toolchain_name(name)
+
+
+def write_default_toolchain(name):
+    read_default_toolchain()  # refuses a file that is not ours to replace
+    home = _toolchains_home()
+    home.mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=str(home), prefix=".settings.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
+            f.write("" if name is None else 'default_toolchain = "%s"\n' % _toolchain_name(name))
+        os.replace(temp, home / "settings.toml")
+    except BaseException:
+        if os.path.exists(temp):
+            os.unlink(temp)
+        raise
+
+
+def installed_toolchains():
+    """The names in ~/.rattle/toolchains, sorted."""
+    folder = _toolchains_home() / "toolchains"
+    if not folder.is_dir():
+        return []
+    return sorted(p.name for p in folder.iterdir()
+                  if _TOOLCHAIN_NAME.fullmatch(p.name) and (p.is_dir() or p.is_symlink()))
+
+
+def installed_sha256(folder):
+    """The sha256 of the archive that an installed toolchain came from, or None for one that
+    was linked."""
+    if folder.is_symlink():
+        return None
+    try:
+        data = read_json(folder / TOOLCHAIN_RECORD)
+        if type(data) is not dict or data.get("format_version") != TOOLCHAIN_FORMAT_VERSION \
+                or type(data.get("sha256")) is not str:
+            raise ValueError("it is not a record of format_version %d" % TOOLCHAIN_FORMAT_VERSION)
+    except (OSError, ValueError) as e:
+        die("%s cannot be used (%s); install the toolchain again with --force"
+            % (folder / TOOLCHAIN_RECORD, e))
+    return data["sha256"]
+
+
+def _compiler_problem(folder):
+    """Why `folder` is not a compiler package, or None."""
+    if not (folder / "rattle").is_file() or not (folder / "std" / "std.rti").is_file():
+        return "it has no `rattle` and `std/std.rti`"
+    if not os.access(folder / "rattle", os.X_OK):
+        return "its `rattle` is not executable"
+    return None
+
+
+def active_toolchain(start):
+    """(name, folder, why) of the compiler that a command run in `start` uses, or None.
+    The order is rustup's: +NAME, the environment, the nearest rattle-toolchain.toml, the
+    default. `name` is None for a folder from the environment."""
+    pin = None
+    if _plus_toolchain is not None:
+        name, why = _plus_toolchain, "+%s on the command line" % _plus_toolchain
+    elif os.environ.get("RATTLE_COMPILER"):
+        return None, Path(os.environ["RATTLE_COMPILER"]), "$RATTLE_COMPILER"
+    else:
+        pin = read_toolchain_file(start)
+        if pin:
+            name, why = pin[1], str(pin[0])
+        else:
+            name, why = read_default_toolchain(), "default"
+            if name is None:
+                return None
+    folder = toolchain_folder(name)
+    if not folder.is_dir():
+        die("the toolchain %s (%s) is not installed; %s" % (name, why, (
+            "`cargo rattle toolchain install` installs what the file names"
+            if pin and pin[2] else "see `cargo rattle toolchain --help`")))
+    if pin and pin[3] is not None:
+        have = installed_sha256(folder)
+        if have != pin[3]:
+            die("%s wants the toolchain %s with the sha256 %s, and the one here %s"
+                % (pin[0], name, pin[3], "was linked, so it has none" if have is None
+                   else "has %s" % have))
+    return name, folder, why
+
+
+def _toolchain_download(url, file):
+    """Write what an https:// URL serves to `file`, by the rules of `fetch`."""
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "cargo-rattle/" + VERSION, "Accept-Encoding": "identity"})
+    size = 0
+    try:
+        with urllib.request.build_opener(_Redirects).open(request, timeout=60) as reply, \
+                open(file, "wb") as out:
+            while True:
+                part = reply.read(1 << 20)
+                if not part:
+                    return
+                size += len(part)
+                if size > MOST_TOOLCHAIN_ARCHIVE:
+                    raise Refusal("dl-too-big", "%s has more than %d bytes"
+                                  % (q(url, 80), MOST_TOOLCHAIN_ARCHIVE))
+                out.write(part)
+    except urllib.error.HTTPError as error:
+        raise Refusal("dl-status", "%s answered %d" % (q(url, 80), error.code)) from None
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        raise Refusal("dl-unreachable", "%s could not be read: %s"
+                      % (q(url, 80), getattr(error, "reason", error))) from None
+
+
+def _toolchain_path_ok(name):
+    return (name and len(name) <= 1024 and not _WINDOWS_CHARACTERS.search(name)
+            and "\\" not in name and name.isprintable()
+            and all(part not in ("", ".", "..") for part in name.split("/")))
+
+
+def unpack_toolchain(archive, stage):
+    """Write the files of a .tar.gz, .tar.xz or .tar.bz2 archive into the new folder `stage`.
+    Only files and folders, each at a path below `stage`, each once: a link or a device is
+    refused. Returns the compiler's folder: `stage`, or the one folder in it."""
+    seen, total = set(), 0
+    try:
+        with tarfile.open(archive, "r:*") as tar:
+            for count, member in enumerate(tar, 1):
+                name = member.name.removeprefix("./")
+                if member.isdir() and name in ("", "."):
+                    continue
+                if name.rpartition("/")[2].startswith("._"):
+                    continue  # macOS's tar writes a file's attributes as an entry ._NAME
+                if not _toolchain_path_ok(name):
+                    raise ValueError("the entry %s has a path that is not allowed" % q(name))
+                if not member.isdir() and (not member.isreg() or member.issparse()):
+                    raise ValueError("the entry %s is not a plain file or a folder" % q(name))
+                total += member.size
+                if count > MOST_TOOLCHAIN_ENTRIES or total > MOST_TOOLCHAIN_UNPACKED:
+                    raise ValueError("it has more than %d entries or %d bytes"
+                                     % (MOST_TOOLCHAIN_ENTRIES, MOST_TOOLCHAIN_UNPACKED))
+                target = stage / name
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                if name.lower() in seen:
+                    raise ValueError("the entry %s is there twice" % q(name))
+                seen.add(name.lower())
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tar.extractfile(member) as source, open(target, "xb") as out:
+                    shutil.copyfileobj(source, out, 1 << 20)
+                os.chmod(target, 0o755 if member.mode & 0o100 else 0o644)
+    except (tarfile.TarError, OSError, ValueError, EOFError, lzma.LZMAError, zlib.error) as e:
+        die("the archive cannot be unpacked, and nothing was installed: %s" % e)
+    inside = list(stage.iterdir())
+    folder = inside[0] if len(inside) == 1 and inside[0].is_dir() else stage
+    problem = _compiler_problem(folder)
+    if problem:
+        die("the archive holds no compiler, and nothing was installed: %s" % problem)
+    return folder
+
+
+def install_toolchain(name, source, sha256, force):
+    """Install the archive `source` (a path or an https:// URL) as `name`."""
+    dest = toolchain_folder(name)
+    if os.path.lexists(dest) and not force:
+        die("the toolchain %s is installed already; --force replaces it" % name)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(dest.parent), prefix=".install-") as work:
+        work = Path(work)
+        if source.startswith("https://"):
+            archive = work / "archive"
+            print("cargo rattle: downloading %s" % source, file=sys.stderr)
+            _toolchain_download(source, archive)
+        else:
+            archive = Path(source)
+            if not archive.is_file():
+                die("%s is not a file, and an address has to start with https://" % q(source, 200))
+        have = sha256_file(archive)
+        if have != sha256:
+            die("the archive has the sha256 %s, not %s; nothing was installed" % (have, sha256))
+        (work / "new").mkdir()
+        folder = unpack_toolchain(archive, work / "new")
+        (folder / TOOLCHAIN_RECORD).write_text(json.dumps(
+            {"format_version": TOOLCHAIN_FORMAT_VERSION, "sha256": sha256, "source": source},
+            indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if os.path.lexists(dest):  # --force; the old one goes with `work`
+            os.rename(dest, work / "old")
+        try:
+            os.rename(folder, dest)
+        except OSError:
+            if os.path.lexists(work / "old"):
+                os.rename(work / "old", dest)
+            raise
+    print("cargo rattle: installed the toolchain %s" % name)
+    if read_default_toolchain() is None:  # as rustup does for the first one
+        write_default_toolchain(name)
+        print("cargo rattle: %s is the default now" % name)
+
+
+def cmd_toolchain_install(args):
+    if args.name is None:
+        pin = read_toolchain_file(Path.cwd().resolve())
+        if pin is None:
+            die("no %s in %s or above it; or give NAME ARCHIVE --sha256 HEX"
+                % (TOOLCHAIN_FILE, Path.cwd()))
+        if args.sha256:
+            die("--sha256 belongs to an ARCHIVE; %s has its own" % pin[0])
+        path, name, source, sha256 = pin
+        folder = toolchain_folder(name)
+        if folder.is_dir() and not args.force \
+                and (sha256 is None or installed_sha256(folder) == sha256):
+            print("cargo rattle: the toolchain %s is installed (unchanged)" % name)
+            return
+        if source is None:
+            die("%s names the toolchain %s and no url to install it from" % (path, name))
+    else:
+        if args.archive is None:
+            die("no compiler is published by name yet: give the archive too, as "
+                "`toolchain install NAME ARCHIVE --sha256 HEX`, or link a folder that you "
+                "built with `toolchain link NAME DIR`")
+        if args.sha256 is None:
+            die("--sha256 is required: the hash that whoever made the archive gives you")
+        name, source = args.name, args.archive
+        sha256 = _sha256_flag(args.sha256, "--sha256")
+    install_toolchain(name, source, sha256, args.force)
+
+
+def cmd_toolchain_link(args):
+    dest, folder = toolchain_folder(args.name), Path(args.folder).resolve()
+    problem = _compiler_problem(folder)
+    if problem:
+        die("%s is not a compiler package: %s" % (folder, problem))
+    if os.path.lexists(dest):
+        die("the toolchain %s is installed already; uninstall it first" % args.name)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        dest.symlink_to(folder, target_is_directory=True)
+    except OSError as e:
+        die("could not link %s to %s: %s" % (dest, folder, e))
+    print("cargo rattle: linked the toolchain %s to %s" % (args.name, folder))
+
+
+def cmd_toolchain_uninstall(args):
+    names = list(dict.fromkeys(args.name))
+    missing = [n for n in names if not os.path.lexists(toolchain_folder(n))]
+    if missing:
+        die("not installed: %s; nothing was removed" % ", ".join(missing))
+    for name in names:
+        folder = toolchain_folder(name)
+        if folder.is_symlink():
+            folder.unlink()  # the link; the folder that you built stays
+        else:
+            # Renamed first, so a removal that is cut short leaves no half toolchain.
+            with tempfile.TemporaryDirectory(dir=str(folder.parent), prefix=".remove-") as work:
+                os.rename(folder, Path(work) / "old")
+        print("cargo rattle: removed the toolchain %s" % name)
+        if read_default_toolchain() == name:
+            write_default_toolchain(None)
+            print("cargo rattle: there is no default toolchain now", file=sys.stderr)
+
+
+def cmd_toolchain_list(_args):
+    default, names = read_default_toolchain(), installed_toolchains()
+    if not names:
+        print("no installed toolchains")
+    for name in names:
+        folder = toolchain_folder(name)
+        print(name + (" (default)" if name == default else "")
+              + (" -> %s" % os.readlink(folder) if folder.is_symlink() else ""))
+
+
+def cmd_toolchain_default(args):
+    if args.name is None:
+        name = read_default_toolchain()
+        if name is None:
+            die("no default toolchain is set")
+        print(name)
+        return
+    if not toolchain_folder(args.name).is_dir():
+        die("the toolchain %s is not installed" % args.name)
+    write_default_toolchain(args.name)
+    print("cargo rattle: %s is the default now" % args.name)
+
+
+def _active_or_die():
+    active = active_toolchain(Path.cwd().resolve())
+    if active is None:
+        die("no toolchain is chosen: no +NAME, $RATTLE_COMPILER, %s or default" % TOOLCHAIN_FILE)
+    problem = _compiler_problem(active[1])
+    if problem:
+        die("%s (%s) is not a compiler package: %s" % (active[1], active[2], problem))
+    return active
+
+
+def cmd_toolchain_show(_args):
+    name, folder, why = _active_or_die()
+    print("%s (%s)" % (name or folder, why))
+
+
+def cmd_toolchain_which(_args):
+    print(_active_or_die()[1].resolve() / "rattle")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="cargo rattle", description=__doc__.split("\n")[0])
     ap.add_argument("--version", action="version", version="cargo rattle " + VERSION)
@@ -4620,10 +6666,35 @@ def main():
     p.add_argument("folder", nargs="?", help="the package folder (default: .)")
     p.set_defaults(fn=cmd_pack)
 
-    p = sub.add_parser("add", help="add a dependency from an archive URL")
-    p.add_argument("url", help="the archive's URL (https:// or file:///); an index "
-                               "comes later, so until then give the URL, not a name")
-    p.set_defaults(fn=cmd_add)
+    p = sub.add_parser("add", help="add a dependency, from an archive URL, by its name in the "
+                                   "index, or from a folder")
+    p.add_argument("--path", metavar="DIR", help="use the package in this folder, for example "
+                   "while you change it. An entry of that name is replaced, for every package "
+                   "that uses it")
+    p.add_argument("url", nargs="?", metavar="URL|NAME[@VERSION]",
+                   help="the archive's URL (https:// or file:///), or the name of a package "
+                        "of the index, with a version if you want one (default: the newest "
+                        "that is not yanked); not with --path")
+    p.add_argument("--index", default=INDEX, help="for a name: the index, a folder (a "
+                   "checkout of openrattleorg/crates-index) or an https:// address "
+                   "(default: %(default)s)")
+    p.set_defaults(fn=lambda a: run_refusals(cmd_add_any, a))
+
+    p = sub.add_parser(
+        "remove", help="remove dependencies from Rattle.json",
+        description="Take each NAME out of the `packages` and the `requires` of "
+                    "Rattle.json in this folder, as `cargo remove` does. An entry that "
+                    "another listed package requires is not removed. If one NAME is "
+                    "refused, nothing is written. Reads local files only.")
+    p.add_argument("name", nargs="+", metavar="NAME", help="a package to remove")
+    p.add_argument("-p", "--package", metavar="MEMBER", help="in a workspace, the member to "
+                   "change, by its `name` or its path")
+    p.add_argument("--dry-run", action="store_true", help="print what would change and "
+                   "write nothing")
+    p.add_argument("--archives", metavar="DIR", help="a folder that may hold the archives "
+                   "of https:// dependencies, as NAME-VERSION.zip, to read what they "
+                   "require; one is used only when its sha256 is the one in the entry")
+    p.set_defaults(fn=cmd_remove)
 
     p = sub.add_parser("proof-status", help="render the verdict table (what proved what)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
@@ -4744,7 +6815,7 @@ def main():
                    help="do not run the doc tests after the test targets")
     p.add_argument("--compiler", metavar="DIR",
                    help="the folder with `rattle` and `std/` that builds the doc tests "
-                        "(default: $RATTLE_COMPILER)")
+                        "(default: the active toolchain)")
     p.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1), metavar="N",
                    help="build this many doc tests at once (default: %(default)s)")
     p.set_defaults(fn=cmd_test)
@@ -4768,7 +6839,7 @@ def main():
                         "(default: %(default)s)")
     p.add_argument("--compiler", metavar="DIR",
                    help="the folder with `rattle` and `std/` that builds the benchmarks "
-                        "(default: $RATTLE_COMPILER)")
+                        "(default: the active toolchain)")
     p.set_defaults(fn=cmd_bench)
 
     p = sub.add_parser(
@@ -4792,7 +6863,7 @@ def main():
     q.add_argument("--timeout", type=float, default=_FUZZ_TIMEOUT, metavar="SECONDS",
                    help="one run that takes longer is a crash (default: %(default)s)")
     q.add_argument("--compiler", metavar="DIR", help="the folder with `rattle` and `std/` "
-                   "(default: $RATTLE_COMPILER)")
+                   "(default: the active toolchain)")
     q.set_defaults(fn=cmd_fuzz_run)
     q = fz.add_parser("tmin", help="shrink a crashing input")
     q.add_argument("target")
@@ -4801,7 +6872,7 @@ def main():
                    help="the most attempts (default: %(default)s)")
     q.add_argument("--timeout", type=float, default=_FUZZ_TIMEOUT, metavar="SECONDS")
     q.add_argument("--compiler", metavar="DIR", help="the folder with `rattle` and `std/` "
-                   "(default: $RATTLE_COMPILER)")
+                   "(default: the active toolchain)")
     q.set_defaults(fn=cmd_fuzz_tmin)
 
     p = sub.add_parser(
@@ -4825,8 +6896,7 @@ def main():
                    "that NAME needs too")
     p.add_argument("--dry-run", action="store_true", help="say what would change, and "
                    "write nothing")
-    p.add_argument("--index", default=INDEX, help="the index: a folder (a checkout of "
-                   "openrattleorg/crates-index) or an https:// address (default: %(default)s)")
+    _which_index(p, INDEX)
     p.set_defaults(fn=lambda a: run_refusals(cmd_update, a))
 
     p = sub.add_parser(
@@ -4840,8 +6910,7 @@ def main():
     p.add_argument("--limit", type=_limit, default=LIMIT, metavar="N",
                    help="show at most N packages, from 1 to %d (default: %%(default)s)"
                         % MOST_LIMIT)
-    p.add_argument("--index", default=SEARCH_INDEX, help="the index: a folder (a checkout of "
-                   "openrattleorg/crates-index) or an https:// address (default: %(default)s)")
+    _which_index(p, SEARCH_INDEX)
     p.set_defaults(fn=lambda a: run_refusals(cmd_search, a))
 
     p = sub.add_parser(
@@ -4874,17 +6943,140 @@ def main():
     p.add_argument("--root", metavar="DIR", help="the root that `install` used")
     p.set_defaults(fn=cmd_uninstall)
 
+    p = sub.add_parser(
+        "new", help="make a new package in a new folder",
+        description="Make the folder PATH and write a package in it: Rattle.json, src/main.rt "
+                    "(or src/lib.rt with --lib) with a function that has a contract, and a "
+                    ".gitignore. The package is named after the folder unless --name says "
+                    "otherwise: lowercase letters and digits, starting with a letter.")
+    p.add_argument("path", help="the new folder")
+    p.add_argument("--name", help="the package's name (default: the folder's name)")
+    kind = p.add_mutually_exclusive_group()
+    kind.add_argument("--bin", action="store_true", help="a program (the default)")
+    kind.add_argument("--lib", action="store_true", help="a library")
+    p.set_defaults(fn=cmd_new)
+
+    p = sub.add_parser(
+        "init", help="make a package in the folder you are in",
+        description="Write what `new` writes into PATH (default: the current folder), and keep "
+                    "the files that are there already.")
+    p.add_argument("path", nargs="?", help="the folder (default: .)")
+    p.add_argument("--name", help="the package's name (default: the folder's name)")
+    kind = p.add_mutually_exclusive_group()
+    kind.add_argument("--bin", action="store_true", help="a program (the default)")
+    kind.add_argument("--lib", action="store_true", help="a library")
+    p.set_defaults(fn=cmd_init)
+
+    def build_flags(p, programs=True):
+        p.add_argument("-r", "--release", action="store_true",
+                       help="build with every optimization pass (-O3); not for Windows yet")
+        if programs:
+            p.add_argument("--bin", metavar="NAME", help="only this program")
+            p.add_argument("--lib", action="store_true", help="only the libraries")
+        p.add_argument("--manifest-path", metavar="FILE", help="the Rattle.json to read "
+                       "(default: the nearest one, here or above)")
+        p.add_argument("--target-dir", metavar="DIR", help="where the output goes "
+                       "(default: target, beside Rattle.json)")
+        p.add_argument("--compiler", metavar="PATH", help="the folder of a compiler package "
+                       "(`rattle` and `std/`), or its `rattle` (default: $RATTLE_COMPILER, the "
+                       "`rattle` on PATH, then a package in ~/Downloads, ~/.rattle or beside "
+                       "this script)")
+        p.add_argument("--offline", action="store_true", help="download no package")
+        p.add_argument("-q", "--quiet", action="store_true", help="print only errors and the "
+                       "note that nothing was proved")
+        p.add_argument("-v", "--verbose", action="store_true", help="print each compiler command")
+        p.add_argument("-j", "--jobs", type=int, metavar="N", help="the compiler's threads "
+                       "(default: one for each processor)")
+
+    p = sub.add_parser(
+        "build", help="build the package and its dependencies, with no proofs",
+        description="Build the programs and libraries of the package, with the crates they need "
+                    "in the right order, into target/debug (target/release with --release). "
+                    "Nothing is proved: the compiler packages hold no proofs, and the build "
+                    "says so. A build whose sources did not change is not run again.")
+    build_flags(p)
+    p.set_defaults(fn=cmd_build)
+
+    p = sub.add_parser(
+        "run", help="build a program and run it",
+        description="Build the package's program, as `build` does, and run it. Arguments after "
+                    "`--` go to the program, whose exit status is this command's.")
+    build_flags(p)
+    p.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser(
+        "check", help="read the package and check its types, and make no program",
+        description="Check the package and its dependencies as far as the compiler can without "
+                    "making a program, into target/check. Nothing is proved.")
+    build_flags(p)
+    p.set_defaults(fn=cmd_check)
+
+    p = sub.add_parser(
+        "clean", help="remove the target folder",
+        description="Remove target, or with --release only target/release.")
+    p.add_argument("-r", "--release", action="store_true", help="remove only target/release")
+    p.add_argument("--manifest-path", metavar="FILE", help="the Rattle.json to read")
+    p.add_argument("--target-dir", metavar="DIR", help="the output folder to remove")
+    p.set_defaults(fn=cmd_clean)
+
+    p = sub.add_parser(
+        "toolchain", help="install, link, list and choose compilers, as rustup does",
+        description="Keep several compilers in ~/.rattle/toolchains and choose one. A command that "
+                    "needs a compiler (build, run, check, test --doc, bench, fuzz) takes --compiler, else +NAME (cargo "
+                    "rattle +NAME bench), else $RATTLE_COMPILER, else the channel of the nearest "
+                    "rattle-toolchain.toml, else the default. No compiler is published yet, so "
+                    "`install` takes an archive and `link` a folder that you built. Bazel does not "
+                    "read any of this: a module's build uses the compiler that the module names.")
+    tc = p.add_subparsers(dest="toolchain_cmd", required=True)
+    q = tc.add_parser("install", help="install a compiler from an archive, or the pinned one",
+                      description="Install ARCHIVE as the toolchain NAME, after checking its sha256. "
+                                  "With no NAME, install what the nearest rattle-toolchain.toml "
+                                  "pins by its url and sha256.")
+    q.add_argument("name", nargs="?", metavar="NAME")
+    q.add_argument("archive", nargs="?", metavar="ARCHIVE", help="a .tar.gz, .tar.xz or .tar.bz2 "
+                   "with `rattle` and `std/`: a file or an https:// URL")
+    q.add_argument("--sha256", metavar="HEX", help="the sha256 of ARCHIVE (required with it)")
+    q.add_argument("--force", action="store_true", help="replace a toolchain of that name")
+    q.set_defaults(fn=lambda a: run_refusals(cmd_toolchain_install, a))
+    q = tc.add_parser("link", help="use a compiler folder that you built, under a name")
+    q.add_argument("name", metavar="NAME")
+    q.add_argument("folder", metavar="DIR", help="the folder with `rattle` and `std/`; it stays "
+                   "where it is")
+    q.set_defaults(fn=cmd_toolchain_link)
+    q = tc.add_parser("uninstall", help="remove toolchains (of a linked one, only the link)")
+    q.add_argument("name", nargs="+", metavar="NAME")
+    q.set_defaults(fn=cmd_toolchain_uninstall)
+    q = tc.add_parser("list", help="the installed toolchains")
+    q.set_defaults(fn=cmd_toolchain_list)
+    q = tc.add_parser("default", help="show the default toolchain, or set it to NAME")
+    q.add_argument("name", nargs="?", metavar="NAME")
+    q.set_defaults(fn=cmd_toolchain_default)
+    q = tc.add_parser("show", help="the toolchain that is active here, and why")
+    q.set_defaults(fn=cmd_toolchain_show)
+    q = tc.add_parser("which", help="the path of the active `rattle`")
+    q.set_defaults(fn=cmd_toolchain_which)
+
     argv = sys.argv[1:]
     # Cargo runs `cargo-rattle rattle ARGS` for `cargo rattle ARGS`; run by
     # hand, it gets ARGS alone.
     if argv[:1] == ["rattle"]:
         argv = argv[1:]
+    global _plus_toolchain
+    _plus_toolchain = None
+    if argv and argv[0].startswith("+"):  # `cargo rattle +NAME ...`, as rustup's cargo has
+        _plus_toolchain, argv = _toolchain_name(argv[0][1:]), argv[1:]
+    if argv and not argv[0].startswith("-") and argv[0] not in sub.choices:
+        argv = expand_alias(argv, sub.choices, read_config(Path.cwd(), _home())["alias"])
     rest = []
-    if argv[:1] in (["test"], ["install"]) and "--" in argv:  # what follows `--` is for Bazel
+    if argv[:1] in (["test"], ["install"], ["run"]) and "--" in argv:  # what follows `--` is for Bazel (`run`: the program)
         cut = argv.index("--")
         argv, rest = argv[:cut], argv[cut + 1:]
     args = ap.parse_args(argv)
     args.rest = rest
+    if "public_index" in args:
+        choose_index(args, read_config(Path.cwd(), _home()) if args.index is None else None)
+    if _plus_toolchain is not None and getattr(args, "compiler", None):
+        die("+%s and --compiler both name a compiler; give one" % _plus_toolchain)
     args.fn(args)
 
 

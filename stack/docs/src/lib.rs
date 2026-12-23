@@ -6,10 +6,11 @@
 //! `docs CRATE [OUT]` reads the crate in the folder CRATE, starting at
 //! `src/lib.rs` (or `src/main.rs`) and following each `pub mod NAME;` to
 //! its file, and writes one HTML page per module to OUT: `index.html` for
-//! the crate, `CRATE.a.b.html` for module `a::b`.
+//! the crate, `CRATE.a.b.html` for module `a::b`, with a search box.
 //!
 //! Owns: reading one source file (`source`), one page per module (`page`),
-//! and finding the files and writing the pages (`run`). Never absorbs:
+//! where a path in a comment leads (`links`), the search box (`search`), and
+//! finding the files and writing the pages (`run`). Never absorbs:
 //! building or checking the code; it reads the text only, so it runs on a
 //! crate that does not compile.
 //!
@@ -24,7 +25,12 @@
 //!   and char literals never change what counts as the top of the file;
 //! - every word from the source is escaped on the page, so a doc comment
 //!   can't add markup or a script; doc text keeps paragraphs, `- ` lists,
-//!   fenced code and `code` spans;
+//!   fenced code, `code` spans and links;
+//! - a link goes to an item of the crate that its path names from where the
+//!   comment is, or to an `http` or `https` address, and any other bracket
+//!   stays text;
+//! - the search list has every module and item that has a place on a page,
+//!   with its address, and the search script adds text only;
 //! - each public module gets its own page, linked from its parent's, and a
 //!   private one none;
 //! - a `pub mod` whose file is missing (or that has both `NAME.rs` and
@@ -34,8 +40,10 @@
 //! Not read: `#[path]` on a module, `/** */` doc comments, `pub use`, and
 //! struct fields and enum variants on their own.
 
+pub mod links;
 pub mod page;
 pub mod run;
+pub mod search;
 pub mod source;
 #[cfg(test)]
 mod tests;

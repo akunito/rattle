@@ -1879,22 +1879,6 @@ impl<'a, 't> Scoper<'a, 't> {
             if h.unfold {
                 self.may_unfold.insert(h.global);
             }
-            // the same row listed twice (or by two lines) is one, with the marks of both
-            let a_type = matches!(kind, ResKind::Sort | ResKind::Record);
-            let lines = self.frames.lines_mut(self.lines_of);
-            if a_type && self.toks.in_blocks.get().is_some() {
-                let from = (Arc::clone(&exports), h.spelling.clone());
-                lines.types.entry(local.clone()).or_default().push(from);
-            }
-            if (lines.imports.held_against(&local)).any(|m| m.global == h.global) {
-                for row in
-                    (lines.used.iter_mut()).filter(|r| r.global == h.global && r.spelling == local)
-                {
-                    row.public |= i.public;
-                    row.unfold |= i.unfoldable;
-                }
-                continue;
-            }
             let joining = Import {
                 spelling: local.clone(),
                 global: h.global,
@@ -1910,7 +1894,7 @@ impl<'a, 't> Scoper<'a, 't> {
                 own: false,
             };
             // (two constructors may share a spelling only if the order of the lines decides
-            // nothing between them)
+            // nothing between them; one operator brought twice must keep one fixity, E172)
             #[expect(
                 clippy::disallowed_methods,
                 reason = "the ids are of rows that this line, or a line before it, asked a table for"
@@ -1926,6 +1910,22 @@ impl<'a, 't> Scoper<'a, 't> {
                         clash: self.clash_found(&joining, &clash),
                     },
                 );
+            }
+            // the same row listed twice (or by two lines) is one, with the marks of both
+            let a_type = matches!(kind, ResKind::Sort | ResKind::Record);
+            let lines = self.frames.lines_mut(self.lines_of);
+            if a_type && self.toks.in_blocks.get().is_some() {
+                let from = (Arc::clone(&exports), h.spelling.clone());
+                lines.types.entry(local.clone()).or_default().push(from);
+            }
+            if (lines.imports.held_against(&local)).any(|m| m.global == h.global) {
+                for row in
+                    (lines.used.iter_mut()).filter(|r| r.global == h.global && r.spelling == local)
+                {
+                    row.public |= i.public;
+                    row.unfold |= i.unfoldable;
+                }
+                continue;
             }
             #[expect(
                 clippy::disallowed_methods,

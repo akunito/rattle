@@ -51,5 +51,35 @@ class CheckMode(unittest.TestCase):
         self.assertIn("pass: 0", text)
 
 
+class Stable(unittest.TestCase):
+    """The committed file must not change when a pull request only adds files."""
+
+    BASE = ["antt/crates/antt-lsp/src/position.rs", "rattle/compiler/a.rs", "rattle/tests/a.rt",
+            "README.md", "antt/Cargo.toml"]
+
+    def test_a_new_file_in_an_existing_module_changes_nothing(self):
+        more = self.BASE + ["rattle/compiler/b.rs", "rattle/compiler/c/d.rs", "rattle/tests/b.rt",
+                            "antt/crates/antt-lsp/src/other.rs", "docs.md"]
+        self.assertEqual(r.render(sorted(self.BASE)), r.render(sorted(more)))
+
+    def test_a_new_module_does_change_it(self):
+        more = self.BASE + ["antt/crates/antt-new/src/lib.rs"]
+        self.assertNotEqual(r.render(sorted(self.BASE)), r.render(sorted(more)))
+        self.assertIn("  - id: antt-crate-antt-new\n", r.render(sorted(more)))
+
+    def test_the_census_is_still_available(self):
+        with mock.patch.object(r, "tracked", lambda: sorted(self.BASE)):
+            text = r.inventory()
+        self.assertIn("tracked_files: 5\n", text)
+        self.assertIn("  - id: rattle-compiler\n    production_files: 1\n", text)
+        with mock.patch.object(r, "inventory", lambda: "census\n"):
+            self.assertEqual(r.main(["x", "--inventory"]), 0)
+
+    def test_the_committed_file_holds_no_file_count(self):
+        text = r.render(sorted(self.BASE))
+        for word in ("tracked_files", "production_files", "files:", "rust_test_functions"):
+            self.assertNotIn(word, text)
+
+
 if __name__ == "__main__":
     unittest.main()

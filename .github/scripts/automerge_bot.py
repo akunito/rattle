@@ -7,7 +7,7 @@ GITHUB_TOKEN in GH_TOKEN. It reads PRs as data (git objects and API JSON) and
 never runs a file from one. The decisions are automerge_gate.py's; this file
 only gathers the inputs and acts on the verdicts.
 
-Usage: automerge_bot.py approve-ci | merge | reconcile
+Usage: automerge_bot.py approve-ci | boxes | merge | reconcile
 Environment: GH_REPO (owner/name), AUTOMERGE (`on` to act), DRY_RUN (`true`
 to only report), GITHUB_STEP_SUMMARY (optional).
 """
@@ -20,11 +20,15 @@ import time
 from pathlib import Path
 
 import automerge_gate as G
+import pr_box
 
 ROOT = G.ROOT
 REPO = os.environ.get("GH_REPO", "")
 MARK = "<!-- automerge -->"
 CI_MARK = "<!-- automerge-ci:"
+BOX_RUN_MINUTES = 60  # a run the box stops ends in minutes, unless its last job waits for a runner
+BOX_MARK = "<!-- automerge-box -->"
+BOX_STEP = "Its author ran tools/check.py (the line in the description)"  # its name in every workflow
 MERGED_MARK = "<!-- automerge-merged -->"
 CLEARED = "Update: the earlier reasons have cleared. Nothing blocks this PR on the bot's side now."
 
@@ -174,9 +178,9 @@ def head_checks(sha):
 
 
 def main_red():
-    """True unless the newest finished push run of antt.yml on main passed ci-ok."""
+    """True unless the newest finished run of antt.yml on main with a verdict passed ci-ok."""
     runs = G.main_runs(lambda page: (gh(
-        f"repos/{REPO}/actions/workflows/antt.yml/runs?branch=main&event=push&status=completed"
+        f"repos/{REPO}/actions/workflows/antt.yml/runs?branch=main&status=completed"
         f"&per_page=100&page={page}") or {}).get("workflow_runs", []), REPO)
     return G.main_red(runs, REPO,
                       lambda run_id: (gh(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100") or {}).get("jobs", []))
@@ -237,6 +241,13 @@ def hold_text(reasons):
 
 # ---------- approve-ci ----------
 
+def own_branch(raw):
+    """Is this pull request (as the API gives it) the bot's own checklist branch?"""
+    return G.is_reconcile({"head_ref": raw["head"]["ref"],
+                           "same_repo": (raw["head"].get("repo") or {}).get("full_name") == REPO,
+                           "author_login": raw["user"]["login"]})
+
+
 def approve_ci():
     ctx = base_context()
     waiting = gh_pages(f"repos/{REPO}/actions/runs?status=action_required&per_page=100")
@@ -259,6 +270,11 @@ def approve_ci():
             continue
         number = raw["number"]
         uid = str(raw["user"]["id"])
+        if own_branch(raw):
+            # reconcile() starts this branch's checks itself; the runs GitHub holds
+            # back for it are spares, and the bot is nobody's first contribution.
+            log(f"approve-ci: #{number} run {run['id']} is the bot's own branch; left alone")
+            continue
         if run["head_sha"] in done:
             reasons = set()
         else:
@@ -286,6 +302,55 @@ def approve_ci():
                 approved[uid] = approved.get(uid, 0) + 1
                 total += 1
         done.add(run["head_sha"])
+    return 0
+
+
+# ---------- boxes ----------
+
+def ran_minutes(run):
+    return (parse_time(run["updated_at"]) - parse_time(run["run_started_at"])).total_seconds() / 60
+
+
+def held_by_the_box(run):
+    """Whether pr_box.py is what failed this run."""
+    if ran_minutes(run) > BOX_RUN_MINUTES:
+        return False  # it got past the first job, so spare the API call
+    jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+    return any(s["name"] == BOX_STEP and s["conclusion"] == "failure" for j in jobs for s in j.get("steps") or [])
+
+
+def boxes():
+    """Send back each PR whose description lacks the tools/check.py line, tell one
+    that changes protected files that it waits for a maintainer, and start
+    again the runs that stopped for either once the reason is gone.
+
+    It only comments and re-runs a run that pr_box.py itself stopped, and that
+    run judges the description again, so nothing starts that the gate refuses.
+    """
+    prs = {p["head"]["sha"]: p for p in open_prs() if pr_box.applies(p)}
+    why = {}
+    for run in gh_pages(f"repos/{REPO}/actions/runs?event=pull_request&status=failure"
+                        f"&created=%3E{since(72)}&per_page=100") if prs else []:
+        raw = prs.get(run["head_sha"])
+        if raw is None or run.get("run_attempt", 1) > 5:
+            continue
+        number = raw["number"]
+        if why.get(number) or not held_by_the_box(run):
+            continue  # one held run is enough to say why
+        if number not in why:
+            now = pr_box.read(REPO, number)
+            why[number] = pr_box.problem(now) or pr_box.waits(now)
+            if why[number]:
+                log(f"boxes: #{number} waits")
+                say(number, "Thanks for this PR! CI has not started and the PR can't merge yet.\n\n" + why[number],
+                    mark=BOX_MARK)
+        # Editing the description starts trusted-base by itself, and the pump
+        # starts the tests once a slot is free (ci_slots.py).
+        if why[number] is None and run["name"] not in ("trusted-base", "antt"):
+            log(f"boxes: #{number} run {run['id']} ({run['name']}) started again")
+            if acting():
+                gh(f"repos/{REPO}/actions/runs/{run['id']}/rerun-failed-jobs", "-X", "POST")
+    log(f"boxes: {len(why)} PR(s) had runs that waited")
     return 0
 
 
@@ -373,7 +438,7 @@ def dispatch_main_gates(paths):
     """A merge by GITHUB_TOKEN starts no push runs; start main's gates by hand."""
     wanted = ["antt.yml"]
     if any(p.startswith("antt/") for p in paths):
-        wanted.append("platforms.yml")
+        wanted += ["platforms.yml", "landing.yml"]
     if any(p.startswith("stack/") for p in paths):
         wanted.append("stack-cloud.yml")
     for wf in wanted:
@@ -464,7 +529,7 @@ def merge():
 if __name__ == "__main__":
     if not REPO:
         sys.exit("GH_REPO is not set")
-    table = {"approve-ci": approve_ci, "merge": merge, "reconcile": reconcile}
+    table = {"approve-ci": approve_ci, "boxes": boxes, "merge": merge, "reconcile": reconcile}
     if len(sys.argv) != 2 or sys.argv[1] not in table:
         sys.exit(__doc__)
     sys.exit(table[sys.argv[1]]())

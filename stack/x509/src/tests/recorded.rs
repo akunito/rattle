@@ -12,7 +12,7 @@ pub(super) fn unhex(s: &str) -> Vec<u8> {
 }
 
 pub(super) fn recorded() -> Vec<Recorded> {
-    let text = include_str!("../../testdata/chains.txt");
+    let text = include_str!("../testdata/chains.txt");
     let mut chains: Vec<Recorded> = Vec::new();
     let mut pending: Option<Vec<u8>> = None;
     for line in text.lines() {

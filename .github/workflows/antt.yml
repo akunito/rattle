@@ -35,14 +35,49 @@ jobs:
     permissions:
       contents: read
       actions: read   # a run on main asks which commit of main last passed
+      pull-requests: read   # the description, for pr_box.py
     outputs:
       antt: ${{ steps.diff.outputs.antt }}
+      mac: ${{ steps.diff.outputs.mac }}
       stack: ${{ steps.diff.outputs.stack }}
       # Which crates' negative controls run, and on how many parts (stack_scope.py).
       stack_crates: ${{ steps.diff.outputs.stack_crates }}
       stack_controls: ${{ steps.diff.outputs.stack_controls }}
       stack_parts: ${{ steps.diff.outputs.stack_parts }}
     steps:
+      - name: A CI slot is free for this pusher (ci_slots.py)
+        # All pull requests share about seven machines (.github/ci-budget.yaml).
+        # A push that finds no slot free stops here, before anything else
+        # starts, and ci-sweep.yml starts the run again in a fair order.
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # The base's copy decides, never the pull request's own.
+          for f in scripts/ci_slots.py ci-budget.yaml; do
+            mkdir -p "$RUNNER_TEMP/slots/$(dirname "$f")"
+            gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/.github/$f?ref=$BASE" > "$RUNNER_TEMP/slots/$f" || { echo "::notice::ci_slots.py is not on the base yet"; exit 0; }
+          done
+          python3 -B "$RUNNER_TEMP/slots/scripts/ci_slots.py" admit
+      - name: The base's copy of the box check, never the pull request's own
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Its author ran tools/check.py (the line in the description)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B base/.github/scripts/pr_box.py "$PR"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -56,7 +91,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           everything() {
-            { echo antt=true; echo stack=true; } >> "$GITHUB_OUTPUT"
+            { echo antt=true; echo mac=true; echo stack=true; } >> "$GITHUB_OUTPUT"
             python3 -B .github/scripts/stack_scope.py --all < /dev/null >> "$GITHUB_OUTPUT"
             exit 0
           }
@@ -70,7 +105,7 @@ jobs:
             # must still count. After a red run, or with none, run everything.
             BASE=$(python3 -B .github/scripts/ci_queue.py passed-base antt.yml) || everything
             git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null || everything
-            files=$(git diff --name-only "$BASE" HEAD)
+            files=$(git diff --name-only "$BASE" HEAD); tree=HEAD
           else
             # A run dispatched on a branch other than main (the auto-merge bot's
             # checklist PR, upstream-sync) is judged by what it changes from main.
@@ -84,6 +119,12 @@ jobs:
             tree=$(git merge-tree --write-tree --no-messages "$BASE" "$HEAD") || everything
             files=$(git diff --name-only "$BASE" "$tree")
           fi
+          # GitHub is short of Macs for hours at a time, so one is asked for only
+          # when antt/ changed, or what the Mac job does (not when it starts).
+          mac_job() { git show "$1:.github/workflows/antt.yml" | sed -n '/^  macos:$/,/^  [a-z-]*:$/p' | grep -vE '^    (if|needs):'; }
+          mac=$(touches '^antt/')
+          [ "$(mac_job "$BASE")" = "$(mac_job "$tree")" ] || mac=true
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
           {
             echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$)')"
             echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_scope\.py$)')"
@@ -92,41 +133,13 @@ jobs:
           all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi
           printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py $all >> "$GITHUB_OUTPUT"
 
-  landing:
-    name: devloop --landing (Linux x86-64)
-    needs: changes
-    if: needs.changes.outputs.antt == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
-    defaults:
-      run:
-        working-directory: antt
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The gate checks its table of invisible characters against Python's
-      # Unicode data, which must be 15.1.0: CPython 3.13 has it, the runner's
-      # own 3.14 has 16.0.0 (antt/tools/invisible-characters/README.md).
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - name: Install the pinned toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # devloop builds in DEVLOOP_TARGET_DIR, not in antt/target
-          workspaces: antt -> target/devloop/target
-      - name: Gate
-        env:
-          FMT_CHECK: "1"
-          DEVLOOP_TARGET_DIR: target/devloop
-          # One lane at a time: all at once peaked at 38 GB; the runner has 16.
-          DEVLOOP_SERIAL: "1"
-        run: ./devloop.sh --landing
+  # The landing gate (devloop --landing, over an hour) is landing.yml: here
+  # it kept main's one run, and the bot's verdict on main, open for hours.
 
   macos:
     name: release build (macOS arm64)
-    needs: changes
-    if: needs.changes.outputs.antt == 'true'
+    needs: [changes, repo]
+    if: ${{ !cancelled() && needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
     runs-on: macos-latest
     timeout-minutes: 120
     defaults:
@@ -160,8 +173,8 @@ jobs:
 
   stack:
     name: stack library tests (part ${{ matrix.part }})
-    needs: changes
-    if: needs.changes.outputs.stack == 'true'
+    needs: [changes, repo]
+    if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
     runs-on: ubuntu-latest
     # The first part builds and tests every crate; each part runs its share of
     # the controls: 9 to 14 minutes in December 2026, so 15 cut off parts whose every
@@ -173,8 +186,11 @@ jobs:
     # no two jobs run the same part, and job-total is the number of parts.
     # One part for every 300 controls in scope: all of them on main, a pull
     # request only its crates' and their dependents' (.github/scripts/stack_scope.py).
+    # Nine parts hold a machine at once (.github/ci-budget.yaml), so one push
+    # never takes every machine there is.
     strategy:
       fail-fast: false
+      max-parallel: 9
       matrix:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
@@ -200,6 +216,9 @@ jobs:
 
   repo:
     name: repo checks (workflows, Windows paths, fork changes)
+    # Nothing at all starts on a pull request that `changes` sent back.
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -223,12 +242,16 @@ jobs:
         run: python3 .github/scripts/windows_paths.py
       - name: No test picks a port by dropping its listener (MISTAKES.yaml test-port-picked-then-dropped)
         run: python3 -B .github/scripts/free_ports.py
+      - name: The reference semantics' copy of the compiler's types is up to date (MISTAKES.yaml reference-copy-stale)
+        run: bash rattle/reference/mounts/generate.sh --check
       - name: CODEOWNERS owners match MAINTAINERS
         run: python3 -B .github/scripts/codeowners.py --check
       - name: Names follow Rust, never invented ones (NAMING.yaml)
         run: python3 -B .github/scripts/naming.py --check
       - name: Every job has a time limit, every workflow a concurrency group
         run: python3 -B .github/scripts/workflow_limits.py --check
+      - name: Every workflow is in the CI budget and keeps to its kind (.github/ci-budget.yaml)
+        run: python3 -B .github/scripts/ci_slots.py check
       - name: The project YAML templates, their samples and antt's copy agree
         run: python3 -B .github/scripts/project_yaml.py --check
       - name: The page loads each stylesheet and script by its content hash
@@ -248,6 +271,10 @@ jobs:
           else
             python3 -B .github/scripts/functionality_checklist.py --check
           fi
+      - name: "One plan: PLAN.yaml orders the work, and nothing open is left on an issue this pull request closes"
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 -B .github/scripts/plan.py --check
       - name: Every relative Markdown link points at a file that exists
         run: python3 .github/scripts/md_links.py
       - name: Unit tests for the repo-check scripts
@@ -280,8 +307,8 @@ jobs:
   # job here makes it required without touching the protection settings.
   # Never require the jobs one by one again: a required job that skips itself
   # reads as passed, and one that is renamed stops being required.
-  # The landing gate joins `needs` once it has passed three times in a row
-  # (#5); until then it runs and reports but cannot block a merge.
+  # The landing gate (landing.yml) reports beside it and cannot block a merge
+  # (#5); the merge bot still merges antt code only after it passed.
   ci-ok:
     name: ci-ok
     if: always()
@@ -290,8 +317,17 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Every needed job passed or skipped on purpose
+        shell: python
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          echo "$RESULTS"
-          if echo "$RESULTS" | grep -qE '"(failure|cancelled)"'; then exit 1; fi
+          import json
+          import os
+
+          results = json.loads(os.environ["RESULTS"])
+          print(results)
+          if not isinstance(results, list) or not results:
+              raise SystemExit("Expected a non-empty list of job results")
+          # GitHub can report "abandoned" when a runner never acquires a job.
+          if any(result not in ("success", "skipped") for result in results):
+              raise SystemExit("Every needed job must report success or skipped")
