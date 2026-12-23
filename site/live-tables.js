@@ -1,12 +1,14 @@
 // Copyright 2026 Open Rattle contributors. Apache-2.0.
-// Keeps the page's support tables the same as the README's. The stats job
+// Keeps the page's support tables, and the one that compares us with the
+// original Rattle, the same as the README's. The stats job
 // (tools/site-stats) makes both from our main branch every few minutes and
 // puts them in the public repo openrattleorg/stats: the README shows its
 // drawings, and this script shows its tables as text. The page as built holds
 // every table already, so a visitor without this script, or whose request
 // fails, still reads them as they were at the last deploy.
 (() => {
-  const FILE = "https://raw.githubusercontent.com/openrattleorg/stats/main/tables/tables.json";
+  const FROM = "https://raw.githubusercontent.com/openrattleorg/stats/main/tables/";
+  const FILES = { "#tables": FROM + "tables.json", "#original-table": FROM + "original.json" }; // box -> its tables
   const PLAIN = { credentials: "omit", referrerPolicy: "no-referrer" }; // nothing of the visitor's is sent
   const EVERY = 10 * 60 * 1000; // how often an open tab looks again
   const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
@@ -65,8 +67,8 @@
     };
   };
 
-  const show = (doc, file, win) => {
-    const box = doc.querySelector("#tables");
+  const show = (doc, file, win, at) => {
+    const box = doc.querySelector(at);
     const got = box && read(file, box);
     if (!got) return false;
     const where = place(box);
@@ -80,19 +82,20 @@
     return true;
   };
 
-  const load = async (doc, get, win) => {
+  const load = async (doc, get, win, at) => {
     try {
-      const answer = await get(FILE, PLAIN);
-      return answer.ok ? show(doc, await answer.json(), win) : false;
+      const answer = await get(FILES[at], PLAIN);
+      return answer.ok ? show(doc, await answer.json(), win, at) : false;
     } catch {
       return false; // the page keeps the tables it has
     }
   };
 
   if (typeof module === "object" && module.exports) {
-    module.exports = { FILE, PLAIN, sound, read, show, load }; // for the tests
-  } else if (typeof fetch === "function" && document.querySelector("#tables")) {
-    const go = () => load(document, (url, init) => fetch(url, init), window);
+    module.exports = { FILES, PLAIN, sound, read, show, load }; // for the tests
+  } else if (typeof fetch === "function") {
+    const boxes = Object.keys(FILES).filter((at) => document.querySelector(at));
+    const go = () => boxes.forEach((at) => load(document, (url, init) => fetch(url, init), window, at));
     go();
     setInterval(() => { if (document.visibilityState !== "hidden") go(); }, EVERY);
   }

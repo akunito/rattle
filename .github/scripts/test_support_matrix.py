@@ -10,11 +10,17 @@ from xml.etree import ElementTree
 import support_matrix as sm
 import table_svg
 
-LEGEND = {"yes": ["Y", "Works"], "plan": ["P", "Planned"]}
+LEGEND = {"yes": ["Y", "Finished"], "dev": ["D", "In development"]}
+
+
+BESIDE = {"title": "Both", "columns": ["Theirs", "Ours"], "note": "Counted.", "rows": [{"name": "Tools", "area": "tooling"},
+          {"name": "Web", "area": "backend"}], "facts": [["Takes work", "No", "Yes"]]}
+BOTH = [{"area": "tooling", "openrattle": "Yes", "origin": "upstream"}, {"area": "tooling", "openrattle": "Yes", "origin": "fork"},
+        {"area": "tooling", "openrattle": "No"}, {"area": "backend", "openrattle": "Owner don't need it"}]
 
 
 def data(cells):
-    return {"legend": LEGEND, "grids": [{"id": "g", "title": "T", "columns": ["A", "B"],
+    return {"legend": LEGEND, "original": BESIDE, "checklist": BOTH, "grids": [{"id": "g", "title": "T", "columns": ["A", "B"],
                                          "rows": [{"capability": "Runs", "cells": cells}]}]}
 
 
@@ -43,17 +49,17 @@ def real():
 
 class SupportMatrix(unittest.TestCase):
     def test_the_page_gets_text_and_the_readme_a_drawing_of_the_same_table(self):
-        d = data([["yes", "native", 15, "4 of 8 features"], ["plan", "", 0, "0 of 8 features"]])
+        d = data([["yes", "native", 15, "4/8 features"], ["dev", "", 0, "0/8 features"]])
         files = {}
         md, page = sm.render(d, "md", files), sm.render(d, "html")
         self.assertEqual(list(files), ["g.svg"])
         self.assertIn(f"\n[![Table: T; click for the text version.]({sm.PICTURES}/g.svg)](https://openrattle.org/#support)\n", md)
         svg = files["g.svg"]
         # The count is full size, the unit and the note small under it.
-        self.assertRegex(svg, r'<circle class="yes"[^>]*/>\n<text class="t" [^>]*>4 of 8</text>\n<text class="s"[^>]*>features · native</text>')
-        self.assertEqual(words_of(svg), "ABRuns4of8features·native0of8features")
+        self.assertRegex(svg, r'<circle class="yes"[^>]*/>\n<text class="t" [^>]*>4/8</text>\n<text class="s"[^>]*>features · native</text>')
+        self.assertEqual(words_of(svg), "ABRuns4/8features·native0/8features")
         wide = ('<td class="s-yes" data-label="A"><a href="https://github.com/openrattleorg/rattle/issues/15">'
-                'Y 4 of 8 features, native</a></td><td class="s-plan" data-label="B">P 0 of 8 features</td>')
+                'Y 4/8 features, native</a></td><td class="s-dev" data-label="B">D 0/8 features</td>')
         self.assertIn(wide, page)
 
     def test_the_site_has_text_and_the_readme_only_drawings(self):
@@ -61,7 +67,7 @@ class SupportMatrix(unittest.TestCase):
         # [...] instead of text, for the table?"; and of GitHub, which scrolls
         # a wide text table: "i also refuse left right scroll, use image if
         # needed". So the site is text and the README's tables are drawings.
-        d = data([["yes", "native", 15, "4 of 8 features"], ["plan", "", 0, "0 of 8 features"]])
+        d = data([["yes", "native", 15, "4/8 features"], ["dev", "", 0, "0/8 features"]])
         self.assertNotRegex(sm.render(d, "html"), r"<img|<svg|\.svg|\.png|<picture|<canvas")
         _, page, _, files = real()
         self.assertNotRegex(page, r"<img|<svg|\.svg|<picture|<canvas")
@@ -110,7 +116,7 @@ class SupportMatrix(unittest.TestCase):
     def test_no_table_is_hidden_behind_a_click(self):
         # The owner, 22 Dec 2026: "stop hiding table in click to open menu! ban it!"
         rows = [{"id": "a", "area": "cloud", "feature": "Logs", "openrattle": "Yes"}]
-        d = {**data([["yes", "", 0, "1 of 1 features"]] * 2), "checklist": rows}
+        d = {**data([["yes", "", 0, "1/1 features"]] * 2), "checklist": rows}
         d["grids"].append({"id": "l", "kind": "list", "area": "cloud", "title": "Cloud", "columns": ["S", "W", "D", "I"]})
         texts = [sm.render(d, "md"), sm.render(d, "html")]
         if (ROOT / sm.DATA).is_file():
@@ -120,7 +126,7 @@ class SupportMatrix(unittest.TestCase):
 
     def test_a_drawing_shrinks_with_the_page_and_holds_its_words(self):
         svgs = dict(real()[3]) if (ROOT / sm.DATA).is_file() else {}
-        svgs["made"] = table_svg.draw("a <b> & c", ["", "Roadmap <x>"], [[("", "row & <script>", ""), ("yes", "w" * 400, "n" * 90)]])
+        svgs["made"] = table_svg.draw("a <b> & c", ["", "Finished <x>"], [[("", "row & <script>", ""), ("yes", "w" * 400, "n" * 90)]])
         self.assertIn("row &amp;", svgs["made"])
         for name, svg in svgs.items():
             size = re.match(r'<svg xmlns="http://www.w3.org/2000/svg" width="(\d+)" height="(\d+)" viewBox="0 0 (\d+) (\d+)"', svg)
@@ -131,8 +137,8 @@ class SupportMatrix(unittest.TestCase):
             self.assertIn("prefers-color-scheme:dark", svg)
             for x, words in re.findall(r'<text class="[^"]*"[^>]* x="([\d.]+)" y="\d+">(.*?)</text>', svg):
                 self.assertLessEqual(float(x) + .88 * table_svg.width(html.unescape(words), 12), int(size[1]), f"{name}: {words}")
-            if name != "made":  # a state is one word on one line, never "Roadm" over "ap"
-                self.assertNotRegex(svg, r">(Roadm?|Roadma|Windo?w?|Androi)</text>", name)
+            if name != "made":  # a state is one word on one line, never "checkpoin" over "ts"
+                self.assertNotRegex(svg, r">(checkpo?i?n?|featur?|Windo?w?|Androi)</text>", name)
         for grid in real()[0]["grids"] if (ROOT / sm.DATA).is_file() else []:  # nor "(WebAsse" over "mbly)" in a heading
             drawn = set(words_apart(svgs.get(f"{grid['id']}.svg", "")))
             if drawn:
@@ -147,7 +153,7 @@ class SupportMatrix(unittest.TestCase):
         # The owner, 22 Dec 2026: "why our website the table become bullet
         # point again, i want the excel like table". A grid had been split
         # into two-column tables for phones, which read as lists.
-        d = data([["yes", "", 0, "1 of 2 features"], ["plan", "", 0, "0 of 2 checks"]])
+        d = data([["yes", "", 0, "1/2 features"], ["dev", "", 0, "0/2 checks"]])
         grid = d["grids"][0]
         grid["rows"] += [{"capability": f"Cap {n}", "cells": grid["rows"][0]["cells"]} for n in "234"]
         page = sm.render(d, "html")
@@ -156,14 +162,14 @@ class SupportMatrix(unittest.TestCase):
         self.assertNotIn("narrow", page)
         files = {}
         self.assertEqual(sm.render(d, "md", files).count(".svg"), 1)
-        self.assertIn("ABRuns1of2", words_of(files["g.svg"]))
+        self.assertIn("ABRuns1/2", words_of(files["g.svg"]))
         # many columns: still upright, as on the site, never turned on its side
         grid["columns"] = [f"P{n}" for n in range(9)]
         for row in grid["rows"]:
-            row["cells"] = [["yes", "", 0, "1 of 2 features"]] * 9
+            row["cells"] = [["yes", "", 0, "1/2 features"]] * 9
         files = {}
         self.assertEqual(sm.render(d, "md", files).count(".svg"), 1)
-        self.assertTrue(words_of(files["g.svg"]).startswith("P0P1P2P3P4P5P6P7P8Runs1of2features"))
+        self.assertTrue(words_of(files["g.svg"]).startswith("P0P1P2P3P4P5P6P7P8Runs1/2features"))
 
     def test_the_infra_grid_names_every_provider(self):
         root = Path(__file__).resolve().parents[2]
@@ -181,11 +187,11 @@ class SupportMatrix(unittest.TestCase):
         d["grids"][0]["rows"].append(row)
         rows = [{"id": "a", "area": "proofs", "openrattle": "Yes"}, {"id": "b", "area": "proofs", "openrattle": "No"}]
         got = [r["cells"] for r in sm.from_checklist(d, rows)["grids"][0]["rows"]]
-        self.assertEqual([(c[0], c[3]) for c in got[1]], [("yes", "2 of 2 checks"), ("dev", "1 of 2 checks")])
+        self.assertEqual([(c[0], c[3]) for c in got[1]], [("yes", "2/2 checks"), ("dev", "1/2 checks")])
         self.assertEqual([c[0] for c in got[0]], ["dev", "dev"])
-        self.assertEqual(sm.colour("plan", "0 of 5 checks"), "plan")
+        self.assertEqual([sm.colour(c) for c in ("0/5 checks", "4/5 checks", "5/5 checks", "Not planned")], ["dev", "dev", "yes", "no"])
         page = real()[1]
-        counted = re.findall(r'<td class="s-([a-z]+)"[^>]*>(?:<a [^>]*>)?\S+ (\d+) of (\d+) ', page)
+        counted = re.findall(r'<td class="s-([a-z]+)"[^>]*>(?:<a [^>]*>)?\S+ (\d+)/(\d+) ', page)
         self.assertGreater(len(counted), 20)
         for state, done, total in counted:
             self.assertEqual(state == "yes", done == total, (state, done, total))
@@ -248,16 +254,16 @@ class SupportMatrix(unittest.TestCase):
             {"title": "Mouse", "everywhere": ["a"], "events": ["b"]}, {"title": "Layout", "missing": ["c"]}]}
         rows[2].update(done_steps=["the bar", "macOS - in the window"], open_steps=["the page", "Web - in the page"])
         lines = dict(sm.platform_rows(grid, rows))
-        self.assertEqual([c[0] for c in lines["Left click"]], ["yes", "yes", "dev", "plan", "plan", "plan", "plan"])
-        self.assertEqual([c[2] for c in lines["Left click"]][:4], ["Done", "Done", "2 of 3 steps", "Roadmap"])
-        self.assertEqual([c[2] for c in lines["Right click"]][:2], ["Done", "2 of 3 steps"])
-        self.assertEqual([c[2] for c in lines["Scroll bar"]][:4], ["1 of 2 steps", "1 of 3 steps", "2 of 3 steps", "Roadmap"])
+        self.assertEqual([c[0] for c in lines["Left click"]], ["yes", "yes", "dev", "dev", "dev", "dev", "dev"])
+        self.assertEqual([c[2] for c in lines["Left click"]][:4], ["2/2 checkpoints", "3/3 checkpoints", "2/3 checkpoints", "1/3 checkpoints"])
+        self.assertEqual([c[2] for c in lines["Right click"]][:2], ["2/2 checkpoints", "2/3 checkpoints"])
+        self.assertEqual([c[2] for c in lines["Scroll bar"]][:4], ["1/2 checkpoints", "1/3 checkpoints", "2/3 checkpoints", "0/3 checkpoints"])
         # the first table counts the others: "23 of 150", for all and for each topic
         self.assertEqual(list(lines)[:3], [sm.TOTALS, "Everything", "Mouse"])
-        self.assertEqual([c[2] for c in lines["Everything"]][:4], ["2 of 4 features", "1 of 4 features", "0 of 4 features", "0 of 4 features"])
+        self.assertEqual([c[2] for c in lines["Everything"]][:4], ["2/4 features", "1/4 features", "0/4 features", "0/4 features"])
         # a test that drives a finished feature on a platform turns that cell green
         rows[1].update(web_test="a.js::b", macos_test="a.py::b")
-        self.assertEqual([c[2] for c in dict(sm.platform_rows(grid, rows))["Right click"]][:4], ["Done", "Done", "Done", "Roadmap"])
+        self.assertEqual([c[2] for c in dict(sm.platform_rows(grid, rows))["Right click"]][:4], ["2/2 checkpoints", "3/3 checkpoints", "3/3 checkpoints", "1/3 checkpoints"])
         # Phones and tablets have mice and keyboards, and Macs have touch
         # displays; only a system with no such thing at all says n/a.
         apps = {**grid, "sections": [{"title": "Apps", "desktop": ["a"], "menu-bar": ["b"], "note": "No phone has it.",
@@ -269,7 +275,7 @@ class SupportMatrix(unittest.TestCase):
             sm.platform_rows({**grid, "sections": [{"title": "X", "mouze": ["a"]}]}, rows)
         self.assertNotIn("More", lines)  # a row no section names is still shown, in the last one
         self.assertEqual(list(lines)[-1], "New here")
-        self.assertEqual(lines["New here"][0], ("plan", 6, "Roadmap"))
+        self.assertEqual(lines["New here"][0], ("dev", 6, "0/2 checkpoints"))
         with self.assertRaises(ValueError):
             sm.platform_rows({**grid, "sections": [{"title": "X", "web": ["gone"]}]}, rows)
 
@@ -284,16 +290,16 @@ class SupportMatrix(unittest.TestCase):
             cell = sm.from_checklist(d, rows)["grids"][0]["rows"][0]["cells"][0]
             return cell[0], cell[3]
 
-        for typed in ("yes", "dev", "plan"):
-            self.assertEqual(shown(typed, "a"), ("yes", "Done"))
-            self.assertEqual(shown(typed, "b"), ("plan", "Roadmap"))  # never green with an open row
-        self.assertEqual(shown("plan", "a", "b"), ("dev", "1 of 2 features"))
+        for typed in ("yes", "dev"):
+            self.assertEqual(shown(typed, "a"), ("yes", "2/2 checkpoints"))
+            self.assertEqual(shown(typed, "b"), ("dev", "0/2 checkpoints"))  # never green with an open row
+        self.assertEqual(shown("dev", "a", "b"), ("dev", "1/2 features"))
         rows[1].update(done_steps=["made", "A - run"], open_steps=["proved", "B - run"])
-        self.assertEqual(shown("plan", "b"), ("dev", "2 of 3 steps"))  # the column is A: B's step is not its own
+        self.assertEqual(shown("dev", "b"), ("dev", "2/3 checkpoints"))  # the column is A: B's step is not its own
         rows[1].update(done_steps=["B - made"], open_steps=["B - run"])
-        self.assertEqual(shown("dev", "b"), ("plan", "Roadmap"))  # begun for B only
+        self.assertEqual(shown("dev", "b"), ("dev", "0/2 checkpoints"))  # begun for B only
         with self.assertRaises(ValueError):
-            shown("plan", "gone")
+            shown("dev", "gone")
 
     def test_a_finished_row_reaches_both_without_a_change_to_the_readme(self):
         real()  # skips in a copy of .github alone
@@ -308,44 +314,63 @@ class SupportMatrix(unittest.TestCase):
         self.assertEqual(got[0][0], got[1][0])  # the README's text stays; only the drawings behind it change
         self.assertNotEqual(got[0][1], got[1][1])
         self.assertEqual({n for n in got[0][2] if got[0][2][n] != got[1][2][n]},
-                         {"sign-in.svg", "list-cloud-yes.svg", "list-cloud-plan.svg", "stack-1.svg"} & set(got[0][2]))
+                         {"sign-in.svg", "list-cloud-yes.svg", "list-cloud-dev.svg", "stack-1.svg"} & set(got[0][2]))
 
     def test_the_published_files_are_the_pages_tables_and_keep_their_date(self):
-        d = data([["yes", "a <b> & c", 15, "4 of 8 features"], ["plan", "", 0, "0 of 8 features"]])
+        d = data([["yes", "a <b> & c", 15, "4/8 features"], ["dev", "", 0, "0/8 features"]])
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "tables"
             sm.publish(d, folder, "2026-12-22T02:00:00Z")
             (folder / "old.svg").write_text("x", encoding="utf-8")
             first = json.loads((folder / "tables.json").read_text(encoding="utf-8"))
             sm.publish(d, folder, "2026-12-22T03:00:00Z")
-            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["g.svg", "tables.json"])
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["g.svg", "original.json", "original.svg", "tables.json"])
             self.assertEqual(json.loads((folder / "tables.json").read_text(encoding="utf-8")), first)  # nothing new: nothing to commit
-            d["grids"][0]["rows"][0]["cells"][0][0] = "plan"
+            d["grids"][0]["rows"][0]["cells"][0][0] = "dev"
             sm.publish(d, folder, "2026-12-22T04:00:00Z")
             self.assertEqual(json.loads((folder / "tables.json").read_text(encoding="utf-8"))["as_of"], "2026-12-22T04:00:00Z")
-        self.assertIn(f'data-tables="{first["tables"]}"', sm.page_block({**d, "grids": data([["yes", "a <b> & c", 15, "4 of 8 features"], ["plan", "", 0, "0 of 8 features"]])["grids"]}, "2026-12-22T02:00:00Z"))
+        self.assertIn(f'data-tables="{first["tables"]}"', sm.page_block({**d, "grids": data([["yes", "a <b> & c", 15, "4/8 features"], ["dev", "", 0, "0/8 features"]])["grids"]}, "2026-12-22T02:00:00Z"))
         words = lambda nodes: "".join(n if isinstance(n, str) else words(n[2]) for n in nodes)
-        self.assertIn("4 of 8 features, a <b> & c", words(first["nodes"]))  # text, with no HTML left in it
+        self.assertIn("4/8 features, a <b> & c", words(first["nodes"]))  # text, with no HTML left in it
         for bad in ("<p>", "<p></b></p>", "</p>"):
             with self.assertRaises(ValueError):
                 sm.Tree(bad)
 
+    def test_the_original_rattle_is_counted_by_origin_in_a_table_of_its_own(self):
+        # The owner, 23 Dec 2026: "a seperate table, dont merge into existing one and cause confusion".
+        self.assertEqual(sm.original_rows(BESIDE, BOTH), [
+            ("Tools", "1/3 features", "2/3 features"), ("Web", "0/1 features", "0/1 features"), ("Everything", "1/4 features", "2/4 features")])
+        for rows in (BOTH[:3], [*BOTH, {"area": "new", "openrattle": "No"}]):  # an area left out would make the sum wrong
+            with self.assertRaises(ValueError):
+                sm.original_rows(BESIDE, rows)
+        d, page, _, files = real()
+        self.assertNotIn("original.svg", files)
+        self.assertNotIn(d["original"]["title"], page)
+        drawn = {}
+        md, text = sm.original(d, "md", drawn), sm.original(d, "html")
+        cells = re.findall(r"<t[hd](?: [^>]*)?>(.*?)</t[hd]>", text)
+        self.assertEqual(words_of(drawn["original.svg"]), re.sub(r"\s", "", html.unescape("".join(cells))))
+        self.assertIn("https://openrattle.org/#original", md)
+        for name in ("README.md", "site/index.html"):
+            whole = (ROOT / name).read_text(encoding="utf-8")
+            self.assertLess(whole.index(sm.ORIGINAL[1]), whole.index(sm.START), name)
+            self.assertEqual(whole.count(d["original"]["title"]), 1 + (name == "README.md"), name)
+
     def test_a_row_with_the_wrong_width_or_an_unknown_status_is_refused(self):
         with self.assertRaises(ValueError):
-            sm.render(data([["yes", "", 0, "1 of 1 features"]]), "md")
+            sm.render(data([["yes", "", 0, "1/1 features"]]), "md")
         with self.assertRaises(ValueError):
-            sm.render(data([["yes", "", 0, "1 of 1 features"], ["maybe", "", 0, "0 of 1 features"]]), "html")
+            sm.render(data([["yes", "", 0, "1/1 features"], ["maybe", "", 0, "0/1 features"]]), "html")
 
     def test_a_checklist_cell_counts_its_areas_open_rows(self):
         d = data([["checklist", "backend", 69], ["checklist", "cloud", 70]])
-        d["legend"] = {"yes": ["Y", "Works"], "dev": ["D", "Dev"], "plan": ["P", "Planned"]}
         rows = [{"area": "backend", "openrattle": "Yes"}, {"area": "backend", "openrattle": "No"},
                 {"area": "backend", "openrattle": "Owner don't need it"}, {"area": "cloud", "openrattle": "No"}]
         cells = sm.from_checklist(d, rows)["grids"][0]["rows"][0]["cells"]
-        self.assertEqual(cells, [["dev", "", 69, "2 of 3 features"], ["plan", "", 70, "0 of 1 features"]])
+        self.assertEqual(cells, [["dev", "", 69, "2/3 features"], ["dev", "", 70, "0/1 features"]])
         rows[1]["openrattle"] = "Yes"
         cells = sm.from_checklist(d, rows)["grids"][0]["rows"][0]["cells"]
-        self.assertEqual(cells[0], ["yes", "", 69, "3 of 3 features"])
+        self.assertEqual(cells[0], ["yes", "", 69, "3/3 features"])
         with self.assertRaises(ValueError):
             sm.from_checklist(data([["checklist", "nowhere", 1], ["yes", "", 0, {"areas": ["backend"]}]]), rows)
 
@@ -355,16 +380,16 @@ class SupportMatrix(unittest.TestCase):
         # rows done only where Rattle runs there (status yes).
         rows = [{"id": "a", "area": "proofs", "openrattle": "Yes"},
                 {"id": "b", "area": "proofs", "openrattle": "No"}]
-        d = data([["yes", "native", 1, {"areas": ["proofs"]}], ["plan", "", 2, {"areas": ["proofs"]}]])
+        d = data([["yes", "native", 1, {"areas": ["proofs"]}], ["dev", "", 2, {"areas": ["proofs"]}]])
         d["grids"][0]["rows"].append({"capability": "CI", "checks": ["build", "test", "lint"],
                                        "cells": [["yes", "", 3, {"checks": ["build", "test"]}],
-                                                 ["plan", "", 4, {"rows": ["a", "b"]}]]})
+                                                 ["dev", "", 4, {"rows": ["a", "b"]}]]})
         grid = sm.from_checklist(d, rows)["grids"][0]["rows"]
-        self.assertEqual([c[3] for c in grid[0]["cells"]], ["1 of 2 features", "0 of 2 features"])
-        self.assertEqual([c[3] for c in grid[1]["cells"]], ["2 of 3 checks", "1 of 2 features"])
+        self.assertEqual([c[3] for c in grid[0]["cells"]], ["1/2 features", "0/2 features"])
+        self.assertEqual([c[3] for c in grid[1]["cells"]], ["2/3 checks", "1/2 features"])
         rows.append({"id": "c", "area": "proofs", "openrattle": "No"})
         grid = sm.from_checklist(d, rows)["grids"][0]["rows"]
-        self.assertEqual(grid[0]["cells"][0][3], "1 of 3 features")
+        self.assertEqual(grid[0]["cells"][0][3], "1/3 features")
         for bad in ([["yes", "", 0]], [["yes", "", 0, {"rows": ["zz"]}]],
                     [["yes", "", 0, {"areas": ["nowhere"]}]]):
             with self.assertRaises(ValueError):
@@ -379,18 +404,25 @@ class SupportMatrix(unittest.TestCase):
         states = "|".join(sm.WORDS.values())
         for cell in cells:
             words = re.sub(r"<[^>]+>", "", cell)
-            self.assertRegex(words, rf"\d+ of \d+ (features|checks|steps)|^\S+ (\d+$|{states})")
+            self.assertRegex(words, rf"^\S+ (\d+/\d+ (features|checks|checkpoints)|{states})")
             self.assertNotRegex(words, r"\bA[1-3]\b")
 
     def test_nothing_is_only_in_development_without_a_count(self):
         # The owner, 22 Dec 2026: "why is so many things written in dev, on
-        # readme and website, it should say 23/150 etc, an actual checkpoint".
-        page, files = real()[1], real()[3]
-        self.assertNotRegex(page + "".join(files.values()), r"(?i)\bin dev(elopment)?\b")
-        yellow = re.findall(r'<td class="s-dev"[^>]*>(.*?)</td>', page)
-        self.assertGreater(len(yellow), 100)
-        for cell in yellow:
-            self.assertRegex(re.sub(r"<[^>]+>", "", cell), r"^\S+ (\d+ of \d+ (features|checks|steps)|\d+$)")
+        # readme and website, it should say 23/150 etc, an actual checkpoint",
+        # "i dont like roadmap, let's put all in development and write 25/150
+        # checkpoint etc" and "i dont like works today as well, i prefer
+        # 152/152 etc". So yellow and green are both a count and nothing else.
+        _, page, readme, files = real()
+        for text in (page, readme, *files.values()):
+            self.assertNotRegex(html.unescape(re.sub(r"<[^>]+>", " ", text)), r"(?i)\broad ?map\b|\b(works|runs) today\b|\bpart done\b|\bin dev\b")
+        self.assertEqual(set(re.findall(r'class="s-([a-z]+)"', page)), {"yes", "dev", "no", "na"})
+        for state, least in (("yes", 100), ("dev", 1000)):
+            cells = [re.sub(r"<[^>]+>", "", c) for c in re.findall(rf'<td class="s-{state}"[^>]*>(.*?)</td>', page)]
+            self.assertGreater(len(cells), least)
+            for cell in cells:
+                done, total = map(int, re.match(r"\S+ (\d+)/(\d+) (?:features|checks|checkpoints)", cell).groups())
+                self.assertEqual(state == "yes", done == total, cell)
 
     def test_a_not_planned_cell_says_so_and_counts_nothing(self):
         d = data([["no", "compile on a computer", 0], ["yes", "", 0, {"areas": ["backend"]}]])

@@ -27,8 +27,16 @@ from the checklist, so no feature is ever only a number in "86 of 120":
 (every feature of one area, with its test or what is missing) and "areas" (the
 totals).
 
-Usage: support_matrix.py                       rewrite the README's block
-       support_matrix.py --check               fail if the README's block is stale
+Every cell is a count, "25/150 features" or "2/3 checkpoints": green when it is
+full, yellow (in development) when it is not. No cell says "roadmap" or "works
+today" (the owner, 22 Dec 2026).
+
+One more table stands apart, in its own section and block (the owner, 23 Dec
+2026: "a seperate table, dont merge into existing one and cause confusion"): how
+much of the checklist Anthropic's Rattle had, by each row's origin, next to ours.
+
+Usage: support_matrix.py                       rewrite the README's blocks
+       support_matrix.py --check               fail if one of them is stale
        support_matrix.py --page FILE --as-of T [--source DIR]   put the tables into a built page
        support_matrix.py --publish DIR --as-of T                write DIR/tables/
 T is the date of the commit the tables are made from, as 2026-12-22T02:00:00Z.
@@ -49,6 +57,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = "site/support.json"
 ISSUES = "https://github.com/openrattleorg/rattle/issues/"
 START, END = "<!-- support:start -->", "<!-- support:end -->"
+ORIGINAL = "<!-- original:start -->", "<!-- original:end -->"  # a table of its own, in a section of its own
 NOT_PLANNED = "Not planned"
 NOT_APPLICABLE = "n/a"
 PICTURES = "https://raw.githubusercontent.com/openrattleorg/stats/main/tables"  # where the stats job puts the drawings
@@ -56,22 +65,28 @@ STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 PAGE = "https://openrattle.org/"
 DENSE = 6  # a drawn grid with more columns than this gets smaller letters
 # The widths of the drawn columns, for each kind of table made from the checklist.
-WIDTHS = {"platforms": [170] + [90] * 7, "list": [272, 112, 256, 94, 66], "areas": [320, 120, 120, 120, 120]}
+WIDTHS = {"platforms": [170] + [90] * 7, "list": [272, 112, 256, 94, 66], "areas": [320, 160, 160, 160], "original": [320, 240, 240]}
 BLOB = "https://github.com/openrattleorg/rattle/blob/main/"
-WORDS = {"yes": "Done", "plan": "Roadmap", "no": "Not planned", "na": "n/a"}  # "dev" has no word: it shows its count
-PARTS = {"yes": "Done", "dev": "Part done", "plan": "On the roadmap", "no": "Not planned"}  # a list's tables
+WORDS = {"no": "Not planned", "na": "n/a"}  # everything else shows its count: 2/2, 25/150, 0/2
+PARTS = {"yes": "Done", "dev": "In development", "no": "Not planned"}  # a list's tables
+UNITS = ("features", "checks", "checkpoints")
 TOTALS = "How much works, counted"  # the first of a platforms grid's tables
-EMPTY = "Nothing here right now"  # a list always has its first three tables, so a finished feature never renames one
+EMPTY = "Nothing here right now"  # a list always has its first two tables, so a finished feature never renames one
 DESKTOP, MOBILE = 261, 262  # the issues of the native renderers
 # How a UI feature reaches each platform: its state in the shared code, the
 # web, macOS, Windows, Linux, iOS and Android. "own" is the state of the
-# feature's checklist row, "wait" is on the roadmap until that platform has a
-# renderer, "mac" the same where the first native window is being built.
-# A finished feature takes three steps on a platform, and "next" and "mac" have
-# two of them: it works in the shared code, the platform's page or window that
-# carries it exists, and a test drives it there (web_test, macos_test in its row).
+# feature's checklist row, "wait" waits for that platform's renderer, "mac" the
+# same where the first native window is being built.
+# A feature has three checkpoints on a platform: it works in the shared code,
+# the platform's page or window that carries it exists, and a test drives it
+# there (web_test, macos_test in its row). A finished feature has two of them
+# under "next" and "mac", and one under "wait".
 PLACES = ("Shared code", "Web", "macOS", "Windows", "Linux", "iOS", "Android")
-CARRIED = "2 of 3 steps"
+CARRIED = "2/3 checkpoints"
+SHARED = "1/3 checkpoints"
+# Anywhere else a feature has two checkpoints: it works, and a test proves it.
+# A row that lists its own steps (done_steps, open_steps) counts those instead.
+CHECKPOINTS, ON_A_PLATFORM = 2, 3
 KINDS = {
     "everywhere": ("own", "own", "mac", "wait", "wait", "wait", "wait"),
     # done and tested in the shared code, not yet carried by the browser host
@@ -109,27 +124,37 @@ def steps_of(row, column=None):
     return tuple([s for s in row.get(key, ()) if mine(s)] for key in ("done_steps", "open_steps"))
 
 
-def state_of(row, column=None):
-    """(state, words) of one checklist row: "dev" always comes with how many of its steps are done.
+def counted(done, total, unit):
+    """(state, words) of a count: all of it is green, anything less is in development, also when nothing is done yet."""
+    return "yes" if done == total else "dev", f"{done}/{total} {unit}"
 
-    The owner, 22 Dec 2026: "why is so many things written in dev, it should say 23/150 etc, an actual checkpoint".
+
+def state_of(row, column=None, total=CHECKPOINTS):
+    """(state, words) of one checklist row: how many of its checkpoints are done, or that it is not planned.
+
+    The owner, 22 Dec 2026: "why is so many things written in dev, it should say 23/150 etc, an actual checkpoint",
+    then "i dont like roadmap, let's put all in development and write 25/150" and "i dont like works today as well,
+    i prefer 152/152". So a state is a count, never a word of its own.
     """
-    if row["openrattle"] == "No":
-        done, left = steps_of(row, column)
-        if done and left:
-            return "dev", f"{len(done)} of {len(done) + len(left)} steps"
-        state = "yes" if done else "plan"
-    else:
-        state = "no" if row["openrattle"] in ("Owner don't need it", "Others") else "yes"
-    return state, WORDS[state]
+    if row["openrattle"] in ("Owner don't need it", "Others"):
+        return "no", WORDS["no"]
+    if row["openrattle"] != "No":
+        return counted(total, total, "checkpoints")
+    done, left = map(len, steps_of(row, column))
+    return counted(done, done + left or total, "checkpoints")
+
+
+def place_in_order(state, words):
+    """Sorts what is done first, then what has begun, then what nobody has begun, then what is not planned."""
+    return list(PARTS).index(state), words.startswith("0/")
 
 
 def tally(states):
-    """(state, words) for "N of M features" over the cells of one column; what a platform cannot have counts in none."""
+    """(state, words) for "N/M features" over the cells of one column; what a platform cannot have counts in none."""
     done, total = states.count("yes"), len([s for s in states if s not in ("na", "no")])
     if not total:
         return "na", WORDS["na"]
-    return ("yes" if done == total else "dev" if done else "plan"), f"{done} of {total} features"
+    return counted(done, total, "features")
 
 
 def platform_rows(grid, rows):
@@ -155,8 +180,7 @@ def platform_rows(grid, rows):
         if pairs:
             out.append((title, None))
         # what is done first, then what is being built, then the rest
-        order = {"yes": 0, "dev": 1, "plan": 2, "no": 3}
-        for kind, rid in sorted(pairs, key=lambda p: order[state_of(left[p[1]])[0]]):
+        for kind, rid in sorted(pairs, key=lambda p: place_in_order(*state_of(left[p[1]]))):
             row = left[rid]
             finished, issue = state_of(row)[0] == "yes", row.get("issue") or 0
             tested = {"Web": "web_test" in row, "macOS": "macos_test" in row}
@@ -167,24 +191,24 @@ def platform_rows(grid, rows):
                 if rule == "na":
                     state = "na", WORDS["na"]
                 elif finished and tested.get(column):
-                    state = "yes", WORDS["yes"]
+                    state = counted(ON_A_PLATFORM, ON_A_PLATFORM, "checkpoints")
                 elif finished and rule in ("next", "mac"):
                     state = "dev", CARRIED
                 elif rule in ("own", "next") or named:
-                    state = state_of(row, column)
+                    state = state_of(row, column, ON_A_PLATFORM if place else CHECKPOINTS)
                 else:  # nothing that could carry it there yet
-                    state = "plan", WORDS["plan"]
+                    state = "dev", SHARED if finished else f"0/{ON_A_PLATFORM} checkpoints"
                 cells.append((state[0], 0 if state[0] in ("na", "no", "yes") else native or issue or 56, state[1]))
             out.append((row["feature"], cells))
-    counted = []
+    topics = []
     for name, cells in out:
         if cells is None:
-            counted.append((name, []))
+            topics.append((name, []))
         else:
-            counted[-1][1].append([c[0] for c in cells])
-    everything = [c for _, found in counted for c in found]
+            topics[-1][1].append([c[0] for c in cells])
+    everything = [c for _, found in topics for c in found]
     totals = [(name, [(s, 0, w) for s, w in map(tally, map(list, zip(*found)))])
-              for name, found in [("Everything", everything), *counted]]
+              for name, found in [("Everything", everything), *topics]]
     return [(TOTALS, None), *totals, *out]
 
 
@@ -198,25 +222,24 @@ def list_rows(grid, rows):
         if state == "yes":
             path = r.get("test_file") or next(iter(r.get("evidence") or []), "")
             words = r["test_name"] if r.get("test_name") else "Rattle's own test suite" if r.get("origin") == "upstream" else "see the code"
-        elif state == "dev":  # what is left, by name
+        elif r.get("done_steps"):  # what is left, by name
             words, path = "Left: " + "; ".join(r["open_steps"]), ""
         else:
             words, path = r.get("reason") or r.get("owner_decision") or "Not finished", ""
         out.append((r["feature"], state, shown, str(words), path, str(r.get("achieved_at") or ""), r.get("issue") or 0))
-    order = {"yes": 0, "dev": 1, "plan": 2, "no": 3}
-    return sorted(out, key=lambda line: order[line[1]])
+    return sorted(out, key=lambda line: place_in_order(line[1], line[2]))
 
 
 def area_rows(grid, rows):
-    """(name, issue, done, part done, on the roadmap, all) for each area, the sum first; rows not wanted count in none."""
+    """(name, issue, done, in development, all) for each area, the sum first; rows not wanted count in none."""
     out = []
     for line in grid["rows"]:
         states = [state_of(r)[0] for r in rows if r["area"] == line["area"]]
         if not states:
             raise ValueError(f"{grid['id']}: no checklist rows in area {line['area']!r}")
-        counts = [states.count(s) for s in ("yes", "dev", "plan")]
+        counts = [states.count(s) for s in ("yes", "dev")]
         out.append((line["capability"], line["issue"], *counts, sum(counts)))
-    return [("Everything", 0, *(sum(line[n] for line in out) for n in range(2, 6))), *out]
+    return [("Everything", 0, *(sum(line[n] for line in out) for n in range(2, 5))), *out]
 
 
 def prose(text):
@@ -225,8 +248,8 @@ def prose(text):
 
 
 def small(count):
-    """A count for a drawing: ("2 of 3", "steps"), the unit in small letters under it."""
-    unit = next((u for u in ("features", "checks", "steps") if count.endswith(" " + u)), "")
+    """A count for a drawing: ("2/3", "checkpoints"), the unit in small letters under it."""
+    unit = next((u for u in UNITS if count.endswith(" " + u)), "")
     return (count.removesuffix(" " + unit), unit) if unit else (count, "")
 
 
@@ -268,7 +291,7 @@ def made_grid(data, grid, fmt, files):
     elif grid["kind"] == "list":
         last, found = None, list_rows(grid, rows)
         have = {line[1] for line in found}
-        for s in ("yes", "dev", "plan"):
+        for s in ("yes", "dev"):
             if s not in have:
                 found.append((EMPTY, s, "", "", "", "", 0))
         for name, s, shown, why, path, when, issue in sorted(found, key=lambda line: list(PARTS).index(line[1])):
@@ -284,11 +307,10 @@ def made_grid(data, grid, fmt, files):
                 ("when", when), ("when", link(f"#{issue}", f"{ISSUES}{issue}") if issue else "")]))
         first = "Feature"
     elif grid["kind"] == "areas":
-        for name, issue, done, dev, plan, total in area_rows(grid, rows):
+        for name, issue, done, dev, total in area_rows(grid, rows):
             title = link(words(name), f"{ISSUES}{issue}") if issue else words(name)
-            mark = "yes" if done == total else "dev"
-            lines.append((title, [(f"s-{mark}", f"{sign(mark)}{done} of {total} features"), ("s-dev", f"{sign('dev')}{dev}"),
-                                  ("s-plan", f"{sign('plan')}{plan}"), ("when", str(total))]))
+            mark, count = counted(done, total, "features")
+            lines.append((title, [(f"s-{mark}", sign(mark) + count), ("when", str(dev)), ("when", str(total))]))
         first = "Part"
     else:
         raise ValueError(f"{grid['id']}: unknown kind {grid['kind']!r}")
@@ -338,26 +360,13 @@ def made_grid(data, grid, fmt, files):
     return out
 
 
-def followed(ids, rows):
-    """The state of a cell that names checklist rows: what those rows say now.
-
-    So a pull request that finishes a feature and sets its row to Yes turns
-    every cell of it green by itself, on the README and the site alike. The
-    state typed in site/support.json decides nothing here.
-    """
-    picked = [r for r in rows if r["id"] in ids]
-    if picked and done_of(picked) == len(picked):
-        return "yes"
-    return "dev" if done_of(picked) or any(r.get("done_steps") for r in picked) else "plan"
-
-
 def progress(row, cell, rows, column=None):
-    """The "N of M" a cell shows, from what its fourth element names.
+    """The "N/M" a cell shows, from what its fourth element names.
 
     {"areas": [...]}: every checklist row of those areas; they count as done
     only where the cell's platform runs them (status yes), since a feature
     works on a platform only once Rattle does. {"rows": [ids]}: those
-    checklist rows, and one row alone counts its steps in this column.
+    checklist rows, and one row alone counts its checkpoints in this column.
     {"checks": [...]}: the CI checks run there, out of the
     grid row's "checks".
     """
@@ -366,7 +375,7 @@ def progress(row, cell, rows, column=None):
         unknown = set(src["checks"]) - set(row["checks"])
         if unknown:
             raise ValueError(f"{row['capability']}: checks {sorted(unknown)} not in the row's list")
-        return f"{len(src['checks'])} of {len(row['checks'])} checks"
+        return f"{len(src['checks'])}/{len(row['checks'])} checks"
     if "areas" in src:
         picked = [r for r in rows if r.get("area") in src["areas"]]
         done = done_of(picked) if status == "yes" else 0
@@ -380,24 +389,21 @@ def progress(row, cell, rows, column=None):
     if not picked:
         raise ValueError(f"{row['capability']}: no checklist rows for {src}")
     if len(picked) == 1 and "rows" in src:
-        return state_of(picked[0], column)[1]  # one feature: its steps, never a bare "In dev"
-    if "rows" in src and done == len(picked):
-        return WORDS["yes"]
-    return f"{done} of {len(picked)} features"
+        return state_of(picked[0], column)[1]  # one feature: its checkpoints
+    return f"{done}/{len(picked)} features"
 
 
-def colour(status, count):
-    """The state a counted cell shows: all of it is green, part of it is not.
+def colour(count):
+    """The state a counted cell shows: all of it is green, anything less is in development.
 
     The owner, 22 Dec 2026: "why are issue with 5/5 still yellow, not green?,
     if something not done, should be 4/5 yellow?" So the count decides, never
     the state typed in site/support.json.
     """
-    found = re.match(r"(\d+) of (\d+) ", count)
-    if not found:  # one feature, nothing of it or all of it
-        return next((s for s, words in WORDS.items() if words == count), status)
-    done, total = map(int, found.groups())
-    return "yes" if done == total else "dev" if done or status == "yes" else status
+    found = re.match(r"(\d+)/(\d+) ", count)
+    if not found:  # one feature that is not planned
+        return next(s for s, words in WORDS.items() if words == count)
+    return "yes" if found[1] == found[2] else "dev"
 
 
 def from_checklist(data, rows):
@@ -426,15 +432,12 @@ def from_checklist(data, rows):
                     area = [r for r in rows if r.get("area") == note]
                     if not area:
                         raise ValueError(f"{grid['id']}: no checklist rows in area {note!r}")
-                    done = done_of(area)
-                    status = "yes" if done == len(area) else "dev" if done else "plan"
-                    cells.append([status, "", issue, f"{done} of {len(area)} features"])
+                    status, count = counted(done_of(area), len(area), "features")
+                    cells.append([status, "", issue, count])
                 elif len(cell) == 4:
-                    if "rows" in cell[3]:
-                        status = followed(cell[3]["rows"], rows)
                     column = grid["columns"][place] if place < len(grid["columns"]) else None
-                    count = progress(row, [status, *cell[1:]], rows, column)
-                    cells.append([colour(status, count), note, issue, count])
+                    count = progress(row, cell, rows, column)
+                    cells.append([colour(count), note, issue, count])
                 else:
                     raise ValueError(f"{grid['id']}: '{row['capability']}' has a cell with no progress source")
             out_rows.append({**row, "cells": cells})
@@ -443,7 +446,7 @@ def from_checklist(data, rows):
 
 
 def cell_words(cell):
-    """The progress, then the note: "3 of 8 features, machine code"."""
+    """The progress, then the note: "3/8 features, machine code"."""
     _, note, _, count = cell
     return f"{count}, {note}" if note else count
 
@@ -518,8 +521,42 @@ def render(data, fmt, files=None):
     return "\n".join(out)
 
 
-def splice(text, block):
-    a, b = text.index(START), text.index(END) + len(END)
+def original_rows(table, rows):
+    """(area, finished in Anthropic's Rattle, finished here), as counts of every row on the list, the sum last.
+
+    What upstream had is still here, so ours counts both origins.
+    """
+    areas = [line["area"] for line in table["rows"]]
+    if sorted(areas) != sorted({r["area"] for r in rows}):
+        raise ValueError(f"original: the areas are {sorted(areas)}, not each of the checklist's once")
+    out = []
+    for name, mine in [(line["name"], [line["area"]]) for line in table["rows"]] + [("Everything", areas)]:
+        picked = [r for r in rows if r["area"] in mine]
+        done = [r for r in picked if state_of(r)[0] == "yes"]
+        theirs = sum(r["origin"] == "upstream" for r in done)
+        out.append((name, *(f"{n}/{len(picked)} features" for n in (theirs, len(done)))))
+    return out
+
+
+def original(data, fmt, files=None):
+    """The block that compares Anthropic's Rattle with this fork: text for the page, a drawing for the README."""
+    table, files = data["original"], {} if files is None else files
+    heads = ["Part", *table["columns"]]
+    rows = [*original_rows(table, data["checklist"]), *table["facts"]]
+    start, end = ORIGINAL
+    if fmt == "md":
+        drawn = [[("", name, ""), *(("", *small(words)) for words in cells)] for name, *cells in rows]
+        return "\n".join([start, "", picture(files, "original", table["title"], heads, drawn, WIDTHS["original"], "original"),
+                          "", prose(table["note"]), "", end])
+    out = [start, '<div class="scroll"><table class="support by-original">',
+           "<thead><tr>" + "".join(f'<th scope="col">{html.escape(h)}</th>' for h in heads) + "</tr></thead><tbody>"]
+    for name, *cells in rows:
+        out.append(f'<tr><th scope="row">{html.escape(name)}</th>' + "".join(f"<td>{html.escape(c)}</td>" for c in cells) + "</tr>")
+    return "\n".join([*out, "</tbody></table></div>", f'<p class="note">{html.escape(table["note"])}</p>', end])
+
+
+def splice(text, block, marks=(START, END)):
+    a, b = text.index(marks[0]), text.index(marks[1]) + len(marks[1])
     return text[:a] + block + text[b:]
 
 
@@ -534,11 +571,14 @@ def digest(block):
     return hashlib.sha256(block.encode()).hexdigest()[:16]
 
 
+def boxed(block, marks, name, as_of):
+    """A block of the site in a box that says which tables it holds: site/live-tables.js swaps in newer ones."""
+    inside = block[len(marks[0]):-len(marks[1])].strip("\n")
+    return f'{marks[0]}\n<div id="{name}" data-tables="{digest(block)}" data-as-of="{as_of}">\n{inside}\n</div>\n{marks[1]}'
+
+
 def page_block(data, as_of):
-    """The site's block, in a box that says which tables it holds: site/live-tables.js swaps in newer ones."""
-    block = render(data, "html")
-    inside = block[len(START):-len(END)].strip("\n")
-    return f'{START}\n<div id="tables" data-tables="{digest(block)}" data-as-of="{as_of}">\n{inside}\n</div>\n{END}'
+    return boxed(render(data, "html"), (START, END), "tables", as_of)
 
 
 class Tree(html.parser.HTMLParser):
@@ -571,16 +611,18 @@ class Tree(html.parser.HTMLParser):
 
 
 def publish(data, folder, as_of):
-    """Write tables.json and every drawing into folder, and remove the drawings no table uses any more."""
-    block, files = render(data, "html"), {}
+    """Write tables.json, original.json and every drawing into folder, and remove the drawings no table uses any more."""
+    blocks, files = {"tables.json": render(data, "html"), "original.json": original(data, "html")}, {}
     render(data, "md", files)
-    old = folder / "tables.json"
-    if old.exists():
-        kept = json.loads(old.read_text(encoding="utf-8"))
-        if kept.get("tables") == digest(block):
-            as_of = kept["as_of"]  # the same tables keep their date, so there is nothing to commit
-    doc = {"version": 1, "as_of": as_of, "tables": digest(block), "nodes": Tree(block).nodes}
-    files["tables.json"] = json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n"
+    original(data, "md", files)
+    for name, block in blocks.items():
+        old, date = folder / name, as_of
+        if old.exists():
+            kept = json.loads(old.read_text(encoding="utf-8"))
+            if kept.get("tables") == digest(block):
+                date = kept["as_of"]  # the same tables keep their date, so there is nothing to commit
+        doc = {"version": 1, "as_of": date, "tables": digest(block), "nodes": Tree(block).nodes}
+        files[name] = json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n"
     folder.mkdir(parents=True, exist_ok=True)
     for path in folder.iterdir():
         if path.name not in files:
@@ -606,6 +648,7 @@ def main(argv):
     path = args.page or ROOT / "README.md"
     old = path.read_text(encoding="utf-8")
     new = splice(old, page_block(data, args.as_of) if args.page else render(data, "md"))
+    new = splice(new, boxed(original(data, "html"), ORIGINAL, "original-table", args.as_of) if args.page else original(data, "md"), ORIGINAL)
     if args.check:
         if new != old:
             print("::error file=README.md::the support tables differ from site/support.json; run .github/scripts/support_matrix.py")

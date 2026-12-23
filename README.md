@@ -71,13 +71,25 @@ Every fork of Rattle, ranked by its own commits. The stats job in [`tools/site-s
 
 <!-- forks:end -->
 
+## What we added to the original Rattle
+
+Open Rattle starts from [Anthropic's Rattle](https://github.com/anthropics/rattle) and keeps everything it had. This table counts the finished features of both; the table is also on [openrattle.org](https://openrattle.org/#original).
+
+<!-- original:start -->
+
+[![Table: What we added to the original Rattle; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/original.svg)](https://openrattle.org/#original)
+
+Counted on our own feature list, planned or not. Most of what we added is tested, not yet proved.
+
+<!-- original:end -->
+
 ## Platform support
 
-What works today, what is being built and what is planned. Every feature has its own row: the UI table shows each click, key and menu on each platform, and the lists under it name the test behind each finished feature; [ROADMAP.yaml](ROADMAP.yaml) explains the proof levels A1 to A3. The same tables are on [openrattle.org](https://openrattle.org/#support). Both are made from [FUNCTIONALITY-CHECKLIST.yaml](FUNCTIONALITY-CHECKLIST.yaml) on `main` and follow it by themselves: a feature turns green minutes after the pull request that finishes it lands.
+How much of Rattle is done, counted: 25/150 means 25 of 150 are done, and a full count is green. Every feature has its own row and its checkpoints: the UI table shows each click, key and menu on each platform, and the lists under it name the test behind each finished feature; [ROADMAP.yaml](ROADMAP.yaml) explains the proof levels A1 to A3. The same tables are on [openrattle.org](https://openrattle.org/#support). Both are made from [FUNCTIONALITY-CHECKLIST.yaml](FUNCTIONALITY-CHECKLIST.yaml) on `main` and follow it by themselves: a feature turns green minutes after the pull request that finishes it lands.
 
 <!-- support:start -->
 
-🟢 Works today · 🟡 Part done: the count says how much · 🟤 On the roadmap · 🟣 Research · 🔴 Not planned · ⚪ Does not apply
+🟢 Finished: every checkpoint is done · 🟡 In development: 25/150 means 25 of 150 are done · 🔴 Not planned · ⚪ Does not apply
 
 **Operating systems and processors**
 
@@ -211,13 +223,9 @@ The maker's compiler, driver and chip are trusted, not proved.
 
 [![Table: Language: every feature, Done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-language-yes.svg)](https://openrattle.org/#list-language-yes)
 
-**Part done**
+**In development**
 
-[![Table: Language: every feature, Part done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-language-dev.svg)](https://openrattle.org/#list-language-dev)
-
-**On the roadmap**
-
-[![Table: Language: every feature, On the roadmap; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-language-plan.svg)](https://openrattle.org/#list-language-plan)
+[![Table: Language: every feature, In development; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-language-dev.svg)](https://openrattle.org/#list-language-dev)
 
 **Not planned**
 
@@ -229,13 +237,9 @@ The maker's compiler, driver and chip are trusted, not proved.
 
 [![Table: Standard library: every feature, Done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-library-yes.svg)](https://openrattle.org/#list-library-yes)
 
-**Part done**
+**In development**
 
-[![Table: Standard library: every feature, Part done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-library-dev.svg)](https://openrattle.org/#list-library-dev)
-
-**On the roadmap**
-
-[![Table: Standard library: every feature, On the roadmap; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-library-plan.svg)](https://openrattle.org/#list-library-plan)
+[![Table: Standard library: every feature, In development; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-library-dev.svg)](https://openrattle.org/#list-library-dev)
 
 **Compiler: every feature**
 
@@ -243,13 +247,9 @@ The maker's compiler, driver and chip are trusted, not proved.
 
 [![Table: Compiler: every feature, Done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-compiler-yes.svg)](https://openrattle.org/#list-compiler-yes)
 
-**Part done**
+**In development**
 
-[![Table: Compiler: every feature, Part done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-compiler-dev.svg)](https://openrattle.org/#list-compiler-dev)
-
-**On the roadmap**
-
-[![Table: Compiler: every feature, On the roadmap; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-compiler-plan.svg)](https://openrattle.org/#list-compiler-plan)
+[![Table: Compiler: every feature, In development; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-compiler-dev.svg)](https://openrattle.org/#list-compiler-dev)
 
 **Proofs: every feature**
 
@@ -257,13 +257,9 @@ The maker's compiler, driver and chip are trusted, not proved.
 
 [![Table: Proofs: every feature, Done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-proofs-yes.svg)](https://openrattle.org/#list-proofs-yes)
 
-**Part done**
+**In development**
 
-[![Table: Proofs: every feature, Part done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-proofs-dev.svg)](https://openrattle.org/#list-proofs-dev)
-
-**On the roadmap**
-
-[![Table: Proofs: every feature, On the roadmap; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-proofs-plan.svg)](https://openrattle.org/#list-proofs-plan)
+[![Table: Proofs: every feature, In development; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-proofs-dev.svg)](https://openrattle.org/#list-proofs-dev)
 
 **Tools: every feature**
 
@@ -271,13 +267,9 @@ The maker's compiler, driver and chip are trusted, not proved.
 
 [![Table: Tools: every feature, Done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-tooling-yes.svg)](https://openrattle.org/#list-tooling-yes)
 
-**Part done**
+**In development**
 
-[![Table: Tools: every feature, Part done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-tooling-dev.svg)](https://openrattle.org/#list-tooling-dev)
-
-**On the roadmap**
-
-[![Table: Tools: every feature, On the roadmap; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-tooling-plan.svg)](https://openrattle.org/#list-tooling-plan)
+[![Table: Tools: every feature, In development; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-tooling-dev.svg)](https://openrattle.org/#list-tooling-dev)
 
 **Backend and servers: every feature**
 
@@ -285,13 +277,9 @@ The maker's compiler, driver and chip are trusted, not proved.
 
 [![Table: Backend and servers: every feature, Done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-backend-yes.svg)](https://openrattle.org/#list-backend-yes)
 
-**Part done**
+**In development**
 
-[![Table: Backend and servers: every feature, Part done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-backend-dev.svg)](https://openrattle.org/#list-backend-dev)
-
-**On the roadmap**
-
-[![Table: Backend and servers: every feature, On the roadmap; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-backend-plan.svg)](https://openrattle.org/#list-backend-plan)
+[![Table: Backend and servers: every feature, In development; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-backend-dev.svg)](https://openrattle.org/#list-backend-dev)
 
 **Cloud and infrastructure: every feature**
 
@@ -299,13 +287,9 @@ The maker's compiler, driver and chip are trusted, not proved.
 
 [![Table: Cloud and infrastructure: every feature, Done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-cloud-yes.svg)](https://openrattle.org/#list-cloud-yes)
 
-**Part done**
+**In development**
 
-[![Table: Cloud and infrastructure: every feature, Part done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-cloud-dev.svg)](https://openrattle.org/#list-cloud-dev)
-
-**On the roadmap**
-
-[![Table: Cloud and infrastructure: every feature, On the roadmap; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-cloud-plan.svg)](https://openrattle.org/#list-cloud-plan)
+[![Table: Cloud and infrastructure: every feature, In development; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-cloud-dev.svg)](https://openrattle.org/#list-cloud-dev)
 
 **GPUs, accelerators and Python: every feature**
 
@@ -313,13 +297,9 @@ The maker's compiler, driver and chip are trusted, not proved.
 
 [![Table: GPUs, accelerators and Python: every feature, Done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-compute-yes.svg)](https://openrattle.org/#list-compute-yes)
 
-**Part done**
+**In development**
 
-[![Table: GPUs, accelerators and Python: every feature, Part done; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-compute-dev.svg)](https://openrattle.org/#list-compute-dev)
-
-**On the roadmap**
-
-[![Table: GPUs, accelerators and Python: every feature, On the roadmap; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-compute-plan.svg)](https://openrattle.org/#list-compute-plan)
+[![Table: GPUs, accelerators and Python: every feature, In development; click for the text version.](https://raw.githubusercontent.com/openrattleorg/stats/main/tables/list-compute-dev.svg)](https://openrattle.org/#list-compute-dev)
 
 <!-- support:end -->
 
@@ -350,9 +330,6 @@ On a Mac, start with [AnTT](antt/docs/building-on-macos.md): it builds in about 
 
 > [!WARNING]
 > Rattle is not security audited, so it should not be used for deployment or verification of untrusted or malicious code.
-
-> [!NOTE]
-> **Apple Silicon Macs**: Rattle builds itself natively on an Apple Silicon Mac, with no C compiler, LLVM, `ld` or `codesign`: its own arm64 backend writes and signs the Mach-O file, and stage 3 and stage 4 of the bootstrap are byte for byte the same. `--target x86_64-linux` still works, and `--target aarch64-linux` is new. Start with [rattle/bootstrap/macos/README.md](rattle/bootstrap/macos/README.md). Ported from [xymoxy/rattle](https://github.com/xymoxy/rattle).
 
 Rattle is a Rust-like, dependently-typed language with the following goals:
 

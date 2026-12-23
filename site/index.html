@@ -75,7 +75,7 @@
         "name": "Rattle compiler",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux (x86-64, ARM64, RISC-V), macOS (Apple silicon), Windows (x86-64, ARM64), iOS, Android, Web (WebAssembly)",
-        "featureList": "Front end and back end in one language; modular packages; machine-checked proofs; fast compiles; CUDA-compatible GPU and PyTorch interop on the roadmap"
+        "featureList": "Front end and back end in one language; modular packages; machine-checked proofs; fast compiles; CUDA-compatible GPU and PyTorch interop in development"
       },
       "isBasedOn": "https://github.com/anthropics/rattle"
     },
@@ -103,7 +103,7 @@
           "name": "What platforms does Open Rattle support?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Open Rattle targets Linux (x86-64, ARM64 and RISC-V), macOS on Apple silicon, Windows (x86-64 and ARM64), iOS, Android and the web through WebAssembly. Today the full compiler runs on x86-64 Linux and the AnTT proof checker also runs on Apple silicon; the other targets are in development or on the roadmap, and the platform support grid on this page shows the status of each."
+            "text": "Open Rattle targets Linux (x86-64, ARM64 and RISC-V), macOS on Apple silicon, Windows (x86-64 and ARM64), iOS, Android and the web through WebAssembly. Today the full compiler runs on x86-64 Linux and the AnTT proof checker also runs on Apple silicon; the other targets are in development, and the platform support grid on this page counts how much of each is done."
           }
         },
         {
@@ -111,7 +111,7 @@
           "name": "Can I write front end and back end in Rattle?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "That is the goal: one AI-friendly language for front end, back end and cloud on every platform, checked by proofs like Rust's compiler checks memory safety. It stays modular, so you use only the packages you need. The front end, back end and cloud libraries are all in development, and the grid on this page counts how many of each one's features work today."
+            "text": "That is the goal: one AI-friendly language for front end, back end and cloud on every platform, checked by proofs like Rust's compiler checks memory safety. It stays modular, so you use only the packages you need. The front end, back end and cloud libraries are all in development, and the grid on this page counts how many of each one's features are done."
           }
         },
         {
@@ -159,7 +159,7 @@
   ]
 }
 </script>
-<link rel="stylesheet" href="/style.css?v=22367958f4">
+<link rel="stylesheet" href="/style.css?v=5c5e22b16e">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
@@ -273,13 +273,23 @@
   </div>
 </section>
 
+<section id="original">
+  <div class="wrap">
+    <h2>What we added to the original Rattle</h2>
+    <p class="intro">Open Rattle starts from <a href="https://github.com/anthropics/rattle">Anthropic's Rattle</a> and keeps everything it had. This table counts the finished features of both, and follows our main branch by itself.</p>
+<!-- original:start -->
+<!-- build_site.sh writes the table here, and live-tables.js keeps it up to date -->
+<!-- original:end -->
+  </div>
+</section>
+
 <section id="build">
   <div class="wrap">
     <h2>Build it in Rattle</h2>
     <p class="intro">Every current platform is on the <a href="https://github.com/openrattleorg/rattle/blob/main/ROADMAP.yaml">roadmap</a>, each with a tracking issue you can claim. Nothing legacy: no Intel Macs, no 32-bit.</p>
     <div class="cards">
       <a class="card" href="https://github.com/openrattleorg/rattle/issues/1"><h3>Linux</h3><p>x86-64 today, with proved output. ARM64 and RISC-V next, keeping the proofs.</p></a>
-      <a class="card" href="https://github.com/openrattleorg/rattle/issues/15"><h3>macOS and iOS</h3><p>AnTT builds natively on Apple silicon now. macOS output and iOS libraries are planned.</p></a>
+      <a class="card" href="https://github.com/openrattleorg/rattle/issues/15"><h3>macOS and iOS</h3><p>AnTT builds natively on Apple silicon now. macOS output and iOS libraries are in development.</p></a>
       <a class="card" href="https://github.com/openrattleorg/rattle/issues/16"><h3>Windows and Android</h3><p>Windows on x86-64 and ARM64, and Android libraries with JNI.</p></a>
       <a class="card" href="https://github.com/openrattleorg/rattle/issues/56"><h3>Web and UI</h3><p>WebAssembly with WASI, the browser, and a UI library for front ends.</p></a>
       <a class="card" href="https://github.com/openrattleorg/rattle/issues/22"><h3>GPU</h3><p>CUDA-compatible PTX, SPIR-V for AMD, Intel and others, and AMD ROCm. Not a CUDA clone.</p></a>
@@ -291,7 +301,7 @@
 <section id="support">
   <div class="wrap">
     <h2>Platform support</h2>
-    <p class="intro">Where Rattle runs today, what is being built and what is planned, down to each click, key and menu. Every feature has its own row, in one table for each topic, and the tables follow our main branch by themselves. Open work links to its issue; the <a href="https://github.com/openrattleorg/rattle/blob/main/ROADMAP.yaml">roadmap</a> explains the proof levels A1 to A3. The same data is in <a href="/support.json">support.json</a>.</p>
+    <p class="intro">How much of Rattle is done, counted, down to each click, key and menu: 25/150 means 25 of 150 are done, and a full count is green. Every feature has its own row, in one table for each topic, and the tables follow our main branch by themselves. Open work links to its issue; the <a href="https://github.com/openrattleorg/rattle/blob/main/ROADMAP.yaml">roadmap</a> explains the proof levels A1 to A3. The same data is in <a href="/support.json">support.json</a>.</p>
 <!-- support:start -->
 <!-- build_site.sh writes the tables here, and live-tables.js keeps them up to date -->
 <!-- support:end -->
@@ -340,8 +350,8 @@ target/release/antt check lib   # checks the whole standard library</code></pre>
     <tbody>
       <tr><td><strong>What is Rattle?</strong></td><td>Rattle is a Rust-like, dependently typed programming language released by Anthropic as a research preview. Programs carry proofs that the AnTT proof assistant checks, down to the machine code on x86-64 Linux. Open Rattle is its open source community fork.</td></tr>
       <tr><td><strong>Is Rattle a programming language for AI coding?</strong></td><td>Yes. An AI can write code quickly, and Rattle's proof checker tells it when the code is wrong, so AI-written programs can be checked by machine instead of trusted. Open Rattle welcomes contributions written with AI agents.</td></tr>
-      <tr><td><strong>What platforms does Open Rattle support?</strong></td><td>Open Rattle targets Linux (x86-64, ARM64 and RISC-V), macOS on Apple silicon, Windows (x86-64 and ARM64), iOS, Android and the web through WebAssembly. Today the full compiler runs on x86-64 Linux and the AnTT proof checker also runs on Apple silicon; the other targets are in development or on the roadmap, and the platform support grid on this page shows the status of each.</td></tr>
-      <tr><td><strong>Can I write front end and back end in Rattle?</strong></td><td>That is the goal: one AI-friendly language for front end, back end and cloud on every platform, checked by proofs like Rust's compiler checks memory safety. It stays modular, so you use only the packages you need. The front end, back end and cloud libraries are all in development, and the grid on this page counts how many of each one's features work today.</td></tr>
+      <tr><td><strong>What platforms does Open Rattle support?</strong></td><td>Open Rattle targets Linux (x86-64, ARM64 and RISC-V), macOS on Apple silicon, Windows (x86-64 and ARM64), iOS, Android and the web through WebAssembly. Today the full compiler runs on x86-64 Linux and the AnTT proof checker also runs on Apple silicon; the other targets are in development, and the platform support grid on this page counts how much of each is done.</td></tr>
+      <tr><td><strong>Can I write front end and back end in Rattle?</strong></td><td>That is the goal: one AI-friendly language for front end, back end and cloud on every platform, checked by proofs like Rust's compiler checks memory safety. It stays modular, so you use only the packages you need. The front end, back end and cloud libraries are all in development, and the grid on this page counts how many of each one's features are done.</td></tr>
       <tr><td><strong>Can I contribute to Rattle?</strong></td><td>Upstream Rattle does not accept contributions. Open Rattle, the open source community fork at github.com/openrattleorg/rattle, does: pick an issue, open a pull request, and say if an AI helped.</td></tr>
       <tr><td><strong>Is Rattle open source?</strong></td><td>Yes. Rattle and AnTT are released under the Apache License 2.0. Open Rattle keeps that license and the original NOTICE.</td></tr>
       <tr><td><strong>Can I build Rattle on a Mac?</strong></td><td>AnTT, the proof checker, builds and runs natively on Apple silicon in about ten minutes, with its cache working. The full Rattle compiler builds on x86-64 Linux, which you can run in a VM on a Mac.</td></tr>
@@ -386,7 +396,7 @@ target/release/antt check lib   # checks the whole standard library</code></pre>
   <p class="wrap fine">Open Rattle is a community project. It is not affiliated with or endorsed by Anthropic, and it is not the Rust project.</p>
 </footer>
 <script src="/fit.js?v=6dc1e610f0"></script>
-<script src="/live-tables.js?v=e2a2ec024d" defer></script>
+<script src="/live-tables.js?v=092359186b" defer></script>
 <script src="/live-stats.js?v=4c6b78d816" defer></script>
 </body>
 </html>

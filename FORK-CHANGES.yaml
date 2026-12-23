@@ -16,7 +16,7 @@ files:
   - {"path": "AGENTS.md", "change": "edited", "why": "Point agents at this fork's process and checks"}
   - {"path": "CLAUDE.md", "change": "edited", "why": "This fork's merge rules: topic branch, PR, CI, merge commit"}
   - {"path": "NOTICE", "change": "edited", "why": "Upstream's notice kept; a paragraph saying this is a community fork added"}
-  - {"path": "README.md", "change": "edited", "why": "Fork name, how to contribute, roadmap and governance links; Note that Rattle builds itself natively on Apple Silicon (macOS port, from xymoxy/rattle)"}
+  - {"path": "README.md", "change": "edited", "why": "Fork name, how to contribute, roadmap and governance links"}
   - {"path": "rattle/REPO.bazel", "change": "edited", "why": "`tests/packages` is a module of its own (#69)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "How to use a package through cargo rattle (#69); clarify that `cargo rattle` packs crates but has no full package manager index or dependency resolution; `--target x86_64-windows`, which `build` refuses, the files `NAME.windows.rt` and `link` through the program `link_windows`, with the Windows functions that it imports (#294); a Windows `rattle` reads a root given with `\\`, and `#![targets]` may list `x86_64-windows`, and what a crate with no such line supports, and what `std` supports on Windows (#291); a step that lays out a crate checks its `#![targets]` against `--target` (#294); a table of how a process ends (a panic prints a message, running out of room and a refused `spawn` print nothing), and to use `Builder::spawn` to stay alive; what `as` does in `rattle build --unproved` and with `--lossy-casts`; a Windows program may give Windows an `extern \"win64\"` function to call, through `_enter`, and a pointer to an `extern \"C\"` function for Windows is still refused (#294); `static mut` is supported (#227); Where `spec`, `always` and the other clause words are names, in a list of bounds (#129)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`extern \"system\"` is no longer refused, and what it means (#886)"}
@@ -110,10 +110,10 @@ files:
   - {"path": "antt/crates/antt/tests/cli_streams_that_cannot_be_written.rs", "change": "edited", "why": "Skip the `/dev/full` and `ulimit -v` cases on macOS; Windows: leave out the case that needs a shell, and write an editor's URI (#289)"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "`DEVLOOP_SERIAL=1`, so the landing gate fits a 16 GB free runner"}
   - {"path": "antt/docs/README.md", "change": "edited", "why": "Index rows for the macOS build page, the first-proof tutorial and the Windows build id"}
-  - {"path": "antt/devloop.sh", "change": "edited", "why": "a Miri record as `miri.sh` writes it in this tree is taken"}
+  - {"path": "antt/devloop.sh", "change": "edited", "why": "a Miri record as `miri.sh` writes it in this tree is taken; no step needs GNU `sed` or `paste`, so the gate runs on macOS"}
   - {"path": "antt/docs/README.md", "change": "edited", "why": "Index rows for the macOS build page and the first-proof tutorial"}
   - {"path": "antt/tools/long-mismatches/long_mismatches.py", "change": "edited", "why": "Self-test stand-ins signalled by a marker file, not an environment variable"}
-  - {"path": "antt/tools/nesting-floor/floor.py", "change": "edited", "why": "Self-test signal stand-ins disable core dumps (`RLIMIT_CORE` and Linux `PR_SET_DUMPABLE`) so piped crash handlers such as Apport do not delay `SIGABRT`/`SIGSEGV` past the 1-second timeout"}
+  - {"path": "antt/tools/nesting-floor/floor.py", "change": "edited", "why": "Self-test signal stand-ins disable core dumps (`RLIMIT_CORE` and Linux `PR_SET_DUMPABLE`) so piped crash handlers such as Apport do not delay `SIGABRT`/`SIGSEGV` past the 1-second timeout; the case of a signal without a name is left out, saying so, where there is no signal 40 (macOS)"}
   - {"path": "antt/tools/paste-back/paste_back.py", "change": "edited", "why": "Same as above"}
   - {"path": "antt/tools/sketch-sweep/sweep.py", "change": "edited", "why": "Its self-test passes on macOS"}
   - {"path": "antt/tools/par-tests/par_tests.py", "change": "edited", "why": "Reject empty paths for `--ignored` and `--without` before running tests (#146)"}
@@ -192,6 +192,19 @@ files:
   - {"path": "rattle/tests/language/errors/macro_contracts.rt", "change": "edited", "why": "Test that a macro takes no impl with a clause, and takes a clause word that starts none (#112)"}
   - {"path": "rattle/tests/language/errors/macro_contracts.stderr", "change": "edited", "why": "Expected output for that test (#112)"}
   - {"path": "antt/mathlib/README.md", "change": "edited", "why": "Require Python 3.11.6+, as 3.10's process pool can hang `check.py` (#106)"}
+  - {"path": "antt/mathlib/DETAILS.md", "change": "edited", "why": "Say when a theorem over `Sort u` is checked at `Prop` (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "The copies at `Prop` of a named root are roots too (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/run.sh", "change": "edited", "why": "`base` compares KNOWN.tsv with Lean and Mathlib (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/README.md", "change": "edited", "why": "Tell of KNOWN.tsv, `own.rs` and the tests (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/lean/Dump.lean", "change": "edited", "why": "Stop if a project means something else by `outParam` or its kin (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/cases.rs", "change": "edited", "why": "Only a `recOn` that Lean made counts as one (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/decl.rs", "change": "edited", "why": "A copy at `Prop` has its levels in the name that is shown (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/env.rs", "change": "edited", "why": "A constant that has a known name but another print is the project's own (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/ind.rs", "change": "edited", "why": "A copy at `Prop` has its levels in the name that is shown (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/level.rs", "change": "edited", "why": "List the copies at `Prop` of a constant (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/main.rs", "change": "edited", "why": "Command `tr known`, which prints KNOWN.tsv (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/print.rs", "change": "edited", "why": "Show a project's own constant under the name that the project gave it (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/run.rs", "change": "edited", "why": "The copies at `Prop` of a named root are roots too (anthropics/rattle#1531)"}
   - {"path": "rattle/bootstrap/recheck/caches.sh", "change": "edited", "why": "List every cache a recheck needs, built compiler logic or not (#107)"}
   - {"path": "rattle/compiler/backend/codegen/quick/src/sweep/sets.rt", "change": "edited", "why": "Drop a repeated `#[inline(always)]` so the compiler's own sources pass the repeated-attribute rule (#121)"}
   - {"path": "rattle/compiler/types/src/well_formed/view.rt", "change": "edited", "why": "Drop a repeated `#[inline]` so the compiler's own sources pass the repeated-attribute rule (#121)"}
@@ -242,7 +255,7 @@ files:
   - {"path": "antt/docs/packaging.md", "change": "edited", "why": "Say where the default cache folder is on Windows"}
   - {"path": "antt/docs/what-accepted-says.md", "change": "edited", "why": "Say where the default cache folder is on Windows"}
   - {"path": "antt/editors/tree-sitter/README.md", "change": "edited", "why": "Clarify that imported syntax is not modeled and belongs to the importing plug-in's language"}
-  - {"path": "antt/crates/antt-export/tests/command.rs", "change": "edited", "why": "Windows: leave out the tests that need links, a socket or `ulimit` (#289)"}
+  - {"path": "antt/crates/antt-export/tests/command.rs", "change": "edited", "why": "Windows: leave out the tests that need links, a socket or `ulimit` (#289); macOS: leave out the two that need `ulimit -v`"}
   - {"path": "antt/crates/antt/tests/cli_axioms.rs", "change": "edited", "why": "Windows: compare paths with `/`; leave out the test that needs links (#289)"}
   - {"path": "antt/crates/antt/tests/cli_fmt_operators.rs", "change": "edited", "why": "Windows: leave out the row that needs a link (#289)"}
   - {"path": "antt/crates/antt/tests/cli_import_at_a_limit.rs", "change": "edited", "why": "Windows: compare paths with `/` (#289)"}
@@ -382,6 +395,7 @@ files:
   - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "Declare the modules `host`, `paths` and `windows_link`, which spell a source root for a Windows program (#291) and link one (#291); it lists `x86_64-windows` beside `x86_64-linux` (#291); Dispatch the `arm64-link` step (macOS port, from xymoxy/rattle)"}
   - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Spell the source roots of the command line for a Windows program before parsing it (#291); it lists `x86_64-windows` beside `x86_64-linux` (#291); Route the `arm64-link` step (macOS port, from xymoxy/rattle)"}
   - {"path": "rattle/compiler/driver/tests/BUILD.bazel", "change": "edited", "why": "The driver's tests depend on `//compiler/cli`, to test the spelling of source roots (#291)"}
+  - {"path": "antt/tools/recursion-audit/recursion_audit.py", "change": "edited", "why": "Try `c++filt` without `-i` last, an option that macOS's refuses, so that the audit runs there"}
   - {"path": "antt/tools/recursion-audit/allowed.txt", "change": "edited", "why": "Excuse `antt_matches::rec::together::one_part`, whose recursion through `together` is three levels at most: a part of a cut `mutual` block is not cut again"}
   - {"path": "rattle/NOTICE", "change": "edited", "why": "Name what is ported from or follows Rust's standard library for Windows: the four twins of `std::path`, the command-line parser, and the splitting and joining of path lists in `std::env` (#294)"}
   - {"path": "rattle/README.md", "change": "edited", "why": "A line saying that the text is upstream's, the guide before the long build, and \"currently targets\" with a link to the roadmap in place of \"only supports\""}
@@ -640,6 +654,7 @@ files:
   - {"path": "rattle/bazel/run_tests.sh", "change": "edited", "why": "`has_message` accepts a panic line that starts with `thread 'NAME' `"}
   - {"path": "rattle/bazel/proofs.bzl", "change": "edited", "why": "A crate with `proved = False` gets `--lossy-casts`, so its `as` keeps the low bits, as in Rust"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say what `as` does in `rattle build --unproved` and with `proved = False`"}
+  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "The limit on large constants and statics in proofs, and splitting them as a workaround (#1358)"}
   - {"path": "rattle/examples/zlib/blocks/src/header.rt", "change": "edited", "why": "`same_run` also promises that the run stops at a different byte or at its limit"}
   - {"path": "rattle/examples/zlib/bytes/proofs/Lib.antt", "change": "edited", "why": "Proofs of the match helpers' new `next` and `exact` clauses"}
   - {"path": "rattle/examples/zlib/bytes/proofs/Words.antt", "change": "edited", "why": "Lemmas on little-endian words that the match helpers' new clauses need"}
@@ -732,6 +747,7 @@ files:
   - {"path": "antt/crates/antt-elab/src/scope/paths.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator path keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/session/operators.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/decls.rs", "change": "edited", "why": "Refuse fixity lines in mutual blocks for late-brought operators not declared there (R89)"}
+  - {"path": "rattle/reference/check.sh", "change": "edited", "why": "Also checks `validate/`, the first slice of the proof that MIR means what the source says (#1239)"}
   - {"path": "rattle/reference/mounts/syntax_types/src/Lib.antt", "change": "edited", "why": "The copy of the parser's item parts has `BeforeBound`, as the compiler does (#1061)"}
   - {"path": "rattle/reference/src/Encoding/Lang.antt", "change": "edited", "why": "The system call `getcwd`, which the compiler makes for the line tables of `-g` (#1261)"}
   - {"path": "rattle/reference/mounts/generate.sh", "change": "edited", "why": "Runs with any awk and sed, so CI and a Mac can run its --check"}

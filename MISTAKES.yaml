@@ -227,6 +227,9 @@ enforcement:
   - test:.github/scripts/test_ci_queue.py::test_past_the_job_read_limit_a_run_counts_as_started
   runner-count-written-in-five-places:
   - test:.github/scripts/test_ci_slots.py::test_only_the_budget_says_how_many_runners_there_are
+  serial-lane-hides-a-failed-step:
+  - test:.github/scripts/test_landing_lanes.py::test_a_step_that_fails_midway_fails_the_gate
+  - gate:antt/devloop.sh
   site-grid-cells-without-progress:
   - test:.github/scripts/test_support_matrix.py::test_every_cell_shows_n_of_m_and_m_grows_with_the_checklist
   - test:.github/scripts/test_support_matrix.py::test_nothing_is_only_in_development_without_a_count
@@ -536,9 +539,13 @@ lessons:
     cause: GitHub raised the organization's limit from 20 machines to 40 on 22 Dec 2026 and .github/ci-budget.yaml was changed, but GC.yaml, ci-sweep.yml, pr-closed.yml and ci_queue.py each still said '20 free runners', because each had its own copy of the number
     prevention: 'A number that changes lives in one file: only .github/ci-budget.yaml states how many runners there are, and the other files point to it'
     guards: [.github/scripts/test_ci_slots.py]
+  serial-lane-hides-a-failed-step:
+    cause: "DEVLOOP_SERIAL=1, which CI's landing job sets, ran each lane as ( set -e; steps ) || status=$?, and bash ignores set -e left of ||; only a lane's last step could fail it, so a landing run was green although its recursion audit had found two unexcused recursions"
+    prevention: Never put a shell that relies on set -e left of || or && or in an if; start it in the background and wait for it, then test that a failing middle step fails the whole
+    guards: [.github/scripts/test_landing_lanes.py runs devloop.sh's own lane and join with a step that fails midway]
   site-grid-cells-without-progress:
-    cause: 'After #806 the phone grid still split headers letter by letter (the generic 14px uppercase th rule overrode the small table font), and cells showed bare words and proof-level codes such as A2 instead of how far each one is. Repeated on 22 Dec 2026: a cell about one feature said only "In dev", from a list typed by hand, and browser events that had a test in a browser still said it'
-    prevention: Every cell is generated with an "N of M features" or "N of M checks" count from FUNCTIONALITY-CHECKLIST.yaml, so M grows as rows are added; a feature that is part done lists its done_steps and open_steps there and its cell says "N of M steps"; proof-level codes stay in the roadmap; on a phone the whole table, headers included, scales with the screen width like a zoomed-out desktop grid
+    cause: 'After #806 the phone grid still split headers letter by letter (the generic 14px uppercase th rule overrode the small table font), and cells showed bare words and proof-level codes such as A2 instead of how far each one is. Repeated on 22 Dec 2026: a cell about one feature said only "In dev", from a list typed by hand, and browser events that had a test in a browser still said it. The fix then wrote "Roadmap" and "Works today" where a count belonged, and the owner asked for 25/150 and 152/152 there too'
+    prevention: Every cell is generated with a count, "N/M features", "N/M checks" or "N/M checkpoints", from FUNCTIONALITY-CHECKLIST.yaml, so M grows as rows are added; a feature that is part done lists its done_steps and open_steps there and its cell counts those, any other feature has two standard checkpoints (three on a UI platform); what is unfinished is in development, never roadmap; proof-level codes stay in the roadmap; on a phone the whole table, headers included, scales with the screen width like a zoomed-out desktop grid
     guards: [.github/scripts/test_support_matrix.py count, code and phone tests in the repo checks job, support_matrix.py --check]
   site-grid-turned-into-cards:
     cause: 'To keep words whole on phones, the support tables on openrattle.org were turned into stacked cards below 900px (4f1e8b281); the owner wants the row-and-column grid, like a spreadsheet, at every width, with small text on phones being fine. Repeated on 22 Dec 2026: each grid was split into two-column tables below 960px and in the README to make the text bigger, which read as bullet lists, and the test was rewritten to demand the split'

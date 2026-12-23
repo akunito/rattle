@@ -9,11 +9,11 @@ The web page shows numbers from GitHub: stars, contributors, commits ahead of up
 | `src/main.mjs` | One run: reads the last `stats.json`, asks GitHub, writes the new file only if the run succeeded |
 | `src/readme.js` | Writes `README.md` of `openrattleorg/stats` from the file: our numbers and the fork table as a text table, which rattle's README links to |
 | `src/table.js` | Draws the same fork table as `forks.svg` and `forks-dark.svg`, which the front page of rattle's README shows: a README cannot read a file, and a picture there updates without a commit to rattle |
-| [`support_matrix.py`](../../.github/scripts/support_matrix.py) `--publish` | Makes `tables/` from `FUNCTIONALITY-CHECKLIST.yaml` and `site/support.json`: one drawing for each support table of rattle's README, and `tables.json`, the same tables for the page |
+| [`support_matrix.py`](../../.github/scripts/support_matrix.py) `--publish` | Makes `tables/` from `FUNCTIONALITY-CHECKLIST.yaml` and `site/support.json`: one drawing for each support table of rattle's README, and `tables.json`, the same tables for the page. The table that compares us with the original Rattle has its own drawing and `original.json` |
 | `publish.sh` | One run and its commit: `src/main.mjs` and the support tables, then `stats.json`, `README.md`, the two drawn fork tables and `tables/` are committed and pushed if they changed |
 | `stats.yml` | The workflow of the public repo [`openrattleorg/stats`](https://github.com/openrattleorg/stats): about every six minutes it runs `publish.sh` from this repo's `main`, then starts its own next run |
 | [`site/live-stats.js`](../../site/live-stats.js) | The page's side: reads `https://raw.githubusercontent.com/openrattleorg/stats/main/stats.json`, and asks GitHub's public API itself when that file is more than 15 minutes old |
-| [`site/live-tables.js`](../../site/live-tables.js) | Puts the tables of `tables.json` on the page when they are newer than the ones it was built with |
+| [`site/live-tables.js`](../../site/live-tables.js) | Puts the tables of `tables.json` and `original.json` on the page when they are newer than the ones it was built with |
 
 ## Three layers, so no one of them has to work
 

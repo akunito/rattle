@@ -7,7 +7,6 @@ __pycache__/
 # The macOS bootstrap builds here (MISTAKES.yaml build-output-committed)
 /build/
 
-# macOS Finder metadata
 # IDE / editor
 .vscode/
 .idea/

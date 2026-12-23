@@ -8,6 +8,7 @@ controls: python3 -B .github/scripts/ci_controls.py plants a bug per rule and ne
 scripts:
   automerge_bot.py: The merge bot; approves first-time CI runs and merges what the gate passes.
   automerge_gate.py: Decides whether a pull request may merge with no maintainer.
+  bootstrap_half.py: Runs half of rattle/bootstrap.sh for the weekly build from source, and says at which stage it stopped.
   build_site.sh: Builds site/ for Cloudflare Pages (sitemap dates, fork table).
   ci_controls.py: Negative controls for the CI scripts.
   ci_queue.py: The collector GC.yaml describes; cancels workflow runs nobody waits for and deletes closed pull requests' caches.

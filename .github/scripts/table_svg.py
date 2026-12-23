@@ -13,16 +13,16 @@ the state is a coloured dot or "", the small words go under the text.
 from xml.sax.saxutils import escape
 
 WIDTH = 800
-STATES = ("yes", "dev", "plan", "research", "no", "na")
+STATES = ("yes", "dev", "no", "na")
 SIZE, SMALL, PAD = 14, 12, 6
 DOT = 15  # the room a dot takes, its gap included
 STYLE = """
 svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;font-size:14px}
 .bg{fill:#fff}.head,.odd{fill:#f6f8fa}.t{fill:#1f2328}.b{font-weight:600}.s{fill:#59636e;font-size:12px}
-.l{stroke:#d1d9e0;fill:none}.yes{fill:#1a9c46}.dev{fill:#e3b008}.plan{fill:#8b5a35}.research{fill:#8250df}.no{fill:#d1242f}
+.l{stroke:#d1d9e0;fill:none}.yes{fill:#1a9c46}.dev{fill:#e3b008}.no{fill:#d1242f}
 .na{fill:none;stroke:#818b98;stroke-width:1.5}
 @media(prefers-color-scheme:dark){.bg{fill:#0d1117}.head,.odd{fill:#151b23}.t{fill:#f0f6fc}.s{fill:#9198a1}
-.l{stroke:#3d444d}.yes{fill:#3fb950}.dev{fill:#f2cc60}.plan{fill:#b07d52}.research{fill:#ab7df8}.no{fill:#f85149}}
+.l{stroke:#3d444d}.yes{fill:#3fb950}.dev{fill:#f2cc60}.no{fill:#f85149}}
 """.replace("\n", "")
 
 
