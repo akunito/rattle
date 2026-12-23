@@ -201,7 +201,7 @@ pub struct AuthorizationRequest<'a> {
 /// `text` with every byte but a letter, a digit, `-`, `.`, `_` and `~`
 /// written as `%` and two capital hex digits (RFC 3986 sections 2.1 and
 /// 2.3). A space becomes `%20`, never `+`.
-fn percent_encode(text: &str) -> String {
+pub(crate) fn percent_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for &b in text.as_bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
@@ -248,7 +248,7 @@ fn percent_decode(text: &str) -> Result<String, ()> {
 /// The query string of a redirect as key-value pairs, percent-decoded.
 /// A repeated key, an empty part, a bad `%` or an over-long value is
 /// refused.
-fn parse_query(query: &str) -> Result<Vec<(String, String)>, ()> {
+pub(crate) fn parse_query(query: &str) -> Result<Vec<(String, String)>, ()> {
     if query.is_empty() || query.len() > MAX_QUERY {
         return Err(());
     }
@@ -280,7 +280,7 @@ fn parse_query(query: &str) -> Result<Vec<(String, String)>, ()> {
 /// authority is refused: a browser reads `http://localhost:1@evil.example`
 /// as `evil.example`. A `#` would carry a fragment the server never sees,
 /// and a `?` would leave the built URL with two query strings.
-fn check_endpoint(endpoint: &str) -> Result<(), Refused> {
+pub(crate) fn check_endpoint(endpoint: &str) -> Result<(), Refused> {
     if endpoint.len() > MAX_ENDPOINT || !endpoint.bytes().all(|b| b.is_ascii_graphic() && !b"#?\\".contains(&b)) {
         return Err(Refused::Endpoint);
     }
