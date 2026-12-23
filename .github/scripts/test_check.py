@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 import pr_box
-from test_ci_queue import jobs, workflow_texts
+from test_ci_queue import jobs, repo_parts, workflow_texts
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("check", ROOT / "tools/check.py")
@@ -31,9 +31,23 @@ class SameAsCi(unittest.TestCase):
 
     def test_every_repo_check_of_ci_runs_here(self):
         here = C.steps_for([".github/workflows/antt.yml"], "BASE", "UP")
-        self.assertLessEqual(scripts(self.jobs["repo"]) - WARNS, scripts(words(here)))
+        parts = "\n".join(repo_parts(self.jobs).values())
+        self.assertLessEqual(scripts(parts) - WARNS, scripts(words(here)))
         self.assertIn("actionlint", words(here))
         self.assertIn("unittest discover -s .github/scripts", words(here))
+
+    def test_every_repo_check_here_runs_in_a_required_job(self):
+        # The repo checks are several jobs: one that moves from job to job must not get lost on the way.
+        needs = re.search(r"(?m)^    needs: \[(.+)\]$", self.jobs["ci-ok"])[1].split(", ")
+        required = "\n".join([*(self.jobs[name] for name in needs), workflow_texts()["trusted-base.yml"]])
+        commands = set(re.findall(r"(?m)^ +(?:- |run: |if |\./)*(?:python3 (?:-B )?|bash )?(\S.*)$", required))
+        for step in [*C.repo_steps("BASE", "UP"), C.controls_step()]:
+            cmd = step.cmd[len(C.PY):] if step.cmd[:len(C.PY)] == C.PY else step.cmd
+            cmd = [word for word in cmd if word != "bash"]
+            wanted = " ".join(cmd[:4] if cmd[0] == "-m" else cmd[:1])
+            if "--check" in cmd:
+                wanted += " --check"
+            self.assertTrue(any(c == wanted or c.startswith(wanted + " ") for c in commands), f"no required job runs: {wanted}")
 
     def test_every_command_of_the_build_job_runs_here(self):
         here = words(C.antt_steps([]))

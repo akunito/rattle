@@ -60,6 +60,11 @@ def concurrency(text):
     return found.pop() if len(found) == 1 else None
 
 
+def repo_parts(found):
+    """The jobs that share the repo checks."""
+    return {name: body for name, body in found.items() if name == "repo" or name.startswith("repo-")}
+
+
 def jobs(text):
     """Each job's id with its own lines."""
     body = text[re.search(r"^jobs:\n", text, re.M).end():]
@@ -728,14 +733,15 @@ class Workflows(unittest.TestCase):
         # (a skipped required check reads as passed).
         self.assertIn("    if: always()\n", ci_ok)
         needs = re.search(r"^    needs: \[(.+)\]$", ci_ok, re.M)[1].split(", ")
-        self.assertLessEqual({"changes", "macos", "stack", "repo"}, set(needs))
+        self.assertLessEqual({"changes", "macos", "stack", *repo_parts(jobs(self.texts["antt.yml"]))}, set(needs))
 
     def test_the_repo_checks_job_runs_these_tests(self):
-        repo = jobs(self.texts["antt.yml"])["repo"]
-        self.assertIn("python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'", repo)
-        # It runs on everything but a pull request that `changes` sent back, where ci-ok is red already.
-        self.assertEqual(re.findall(r"(?m)^    if: (.+)$", repo), [
-            "${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}"])
+        parts = repo_parts(jobs(self.texts["antt.yml"]))
+        self.assertIn("python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'", parts["repo-tests"])
+        # They run on everything but a pull request that `changes` sent back, where ci-ok is red already.
+        for name, part in parts.items():
+            self.assertEqual(re.findall(r"(?m)^    if: (.+)$", part), [
+                "${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}"], name)
 
     def test_a_run_on_main_asks_which_commit_passed(self):
         changes = jobs(self.texts["antt.yml"])["changes"]

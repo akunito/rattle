@@ -140,8 +140,8 @@ jobs:
 
   macos:
     name: release build (macOS arm64)
-    needs: [changes, repo]
-    if: ${{ !cancelled() && needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
+    needs: [changes, repo, repo-tests, repo-controls]
+    if: ${{ !cancelled() && needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || (needs.repo.result == 'success' && needs.repo-tests.result == 'success' && needs.repo-controls.result == 'success')) }}
     runs-on: macos-latest
     timeout-minutes: 120
     defaults:
@@ -175,8 +175,8 @@ jobs:
 
   stack:
     name: stack library tests (part ${{ matrix.part }})
-    needs: [changes, repo]
-    if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
+    needs: [changes, repo, repo-tests, repo-controls]
+    if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || (needs.repo.result == 'success' && needs.repo-tests.result == 'success' && needs.repo-controls.result == 'success')) }}
     runs-on: ubuntu-latest
     # The first part builds and tests every crate; each part runs its share of
     # the controls: 9 to 17 minutes in December 2026, and a limit of 15 cut off parts
@@ -229,6 +229,9 @@ jobs:
           # shellcheck disable=SC2086 # TESTS is split into words on purpose
           python3 -B .github/scripts/stack_browser.py $TESTS
 
+  # The repo checks are three jobs that run beside each other, because two of
+  # their steps took five of the six minutes. Each is a need of ci-ok and of the
+  # long jobs above; test_check.py finds a check that no job runs any more.
   repo:
     name: repo checks (workflows, Windows paths, fork changes)
     # Nothing at all starts on a pull request that `changes` sent back.
@@ -296,10 +299,6 @@ jobs:
         run: python3 -B .github/scripts/plan.py --check
       - name: Every relative Markdown link points at a file that exists
         run: python3 .github/scripts/md_links.py
-      - name: Unit tests for the repo-check scripts
-        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
-      - name: Each planted CI-automation bug fails exactly its named tests
-        run: python3 -B .github/scripts/ci_controls.py
       - name: FORK-CHANGES.yaml lists every upstream file we change
         run: |
           for wait in 5 20 60 0; do
@@ -325,6 +324,32 @@ jobs:
       - name: REDTEST-CHECKLIST.yaml matches the tree
         run: python3 -B .github/scripts/redtest_checklist.py --check || echo "::warning::REDTEST-CHECKLIST.yaml is stale; land-pr.sh or the bot's checklist PR regenerates it"
 
+  repo-tests:
+    name: "repo checks: unit tests of the scripts"
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # as in the job above: some of the tests read the history
+          filter: blob:none
+      - name: Unit tests for the repo-check scripts
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+
+  repo-controls:
+    name: "repo checks: planted bugs are caught"
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Each planted CI-automation bug fails exactly its named tests
+        # Each is a program of its own in a folder of its own, and the runner has four processors.
+        run: python3 -B .github/scripts/ci_controls.py --jobs 4
+
   # The one check branch protection requires. It runs on every PR and fails
   # unless each job it needs passed or skipped itself on purpose, so adding a
   # job here makes it required without touching the protection settings.
@@ -335,7 +360,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, macos, stack, repo]
+    needs: [changes, macos, stack, repo, repo-tests, repo-controls]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import pr_box as B
-from test_ci_queue import jobs, triggers, workflow_texts
+from test_ci_queue import jobs, repo_parts, triggers, workflow_texts
 
 SHA = "0123456789ab" + "c" * 28
 AFTER = "2026-12-24T00:00:00Z"
@@ -187,10 +187,14 @@ class Workflows(unittest.TestCase):
 
     def test_the_long_jobs_of_a_pull_request_wait_for_the_quick_checks(self):
         found = jobs(self.texts["antt.yml"])
-        self.assertIn("(github.event_name != 'pull_request' || needs.changes.result == 'success')", found["repo"])
+        parts = repo_parts(found)
+        self.assertGreaterEqual(len(parts), 3)
+        for name, part in parts.items():
+            self.assertIn("(github.event_name != 'pull_request' || needs.changes.result == 'success')", part, name)
+        passed = " && ".join(f"needs.{name}.result == 'success'" for name in parts)
         for job in ("macos", "stack"):
-            self.assertIn("    needs: [changes, repo]\n", found[job], job)
-            self.assertIn("(github.event_name != 'pull_request' || needs.repo.result == 'success')", found[job], job)
+            self.assertIn(f"    needs: [changes, {', '.join(parts)}]\n", found[job], job)
+            self.assertIn(f"(github.event_name != 'pull_request' || ({passed}))", found[job], job)
 
     def test_the_required_check_asks_again_when_the_description_is_edited(self):
         text = self.texts["trusted-base.yml"]

@@ -2,6 +2,7 @@
 """Negative controls for the CI automation: plant a bug, require its one test to fail.
 
     python3 -B .github/scripts/ci_controls.py           # run every control
+    python3 -B .github/scripts/ci_controls.py --jobs 4  # four at a time
     python3 -B .github/scripts/ci_controls.py --list    # name them
 
 Each control is (file under .github/, exact text, replacement, test module,
@@ -18,6 +19,7 @@ This is the negative-control harness of the REDTEST-CHECKLIST.yaml check
 `ci-queue`; the repo checks job runs it.
 """
 
+import concurrent.futures
 import pathlib
 import re
 import shutil
@@ -316,8 +318,14 @@ CONTROLS = [
     (ANTT, "      max-parallel: 9\n", "",
      "test_ci_slots", "test_the_tree_keeps_to_its_budget"),
     # The repo checks start beside the slot step, on a run that is sent back.
-    (ANTT, "    needs: changes\n    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}\n", "",
+    (ANTT, "    # Nothing at all starts on a pull request that `changes` sent back.\n    needs: changes\n    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}\n", "",
      "test_ci_slots", "test_the_tree_keeps_to_its_budget"),
+    # A part of the repo checks can fail and the pull request merges.
+    (ANTT, "    needs: [changes, macos, stack, repo, repo-tests, repo-controls]\n", "    needs: [changes, macos, stack, repo, repo-controls]\n",
+     "test_ci_queue", "test_the_required_checks_always_report"),
+    # A check goes missing when the repo checks are shared out over the jobs.
+    (ANTT, "      - name: Every relative Markdown link points at a file that exists\n        run: python3 .github/scripts/md_links.py\n", "",
+     "test_check.SameAsCi.test_every_repo_check_here_runs_in_a_required_job", "test_every_repo_check_here_runs_in_a_required_job"),
     # Every push starts the landing gate again.
     ("workflows/landing.yml", "    if: github.event_name != 'pull_request' || github.triggering_actor == 'github-actions[bot]'\n", "",
      "test_ci_slots", ("test_the_tree_keeps_to_its_budget", "test_the_landing_gate_is_the_long_job_the_bot_waits_for")),
@@ -344,7 +352,7 @@ CONTROLS = [
                      "test_it_waits_for_the_owner_or_a_core_maintainer",
                      "test_the_line_is_asked_for_first_and_trusted_base_asks_for_nothing_else")),
     # A long job starts though a quick check already failed.
-    (ANTT, "needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success')",
+    (ANTT, "needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || (needs.repo.result == 'success' && needs.repo-tests.result == 'success' && needs.repo-controls.result == 'success'))",
      "needs.changes.outputs.mac == 'true'",
      "test_pr_box", "test_the_long_jobs_of_a_pull_request_wait_for_the_quick_checks"),
     # The agent that sends a pull request need not declare that the checks passed.
@@ -419,6 +427,8 @@ def run(control):
         shutil.copy2(ROOT / "MAINTAINERS", base / "MAINTAINERS")  # pr_box.py asks who is a core maintainer
         shutil.copy2(ROOT / "MISTAKES.yaml", base / "MISTAKES.yaml")  # test_mistakes.py reads the real file
         shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
+        (base / "tools").mkdir()
+        shutil.copy2(ROOT / "tools/check.py", base / "tools/check.py")  # test_check.py compares it with the workflows
         (base / "stack").mkdir()
         for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
@@ -435,6 +445,15 @@ def run(control):
     return fails, errors
 
 
+def run_all(controls, at_once):
+    """What run says of each control, in their order, with at_once of them running."""
+    pool = concurrent.futures.ThreadPoolExecutor(at_once)
+    try:
+        yield from pool.map(run, controls)
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
 def names(test):
     return "+".join(test) if isinstance(test, tuple) else test
 
@@ -444,10 +463,10 @@ def main(argv):
         for rel, _, _, module, test in CONTROLS:
             print(f"{rel}: {module}.{names(test)}")
         return 0
+    at_once = int(argv[argv.index("--jobs") + 1]) if "--jobs" in argv else 1
     bad = 0
-    for control in CONTROLS:
+    for control, (fails, errors) in zip(CONTROLS, run_all(CONTROLS, at_once)):
         rel, _, _, module, test = control
-        fails, errors = run(control)
         want = set(test) if isinstance(test, tuple) else {test}
         if fails == want and not errors:
             print(f"caught  {module}.{names(test)}")
