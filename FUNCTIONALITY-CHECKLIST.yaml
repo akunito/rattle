@@ -4170,7 +4170,9 @@ rows:
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1429
-    reason: "DynamoDB only (`stack/cloud-db`). Firestore and Cosmos DB are missing."
+    reason: "stack/cloud-db reads and writes DynamoDB and Firestore and Cosmos DB, tested against test servers on one machine. It has never used a real database."
+    done_steps: [get and put and delete and query for the three databases, writes that fail when the item changed]
+    open_steps: [a run against each real database]
   - id: infra-warehouse
     area: cloud
     feature: "Data warehouses: load rows and run queries"
