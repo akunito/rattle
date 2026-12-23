@@ -16,7 +16,7 @@
 //! Unicode, Inc. The license is in
 //! `rattle/library/core/src/third_party/unicode`.
 
-use super::{Catalog, language, lookup, normalize_locale};
+use super::{Catalog, interpolate, language, lookup, normalize_locale};
 use std::fmt::Display;
 
 /// A plural category. The names are CLDR's, and are only names: Latvian uses
@@ -42,6 +42,9 @@ impl Plural {
             None => Other,
         }
     }
+
+    /// Every category's name.
+    pub(super) const NAMES: [&'static str; 6] = ["zero", "one", "two", "few", "many", "other"];
 
     /// The last part of a message's key: `one` in `files.one`.
     pub fn name(self) -> &'static str {
@@ -78,6 +81,29 @@ impl Catalog {
         }
         None
     }
+
+    /// The message that [`Self::plural`] finds for `number`, with its
+    /// placeholders filled as [`Self::format`] does. `{number}` is the
+    /// number as given, unless `values` has a `number` of its own, such as
+    /// one written with the language's separators. Without a message, `key`
+    /// stands in for it.
+    pub fn format_plural(&self, locale: &str, key: &str, number: impl Display, values: &[(&str, &str)]) -> String {
+        let number = number.to_string();
+        let message = self.plural(locale, key, &number).unwrap_or(key);
+        interpolate(message, &[values, &[("number", number.as_str())]].concat())
+    }
+}
+
+/// The categories that a language's whole numbers below a thousand take.
+pub(crate) fn forms(locale: &str) -> Vec<Plural> {
+    let mut found = Vec::new();
+    for number in 0..1000 {
+        let form = Plural::of(locale, number);
+        if !found.contains(&form) {
+            found.push(form);
+        }
+    }
+    found
 }
 
 /// What the rules ask of a number, without its sign.

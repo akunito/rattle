@@ -27,7 +27,7 @@ def browser():
 class Chrome:
     """One headless Chrome, one page, spoken to over the debugging pipe."""
 
-    def __init__(self, profile):
+    def __init__(self, profile, *flags):
         to_chrome_r, self.to_chrome = os.pipe()
         self.from_chrome, from_chrome_w = os.pipe()
 
@@ -37,7 +37,7 @@ class Chrome:
 
         self.process = subprocess.Popen(
             [browser(), "--headless=new", "--remote-debugging-pipe", "--no-first-run",
-             "--no-default-browser-check", f"--user-data-dir={profile}", "about:blank"],
+             "--no-default-browser-check", f"--user-data-dir={profile}", *flags, "about:blank"],
             preexec_fn=fds, pass_fds=(3, 4), stdout=subprocess.DEVNULL, stderr=None if os.environ.get("CHROME_DEBUG") else subprocess.DEVNULL)
         os.close(to_chrome_r)
         os.close(from_chrome_w)

@@ -38,6 +38,8 @@ pub struct Config {
     visible: bool,
     title_bar: bool,
     child: bool,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    see_through: bool,
     position: Option<(f64, f64)>,
     head: String,
     assets: Vec<(String, String, Vec<u8>)>,
@@ -54,6 +56,7 @@ impl Config {
             visible: true,
             title_bar: true,
             child: false,
+            see_through: false,
             position: None,
             head: String::new(),
             assets: Vec::new(),
@@ -94,6 +97,13 @@ impl Config {
     /// one. Without an opener it changes nothing.
     pub fn child(mut self, child: bool) -> Self {
         self.child = child;
+        self
+    }
+
+    /// `true` lets the host program's own picture show through an `Offscreen` where the app's page has no background,
+    /// or one that is not opaque. A window and a `picture` stay white there.
+    pub fn see_through(mut self, see_through: bool) -> Self {
+        self.see_through = see_through;
         self
     }
 
@@ -143,6 +153,8 @@ pub enum Error {
     NoWebView,
     /// The page has no picture: it stopped or the app quit first, or a side is over 16,384 points.
     NoPicture,
+    /// `Offscreen::render_to` found no surface with this number, or one of another size or with other pixels.
+    NoSurface,
 }
 
 impl std::fmt::Display for Error {
@@ -155,6 +167,7 @@ impl std::fmt::Display for Error {
             Self::NoSuchKey => "a shortcut cannot have this key",
             Self::NoWebView => "the system's web view could not be loaded",
             Self::NoPicture => "no picture of the page could be taken",
+            Self::NoSurface => "there is no such surface of the page's size with BGRA or RGBA pixels",
         })
     }
 }
@@ -218,6 +231,7 @@ fn error(from: foreign::webview::Error) -> Error {
         webview::Error::AlreadyRunning => Error::AlreadyRunning,
         webview::Error::NoFramework => Error::NoWebView,
         webview::Error::NoPicture => Error::NoPicture,
+        webview::Error::NoSurface => Error::NoSurface,
     }
 }
 

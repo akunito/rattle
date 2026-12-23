@@ -6,7 +6,7 @@
 //! marked invalid, for the user to repair.
 
 use crate::part::Part;
-use crate::Key;
+use crate::key::Key;
 use ui::element::{BuildError, Element};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
