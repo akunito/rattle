@@ -1,5 +1,6 @@
 //! Sealing and opening packets, first those of RFC 9001 Appendix A.
 
+use super::connection::SUITES;
 use super::{Numbers, protected, unhex};
 use crate::quic::error::{Discard, ErrorCode, TransportError};
 use crate::quic::frame::{self, Frame};
@@ -7,9 +8,20 @@ use crate::quic::header::{self, Header, HeaderError, Kind, Packet};
 use crate::quic::protect::{self, Keys, OpenError, SealError, Suite};
 use crate::quic::{Side, number, params, varint};
 use crate::rfc9001_vectors::*;
+use tls::quic::Secret;
 
 const DCID: &str = "8394c8f03e515708";
 const FORGED: OpenError = OpenError::Discard(Discard::Forged);
+
+/// Keys from a secret that has the length for the suite.
+fn keys(suite: Suite, secret: &[u8]) -> Keys {
+    Keys::new(&Secret::new(suite, secret).unwrap())
+}
+
+/// The bytes from 0 up, as many as a secret of the suite has.
+fn counted(suite: Suite) -> Vec<u8> {
+    (0..if suite == Suite::Aes256Gcm { 48 } else { 32 }).collect()
+}
 
 fn opened(keys: &Keys, packet: &[u8], largest: Option<u64>) -> Result<(u64, Vec<u8>), OpenError> {
     let number_at = protected(packet).number_at;
@@ -52,23 +64,51 @@ fn the_retry_of_rfc_9001_has_its_tag() {
     assert_ne!(protect::retry_tag(&unhex("8394c8f03e515709"), &without_tag), Some(tag));
 }
 
-fn chacha_secret() -> [u8; 32] {
-    unhex("9ac312a7f877468ebe69422748ad00a15443f18203a07d6060f688f30f21632b").try_into().unwrap()
+fn chacha_secret() -> Vec<u8> {
+    unhex("9ac312a7f877468ebe69422748ad00a15443f18203a07d6060f688f30f21632b")
 }
 
 #[test]
 fn the_chacha20_packet_of_rfc_9001_seals_and_opens() {
-    let keys = Keys::new(Suite::ChaCha20Poly1305, &chacha_secret());
+    let keys = keys(Suite::ChaCha20Poly1305, &chacha_secret());
     let header = Header::OneRtt { dcid: Vec::new(), spin: false, key_phase: false };
     let packet = keys.seal(&header, 654_360_564, 3, &[1]).unwrap();
     assert_eq!(packet, unhex("4cfe4189655e5cd55c41f69080575d7999c25a5bfb"));
     assert_eq!(opened(&keys, &packet, Some(654_360_563)), Ok((654_360_564, vec![1])));
 }
 
+/// The RFC has no packet with AES-256-GCM. These are from `make_aes256_packets.py`, which shares no code with this
+/// crate.
+#[test]
+fn packets_with_aes_256_gcm_are_those_of_an_independent_implementation() {
+    let first = keys(Suite::Aes256Gcm, &counted(Suite::Aes256Gcm));
+    let short = |key_phase| Header::OneRtt { dcid: Vec::new(), spin: false, key_phase };
+    let long = Header::Handshake { dcid: vec![0xaa, 0xbb], scid: vec![0xcc] };
+    let of_handshake = "e20000000102aabb01cc40391124665b5e512f3b48b571bc1a014e69ab4dcf3632826a4a\
+        d2fede942a2088ecfb748d79705ebeeb729e63ae33ca05c123036554725ef3441d";
+    let packets = [
+        (&first, short(false), 654_360_564, 3, vec![1], "51d96b679dfbfe97d2e99990a52a288492abb183e5"),
+        (&first, long, 5, 1, vec![1; 40], of_handshake),
+        (&first.next(), short(true), 654_360_565, 3, vec![1], "506dc5472941a673ad9a1bf3bab7a43ccca195746c"),
+    ];
+    for (keys, header, number, number_len, payload, packet) in packets {
+        let sealed = keys.seal(&header, number, number_len, &payload).unwrap();
+        assert_eq!(sealed, unhex(packet), "{header:?}");
+        assert_eq!(opened(keys, &sealed, Some(number - 1)), Ok((number, payload)));
+    }
+}
+
+#[test]
+fn only_aes_gcm_has_a_limit_of_packets() {
+    // RFC 9001 section 6.6.
+    assert_eq!(SUITES.map(protect::most_sealed), [u64::MAX, 1 << 23, 1 << 23]);
+}
+
 #[test]
 fn a_key_update_makes_the_next_secret_and_keeps_the_header_key() {
-    for suite in [Suite::Aes128Gcm, Suite::ChaCha20Poly1305] {
-        let old = Keys::new(suite, &chacha_secret());
+    for suite in SUITES {
+        let secret = if suite == Suite::Aes256Gcm { counted(suite) } else { chacha_secret() };
+        let old = keys(suite, &secret);
         let new = old.next();
         let header = Header::OneRtt { dcid: Vec::new(), spin: true, key_phase: true };
         let packet = new.seal(&header, 9, 1, &[1; 3]).unwrap();
@@ -79,8 +119,15 @@ fn a_key_update_makes_the_next_secret_and_keeps_the_header_key() {
         assert_eq!(new.open(&packet, &unmasked, Some(8)).unwrap().number, 9);
 
         // `ku` in A.5 is the secret of the next keys, but for the header's.
-        let updated = unhex("1223504755036d556342ee9361d253421a826c9ecdf3c7148684b36b714881f9");
-        let fresh = Keys::new(suite, &updated.try_into().unwrap());
+        // With AES-256-GCM it is from `sha384_vectors.py` in `stack/tls`.
+        let updated = match suite {
+            Suite::Aes256Gcm => {
+                "d21f524277390ba96b86484d9c687f850f1e4d1f997033bba06051129179a762\
+                 a94067d065f3f715e83d65a7bf8c79b9"
+            }
+            _ => "1223504755036d556342ee9361d253421a826c9ecdf3c7148684b36b714881f9",
+        };
+        let fresh = keys(suite, &unhex(updated));
         let of_fresh = fresh.seal(&header, 9, 1, &[1; 3]).unwrap();
         assert_eq!(of_fresh[2..], packet[2..]);
         assert_ne!(of_fresh[..2], packet[..2]);
@@ -89,21 +136,23 @@ fn a_key_update_makes_the_next_secret_and_keeps_the_header_key() {
 
 #[test]
 fn a_changed_packet_never_opens() {
-    let (client, _) = protect::initial_keys(b"abcdefgh");
     let header = Header::Initial { dcid: vec![1; 8], scid: vec![2; 3], token: vec![3; 5] };
-    let packet = client.seal(&header, 77, 2, &[1; 40]).unwrap();
-    let number_at = protected(&packet).number_at;
-    for bit in 0..8 * packet.len() {
-        let mut changed = packet.clone();
-        changed[bit / 8] ^= 1 << (bit % 8);
-        let unmasked = client.unmask(&changed, number_at).unwrap();
-        assert_eq!(client.open(&changed, &unmasked, Some(76)), Err(FORGED), "bit {bit}");
+    for suite in SUITES {
+        let keys = keys(suite, &counted(suite));
+        let packet = keys.seal(&header, 77, 2, &[1; 40]).unwrap();
+        let number_at = protected(&packet).number_at;
+        for bit in 0..8 * packet.len() {
+            let mut changed = packet.clone();
+            changed[bit / 8] ^= 1 << (bit % 8);
+            let unmasked = keys.unmask(&changed, number_at).unwrap();
+            assert_eq!(keys.open(&changed, &unmasked, Some(76)), Err(FORGED), "{suite:?} bit {bit}");
+        }
     }
 }
 
 #[test]
 fn reserved_bits_close_the_connection_only_if_the_peer_sealed_them() {
-    let keys = Keys::new(Suite::Aes128Gcm, &[7; 32]);
+    let keys = keys(Suite::Aes128Gcm, &[7; 32]);
     let short = Header::OneRtt { dcid: Vec::new(), spin: false, key_phase: false };
     let long = Header::Handshake { dcid: Vec::new(), scid: Vec::new() };
     for (header, bit) in [(&short, 0x08), (&short, 0x10), (&long, 0x04), (&long, 0x08)] {
@@ -125,7 +174,7 @@ fn reserved_bits_close_the_connection_only_if_the_peer_sealed_them() {
 
 #[test]
 fn what_cannot_be_protected_is_not_sealed() {
-    let keys = Keys::new(Suite::Aes128Gcm, &[7; 32]);
+    let keys = keys(Suite::Aes128Gcm, &[7; 32]);
     let header = Header::OneRtt { dcid: vec![1], spin: false, key_phase: false };
     assert_eq!(keys.seal(&header, 0, 1, &[]), Err(SealError::NoFrame));
     assert_eq!(keys.seal(&header, 0, 1, &[1, 0]), Err(SealError::TooShort));
@@ -141,8 +190,8 @@ fn what_cannot_be_protected_is_not_sealed() {
 fn every_kind_of_packet_goes_there_and_back() {
     let mut numbers = Numbers(2);
     for round in 0..400 {
-        let suite = if round % 2 == 0 { Suite::Aes128Gcm } else { Suite::ChaCha20Poly1305 };
-        let keys = Keys::new(suite, &numbers.bytes(32).try_into().unwrap());
+        let suite = SUITES[round % 3];
+        let keys = keys(suite, &numbers.bytes(counted(suite).len()));
         let (dcid_len, scid_len) = (numbers.below(21), numbers.below(21));
         let (dcid, scid) = (numbers.bytes(dcid_len), numbers.bytes(scid_len));
         let token_len = numbers.below(80);
@@ -150,7 +199,7 @@ fn every_kind_of_packet_goes_there_and_back() {
             0 => Header::Initial { dcid, scid, token: numbers.bytes(token_len) },
             1 => Header::ZeroRtt { dcid, scid },
             2 => Header::Handshake { dcid, scid },
-            _ => Header::OneRtt { dcid, spin: round % 3 == 0, key_phase: round % 5 < 2 },
+            _ => Header::OneRtt { dcid, spin: round % 4 < 2, key_phase: round % 5 < 2 },
         };
         let sent = numbers.next() >> (2 + numbers.below(60));
         let len = number::len(sent, sent.checked_sub(1)).unwrap();

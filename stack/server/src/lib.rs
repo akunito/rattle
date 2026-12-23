@@ -99,7 +99,7 @@ pub use asynch::{serve_async, AsyncConfig, MAX_ASYNC_CONNECTIONS};
 
 mod h2;
 
-pub use h2::MAX_STREAMS;
+pub use h2::{answer_of, fields_of, request_of, Bad, MAX_STREAMS};
 
 use http::chunked::{self, Decoder};
 use http::request::{parse, Framing, Parsed, Refused, Request, MAX_HEAD};
@@ -1179,7 +1179,7 @@ fn read_chunked(stream: &mut impl Read, buffer: &mut Vec<u8>, life: &Life, deadl
 }
 
 /// The next piece of a streamed body; a panic in the producer is an error.
-fn pull(response: &Response) -> Option<io::Result<Vec<u8>>> {
+pub fn pull(response: &Response) -> Option<io::Result<Vec<u8>>> {
     catch_unwind(AssertUnwindSafe(|| response.next_piece())).unwrap_or_else(|_| Some(Err(io::Error::other("a piece panicked"))))
 }
 

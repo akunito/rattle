@@ -1,5 +1,6 @@
-//! Protecting and opening TLS 1.3 records with ChaCha20-Poly1305 or AES-128-GCM (RFC 9846 sections 5.2, 5.3
-//! and 5.4). The two differ in the key and in nothing else here: nonce, additional data and tag have the same form.
+//! Protecting and opening TLS 1.3 records with ChaCha20-Poly1305, AES-128-GCM or AES-256-GCM (RFC 9846
+//! sections 5.2, 5.3 and 5.4). They differ in the key and in nothing else here: nonce, additional data and tag have
+//! the same form.
 //!
 //! After the first keys are set, every record is a `TLSCiphertext`: a 5 byte header and the AEAD output.
 //!
@@ -100,7 +101,7 @@ use crate::plaintext::{ContentType, HEADER_LEN, LEGACY_VERSION, MAX_PLAINTEXT_LE
 use crate::schedule::{Aes128Keys, Keys, TrafficSecret, IV_LEN, KEY_LEN};
 use crate::suite::Suite;
 use crypto::aead;
-use crypto::gcm::Aes128Gcm;
+use crypto::gcm::{Aes128Gcm, Aes256Gcm};
 use std::fmt;
 
 // The record header and the two length limits are those of `plaintext` (HEADER_LEN, MAX_PLAINTEXT_LEN = 2^14,
@@ -234,6 +235,7 @@ enum Cipher {
     ChaCha20Poly1305([u8; KEY_LEN]),
     /// (the round keys take about 1 KB)
     Aes128Gcm(Box<Aes128Gcm>),
+    Aes256Gcm(Box<Aes256Gcm>),
 }
 
 impl Cipher {
@@ -248,6 +250,10 @@ impl Cipher {
                 let Aes128Keys { key, iv } = secret.aes_128_keys();
                 (Cipher::Aes128Gcm(Box::new(Aes128Gcm::new(&key))), iv)
             }
+            Suite::Aes256Gcm => {
+                let Keys { key, iv } = secret.keys();
+                (Cipher::Aes256Gcm(Box::new(Aes256Gcm::new(&key))), iv)
+            }
         }
     }
 
@@ -255,6 +261,7 @@ impl Cipher {
         match self {
             Cipher::ChaCha20Poly1305(key) => aead::seal_in_place(key, nonce, header, inner),
             Cipher::Aes128Gcm(cipher) => cipher.seal_in_place(nonce, header, inner),
+            Cipher::Aes256Gcm(cipher) => cipher.seal_in_place(nonce, header, inner),
         }
     }
 
@@ -262,6 +269,7 @@ impl Cipher {
         match self {
             Cipher::ChaCha20Poly1305(key) => aead::open_in_place(key, nonce, header, inner),
             Cipher::Aes128Gcm(cipher) => cipher.open_in_place(nonce, header, inner),
+            Cipher::Aes256Gcm(cipher) => cipher.open_in_place(nonce, header, inner),
         }
     }
 }
@@ -468,6 +476,23 @@ mod tests {
             assert_eq!(record.len(), HEADER_LEN + content + 1 + padding + TAG_LEN, "record {i}");
             let body = content + 1 + padding + TAG_LEN;
             assert_eq!(record[..5], [23, 3, 3, (body >> 8) as u8, body as u8], "record {i}");
+        }
+    }
+
+    /// (made by `sha384_vectors.py`; RFC 8448 has records with AES-128-GCM only, see `suite_traces`)
+    #[test]
+    fn records_with_aes_256_gcm_are_those_of_an_independent_implementation() {
+        let bytes: [u8; 48] = std::array::from_fn(|i| i as u8);
+        let secret = TrafficSecret::from_bytes(bytes);
+        let mut sealer = Sealer::for_suite(Suite::Aes256Gcm, &secret);
+        let mut opener = Opener::for_suite(Suite::Aes256Gcm, &secret);
+        for (kind, content, record) in [
+            (ContentType::ApplicationData, &b"hello"[..], "1703030016205213507a1ab2a128abae5928a72bee1710dead4c7b"),
+            (ContentType::Handshake, b"handshake", "170303001af5701794b7266c42314a9e05d8c1169f866bcc9ccdb7efb5ec21"),
+        ] {
+            assert_eq!(sealer.seal(kind, content, 0).expect("fits"), unhex(record));
+            let opened = Opened { content_type: kind, content: content.to_vec(), padding: 0 };
+            assert_eq!(opener.open(&unhex(record)), Ok(opened));
         }
     }
 

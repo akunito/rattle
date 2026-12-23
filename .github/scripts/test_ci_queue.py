@@ -10,11 +10,13 @@ import datetime as dt
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import automerge_gate as G
 import ci_queue as Q
 
 HERE = Path(__file__).resolve().parent
@@ -436,6 +438,31 @@ class GcYaml(unittest.TestCase):
         self.assertNotIn(self.rules(bad)["closed-pr-caches"], tests)
 
 
+class TheFileAlone(unittest.TestCase):
+    def test_a_sweep_needs_no_other_file(self):
+        # tools/gc/gc.py runs it from a folder that holds only this file and GC.yaml.
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp, ".github", "scripts")
+            scripts.mkdir(parents=True)
+            (scripts / "ci_queue.py").write_bytes(Path(Q.__file__).read_bytes())
+            Path(tmp, "GC.yaml").write_text(Q.GC_YAML.read_text(encoding="utf-8"), encoding="utf-8")
+            done = subprocess.run([sys.executable, "-I", "-B", str(scripts / "ci_queue.py"), "sweep"], text=True,
+                                  capture_output=True, env={k: v for k, v in os.environ.items() if k != "GH_REPO"})
+        self.assertEqual((done.returncode, done.stderr.strip()), (1, "GH_REPO is not set"))
+
+
+class Fetches(unittest.TestCase):
+    def test_the_required_checks_try_a_download_again(self):
+        # One failed download must not turn every open pull request red.
+        text = (WORKFLOWS / "antt.yml").read_text(encoding="utf-8")
+        curls = re.findall(r"^ *curl .*$", text, re.M)
+        self.assertTrue(curls)
+        for line in curls:
+            self.assertIn("--retry", line)
+        for before in re.findall(r"((?:.*\n){1})[^\n#]*git fetch[^\n]*https://", text):
+            self.assertRegex(before, r"^ *for wait in ")
+
+
 class PassedBase(unittest.TestCase):
     # The landing gate is advisory and red on main, so a run whose ci-ok
     # passed still ends `failure`: the job decides, not the run.
@@ -454,6 +481,16 @@ class PassedBase(unittest.TestCase):
     def test_cancelled_runs_tested_nothing(self):
         self.assertEqual(self.base([main_run(9, "cancelled"), main_run(1)]), "sha1")
         self.assertIsNone(self.base([main_run(1, "cancelled")]))
+
+    def test_passed_base_and_the_merge_bot_agree(self):
+        # One answer to "did main pass?": a run whose job got no machine says nothing to either.
+        jobs = {**self.JOBS, 3: [{"name": "ci-ok", "conclusion": "failure"},
+                                 {"name": "macos", "conclusion": "cancelled", "runner_name": "", "steps": []}]}
+        for ids in ([3, 1], [3, 2], [1, 2], [2, 1], [3], []):
+            runs = [main_run(i) for i in ids]
+            base = Q.passed_base(runs, REPO, lambda i: jobs[i])
+            self.assertEqual(base is None, G.main_red(runs, REPO, lambda i: jobs[i]), ids)
+        self.assertEqual(Q.passed_base([main_run(3), main_run(1)], REPO, lambda i: jobs[i]), "sha1")
 
     def test_only_runs_of_main_in_this_repo_count(self):
         for other in (main_run(1, branch="topic"), main_run(1, repo="fork/r"), main_run(1, event="pull_request")):
@@ -529,6 +566,35 @@ class WhatAPushToMainStarts(unittest.TestCase):
         shared = self.commit({"stack/test.sh": STACK_TEST_SH + "\n"})
         self.outputs("pull_request", "7/merge", base=docs, head=shared)
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+        # A change that brings its own control runs that crate's controls, not all of them.
+        control = self.commit({"stack/controls.py": STACK_CONTROLS.replace('("c", "c/x.rs")', '("a", "a/y.rs"), ("c", "c/x.rs")')})
+        self.outputs("pull_request", "7/merge", base=shared, head=control)
+        self.assertEqual(self.scope(), ("a", "true", "[1]"))
+        runner = self.commit({"stack/controls.py": STACK_CONTROLS + "PER_RUN = 1\n"})
+        self.outputs("pull_request", "7/merge", base=control, head=runner)
+        self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+
+    def move(self, old, new, **files):
+        (self.dir / old).unlink()
+        return self.commit({new: "// the same text\n", **files})
+
+    def test_a_file_moved_out_of_a_crate_still_counts_there(self):
+        base = self.commit({"stack/a/x.rs": "// the same text\n"})
+        self.git("checkout", "-q", "-b", "topic")
+        head = self.move("stack/a/x.rs", "stack/cargo-rattle/x.rs")
+        self.outputs("pull_request", "7/merge", base=base, head=head)
+        self.assertEqual(self.scope(), ("a b", "true", "[1]"))
+        self.git("checkout", "-q", "-b", "other", base)
+        # a's own control goes with the file; b's still plants its bug in a/x.rs.
+        controls = STACK_CONTROLS.replace('("a", "a/x.rs"), ', "")
+        head = self.move("stack/a/x.rs", "stack/c/x.rs", **{"stack/controls.py": controls})
+        self.outputs("pull_request", "7/merge", base=base, head=head)
+        self.assertEqual(self.scope(), ("b c", "true", "[1,2,3,4]"))
+
+    def test_a_file_moved_out_of_antt_on_main_still_counts_there(self):
+        base = self.commit({"antt/a.rs": "// the same text\n"})
+        self.move("antt/a.rs", "docs/a.rs")
+        self.assertEqual(self.outputs(passed=base), {"antt": "true", "stack": "false"})
 
     def test_main_runs_every_control(self):
         self.commit({"stack/c/y.rs": "2"})
