@@ -747,6 +747,7 @@ fn no_part_of_the_auth_code_can_panic_by_construction() {
         ("password.rs", include_str!("password.rs")),
         ("providers.rs", include_str!("providers.rs")),
         ("recovery.rs", include_str!("recovery.rs")),
+        ("steam.rs", include_str!("steam.rs")),
         ("token.rs", include_str!("token.rs")),
     ] {
         let found = no_panic::sites(source);
