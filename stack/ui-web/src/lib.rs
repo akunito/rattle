@@ -19,6 +19,7 @@ pub mod hydration;
 pub mod js;
 pub mod languages;
 pub mod lazy;
+pub mod media;
 pub mod notify;
 pub mod print;
 pub mod script;

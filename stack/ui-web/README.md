@@ -190,6 +190,8 @@ Posts wait until the snippet sets `onmessage`, as with a message port. A new
 run on a channel takes it over, so later posts reach only the new snippet.
 `channel.signal`, an `AbortSignal`, then aborts for the old one, as it does
 when the app stops: a snippet that holds on to something lets go of it there.
+`channel.host` is the element that the app is mounted in, to look for the app's
+own elements.
 [The scripts example](examples/scripts.rs) returns `6 * 7`, and counts to
 three, replies, then returns the reply.
 
@@ -241,6 +243,45 @@ Android shows notifications only through a service worker, which this does not
 have, so `show` answers `Failed` there. [The device example](examples/device.rs)
 has a button for each call. `test.py` runs it against stand-ins for the two
 browser objects.
+
+## Camera and microphone
+
+[`media`](src/media.rs) opens the devices for one element of the app, given by
+its `id`. A `<video>` shows the picture, without the sound, so that nobody
+hears themselves:
+
+```rust
+use ui_web::media::{self, Camera, Devices};
+
+media::open("booth", &Devices { element: "view", camera: Some(Camera::Front), microphone: true })?;
+```
+
+The browser asks the person at that moment and not before. Listen with
+`data-on-booth` and read each detail with `media::Update::read(detail)`:
+
+| Call | Updates on the channel |
+|---|---|
+| `media::open(channel, &devices)` | `Open { camera, microphone }`, or `Denied`, `NoDevice`, `Busy`, `Unsupported` or `Failed(reason)` |
+| `media::photo(channel)` | `Photo(photo)`: a JPEG as a `data:` address, with its size |
+| `media::record(channel, most_ms)` | `Recording(url)` after `finish`, after `most_ms`, or when the devices stop |
+| `media::finish(channel)` | Ends the recording |
+| `media::close(channel)` | `Closed` |
+
+`TakenBack` comes when the person takes the permission back or unplugs a device
+while it runs. If one of the two ends, both stop; the app can open the other one
+again. `NotNow` answers a photo or a recording that is not possible, such as a
+photo without a camera.
+
+The devices stop when their element leaves the page, also if the browser was
+still asking, and when its `id` changes, since the renderer can reuse an element
+for another component. They stop with the app too, and when the channel is used
+for something else. A recording stays in memory until it is given to the app as
+one text, so this is for short ones. Browsers open the devices only on HTTPS or
+loopback pages.
+
+[The camera example](examples/camera.rs) has a button for each call.
+`test_media.py` runs it in Chrome with the browser's own test devices, never a
+real camera.
 
 ## Print
 
