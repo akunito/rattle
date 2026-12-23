@@ -40,4 +40,28 @@ error: this field may not be aligned, since its struct is `packed`, so read it b
 42 |     Record { kind: _, length, point: _ } = it;
    |                       ^^^^^^
 
-found 7 errors
+error: this may not be aligned, since its struct is `packed`, so change a copy of the whole field, and assign that
+  --> packed_fields.rs:61:5
+   |
+61 |     it.inner.x = 7;
+   |     ^^^^^^^^^^
+
+error: this may not be aligned, since its struct is `packed`, so change a copy of the whole field, and assign that
+  --> packed_fields.rs:62:5
+   |
+62 |     it.inner.x += 7;
+   |     ^^^^^^^^^^
+
+error: this may not be aligned, since its struct is `packed`, so change a copy of the whole field, and assign that
+  --> packed_fields.rs:63:15
+   |
+63 |     (it.kind, it.inner.x) = (1, 7);
+   |               ^^^^^^^^^^
+
+error: this may not be aligned, since its struct is `packed`, so copy it to a variable first, or take a `&raw` pointer
+  --> packed_fields.rs:67:5
+   |
+67 |     &it.inner.x
+   |     ^^^^^^^^^^^
+
+found 11 errors

@@ -242,8 +242,62 @@ fn moved() {
     println!("{} {}", std::mem::offset_of!(Record, ratio), std::mem::offset_of!(Outer, code));
 }
 
+/// Each struct is packed more than the one in it, so `value` is moved at three levels.
+#[repr(C, packed(4))]
+#[derive(Clone, Copy)]
+struct Low {
+    mark: u8,
+    value: u64,
+}
+
+#[repr(C, packed(2))]
+#[derive(Clone, Copy)]
+struct Middle {
+    mark: u8,
+    low: Low,
+}
+
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+struct Top {
+    mark: u8,
+    middle: Middle,
+    list: [Middle; 2],
+}
+
+fn address_in(top: &Top) -> usize {
+    &raw const top.middle.low.value as usize - &raw const *top as usize
+}
+
+fn write_in(top: &mut Top, value: u64) {
+    unsafe { (&raw mut top.middle.low.value).write_unaligned(value) }
+}
+
+fn nested() {
+    let middle = Middle { mark: 2, low: Low { mark: 3, value: 4 } };
+    let mut top = Top { mark: 1, middle, list: [middle; 2] };
+    println!("{} {}", size_of::<Top>(), align_of::<Top>());
+    let start = &raw const top as usize;
+    println!("{} {}", &raw const top.middle.low.value as usize - start, address_in(&top));
+    println!("{}", &raw mut top.middle.low.value as usize - start);
+    println!("{}", &raw const top.list[1].low.value as usize - start);
+    println!("{}", &raw mut top.list[1].low as usize - start);
+
+    write_in(&mut top, 1 << 40);
+    unsafe { (&raw mut top.list[1].low.value).write_unaligned(5) };
+    println!("{} {} {}", { top.middle.low.value }, { top.list[0].low.value }, { top.list[1].low.value });
+
+    let (mut middle, mut low) = (top.middle, top.middle.low);
+    low.value += 6;
+    middle.low = low;
+    top.middle = middle;
+    println!("{} {}", { top.middle.low.value }, unsafe { (&raw const top.middle.low.value).read_unaligned() });
+    println!("{} {} {}", top.mark, { top.middle.mark }, { top.middle.low.mark });
+}
+
 fn main() {
     enums();
     structs();
     moved();
+    nested();
 }

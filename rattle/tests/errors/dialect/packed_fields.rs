@@ -43,7 +43,39 @@ fn assign(it: Record) -> u32 {
     length
 }
 
+#[repr(C, packed(2))]
+#[derive(Clone, Copy)]
+struct Inner {
+    x: u32,
+}
+
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+struct Outer {
+    kind: u8,
+    inner: Inner,
+}
+
+/// Each would change a copy of `it.inner`.
+fn change_nested(it: &mut Outer) {
+    it.inner.x = 7;
+    it.inner.x += 7;
+    (it.kind, it.inner.x) = (1, 7);
+}
+
+fn borrow_nested(it: &Outer) -> &u32 {
+    &it.inner.x
+}
+
 /// These have no reference to an unaligned field.
+fn fine_nested(it: &mut Outer) -> u32 {
+    let _address = &raw mut it.inner.x;
+    let mut inner = it.inner;
+    inner.x = it.inner.x + 7;
+    it.inner = inner;
+    it.inner.x
+}
+
 fn fine(it: &mut Record) -> u32 {
     let Record { kind, length: _, .. } = *it;
     it.length += kind as u32;

@@ -130,33 +130,37 @@ impl Checker<'_> {
         Some(whole)
     }
 
-    /// Makes the value of a `Moved` that is around `operand` a place again, which may lie at any address.
+    /// Makes the value of each `Moved` that is around `operand` a place again, which may lie at any
+    /// address. A `Moved` can lie in the value of another one, if a `packed` struct is a field of one that
+    /// is packed more. A value left in between would be a copy, and the address that of the copy.
     pub(crate) fn as_unaligned_place(&mut self, operand: Expr)
         requires { HasExpr self.old.cx operand }
         ensures { Grows self.old.cx self.new.cx }
     {
-        let Some(value) = self.moved_around(operand) else {
-            return;
-        };
-        let Some(field) = self.moved_field(value) else {
-            return;
-        };
-        let (span, ty) = (self.cx.span(value), self.cx.ty(value));
-        let pointer = self.pointer_to_field(span, false, field, ty);
-        self.cx.set_kind(value, ExprKind::Deref(pointer));
+        let mut place = operand;
+        while let Some(value) = self.moved_around(place)
+            && let Some(field) = self.moved_field(value)
+        {
+            let (span, ty) = (self.cx.span(value), self.cx.ty(value));
+            let pointer = self.pointer_to_field(span, false, field, ty);
+            self.cx.set_kind(value, ExprKind::Deref(pointer));
+            place = field;
+        }
     }
 
-    /// What an assignment writes to: a place, or the value of a `Moved` that is replaced as a whole.
+    /// What an assignment writes to: a place, or the value of a `Moved` that is replaced as a whole. That
+    /// `Moved` can't be a part of another one's value, which is a copy.
     pub(crate) fn as_target(&mut self, written: Expr) -> Expr
         requires { HasExpr self.old.cx written }
         ensures { Builds self.old.cx self.new.cx result }
     {
-        if let Some(field) = self.moved_field(written) {
+        let field = self.moved_field(written);
+        if self.moved_around(field.unwrap_or(written)).is_some() {
+            return self.reject(self.cx.span(written), Error::UnalignedPart);
+        }
+        if let Some(field) = field {
             self.use_uniquely(field);
             return written;
-        }
-        if self.moved_around(written).is_some() {
-            return self.reject(self.cx.span(written), Error::UnalignedPart);
         }
         let place = self.as_place(written);
         self.use_uniquely(place);
