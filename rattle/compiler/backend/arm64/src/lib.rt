@@ -23,6 +23,7 @@ mod macho;
 mod ops;
 mod runtime;
 mod sha256;
+mod symbols;
 
 pub use incremental::Arm64Incremental;
 
@@ -61,8 +62,9 @@ use crate::data::{EncodedData, Interner};
 use crate::linux_runtime::linux_base_imports;
 use crate::macho::LayoutOffsets;
 use crate::runtime::rt_key;
+use crate::symbols::SymbolTable;
 use base::ItemId;
-use codegen::Unit;
+use codegen::{Named, Unit};
 pub use foreign::Crossing;
 use foreign::Role;
 use layout::{ItemMap, Types};
@@ -258,7 +260,7 @@ fn emit_program(
     let is_bionic = matches!(linux_libc, linux_elf::LinuxLibc::Bionic);
     // 1. Index all MIR declarations, functions, statics, thread-locals, and foreign crossings
     let mut item_map = ItemMap::new(limits);
-    let mut funcs: HashMap<u64, &PackedFunction> = HashMap::new();
+    let mut funcs: HashMap<u64, &Named<PackedFunction>> = HashMap::new();
     let mut statics: HashMap<u64, &PackedDeclaration> = HashMap::new();
     let mut locals: HashMap<u64, &PackedDeclaration> = HashMap::new();
     let mut owned_crossings: Vec<(u64, Crossing)> = Vec::new();
@@ -286,7 +288,7 @@ fn emit_program(
 
     for unit in crates {
         for f in unit.functions() {
-            funcs.insert(f.id().to_bits(), f.item());
+            funcs.insert(f.id().to_bits(), f);
         }
         for d in unit.declarations() {
             let decl = d.item().get();
@@ -412,13 +414,13 @@ fn emit_program(
             let Some(callee) = interner.callees.get(key.id as usize).cloned() else {
                 return Err(String::from("arm64: internal missing callee in interner"));
             };
-            let Some(&pf) = funcs.get(&callee.id.to_bits()) else {
+            let Some(&named) = funcs.get(&callee.id.to_bits()) else {
                 return Err(format!(
                     "arm64: missing MIR function id={}",
                     callee.id.to_bits()
                 ));
             };
-            let func = pf.get();
+            let func = named.item().get();
             let buf = emit::compile_function(
                 &mut types,
                 &func,
@@ -937,6 +939,37 @@ fn emit_program(
     } else {
         None
     };
+    let mut symbols = SymbolTable::new(code_items.len());
+    i = 0;
+    while i < code_items.len() {
+        if let (Some((key, _)), Some(&rel)) = (code_items.get(i), text_rel.get(i)) {
+            let address = macho::IMAGE_BASE
+                .wrapping_add(layout.text_start)
+                .wrapping_add(rel);
+            if key.kind == KIND_FUNCTION {
+                if let Some(callee) = interner.callees.get(key.id as usize) {
+                    let id = callee.id.to_bits();
+                    if let Some(&named) = funcs.get(&id) {
+                        symbols.add_function(address, id, named.name().as_str());
+                    }
+                }
+            } else if key.kind == KIND_RUNTIME {
+                symbols.add(address, "", symbols::runtime_name(key.id));
+            } else if key.kind == KIND_SYSCALL {
+                if let Some(name) = interner.syscalls.get(key.id as usize) {
+                    symbols.add(address, symbols::SYSTEM_CALL, name.as_str());
+                }
+            } else if key.kind == KIND_FOREIGN_ADAPTER {
+                if let Some(id) = interner.foreign_adapters.get(key.id as usize) {
+                    if let Some(&crossing) = foreign_adapters.get(&id.to_bits()) {
+                        let name = foreign::adapter_name(crossing.name().as_str());
+                        symbols.add(address, "", name.as_str());
+                    }
+                }
+            }
+        }
+        i = i.wrapping_add(1);
+    }
     let image = macho::emit_executable(
         layout,
         entry_offset,
@@ -946,6 +979,7 @@ fn emit_program(
         &data_bytes,
         &imports,
         active_dylib,
+        &symbols,
     );
     Ok(image)
 }

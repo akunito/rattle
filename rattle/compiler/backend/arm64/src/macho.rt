@@ -6,6 +6,7 @@
 
 use crate::darwin::DylibImport;
 use crate::sha256;
+use crate::symbols::SymbolTable;
 
 pub const PAGE_SIZE: u64 = 16384;
 pub const IMAGE_BASE: u64 = 0x1_0000_0000;
@@ -216,22 +217,29 @@ fn lc_linkedit_data(cmd: u32, dataoff: u32, datasize: u32) -> Vec<u8> {
     out
 }
 
-fn lc_symtab(symoff: u32, stroff: u32, strsize: u32) -> Vec<u8> {
+fn lc_symtab(symoff: u32, nsyms: u32, stroff: u32, strsize: u32) -> Vec<u8> {
     let mut out = Vec::new();
     push_u32(&mut out, 0x02); // LC_SYMTAB
     push_u32(&mut out, 24);
     push_u32(&mut out, symoff);
-    push_u32(&mut out, 0);
+    push_u32(&mut out, nsyms);
     push_u32(&mut out, stroff);
     push_u32(&mut out, strsize);
     out
 }
 
-fn lc_dysymtab() -> Vec<u8> {
+/// Every symbol is local, so the exported and the undefined ones are empty ranges after them.
+fn lc_dysymtab(nlocals: u32) -> Vec<u8> {
     let mut out = Vec::new();
     push_u32(&mut out, 0x0B); // LC_DYSYMTAB
     push_u32(&mut out, 80);
-    push_zeros(&mut out, 72);
+    push_u32(&mut out, 0); // ilocalsym
+    push_u32(&mut out, nlocals);
+    push_u32(&mut out, nlocals); // iextdefsym
+    push_u32(&mut out, 0);
+    push_u32(&mut out, nlocals); // iundefsym
+    push_u32(&mut out, 0);
+    push_zeros(&mut out, 48);
     out
 }
 
@@ -267,13 +275,16 @@ fn compute_uuid(
     text: &[u8],
     data: &[u8],
     fixups: &[u8],
+    symbols: &SymbolTable,
 ) -> [u8; 16] {
-    let mut seed = Vec::with_capacity(168);
+    let mut seed = Vec::with_capacity(232);
     seed.extend_from_slice(&sha256::sha256(text));
     seed.extend_from_slice(&sha256::sha256(rodata));
     seed.extend_from_slice(&sha256::sha256(data));
     seed.extend_from_slice(&sha256::sha256(pointers));
     seed.extend_from_slice(&sha256::sha256(fixups));
+    seed.extend_from_slice(&sha256::sha256(symbols.entries()));
+    seed.extend_from_slice(&sha256::sha256(symbols.names()));
     push_u64(&mut seed, entry_offset);
     let digest = sha256::sha256(&seed);
     let mut uuid = [0u8; 16];
@@ -393,17 +404,19 @@ pub fn emit_executable(
     data: &[u8],
     imports: &[DylibImport],
     foreign_dylib: Option<&str>,
+    symbols: &SymbolTable,
 ) -> Vec<u8> {
     let imports_page = build_imports_page(imports.len());
     let fixups = build_fixups(imports, layout.imports_start);
     let exports_bytes: [u8; 8] = [0; 8];
-    let strtab_bytes: [u8; 8] = [0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 
     let linkedit_fileoff = layout.bss_start;
     let fixups_off = linkedit_fileoff as u32;
     let exports_off = fixups_off.wrapping_add(fixups.len() as u32);
-    let str_off = exports_off.wrapping_add(exports_bytes.len() as u32);
-    let linkedit_raw_end = (str_off as u64).wrapping_add(strtab_bytes.len() as u64);
+    // Every part before it is a multiple of eight bytes long, as the entries have to be aligned.
+    let sym_off = exports_off.wrapping_add(exports_bytes.len() as u32);
+    let str_off = sym_off.wrapping_add(symbols.entries().len() as u32);
+    let linkedit_raw_end = (str_off as u64).wrapping_add(symbols.names().len() as u64);
     let code_sig_off = align16(linkedit_raw_end);
     let code_sig_size = sha256::signature_size(code_sig_off);
     let total_file_size = code_sig_off.wrapping_add(code_sig_size);
@@ -467,9 +480,14 @@ pub fn emit_executable(
     ));
     lcs.push(lc_linkedit_data(0x8000_0034, fixups_off, fixups.len() as u32)); // LC_DYLD_CHAINED_FIXUPS
     lcs.push(lc_linkedit_data(0x8000_0033, exports_off, exports_bytes.len() as u32)); // LC_DYLD_EXPORTS_TRIE
-    lcs.push(lc_symtab(str_off, str_off, strtab_bytes.len() as u32));
-    lcs.push(lc_dysymtab());
-    let uuid = compute_uuid(entry_offset, pointers, rodata, text, data, &fixups);
+    lcs.push(lc_symtab(
+        sym_off,
+        symbols.count(),
+        str_off,
+        symbols.names().len() as u32,
+    ));
+    lcs.push(lc_dysymtab(symbols.count()));
+    let uuid = compute_uuid(entry_offset, pointers, rodata, text, data, &fixups, symbols);
     lcs.push(lc_dylinker("/usr/lib/dyld"));
     lcs.push(lc_uuid(&uuid));
     lcs.push(lc_build_version());
@@ -521,10 +539,11 @@ pub fn emit_executable(
     out.extend_from_slice(data);
     pad_to(&mut out, layout.bss_start as usize);
 
-    // __LINKEDIT: fixups + exports + strtab + padding to code_sig_off
+    // __LINKEDIT: fixups + exports + symbols + their names + padding to code_sig_off
     out.extend_from_slice(&fixups);
     out.extend_from_slice(&exports_bytes);
-    out.extend_from_slice(&strtab_bytes);
+    out.extend_from_slice(symbols.entries());
+    out.extend_from_slice(symbols.names());
     pad_to(&mut out, code_sig_off as usize);
 
     // Embedded ad-hoc Apple Silicon LC_CODE_SIGNATURE (zero external codesign needed!)

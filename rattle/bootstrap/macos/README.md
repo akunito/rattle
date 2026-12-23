@@ -167,5 +167,5 @@ python3 rattle/bootstrap/macos/build_rattle.py self-host build/stage1/bootstrap 
   * `__PAGEZERO` (`4 GiB`)
   * `__TEXT`: Mach-O header (`LC_UUID`, `LC_BUILD_VERSION`, `LC_MAIN` 32 MiB stack, `LC_LOAD_DYLIB`s, `LC_DYLD_CHAINED_FIXUPS`, `LC_CODE_SIGNATURE`) + `Pointers` + `Rodata` + `Text`
   * `__DATA`: 16 KiB `__got` (`DYLD_CHAINED_PTR_64_OFFSET`) + `Data` + zerofill `Bss` / `Tables` / `ThreadLocals`
-  * `__LINKEDIT`: chained fixups + empty exports trie + strtab + pure-Rattle SHA-256 ad-hoc `LC_CODE_SIGNATURE`
+  * `__LINKEDIT`: chained fixups + empty exports trie + the names of the program's functions, which `nm`, `atos`, `lldb` and crash reports show (no line numbers yet) + pure-Rattle SHA-256 ad-hoc `LC_CODE_SIGNATURE`
 * **Darwin Runtime & Syscalls ([`darwin.rt`](../../compiler/backend/arm64/src/darwin.rt), [`runtime.rt`](../../compiler/backend/arm64/src/runtime.rt))**: Maps Rattle's Linux syscall intrinsics (`read`, `write`, `openat`, `fstat`, `newfstatat`, `statx`, `getdents64`, `mmap`/`munmap`/`mremap`, `clock_gettime`, `futex` → `os_sync_wait_on_address`/`os_sync_wake_by_address_*`, `clone` → `pthread_create`, etc.) directly onto `libSystem.B.dylib` with full struct/flag/errno translation.

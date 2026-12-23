@@ -1,0 +1,119 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The symbol table of a Mach-O program: where each piece of its code starts, and its name. macOS
+//! doesn't read it to run the program. Debuggers, profilers and crash reports do, to show the names
+//! of functions in place of addresses.
+
+use crate::buf::*;
+use std::collections::HashMap;
+
+/// The size of an `nlist_64` entry.
+const ENTRY_BYTES: usize = 16;
+/// `N_SECT` without `N_EXT`: a name that is local to the program, defined in one of its sections.
+const LOCAL_IN_SECTION: u8 = 0x0E;
+/// `__text` is the first section.
+const TEXT_SECTION: u8 = 1;
+
+/// Entries in the order of their addresses, and the names that they point to.
+#[derive(Drop)]
+pub struct SymbolTable {
+    entries: Vec<u8>,
+    names: Vec<u8>,
+    count: u32,
+    /// Where the name of a function starts. The copies of a generic function share it.
+    known: HashMap<u64, u32>,
+}
+
+impl SymbolTable {
+    pub fn new(capacity: usize) -> Self {
+        // By convention a string table begins with a space, so that no name is at offset zero, which
+        // means "no name".
+        let mut names = Vec::new();
+        names.push(0x20);
+        names.push(0);
+        SymbolTable {
+            entries: Vec::with_capacity(capacity.wrapping_mul(ENTRY_BYTES)),
+            names,
+            count: 0,
+            known: HashMap::new(),
+        }
+    }
+
+    /// The function `id` has a copy at `address`.
+    pub fn add_function(&mut self, address: u64, id: u64, name: &str) {
+        if let Some(&start) = self.known.get(&id) {
+            self.write_entry(address, start);
+            return;
+        }
+        let start = self.write_name("", name);
+        self.known.insert(id, start);
+        self.write_entry(address, start);
+    }
+
+    /// Code that no function of the program has: `kind` and `name` together are its name.
+    pub fn add(&mut self, address: u64, kind: &str, name: &str) {
+        let start = self.write_name(kind, name);
+        self.write_entry(address, start);
+    }
+
+    /// As in C, a name has an underscore before it, which the tools take away again.
+    fn write_name(&mut self, kind: &str, name: &str) -> u32 {
+        let start = self.names.len() as u32;
+        self.names.push(b'_');
+        self.names.extend_from_slice(kind.as_bytes());
+        self.names.extend_from_slice(name.as_bytes());
+        self.names.push(0);
+        start
+    }
+
+    fn write_entry(&mut self, address: u64, name: u32) {
+        self.entries.extend_from_slice(&name.to_le_bytes());
+        self.entries.push(LOCAL_IN_SECTION);
+        self.entries.push(TEXT_SECTION);
+        self.entries.push(0); // n_desc
+        self.entries.push(0);
+        self.entries.extend_from_slice(&address.to_le_bytes());
+        self.count = self.count.wrapping_add(1);
+    }
+
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+
+    pub fn entries(&self) -> &[u8] {
+        &self.entries
+    }
+
+    pub fn names(&self) -> &[u8] {
+        &self.names
+    }
+}
+
+/// The names that these routines have in a Linux program.
+pub fn runtime_name(id: u64) -> &'static str {
+    if id == RT_START {
+        "_start"
+    } else if id == RT_PANIC {
+        "_panic"
+    } else if id == RT_OVERFLOW {
+        "_overflow"
+    } else if id == RT_MAP_PAGES {
+        "_map_pages"
+    } else if id == RT_UNMAP_PAGES {
+        "_unmap_pages"
+    } else if id == RT_REMAP_PAGES {
+        "_remap_pages"
+    } else if id == RT_WAIT {
+        "_wait"
+    } else if id == RT_WAKE {
+        "_wake"
+    } else if id == RT_SPAWN {
+        "_spawn"
+    } else {
+        "_runtime"
+    }
+}
+
+/// What the name of a system call's routine begins with.
+pub const SYSTEM_CALL: &str = "_syscall_";

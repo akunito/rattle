@@ -5,6 +5,8 @@ import argparse
 import subprocess as sp
 import tempfile
 
+from macho_symbols import symbols_of
+
 TESTS = Path(__file__).resolve().parent / 'tests'
 
 # An unproved build's `as` keeps the low bits, as in Rust, through these items of `core` (#943). The minimal
@@ -148,6 +150,39 @@ def check_casts(compiler, folder, args):
         print(f'casts {source} {args[0]} OK', flush=True)
 
 
+def check_symbols(compiler, folder, args):
+    """The names of a program's functions, for debuggers, profilers and crash reports."""
+    lib = TESTS.parents[2] / 'library'
+    crates = {'core': '', 'os': ',core', 'global': ',core', 'access': ',core,os',
+              'alloc': ',core,global', 'heap': ',core,os,access,alloc',
+              'std': ',core,os,access,heap,global,alloc'}
+    binary = folder / 'symbols'
+    sp.run([compiler, 'build', '--unproved', '--target', 'arm64-macos', *args,
+            '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
+            *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
+            f'app={TESTS}/symbols/src/main.rt,core,os,std'], cwd=folder, check=True, timeout=90)
+    sp.run(['codesign', '--verify', '--strict', binary], cwd=folder, check=True)
+    run = sp.run([binary], cwd=folder, capture_output=True, timeout=30)
+    if (run.returncode, run.stdout) != (42, b'symbols\n'):
+        raise SystemExit(f'symbols {args}: exit={run.returncode}, {run.stdout!r}, {run.stderr!r}')
+    symbols = symbols_of(binary)
+    names = [name for _, name in symbols]
+    wanted = {'__start': 1, '__overflow': 1, '_app::main': 1, '_app::fib': 1}
+    if args == ['--baseline']:
+        # No pass runs, so each function is there, a generic one once for each type.
+        wanted |= {'_app::largest': 2, '_app::labs::adapter': 1, '__syscall_write': 1}
+    counts = {name: names.count(name) for name in wanted}
+    if counts != wanted:
+        raise SystemExit(f'symbols {args}: {counts}, not {wanted}')
+    # What macOS itself reads there, for an address inside the function.
+    address = next(address for address, name in symbols if name == '_app::fib') + 4
+    shown = sp.run(['atos', '-o', binary, '-arch', 'arm64', '-l', '0x100000000', hex(address)],
+                   capture_output=True, text=True, timeout=60).stdout
+    if not shown.startswith('app::fib (in symbols)'):
+        raise SystemExit(f'symbols {args}: atos shows {shown!r}')
+    print(f'symbols {args[0]} OK ({len(names)} names)', flush=True)
+
+
 def check_debug_info(compiler, folder):
     """The ARM64 backend writes no line tables, so `-g` has to fail and not be ignored."""
     source = folder / 'debug_info.rt'
@@ -177,6 +212,7 @@ def main():
             check_sockets(compiler, Path(temp), args)
             check_thread_stack(compiler, Path(temp), args)
             check_casts(compiler, Path(temp), args)
+            check_symbols(compiler, Path(temp), args)
 
 
 if __name__ == '__main__':

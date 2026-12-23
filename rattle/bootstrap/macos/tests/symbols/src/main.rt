@@ -1,0 +1,29 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+// Functions whose names the program's symbol table has to have. It ends with 42 when it ran.
+
+use std::hint::black_box;
+use std::process::ExitCode;
+
+unsafe extern "C" {
+    safe fn labs(value: i64) -> i64;
+}
+
+// It calls itself twice, so no pass can put all of it into its caller.
+fn fib(n: u32) -> u32 {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn largest<T: PartialOrd + Copy>(a: T, b: T) -> T {
+    if a < b { b } else { a }
+}
+
+fn main() -> ExitCode {
+    println!("symbols");
+    let right = fib(black_box(10)) == 55
+        && largest(black_box(3u8), black_box(9u8)) == 9
+        && largest(black_box(3u64), black_box(9u64)) == 9
+        && labs(black_box(-7)) == 7;
+    ExitCode::from(if right { 42 } else { 1 })
+}

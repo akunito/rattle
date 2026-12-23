@@ -38,6 +38,9 @@ MACOS_DIR = TEST_DIR.parents[1]
 RATTLE_DIR = MACOS_DIR.parents[1]
 REPO_DIR = RATTLE_DIR.parent
 
+sys.path.insert(0, str(MACOS_DIR))
+from macho_symbols import symbols_of  # noqa: E402
+
 STD_CRATES = [
     ("core", ()),
     ("os", ("core",)),
@@ -496,6 +499,13 @@ def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | 
                 assert run_res.stdout == fresh_out, (
                     f"{label}: stdout mismatch:\n  inc:   {run_res.stdout!r}\n  fresh: {fresh_out!r}"
                 )
+                if target == "arm64-macos":
+                    names = sorted(name for _, name in symbols_of(out))
+                    fresh_names = sorted(name for _, name in symbols_of(tmp_dir / f"fresh_{label}"))
+                    assert "_inc_app::main" in names, f"{label}: the symbol table does not name main"
+                    assert names == fresh_names, (
+                        f"{label}: other symbols than a fresh build's: {set(names) ^ set(fresh_names)}"
+                    )
                 extra = f"LSE=0 LLSC={llsc}" if target == "aarch64-linux" else "codesign=OK"
                 print(
                     f"  [PASS] {label}: ok in {dt_ms:.1f}ms ({out.stat().st_size:,} B, {extra}, rc={run_res.returncode}, stdout matches fresh 100%)",

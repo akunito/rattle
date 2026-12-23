@@ -23,8 +23,9 @@ use crate::linux_elf;
 use crate::linux_runtime::{self, linux_base_imports};
 use crate::macho::{self, LayoutOffsets};
 use crate::runtime::{self, rt_key};
+use crate::symbols::{self, SymbolTable};
 use crate::{Arm64Cpu, Arm64Os, align_up, extract_crossing, is_all_zero, push_u64_le};
-use base::ItemId;
+use base::{ItemId, Name};
 use codegen::Unit;
 use foreign::{Crossing, Role};
 use layout::{Concrete, ItemMap, Types, View};
@@ -365,6 +366,7 @@ struct CachedLocal {
 struct FuncEntry {
     crate_idx: usize,
     crate_gen: u64,
+    name: Name,
     pf: PackedFunction,
 }
 
@@ -1044,6 +1046,7 @@ impl Arm64Incremental {
                     FuncEntry {
                         crate_idx: idx,
                         crate_gen: cur_gen,
+                        name: f.name().clone(),
                         pf: f.item().clone(),
                     },
                 );
@@ -1136,6 +1139,7 @@ impl Arm64Incremental {
                         FuncEntry {
                             crate_idx: idx,
                             crate_gen: cur_gen,
+                            name: f.name().clone(),
                             pf: f.item().clone(),
                         },
                     );
@@ -2206,6 +2210,39 @@ impl Arm64Incremental {
         } else {
             None
         };
+        let mut symbols = SymbolTable::new(code_items.len());
+        i = 0;
+        while i < code_items.len() {
+            if let (Some(&(target, _)), Some(&rel)) = (code_items.get(i), text_rel.get(i)) {
+                let address = macho::IMAGE_BASE
+                    .wrapping_add(layout.text_start)
+                    .wrapping_add(rel);
+                match target {
+                    CanonTarget::Function(ccid) => {
+                        if let Some(callee) = self.canon_callees.items.get(ccid as usize) {
+                            let id = callee.id.to_bits();
+                            if let Some(entry) = self.funcs.get(&id) {
+                                symbols.add_function(address, id, entry.name.as_str());
+                            }
+                        }
+                    }
+                    CanonTarget::Runtime(id) => symbols.add(address, "", symbols::runtime_name(id)),
+                    CanonTarget::Syscall(csid) => {
+                        if let Some(name) = self.canon_syscalls.names.get(csid as usize) {
+                            symbols.add(address, symbols::SYSTEM_CALL, name.as_str());
+                        }
+                    }
+                    CanonTarget::ForeignAdapter(id) => {
+                        if let Some(crossing) = self.foreign_adapters.get(&id) {
+                            let name = foreign::adapter_name(crossing.name().as_str());
+                            symbols.add(address, "", name.as_str());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i = i.wrapping_add(1);
+        }
         let image = macho::emit_executable(
             layout,
             entry_offset,
@@ -2215,6 +2252,7 @@ impl Arm64Incremental {
             &data_bytes,
             &imports,
             active_dylib,
+            &symbols,
         );
         Ok(Some(image))
     }

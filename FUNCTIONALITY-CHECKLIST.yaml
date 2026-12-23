@@ -1886,7 +1886,7 @@ rows:
     rust: "aarch64-apple-darwin"
     openrattle: "No"
     issue: 293
-    reason: "The arm64 backend compiles the port's own tests (rattle/bootstrap/macos/check_native.py), but the full program suite has not run on macOS, and a verdict covers the program's MIR, not its ARM64 code."
+    reason: "The arm64 backend compiles the port's own tests (rattle/bootstrap/macos/check_native.py), but the full program suite has not run on macOS, a program has the names of its functions but no line tables, and a verdict covers the program's MIR, not its ARM64 code."
   - id: platform-target-windows
     area: platform
     feature: "Compile programs for Windows x86-64 and ARM64"
