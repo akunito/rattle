@@ -19,6 +19,11 @@ class Paths(unittest.TestCase):
                      "stack/ui/src/lib.rs", "github/a", "antt/docs/kernels/a.md"):
             self.assertFalse(T.trusted(path, PATS), path)
 
+    def test_a_crate_s_planted_bugs_are_as_trusted_as_the_crate_and_their_runner_is_trusted(self):
+        for path in ("stack/controls.py", "stack/crypto/controls.py", "stack/tls/controls.py"):
+            self.assertTrue(T.trusted(path, T.patterns()), path)
+        self.assertFalse(T.trusted("stack/ui/controls.py", T.patterns()))
+
     def test_the_real_list_reads(self):
         self.assertIn("/antt/kernels/", T.patterns())
 

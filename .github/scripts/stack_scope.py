@@ -3,19 +3,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Which stack/ crates a pull request's negative controls cover, on how many runners, and which browser tests run.
 
-stack/controls.py holds over 2600 controls, and every pull request touching
-stack/ ran all of them however small the change (22 Dec 2026). A control plants a bug in one crate and
-needs that crate's tests to catch it, so a change can only break the controls
-of the crates it changes and of the crates built on them (test.sh's CRATES
-lists each crate's dependencies).
+A control plants a bug and needs the tests of one crate to catch it, so a
+change can only break the controls of the crates it changes and of the crates
+built on them (test.sh's CRATES lists each crate's dependencies).
 
 So a pull request runs the controls of the changed crates and every crate that
 depends on them, on one runner for every PER_PART of them (at least one).
-Nearly every such change also adds its own controls to controls.py. When that
-file or test.sh differs from BASE only in its rows, the crates of those rows
-join in (controls.py: that crate; test.sh: that crate and its dependents). Any
-other change to a shared file in stack/ runs everything, and so does every run
-on main. cargo-rattle/ and stack/README.md are read by no control.
+A crate's own controls are in stack/CRATE/controls.py, which nothing is built
+from: a change there adds that crate alone. When test.sh differs from BASE only
+in its rows, the crates of those rows and their dependents join in. Any other
+change to a shared file in stack/, such as stack/controls.py, which runs the
+controls, runs everything, and so does every run on main. cargo-rattle/ and stack/README.md are read by no control.
 
 The browser tests (stack_browser.py) follow the same rule: one runs when the
 change reaches its own crate or a crate that it builds. They are found by what
@@ -28,13 +26,11 @@ prints four lines for $GITHUB_OUTPUT:
     stack_parts=[1,2,...]  the matrix
     stack_browser=TESTS    space separated, below stack/; empty means none
 """
-import ast
 import importlib.util
 import math
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,6 +42,8 @@ RUNS_ALL = {".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".gi
 NO_CONTROL = ("stack/cargo-rattle/", "stack/README.md")
 # What a test says when it opens Chrome: with stack/chrome.py, or with a finder of its own.
 OPENS_BROWSER = re.compile(r"^from chrome import|^import chrome\b|\bbrowser\(\)", re.M)
+# The controls of one crate. Its folder is the group.
+OWN_CONTROLS = re.compile(r"stack/([\w-]+)/controls\.py")
 CRATES_BLOCK = re.compile(r"^CRATES=\(\n(.*?)^\)", re.M | re.S)
 
 
@@ -66,38 +64,11 @@ def counts(controls):
 
 
 def load_controls(path):
-    """controls.py's own CONTROLS list: its rows come in several spellings, so
-    reading the module beats matching its text."""
+    """The list CONTROLS of stack/controls.py, which gathers it from the files of the crates."""
     spec = importlib.util.spec_from_file_location("stack_controls", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.CONTROLS
-
-
-def without_controls(source):
-    """controls.py's code with its list of controls taken out."""
-    tree = ast.parse(source)
-    lists = [n for n in tree.body if isinstance(n, ast.Assign)
-             and [getattr(t, "id", None) for t in n.targets] == ["CONTROLS"]]
-    if len(lists) != 1:
-        raise ValueError("controls.py assigns CONTROLS %d times" % len(lists))
-    lists[0].value = ast.Constant(None)
-    return ast.dump(tree)
-
-
-def rows_of(source):
-    """The controls that this text of controls.py lists, each as (crate folder, its whole row)."""
-    with tempfile.TemporaryDirectory(prefix="stack-scope-") as tmp:
-        path = Path(tmp) / "controls.py"
-        path.write_text(source, encoding="utf-8")
-        return {(control[0], repr(control)) for control in load_controls(path)}
-
-
-def changed_controls(old, new):
-    """The crates whose controls differ between two texts of controls.py; None when anything else in it does."""
-    if without_controls(old) != without_controls(new):
-        return None
-    return {folder for folder, _ in rows_of(old) ^ rows_of(new)}
 
 
 def changed_crates(old, new):
@@ -112,17 +83,15 @@ def changed_crates(old, new):
 
 def compare(base, files):
     """What the shared files changed since the commit `base`: {file: crates, or None for everything}."""
-    out = {}
-    for name, differ in (("stack/controls.py", changed_controls), ("stack/test.sh", changed_crates)):
-        if name not in files:
-            continue
-        try:
-            old = subprocess.run(["git", "show", f"{base}:{name}"], cwd=ROOT, capture_output=True, check=True).stdout
-            out[name] = differ(old.decode("utf-8"), (ROOT / name).read_text(encoding="utf-8"))
-        except Exception as e:  # a text that cannot be read or compared: run everything
-            print(f"stack_scope.py: {name} cannot be compared with {base}: {e}", file=sys.stderr)
-            out[name] = None
-    return out
+    name = "stack/test.sh"
+    if name not in files:
+        return {}
+    try:
+        old = subprocess.run(["git", "show", f"{base}:{name}"], cwd=ROOT, capture_output=True, check=True).stdout
+        return {name: changed_crates(old.decode("utf-8"), (ROOT / name).read_text(encoding="utf-8"))}
+    except Exception as e:  # a text that cannot be read or compared: run everything
+        print(f"stack_scope.py: {name} cannot be compared with {base}: {e}", file=sys.stderr)
+        return {name: None}
 
 
 def scope(files, graph, shared=None):
@@ -136,13 +105,13 @@ def scope(files, graph, shared=None):
         if not f.startswith("stack/") or f.startswith(NO_CONTROL):
             continue
         if shared.get(f) is not None:
-            # A control runs in its own crate alone; a crate's row also decides what is built on it.
-            (own if f == "stack/controls.py" else changed).update(shared[f])
+            changed.update(shared[f])
             continue
         parts = f.split("/")
         if len(parts) < 3 or parts[1] not in graph:
             return None  # a shared file
-        changed.add(parts[1])
+        # Nothing is built from a crate's controls, so what is built on the crate does not change with them.
+        (own if OWN_CONTROLS.fullmatch(f) else changed).add(parts[1])
     reach = set(changed)
     grew = True
     while grew:
@@ -177,14 +146,16 @@ def browser_tests(stack, graph):
         if not OPENS_BROWSER.search(path.read_text(encoding="utf-8")):
             continue
         name = path.relative_to(stack).as_posix()
-        beside = "\n".join(f.read_text(encoding="utf-8") for f in path.parent.glob("*.py"))
+        # (not the crate's controls: they quote its code, and a word there may be a crate's name)
+        beside = "\n".join(f.read_text(encoding="utf-8") for f in path.parent.glob("*.py") if f.name != "controls.py")
         out[name] = {name.split("/")[0]} | {word for word in re.findall(r"[\"']([\w-]+)[\"']", beside) if word in graph}
     return out
 
 
 def browser_plan(files, graph, tests, everything=False, shared=None):
-    """The browser tests that a change can break. No test reads controls.py."""
-    reach = None if everything else scope([f for f in files if f != "stack/controls.py"], graph, shared)
+    """The browser tests that a change can break. None reads the controls or what runs them."""
+    files = [f for f in files if f != "stack/controls.py" and not OWN_CONTROLS.fullmatch(f)]
+    reach = None if everything else scope(files, graph, shared)
     return [name for name, uses in tests.items() if reach is None or uses & reach]
 
 

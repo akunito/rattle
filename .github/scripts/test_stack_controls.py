@@ -71,6 +71,53 @@ class EveryControlIsReachable(unittest.TestCase):
                           f"{path} changes code that the tests of {crate} are not built from")
 
 
+ONE_ROW = 'CONTROLS = [("src/a.rs", "a", "b", "t")]\n'
+
+
+class CrateFiles(unittest.TestCase):
+    """Each crate's controls are in stack/CRATE/controls.py. stack/controls.py reads those files and runs none."""
+
+    def test_every_crate_file_is_loaded(self):
+        module = load_controls()
+        there = {path.parent.name for path in STACK.glob("*/controls.py")}
+        self.assertGreater(len(there), 50)
+        self.assertEqual({control[0] for control in module.CONTROLS}, there, "a file with no control, or one not read")
+        with tempfile.TemporaryDirectory() as tmp:
+            for crate in ("new-crate", "a", "z9"):
+                (Path(tmp) / crate).mkdir()
+                (Path(tmp) / crate / "controls.py").write_text(ONE_ROW)
+            (Path(tmp) / "none").mkdir()
+            self.assertEqual([c[:2] for c in module.load(tmp)[1]],
+                             [("a", "a/src/a.rs"), ("new-crate", "new-crate/src/a.rs"), ("z9", "z9/src/a.rs")])
+
+    def test_the_list_names_every_control_of_the_crates_asked_for(self):
+        listed = subprocess.run([sys.executable, "-B", str(STACK / "controls.py"), "--list", "ws", "log"],
+                                capture_output=True, text=True, encoding="utf-8", check=True,
+                                env=dict(os.environ, PYTHONIOENCODING="utf-8")).stdout
+        wanted = [c for c in load_controls().CONTROLS if c[0] in ("ws", "log")]
+        self.assertEqual(listed.splitlines(), [str(c) for c in wanted])
+
+    def test_a_row_may_plant_its_bug_in_another_crate_and_use_a_name_above_it(self):
+        source = '"""Doc."""\nLIVE = ("l",)\nCONTROLS = [("../ui/src/a.rs", "a", "b", ("t",) + LIVE)]\n'
+        names, controls = load_controls().controls_in(source, "ui-web")
+        self.assertEqual(controls, [("ui-web", "ui/src/a.rs", "a", "b", ("t", "l"))])
+        self.assertEqual(names, {"LIVE": ("l",)})
+
+    def test_a_file_that_holds_code_is_refused(self):
+        for code in ("import os\n" + ONE_ROW, ONE_ROW + "print('x')\n", ONE_ROW + "CONTROLS = []\n",
+                     'CONTROLS = [("src/a.rs", "a", "b", open("x").read())]\n', "CONTROLS = [] * 2\n",
+                     'CONTROLS = [("src/a.rs", "a", f"{1}", "t")]\n', 'CONTROLS = [("src/a.rs", "a", "b", T)]\n'):
+            with self.assertRaises(ValueError, msg=code):
+                load_controls().controls_in(code, "ws")
+
+    def test_a_row_that_is_not_a_control_of_stack_is_refused(self):
+        for row in ('("src/a.rs", "a", "b")', '("ws", "src/a.rs", "a", "b", "t")', '("src/a.rs", "a", "b", ())',
+                    '("../../a.rs", "a", "b", "t")', '("/a.rs", "a", "b", "t")', '("../test.sh", "a", "b", "t")',
+                    '("src/a.rs", "a", "b", ("t", ("u",)))'):
+            with self.assertRaises(ValueError, msg=row):
+                load_controls().controls_in(f"CONTROLS = [{row}]\n", "ws")
+
+
 @unittest.skipIf(sys.platform == "win32", "test.sh runs in bash with symbolic links")
 class WhatTestShBuilds(unittest.TestCase):
     def setUp(self):

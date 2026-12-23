@@ -510,7 +510,16 @@ STUB = "import os, sys\nb = os.environ.get('STUB_BASE')\n" \
 
 
 STACK_TEST_SH = 'CRATES=(\n  "a:rattle_a:"\n  "b:rattle_b:rattle_a"\n  "c:rattle_c:"\n)\n'
-STACK_CONTROLS = 'CONTROLS = [("a", "a/x.rs"), ("b", "b/x.rs"), ("b", "a/x.rs"), ("c", "c/x.rs")] + [("c", "c/y.rs")] * 900\n'
+STACK_RUNNER = (HERE.parents[1] / "stack/controls.py").read_text(encoding="utf-8")
+
+
+def stack_controls(*files):
+    """The text of a crate's controls.py with one control for each of FILES."""
+    return "CONTROLS = [\n" + "".join(f'    ("{name}", "a", "b", "t"),\n' for name in files) + "]\n"
+
+
+STACK_CONTROLS = {"stack/a/controls.py": stack_controls("x.rs"), "stack/b/controls.py": stack_controls("x.rs", "../a/x.rs"),
+                  "stack/c/controls.py": stack_controls("x.rs", *["y.rs"] * 900)}
 
 
 class WhatAPushToMainStarts(unittest.TestCase):
@@ -525,7 +534,7 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.first = self.commit({"antt/a.rs": "1", "stack/s.rs": "1", "docs/d.md": "1",
                                   ".github/scripts/ci_queue.py": STUB, ".gitignore": "run.sh\nout\n",
                                   ".github/scripts/stack_scope.py": (HERE / "stack_scope.py").read_text(),
-                                  "stack/test.sh": STACK_TEST_SH, "stack/controls.py": STACK_CONTROLS})
+                                  "stack/test.sh": STACK_TEST_SH, "stack/controls.py": STACK_RUNNER, **STACK_CONTROLS})
 
     def git(self, *args):
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
@@ -567,10 +576,10 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.outputs("pull_request", "7/merge", base=docs, head=shared)
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
         # A change that brings its own control runs that crate's controls, not all of them.
-        control = self.commit({"stack/controls.py": STACK_CONTROLS.replace('("c", "c/x.rs")', '("a", "a/y.rs"), ("c", "c/x.rs")')})
+        control = self.commit({"stack/a/controls.py": stack_controls("x.rs", "y.rs")})
         self.outputs("pull_request", "7/merge", base=shared, head=control)
         self.assertEqual(self.scope(), ("a", "true", "[1]"))
-        runner = self.commit({"stack/controls.py": STACK_CONTROLS + "PER_RUN = 1\n"})
+        runner = self.commit({"stack/controls.py": STACK_RUNNER + "PER_RUN = 1\n"})
         self.outputs("pull_request", "7/merge", base=control, head=runner)
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
 
@@ -598,8 +607,7 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.assertEqual(self.scope(), ("a b", "true", "[1]"))
         self.git("checkout", "-q", "-b", "other", base)
         # a's own control goes with the file; b's still plants its bug in a/x.rs.
-        controls = STACK_CONTROLS.replace('("a", "a/x.rs"), ', "")
-        head = self.move("stack/a/x.rs", "stack/c/x.rs", **{"stack/controls.py": controls})
+        head = self.move("stack/a/x.rs", "stack/c/x.rs", **{"stack/a/controls.py": "CONTROLS = []\n"})
         self.outputs("pull_request", "7/merge", base=base, head=head)
         self.assertEqual(self.scope(), ("b c", "true", "[1,2,3,4]"))
 

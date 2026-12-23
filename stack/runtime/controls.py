@@ -1,0 +1,40 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+"""The bugs that stack/controls.py plants to try the tests of runtime. Literals only: it reads this file, and runs none of it."""
+
+# (file in this folder, exact text, replacement, the test that must fail or a tuple of them)
+CONTROLS = [
+    ("src/executor.rs",
+     "            if slot.generation != generation {\n                return;\n            }\n            let (Some(future)",
+     "            if slot.generation < generation {\n                return;\n            }\n            let (Some(future)",
+     "executor::only_the_woken_task_is_polled"),
+    ("src/executor.rs",
+     "            drop(futures);\n", "            std::mem::forget(futures);\n",
+     "executor::tasks_left_running_are_cancelled_when_block_on_returns"),
+    ("src/reactor.rs",
+     "if self.waiting.swap(false, Ordering::SeqCst) {", "if !self.waiting.load(Ordering::SeqCst) {",
+     "executor::a_wake_from_another_thread_ends_the_wait"),
+    ("src/time.rs",
+     "    fn drop(&mut self) {\n        self.forget();\n    }", "    fn drop(&mut self) {}",
+     "time::a_timeout_ends_a_slow_future_and_keeps_a_fast_ones_output"),
+    ("src/executor.rs",
+     "next.map(|at| at.saturating_duration_since(now))", "next.map(|at| at.saturating_duration_since(now) * 2)",
+     "time::the_wait_ends_at_the_next_deadline_and_not_a_moment_later"),
+    ("src/executor.rs",
+     "time_left(core.timers.borrow_mut().next(), Instant::now())",
+     "time_left(core.timers.borrow_mut().next(), Instant::now()).map(|left| left + std::time::Duration::from_secs(12))",
+     ("time::timers_fire_in_deadline_order_and_wait_together",
+      "net::a_connection_that_std_made_is_served_without_blocking_and_goes_back_blocking")),
+    ("src/net.rs",
+     "    fn drop(&mut self) {\n        self.forget();\n    }", "    fn drop(&mut self) {}",
+     "net::a_dropped_read_leaves_nothing_waiting"),
+    ("src/net.rs",
+     '        self.inner.set_nonblocking(false)?;\n        Ok(self.inner)', '        Ok(self.inner)',
+     'net::a_connection_that_std_made_is_served_without_blocking_and_goes_back_blocking'),
+    ("src/net.rs",
+     '    pub fn from_std(inner: std::net::TcpStream) -> io::Result<TcpStream> {\n        inner.set_nonblocking(true)?;\n', '    pub fn from_std(inner: std::net::TcpStream) -> io::Result<TcpStream> {\n',
+     'net::a_connection_that_std_made_is_served_without_blocking_and_goes_back_blocking'),
+    ("src/net.rs",
+     '    pub fn from_std(inner: std::net::TcpListener) -> io::Result<TcpListener> {\n        inner.set_nonblocking(true)?;\n', '    pub fn from_std(inner: std::net::TcpListener) -> io::Result<TcpListener> {\n',
+     'net::a_listener_that_std_made_accepts_without_blocking'),
+]

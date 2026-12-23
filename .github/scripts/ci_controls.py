@@ -40,6 +40,20 @@ CONTROLS = [
      "test_stack_controls", "test_a_program_that_fills_the_memory_is_stopped"),
     ("../stack/controls.py", "os.killpg(process.pid, signal.SIGKILL)", "process.kill()",
      "test_stack_controls", "test_a_program_that_takes_too_long_is_stopped_with_what_it_started"),
+    # The controls of one crate are never run, and nothing says so.
+    ("../stack/controls.py", "for crate in sorted(os.listdir(stack)):", "for crate in sorted(os.listdir(stack))[1:]:",
+     "test_stack_controls", "test_every_crate_file_is_loaded"),
+    # Code in a crate's file is passed over, so a list that it makes is not the list that runs.
+    ("../stack/controls.py", 'raise ValueError(f"{where}:{node.lineno}: a file of controls holds only NAME = VALUE")', "continue",
+     "test_stack_controls", "test_a_file_that_holds_code_is_refused"),
+    # What main did to a control is lost where a branch did something else to it.
+    ("scripts/split_controls.py", "elif here is not None:", "elif False:",
+     "test_split_controls", "test_two_different_changes_to_one_row_are_refused"),
+    ("scripts/split_controls.py", "if main[bug].text != branch[bug].text:", "if False:",
+     "test_split_controls", "test_a_row_that_both_sides_added_comes_once_or_is_refused"),
+    # With two common commits the tool takes one, and a control that the other has not looks added.
+    ("scripts/split_controls.py", "if any(other != found[0] for other in found[1:]):", "if False:",
+     "test_split_controls", "test_two_common_commits_that_lead_to_different_rows_are_refused"),
     # A folder that moved goes unseen in each mount of it.
     ("scripts/rattle_refs.py", "if not WRITTEN.search(path) and not tree.has(path):", "if not WRITTEN.search(path) and not path:",
      "test_rattle_refs", ("test_logic_a_mounted_folder_that_moved", "test_reference_a_mount_of_nothing",
@@ -71,24 +85,30 @@ CONTROLS = [
     ("scripts/stack_scope.py", "if folder not in reach and deps & reach:", "if folder not in reach and deps & changed:",
      "test_stack_scope", ("test_a_crate_change_reaches_every_crate_built_on_it", "test_parts_follow_the_number_of_controls",
                           "test_a_control_adds_its_crate_and_a_crate_row_adds_its_dependents",
+                          "test_only_the_file_beside_the_crate_s_sources_is_its_controls",
                           "test_a_browser_test_runs_for_its_crate_and_all_that_it_builds_on")),
-    # A new control is not seen as a change, so the pull request that brings it never runs it.
-    ("scripts/stack_scope.py", "rows_of(old) ^ rows_of(new)}", "rows_of(old) - rows_of(new)}",
-     "test_stack_scope", "test_only_the_crates_of_changed_controls_count"),
+    # A new control of a crate that much is built on runs the controls of all of that too.
+    ("scripts/stack_scope.py", "(own if OWN_CONTROLS.fullmatch(f) else changed).add(parts[1])", "changed.add(parts[1])",
+     "test_stack_scope", ("test_only_the_crates_of_changed_controls_count",
+                          "test_a_control_adds_its_crate_and_a_crate_row_adds_its_dependents")),
     # A file moved out of a crate counts only at its new path, so the old crate's controls are skipped.
     (ANTT, 'files=$(git diff --name-only --no-renames "$BASE" "$tree")', 'files=$(git diff --name-only "$BASE" "$tree")',
      "test_ci_queue", "test_a_file_moved_out_of_a_crate_still_counts_there"),
     (ANTT, 'files=$(git diff --name-only --no-renames "$BASE" HEAD)', 'files=$(git diff --name-only "$BASE" HEAD)',
      "test_ci_queue", "test_a_file_moved_out_of_antt_on_main_still_counts_there"),
     # The code that runs the controls no longer counts, so a runner that catches nothing passes unseen.
-    ("scripts/stack_scope.py", "if without_controls(old) != without_controls(new):", "if False:",
-     "test_stack_scope", "test_a_change_to_the_runner_beside_a_new_control_runs_everything"),
+    ("scripts/stack_scope.py", '"stack/README.md")', '"stack/README.md", "stack/controls.py")',
+     "test_stack_scope", ("test_a_change_to_the_runner_beside_a_new_control_runs_everything",
+                          "test_shared_files_and_the_runner_run_everything")),
     # Only a test's own crate counts, so a change to the server never opens the page that the server streams.
     ("scripts/stack_scope.py", "if reach is None or uses & reach]", 'if reach is None or name.split("/")[0] in reach]',
      "test_stack_scope", "test_a_browser_test_runs_for_its_crate_and_all_that_it_builds_on"),
     # Every pull request that only adds a control opens browsers.
-    ("scripts/stack_scope.py", '[f for f in files if f != "stack/controls.py"]', "files",
+    ("scripts/stack_scope.py", '[f for f in files if f != "stack/controls.py" and not OWN_CONTROLS.fullmatch(f)]', "list(files)",
      "test_stack_scope", "test_a_new_control_opens_no_browser"),
+    # A word in a crate's controls counts as a crate that its browser test builds.
+    ("scripts/stack_scope.py", ' if f.name != "controls.py")', ")",
+     "test_stack_scope", "test_the_browser_tests_are_found_by_what_they_say"),
     # A test with its own way to find Chrome is never picked, and nothing says so.
     ("scripts/stack_scope.py", '|\\bbrowser\\(\\)", re.M)', '", re.M)',
      "test_stack_scope", "test_the_browser_tests_are_found_by_what_they_say"),
@@ -404,6 +424,9 @@ def run(control):
         (base / "stack").mkdir()
         for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
+        for path in (ROOT / "stack").glob("*/controls.py"):  # stack/controls.py gathers them
+            (base / "stack" / path.parent.name).mkdir()
+            shutil.copy2(path, base / "stack" / path.parent.name / "controls.py")
         apply(base, rel, old, new)
         out = subprocess.run(
             [sys.executable, "-B", "-m", "unittest", module],

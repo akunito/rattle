@@ -40,4 +40,4 @@ server:
 
 ## Status
 
-`stack/controls.py` does not yet have controls for this crate.
+`stack/object-store/controls.py` has two controls so far, not one for every guard.

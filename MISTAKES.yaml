@@ -197,6 +197,10 @@ enforcement:
   - test:.github/scripts/test_mistakes.py::test_two_branches_that_each_add_a_lesson_merge_without_a_conflict
   - test:.github/scripts/test_mistakes.py::test_resolve_settles_a_real_conflict
   - test:.github/scripts/test_land_pr.py::test_generated_conflicts_resolve_themselves
+  one-file-for-every-crate:
+  - test:.github/scripts/test_stack_controls.py::test_every_crate_file_is_loaded
+  - test:.github/scripts/test_stack_scope.py::test_only_the_crates_of_changed_controls_count
+  - test:.github/scripts/test_trusted_base.py::test_a_crate_s_planted_bugs_are_as_trusted_as_the_crate_and_their_runner_is_trusted
   own-pushes-crowd-out-contributors:
   - gate:.github/scripts/ci_slots.py
   - workflow:.github/workflows/ci-sweep.yml::Start the runs that wait for a slot, in a fair order
@@ -566,6 +570,10 @@ lessons:
     cause: 'Every fix adds a lesson to MISTAKES.yaml, and every one was added at the end of its map (mistakes.py --add-stubs did the same), so any two open pull requests with a lesson conflicted in the same lines: 14 of 76 open pull requests on 22 Dec 2026, each needing a hand merge by the one session that lands, and a pull request with a conflict gets no CI run'
     prevention: 'A file that many pull requests add to is kept in a fixed order (here: keys in alphabetical order, checked), so two additions land in different places and git merges them; the landing script resolves what still conflicts with mistakes.py --resolve, which keeps both sides and stops only when both changed one lesson'
     guards: [mistakes.py order and written-twice checks in the repo checks job and land-pr.sh, test_mistakes.py OrderTest and MergeTest]
+  one-file-for-every-crate:
+    cause: stack/controls.py held the planted bugs of all 53 crates in one list of 12,000 lines and was a trusted path, so two pull requests on two crates conflicted in it and each one that added a planted bug waited for a maintainer; it alone held 40 pull requests back (24 Dec 2026)
+    prevention: What belongs to one crate is in that crate's folder (stack/CRATE/controls.py) and has the crate's owner; a file for all crates holds only what runs them, and reads the crates' files as data
+    guards: [.github/scripts/test_stack_controls.py CrateFiles, .github/scripts/test_stack_scope.py Controls, .github/scripts/test_trusted_base.py]
   own-pushes-crowd-out-contributors:
     cause: Nothing limited how many runs one account could have waiting, and GitHub starts jobs in no order we choose; on 22 Dec 2026 37 pull request test runs waited for about 7 machines, 16 of them from our own agents' pushes, so a contributor's first job waited a median 28 minutes and up to 67, and the merge bot's own run waited 30 and was pushed out of its place 355 times in a day by the run-finished events of every test run
     prevention: Every pull request test run first asks ci_slots.py (the base branch's copy) for a slot; at most pr_runs run at once, one pusher holds at most author_runs, maintainers and their agents never take the last contributor_runs, and a run that must wait ends in seconds and is restarted by the sweep in fair order, people who are not maintainers first; the sweep cancels what a pusher starts beyond their share, the owner's account included; the merge bot starts only on a passed gate run and holds its place per job
@@ -664,7 +672,7 @@ lessons:
     guards: [stack/postgres/src/tests.rs a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline on macOS]
   stack-controls-run-whole-on-every-pr:
     cause: every pull request touching stack/ ran all 1484 negative controls on five runners, each also rebuilding and testing every crate (about an hour of runners), whatever one crate it changed; with only so many runners at once core could not merge (22 Dec 2026)
-    prevention: stack_scope.py gives a pull request the controls of the crates it changes and every crate built on them, on one part for every 300 of them, and of the crates whose rows it changes in controls.py or test.sh; any other change to a shared stack file, the workflow or the scope script runs everything, and so does every run on main; the crate tests run once, on the first part
+    prevention: stack_scope.py gives a pull request the controls of the crates it changes and every crate built on them, on one part for every 300 of them, of the crates whose own controls.py it changes and of the crates whose rows it changes in test.sh; any other change to a shared stack file, the workflow or the scope script runs everything, and so does every run on main; the crate tests run once, on the first part
     guards: [.github/scripts/test_stack_scope.py in the repo checks job, test_ci_queue.py WhatAPushToMainStarts, ci_controls.py control on stack_scope.py]
   stale-tree-commit-drops-files:
     cause: A commit built from an old tree silently dropped the site platform table and README grid that later PRs had added, restored in PR 152

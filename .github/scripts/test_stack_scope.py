@@ -63,43 +63,26 @@ class Scope(unittest.TestCase):
             self.assertIn(control[0], S.scope(["stack/" + control[1]], graph), control[:2])
 
 
-CONTROLS = '''"""Doc."""
-LIVE = ("a_live_test",)
-CONTROLS = [
-    ("log", "log/src/lib.rs", "a", "b", "t"),
-    ("http", "http/src/lib.rs", "a", "b", LIVE[0]),
-]
+class Controls(unittest.TestCase):
+    """Each crate's controls are in a file of its own; stack/controls.py runs them all."""
 
+    def test_only_the_crates_of_changed_controls_count(self):
+        self.assertEqual(S.scope(["stack/ws/controls.py"], GRAPH), {"ws"})
+        self.assertEqual(S.scope(["stack/log/controls.py", "stack/tls/controls.py"], GRAPH), {"log", "tls"})
+        self.assertEqual(S.scope(["stack/log/controls.py", "stack/ws/src/lib.rs"], GRAPH), {"log", "ws", "server"})
 
-def run():
-    return 1
-'''
-NEW_ROW = '    ("ws", "ws/src/lib.rs", "a", "b", ("t", "u")),\n]\n'
+    def test_a_change_to_the_runner_beside_a_new_control_runs_everything(self):
+        self.assertIsNone(S.scope(["stack/ws/controls.py", "stack/controls.py"], GRAPH))
+
+    def test_controls_in_a_place_of_no_crate_run_everything(self):
+        self.assertIsNone(S.scope(["stack/new-crate/controls.py"], GRAPH))
+
+    def test_only_the_file_beside_the_crate_s_sources_is_its_controls(self):
+        self.assertEqual(S.scope(["stack/http/tests/controls.py"], GRAPH), {"http", "ws", "server"})
 
 
 class SharedFiles(unittest.TestCase):
-    """controls.py and test.sh hold one row for each control and each crate: a new row is not a new runner."""
-
-    def controls(self, new):
-        return S.changed_controls(CONTROLS, new)
-
-    def test_only_the_crates_of_changed_controls_count(self):
-        self.assertEqual(self.controls(CONTROLS), set())
-        self.assertEqual(self.controls(CONTROLS.replace("\n]\n", "\n" + NEW_ROW)), {"ws"})
-        self.assertEqual(self.controls(CONTROLS.replace('lib.rs", "a", "b", "t"', 'lib.rs", "a", "c", "t"')), {"log"})
-        self.assertEqual(self.controls(CONTROLS.replace("CONTROLS = [\n", "CONTROLS = [\n    # A comment.\n")), set())
-
-    def test_a_removed_control_counts(self):
-        self.assertEqual(self.controls(CONTROLS.replace('    ("log", "log/src/lib.rs", "a", "b", "t"),\n', "")), {"log"})
-
-    def test_a_change_to_the_runner_beside_a_new_control_runs_everything(self):
-        for old, new in (("return 1", "return 0"), ('("a_live_test",)', '("b",)'), ("\n\n\ndef", "\nCONTROLS = CONTROLS[:1]\n\n\ndef")):
-            text = CONTROLS.replace(old, new)
-            self.assertNotEqual(text, CONTROLS)
-            try:
-                self.assertIsNone(self.controls(text), new)
-            except ValueError as e:  # compare() runs everything for this too
-                self.assertIn("assigns CONTROLS 2 times", str(e))
+    """test.sh holds one row for each crate: a new row is not a new script."""
 
     def test_only_the_changed_rows_of_test_sh_count(self):
         row = '  "tls:rattle_tls:"\n'
@@ -110,21 +93,19 @@ class SharedFiles(unittest.TestCase):
         self.assertIsNone(S.changed_crates(TEST_SH, TEST_SH.replace(row, row + "  $(ls)\n")))
 
     def test_a_control_adds_its_crate_and_a_crate_row_adds_its_dependents(self):
-        files = ["stack/tls/src/lib.rs", "stack/controls.py", "stack/test.sh"]
-        self.assertEqual(S.scope(files, GRAPH, {"stack/controls.py": {"http"}, "stack/test.sh": set()}), {"tls", "http"})
-        self.assertEqual(S.scope(files, GRAPH, {"stack/controls.py": set(), "stack/test.sh": {"http"}}),
-                         {"tls", "http", "ws", "server"})
-        self.assertIsNone(S.scope(files, GRAPH, {"stack/controls.py": {"http"}, "stack/test.sh": None}))
-        self.assertIsNone(S.scope(files, GRAPH, {"stack/controls.py": {"http"}}))
+        files = ["stack/tls/src/lib.rs", "stack/http/controls.py", "stack/test.sh"]
+        self.assertEqual(S.scope(files, GRAPH, {"stack/test.sh": set()}), {"tls", "http"})
+        self.assertEqual(S.scope(files, GRAPH, {"stack/test.sh": {"http"}}), {"tls", "http", "ws", "server"})
+        self.assertIsNone(S.scope(files, GRAPH, {"stack/test.sh": None}))
+        self.assertIsNone(S.scope(files, GRAPH, {}))
 
     def test_a_base_that_cannot_be_read_runs_everything(self):
         with mock.patch("sys.stderr"):
-            found = S.compare("no-such-commit", ["stack/controls.py", "stack/test.sh", "stack/log/a.rs"])
-        self.assertEqual(found, {"stack/controls.py": None, "stack/test.sh": None})
+            found = S.compare("no-such-commit", ["stack/test.sh", "stack/log/a.rs"])
+        self.assertEqual(found, {"stack/test.sh": None})
+        self.assertEqual(S.compare("no-such-commit", ["stack/log/a.rs"]), {})
 
-    def test_the_real_files_can_be_compared(self):
-        controls = (ROOT / "stack/controls.py").read_text(encoding="utf-8")
-        self.assertEqual(S.changed_controls(controls, controls), set())
+    def test_the_real_file_can_be_compared(self):
         test_sh = (ROOT / "stack/test.sh").read_text(encoding="utf-8")
         self.assertEqual(S.changed_crates(test_sh, test_sh), set())
 
@@ -176,14 +157,13 @@ class Browser(unittest.TestCase):
         self.assertEqual(self.picked(everything=True), list(self.TESTS))
 
     def test_a_new_control_opens_no_browser(self):
-        shared = {"stack/controls.py": {"ws"}}
-        self.assertEqual(self.picked("stack/controls.py", shared=shared), [])
-        self.assertEqual(self.picked("stack/controls.py", "stack/docs/a.rs", shared=shared), ["docs/test.py"])
+        self.assertEqual(self.picked("stack/ws/controls.py", "stack/controls.py"), [])
+        self.assertEqual(self.picked("stack/ws/controls.py", "stack/docs/a.rs"), ["docs/test.py"])
 
     def test_the_browser_tests_are_found_by_what_they_say(self):
         texts = {"ws/test.py": "from chrome import Chrome\n", "ws/build.py": 'for folder in ["log", "nothing"]: pass\n',
                  "http/browser/test_a.py": 'subprocess.run([browser(), "--headless"])\n', "tls/test.py": "print('no page')\n",
-                 "docs/tool.py": "from chrome import Chrome\n"}
+                 "docs/tool.py": "from chrome import Chrome\n", "ws/controls.py": 'CONTROLS = [("a.rs", "tls", "docs", "t")]\n'}
         with tempfile.TemporaryDirectory() as tmp:
             for name, text in texts.items():
                 (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +176,7 @@ class Browser(unittest.TestCase):
         found = S.browser_tests(ROOT / "stack", graph)
         for path in (ROOT / "stack").rglob("*.py"):
             name = path.relative_to(ROOT / "stack").as_posix()
-            if name in ("chrome.py", "controls.py"):
+            if name == "chrome.py" or path.name == "controls.py":
                 continue
             if re.search("chrome|chromium", path.read_text(encoding="utf-8"), re.I):
                 self.assertIn(name, found, "name it test*.py and open Chrome with stack/chrome.py")

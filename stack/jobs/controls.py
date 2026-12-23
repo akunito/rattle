@@ -1,0 +1,43 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+"""The bugs that stack/controls.py plants to try the tests of jobs. Literals only: it reads this file, and runs none of it."""
+
+# (file in this folder, exact text, replacement, the test that must fail or a tuple of them)
+CONTROLS = [
+    ("src/cron.rs",
+     "let mut at = t.checked_add(1)?;", "let mut at = t.div_euclid(60) * 60 + 60;",
+     "cron_finds_the_next_wall_minute_with_a_second_offset"),
+    ("src/cron.rs",
+     "let day = if self.any_day || self.any_weekday { dom && dow } else { dom || dow };", "let day = dom && dow;",
+     "cron_times_are_read_and_the_next_one_found_in_a_zone"),
+    ("src/cron.rs",
+     "weekdays = (weekdays | 1) & !(1 << 7);", "weekdays &= !(1 << 7);",
+     "cron_times_are_read_and_the_next_one_found_in_a_zone"),
+    ("src/cron.rs",
+     "None if item.contains('/') => (value(range)?, hi),", "None if item.contains('/') => (value(range)?, value(range)?),",
+     "cron_times_are_read_and_the_next_one_found_in_a_zone"),
+    ("src/cron.rs",
+     "    let offset = zone.offset(from);\n", "    let offset = zone.offset(to);\n",
+     "cron_times_are_read_and_the_next_one_found_in_a_zone"),
+    ("src/cron.rs",
+     "zone.offset(at - i64::from(before - now)).seconds() == before", "zone.offset(at - 86_400).seconds() == before",
+     "cron_times_are_read_and_the_next_one_found_in_a_zone"),
+    ("src/cron.rs",
+     "i64::from(86_400 - (hour * 3600 + minute * 60))", "86_400",
+     "cron_times_are_read_and_the_next_one_found_in_a_zone"),
+    ("src/cron.rs",
+     "(1..=max_days(m)).any(", "(1..=max_days(m) + 1).any(",
+     "cron_times_are_read_and_the_next_one_found_in_a_zone"),
+    ("src/queue.rs",
+     "waiting.job.backoff.saturating_mul(1 << doublings)", "waiting.job.backoff.saturating_mul(1 + doublings)",
+     "a_queue_retries_failures_with_doubling_waits_and_shuts_down_gracefully"),
+    ("src/queue.rs",
+     "if runs < waiting.job.tries {", "if runs <= waiting.job.tries {",
+     "a_queue_retries_failures_with_doubling_waits_and_shuts_down_gracefully"),
+    ("src/queue.rs",
+     "left.sort_by_key(|w| (w.ready, w.order));", "left.sort_by_key(|w| std::cmp::Reverse(w.order));",
+     "a_queue_retries_failures_with_doubling_waits_and_shuts_down_gracefully"),
+    ("src/schedule.rs",
+     "entry.next = entry.cron.next_after(now, &self.zone);", "entry.next = entry.cron.next_after(entry.next.unwrap_or(now), &self.zone);",
+     "a_scheduler_hands_each_due_task_to_the_queue_once"),
+]

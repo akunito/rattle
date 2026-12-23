@@ -17,6 +17,10 @@ enforcement:
   - gate:.github/scripts/ci_queue.py
   - test:.github/scripts/test_ci_queue.py::test_a_closed_pull_requests_runs_are_cancelled
   - test:.github/scripts/test_ci_queue.py::test_an_open_pull_requests_head_is_never_cancelled
+  changed-controls-run-with-their-crate:
+  - gate:.github/scripts/stack_scope.py
+  - test:.github/scripts/test_stack_scope.py::test_only_the_crates_of_changed_controls_count
+  - test:.github/scripts/test_stack_scope.py::test_a_change_to_the_runner_beside_a_new_control_runs_everything
   repo-check-scripts-are-tested:
   - gate:.github/scripts/ci_controls.py
   - workflow:.github/workflows/antt.yml::Unit tests for the repo-check scripts
@@ -54,6 +58,7 @@ body:
   every-workflow-has-a-concurrency-group: Every workflow has a concurrency group, so a new push replaces the run it makes stale.
   code-scanning-is-a-repo-workflow: Code scanning is codeql.yml in the repo, on main and weekly, never GitHub's default setup and never on a pull request.
   closed-prs-stop-their-runs: Runs for a closed pull request are cancelled; the head of an open one never is.
+  changed-controls-run-with-their-crate: A pull request that changes a crate's stack/CRATE/controls.py runs that crate's planted bugs; one that changes stack/controls.py, which runs them, runs all.
   repo-check-scripts-are-tested: The repo-check scripts have unit tests, and each planted bug in ci_controls.py fails exactly its named tests.
   merge-only-the-reviewed-head: A maintainer lands a pull request at the commit they reviewed, after the full check list passes.
   every-workflow-is-in-the-ci-budget: Every workflow has a kind in .github/ci-budget.yaml; a job over long_minutes lives only in a long workflow, and every matrix sets max-parallel.

@@ -1,0 +1,40 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+"""The bugs that stack/controls.py plants to try the tests of deploy. Literals only: it reads this file, and runs none of it."""
+
+# (file in this folder, exact text, replacement, the test that must fail or a tuple of them)
+CONTROLS = [
+    ("src/kubernetes.rs",
+     'runAsNonRoot: true', 'runAsNonRoot: false',
+     'kubernetes_runs_without_root_on_a_read_only_root'),
+    ("src/kubernetes.rs",
+     'replicas = app.min.max(1),', 'replicas = app.min,',
+     'kubernetes_runs_without_root_on_a_read_only_root'),
+    ("src/cloud_run.rs",
+     'max = app.max,', 'max = app.min,',
+     'scaling_follows_the_instance_limits'),
+    ("src/app.rs",
+     '&& b.len() <= 63', '&& b.len() <= 64',
+     'values_that_could_break_out_are_refused'),
+    ("src/app.rs",
+     'c.is_ascii_alphanumeric() || "._-/:@".contains(c);', "c != ' ';",
+     'values_that_could_break_out_are_refused'),
+    ("src/fly.rs",
+     'health = app.health,', 'health = app.health.replace("ready", ""),',
+     'each_file_names_the_image_port_and_health_path'),
+    ("src/kubernetes.rs",
+     'image: \\"{image}\\"', 'image: {image}',
+     'yaml_values_stay_strings_whatever_they_look_like'),
+    ("src/cloud_run.rs",
+     'location: \\"{region}\\"', 'location: {region}',
+     'yaml_values_stay_strings_whatever_they_look_like'),
+    ("src/ecs.rs",
+     '(1024, 8192, 1024),', '(1024, 8192, 512),',
+     'ecs_gets_the_smallest_size_that_has_the_memory'),
+    ("src/container_instances.rs",
+     'if app.min > 1 {', 'if app.min > 2 {',
+     'oracle_gets_no_more_than_one_instance_and_64_gb'),
+    ("src/container_instances.rs",
+     '"isRootFileSystemReadonly": true', '"isRootFileSystemReadonly": false',
+     'an_oracle_instance_runs_without_root_on_a_read_only_root'),
+]

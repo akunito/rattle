@@ -3,7 +3,7 @@ document: DEVELOPMENT-CHECKS
 # Every check script in .github/scripts and what it does. floor_docs.py fails when a
 # script there is missing from this list, or this list names one that is gone.
 run_all: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
-stack: stack/test.sh (crates), python3 stack/controls.py (negative controls)
+stack: stack/test.sh (crates), python3 stack/controls.py (negative controls, listed in each crate's controls.py)
 controls: python3 -B .github/scripts/ci_controls.py plants a bug per rule and needs its one test to fail.
 scripts:
   automerge_bot.py: The merge bot; approves first-time CI runs and merges what the gate passes.
@@ -41,6 +41,7 @@ scripts:
   site_assets.py: Versions stylesheet and script links by content hash.
   site_faq.py: Keeps the FAQ markup and the visible questions equal.
   skill_models.py: Checks that the shipped skills keep their specialist step.
+  split_controls.py: Moves the planted bugs of a branch made before 24 Dec 2026 from stack/controls.py to the files of the crates, or refuses.
   stack_browser.py: Runs the browser tests of stack/ that it is given in headless Chrome, then one planted bug that they must catch.
   stack_scope.py: Picks the stack crates whose negative controls a pull request runs, on how many parts, and its browser tests (main runs all).
   support_matrix.py: Renders the support grid into the site as text and into the README as drawings.

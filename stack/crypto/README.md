@@ -580,7 +580,7 @@ every length from 0 to 300 sealed and opened (also in place), every single
 flipped bit of the tag, ciphertext, additional data, nonce and key refused, the
 length and counter limits, and 3000 random Poly1305 inputs against a plain
 big-number implementation written in the test. Each test that matters has a
-planted bug in `stack/controls.py`.
+planted bug in `stack/crypto/controls.py`.
 
 Another implementation, on request (not part of the normal run). With the
 `openssl` command line (3.x) and the test binary that `test.sh` builds:
@@ -644,7 +644,7 @@ spec's test cases 1 to 4 and 13 to 16 (the ones with a 12-byte IV); Wycheproof's
 300 in both sizes; 70,000 bytes against counter mode written out one block at a time; every single
 flipped bit of the tag, ciphertext, additional data, nonce and key refused, with the buffer left
 alone; and tags that are cut, zeroed or wrong in one byte. Each guard has a planted bug in
-`stack/controls.py`.
+`stack/crypto/controls.py`.
 
 The Wycheproof file keeps the cases with a 12-byte IV and a 128- or 256-bit key. It leaves out the
 other 183: IV sizes of 0, 8, 16, 32, 48, 64, 80, 120, 128, 160, 256, 512, 1024 and 2056 bits (the API
@@ -705,7 +705,7 @@ encodings of the small-order points, with the top bit of `u` clear and set,
 refused; two shared secrets with a zero first or last byte, which must not be
 refused; the clamp and the top bit of `u`, bit by bit. The 1,000,000-iteration
 case of the RFC is an ignored test (`--ignored rfc7748_one_million`, 36 seconds
-built with `-O`); it passed. Every planted bug for it is in `stack/controls.py`.
+built with `-O`); it passed. Every planted bug for it is in `stack/crypto/controls.py`.
 
 Another implementation, on request, the same way as for the AEAD:
 
@@ -821,7 +821,7 @@ multiples added in `verify` are one point, or a point and its inverse); public k
 that are not points (wrong length or prefix, compressed, a coordinate changed, `x` and
 `y` swapped, `x` or `y` equal to `p`, `x + p` of a real point); 25 DER encodings that are
 refused, one fault each; `r` and `s` of 0, `n`, `n + 1` and 2^256 - 1 in both forms.
-Each guard has a planted bug in `stack/controls.py` that exactly one test catches. A bug
+Each guard has a planted bug in `stack/crypto/controls.py` that exactly one test catches. A bug
 in the arithmetic or the formulas themselves makes many tests fail, so the controls plant
 guards and edge cases. **Things no test reaches**: the check for `r = 0` (it needs a
 `k` whose point has `x = 0` or `x = n`, and nobody knows one); that the table is read
@@ -908,7 +908,7 @@ has. Other tests: the public key against the ECDSA code's for the keys 1, 2, 255
 sides of random pairs; every form of a bad key share; a coordinate of `p` or more (a point with x = 5 and `x + p`, a
 point with y = 5 and `y + p`); points off the curve; the zero secret (the point with x = 0 and the key 1); the
 multiplication by `n` (the point at infinity); the key range; `generate` with a source of bad, failing and dead
-candidates; and the count of field operations. Every guard has a planted bug in `stack/controls.py`.
+candidates; and the count of field operations. Every guard has a planted bug in `stack/crypto/controls.py`.
 
 Another implementation, on request. `openssl` cannot be started from a test (Rattle's `std` has no
 `process::Command`), so a script makes the cases and the test reads them:
