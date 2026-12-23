@@ -245,6 +245,12 @@ Since generic code may lay out its types at run time, it can abort if a type is 
 
 `str`, `[T]` and `dyn Trait` aren't types in Rattle. Instead, pointers like `&[T]` and `Box<dyn Trait>` are two-word library structs, and a generic item only accepts these arguments if it explicitly supports them. You can add `dyn` support to [your own pointer types](../tests/programs/owner/pointer/src/lib.rt).
 
+### Large constants and statics
+
+A proof sees a static's value because the compiler writes that value into the proof as a term, element by element. So a string or an array in a constant or a static can hold at most 65,536 scalars, such as bytes or integers, or 10,000 other elements, such as tuples or structs. A repeat like `[0; 70_000]` is fine. The compiler can't generate the proof of a function that reads a longer one, and gives the reason as "so long a string, constant or static" ([the list of what is unsupported](../compiler/proving/proof-terms/README.md#constants-and-statics) has this limit). Data from `include_str!` and `include_bytes!` counts too, so word lists, Unicode tables and test vectors often hit this.
+
+For now, you can split the data into several statics that each stay under the limit, and pick the right one when you read it. We haven't tried this on data this large, so its proofs may be slow. [#1358](https://github.com/openrattleorg/rattle/issues/1358) is about letting a proof know only a large static's type and length, so that bounds-checked reads of it can be proved without the whole value.
+
 ### Threads
 
 A plain `Mutex` doesn't need any proofs, but it may deadlock. To rule this out, use a `Mutex<T, Leveled>`, which gives each lock a numeric level. You then prove that your code takes locks from the highest level to the lowest and releases every guard. Rattle only proves a program free of deadlocks if its `main` is `#[total]`, which means that it can't read or write. Unlike in Rust, `lock()` and `join()` don't need an `unwrap()`.

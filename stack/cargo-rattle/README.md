@@ -140,13 +140,21 @@ is one `rattle build --unproved` of the program and the crates below it; the sta
 compiled again. The output is written under a temporary name and moved into place, so a build that is
 stopped leaves no half of a program, and a build that fails leaves the old one. A build whose sources
 (every file below each crate's `src/`), compiler, standard library and options are the ones of the last
-build is not run again: the second `cargo rattle run` prints no `Compiling`. The compiler's own
+build is not run again: the second `cargo rattle run` prints no `Compiling`. This counts only for what
+your own builds made and nobody changed since: each record in `target` is sealed with a key that the
+first build puts in `~/.rattle/build-key`, so a `target` that came with a project, or from another
+computer, is built again. Where that key cannot be kept, every build runs. The compiler's own
 `--incremental` is a process that keeps running and builds again for each line it reads, and a build
 that ends has no use for it. A library is built by the compiler's steps (`interface`, `bodies`,
 `object`) into `target/debug/NAME.rti` and its companions. `check` runs `interface` and `bodies` only,
 into `target/check`: it reads the code and checks its types, which is what a type error needs, and
 makes no program. `clean` removes `target` (`--release`: only `target/release`) and says how much; a
 `target` that is a link is unlinked and what it points to is left alone.
+
+**Links.** A project from somewhere else can bring links, so no command writes through one below the
+project's folder (`target`, `Rattle.json`, `Rattle.lock.json`, `vendor` and so on): it stops and names the
+link. To build on another disk, name the folder with `--target-dir`. `pack` refuses a link in the package,
+and a build refuses a link or a pipe among the sources.
 
 **A program that calls the C library** (an `unsafe extern "C"` block, as `getpid` or `__errno_location`)
 cannot be linked by the compiler alone: it needs an image, a program with the C library in it, which the
@@ -615,7 +623,10 @@ of the wrong type, ends the command; a key that is not read gets a warning.
 
 - **Aliases** stand for a `cargo rattle` command and its arguments, never for a program of the
   system. What follows the alias is kept. An alias may use another alias; one that goes round
-  is refused. A real command always wins, so an alias cannot change what `publish` does.
+  is refused. A real command always wins, so an alias cannot change what `publish` does. A settings
+  file can come with a project, so an alias from any file but the one of your home folder may not
+  name a place outside the folder you are in, `--compiler` or `--submit`, nor stand for `install`,
+  `uninstall` or `toolchain`. What you type after the alias is not limited.
 - **Registries** are other indexes, in the form of the public one (a checkout of it is one).
   `publish`, `yank`, `unyank`, `search` and `update` take `--registry NAME`. `--index` beats
   the default, and the two flags together are refused.

@@ -298,8 +298,7 @@ impl TrafficSecret {
         TrafficSecret(bytes)
     }
 
-    /// The 32 bytes, for the tests.
-    #[cfg(test)]
+    /// The 32 bytes: QUIC derives its packet keys from them with labels of its own (RFC 9001 section 5.1).
     pub(crate) fn bytes(&self) -> [u8; HASH_LEN] {
         self.0
     }

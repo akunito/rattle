@@ -1,0 +1,106 @@
+# Builds the compiler from source with no compiler given, once a week. No
+# other workflow does. Main had stopped building so twice (#1327, #1353), and
+# nobody saw it: whoever has a compiler lets it build the next one, which
+# skips stage 1.
+name: bootstrap
+
+on:
+  schedule:
+    - cron: "23 1 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootstrap-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # What fits in a free runner's 4 processors and 16 GB (rattle/docs/bootstrap-linux.md)
+  JOBS: "4"
+  JOB_MEMORY: "2"
+
+jobs:
+  first:
+    name: stages 0 and 1
+    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-24.04
+    # From 3 h to 4 h 35 min in December 2026. GitHub stops any job at six hours, so the
+    # step stops itself before that and says how far it came.
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Room on the disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - name: Install the pinned toolchain
+        working-directory: antt
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+      - name: Stages 0 and 1
+        run: python3 -B .github/scripts/bootstrap_half.py first 340
+      # Stage 2 runs Cargo offline, with the crates that stage 0 has fetched.
+      - name: Pack what stage 2 needs
+        run: |
+          tar -C ~/.cargo -cf - registry | zstd -T0 -3 -q -o crates.tar.zst
+          tar -C rattle --exclude=build/stage1/antt-cache --exclude=build/stage1/bootstrap.work -cf - build | zstd -T0 -3 -q -o stage1.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stage1
+          path: |
+            crates.tar.zst
+            stage1.tar.zst
+          retention-days: 2
+          compression-level: 0
+
+  second:
+    name: stages 2 to 5
+    needs: first
+    runs-on: ubuntu-24.04
+    # From 52 to 93 minutes in December 2026
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Named before anything is built: rattle/build would change the hash.
+      - name: Name the sources for the cache
+        id: sources
+        env:
+          KEY: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
+        run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
+      - name: Room on the disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - name: Install the pinned toolchain
+        working-directory: antt
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stage1
+      - name: Unpack stage 1
+        run: |
+          mkdir -p ~/.cargo
+          zstd -dc crates.tar.zst | tar -C ~/.cargo -xf -
+          zstd -dc stage1.tar.zst | tar -C rattle -xf -
+          rm crates.tar.zst stage1.tar.zst
+      - name: Stages 2 to 5
+        run: python3 -B .github/scripts/bootstrap_half.py second 170
+      # A compiler that is given saves whoever changes the compiler the
+      # hours of stage 1: ./bootstrap.sh PATH, in rattle/.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rattle-${{ github.sha }}
+          path: rattle/build/rattle
+          retention-days: 30
+      # The proof workflows take their compiler from the cache, and none of them
+      # can build the first one (#640, #1214). Path and key are the ones they
+      # look for. A run on main fills it for every branch.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/rattle
+          key: ${{ steps.sources.outputs.key }}
