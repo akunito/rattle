@@ -160,7 +160,7 @@ rows:
     rust: "#[repr(C)], #[repr(packed)]"
     openrattle: "No"
     issue: 229
-    reason: "repr(C) works on structs and on enums, and repr(packed) and repr(packed(N)) on structs, tested in rattle/tests/dialect/c_layouts against rustc's sizes and offsets. Still refused: a packed struct with a field aligned to more than N, and a repr(C) enum where a variant's first field needs less alignment than another variant's fields. MIR has no layout rule for either."
+    reason: "repr(C) works on structs and on enums, and repr(packed) and repr(packed(N)) on structs, tested in rattle/tests/dialect/c_layouts against rustc's sizes and offsets. A packed struct's field that needs more alignment than N is kept as bytes and copied in and out, which no contract covers. It has to be Copy and of a type that isn't generic, a tuple or pinned, N has to be under 16, and no constant can hold the struct. Still refused: a repr(C) enum where a variant's first field needs less alignment than another variant's fields. MIR has no layout rule for it."
   - id: lang-inline-asm
     area: language
     feature: "Inline assembly (asm!) and core::arch intrinsics"

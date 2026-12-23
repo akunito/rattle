@@ -1,12 +1,15 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#[derive(Clone, Copy)]
+struct Point(u8, u64);
+
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
 struct Record {
     kind: u8,
     length: u32,
-    point: (u8, u64),
+    point: Point,
 }
 
 fn borrow(it: &Record) -> &u32 {

@@ -23,8 +23,7 @@ pub enum Generic<T> {
 #[repr(C, packed)]
 pub struct Pinned {
     kind: u8,
-    #[pin]
-    length: u32,
+    pin length: u32,
 }
 
 #[repr(packed(4))]
