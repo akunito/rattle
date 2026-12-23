@@ -19,6 +19,7 @@ use crate::connection::{EcdsaP256, Limits, ServerConfig, ServerConnection, Statu
 const LIMIT: Duration = Duration::from_secs(30);
 const CHACHA20: &str = "TLS_CHACHA20_POLY1305_SHA256";
 const AES_128: &str = "TLS_AES_128_GCM_SHA256";
+const AES_256: &str = "TLS_AES_256_GCM_SHA384";
 
 fn openssl(args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("openssl").args(args).output().ok()?;
@@ -160,6 +161,18 @@ fn openssl_s_client_that_has_only_aes_128_gcm_answers_the_hello_retry_request() 
     live(AES_128, "P-256:X25519", true);
 }
 
+/// The only suite with SHA-384: OpenSSL has to come to the same transcript hashes, secrets and `Finished` as we do.
+#[test]
+fn openssl_s_client_that_has_only_aes_256_gcm_completes_the_handshake_and_gets_its_line_back() {
+    live(AES_256, "X25519", false);
+}
+
+/// The `message_hash` of the retry is 48 bytes long.
+#[test]
+fn openssl_s_client_that_has_only_aes_256_gcm_answers_the_hello_retry_request() {
+    live(AES_256, "P-256:X25519", true);
+}
+
 /// The client lists AES first and has both: the server takes ChaCha20.
 #[test]
 fn openssl_s_client_that_prefers_aes_gets_chacha20() {
@@ -275,7 +288,7 @@ fn live(suites: &str, groups: &str, retry: bool) {
     let _ = child.wait();
     let shown = transcript.join("\n");
     assert_eq!(lost, None, "no answer to this line; openssl said:\n{shown}");
-    let expected = if suites.contains(CHACHA20) { CHACHA20 } else { AES_128 };
+    let expected = if suites.contains(CHACHA20) { CHACHA20 } else { suites };
     assert!(shown.contains(&format!("Cipher is {expected}")), "{shown}");
     assert_eq!(seen.echoed, b"hello rattle\nsecond line\nthird line\n");
     // OpenSSL sent two KeyUpdate messages and got one back, for the one that asked (`-msg` shows them).

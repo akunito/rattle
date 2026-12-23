@@ -359,6 +359,37 @@ fn curl_gets_http_3_from_the_same_routes() {
 }
 
 #[test]
+fn curl_gets_http_3_with_each_cipher_suite() {
+    let Some(tool) = curl_with_http3() else { return };
+    let Some(pki) = pki() else { return };
+    let running = serve_h3(&pki, bounds(), some_routes());
+    let port = running.address.port();
+    let resolve = format!("localhost:{port}:127.0.0.1");
+    let file = pki.dir.join("some.bin");
+    std::fs::write(&file, &big()[..MAX_BODY]).unwrap();
+    let data = format!("@{}", file.display());
+    // `curl` offers only the one, so the answer is with it.
+    for suite in ["TLS_CHACHA20_POLY1305_SHA256", "TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"] {
+        let curl = |path: &str, args: &[&str]| {
+            let url = format!("https://localhost:{port}{path}");
+            let mut command = Command::new(tool);
+            command.args(["-sS", "--http3-only", "--max-time", "60", "--tls13-ciphers", suite, "--resolve", &resolve]);
+            command.arg("--cacert").arg(&pki.ca).args(args).arg(url);
+            let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            let (ok, out) = finish(child);
+            assert!(ok, "{suite} {path}: {}", String::from_utf8_lossy(&out));
+            out
+        };
+        let told = String::from_utf8_lossy(&curl("/hi", &["-v"])).into_owned();
+        assert!(told.contains(suite) && told.contains("HTTP/3 200"), "{suite}: {told}");
+        assert!(curl("/big", &[]) == big(), "{suite}");
+        assert!(curl("/echo", &["--data-binary", &data]) == big()[..MAX_BODY], "{suite}");
+    }
+    assert_eq!(running.stopper.failed_handshakes(), 0);
+    assert_eq!(running.stop(), Report { cut_off: 0, woken: true });
+}
+
+#[test]
 fn a_client_gets_the_answers_that_it_would_get_over_http_2() {
     let Some(pki) = pki() else { return };
     let running = serve_h3(&pki, bounds(), some_routes());
