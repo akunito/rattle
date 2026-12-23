@@ -187,23 +187,64 @@ class RunPassesTheChangedFolder(unittest.TestCase):
         module = load_controls()
         seen = {}
 
-        def fake_run(command, env, **kwargs):
+        def fake_output(command, env):
             seen.update(command=command, env=env)
-            return subprocess.CompletedProcess(command, 0, "", "")
+            return ""
 
         with tempfile.TemporaryDirectory() as work:
             (Path(work) / "ui" / "src").mkdir(parents=True)
             (Path(work) / "ui" / "src" / "diff.rs").write_text("let a = 1;")
-            real = module.subprocess.run
-            module.subprocess.run = fake_run
-            try:
-                module.run(("ui-server", "ui/src/diff.rs", "a = 1", "a = 2", "a_test"), work, "/clean")
-            finally:
-                module.subprocess.run = real
+            module.output_of = fake_output
+            module.run(("ui-server", "ui/src/diff.rs", "a = 1", "a = 2", "a_test"), work, "/clean")
             self.assertEqual(Path(work, "ui", "src", "diff.rs").read_text(), "let a = 1;")
         self.assertEqual(seen["command"][1:], ["ui-server"])
         self.assertEqual(seen["env"]["STACK_DIRTY"], "ui")
         self.assertEqual(seen["env"]["STACK_REUSE"], "/clean")
+
+
+class StopsTestsThatRunAway(unittest.TestCase):
+    """The program that runs away is a child of the command, as a test program is one of test.sh."""
+
+    def child(self, code):
+        return ["sh", "-c", '"$0" -c "$1"; echo after', sys.executable, code]
+
+    def stopped_by(self, code, **limits):
+        module = load_controls()
+        try:
+            module.output_of(self.child(code), dict(os.environ), **limits)
+        except (module.TooMuchMemory, subprocess.TimeoutExpired) as stopped:
+            return type(stopped).__name__
+
+    def test_what_both_streams_say_comes_back(self):
+        code = "import sys; print('said'); print('warned', file=sys.stderr)"
+        log = load_controls().output_of(self.child(code), dict(os.environ))
+        self.assertEqual(log, "said\nafter\nwarned\n")
+
+    def test_a_program_that_fills_the_memory_is_stopped(self):
+        code = "import time; held = b'x' * (200 << 20); time.sleep(60)"
+        self.assertEqual(self.stopped_by(code, most_memory=100 << 20, most_seconds=30), "TooMuchMemory")
+
+    def test_a_program_that_takes_too_long_is_stopped_with_what_it_started(self):
+        with tempfile.TemporaryDirectory() as work:
+            ended = Path(work, "ended")
+            code = "import time; time.sleep(20); open(%r, 'w')" % str(ended)
+            self.assertEqual(self.stopped_by(code, most_seconds=2), "TimeoutExpired")
+            # A child that lives on holds the pipes open, so output_of comes back only after it.
+            self.assertFalse(ended.exists())
+
+    def test_the_control_that_ran_away_is_named_and_its_change_undone(self):
+        module = load_controls()
+
+        def fills(command, env):
+            raise module.TooMuchMemory()
+
+        module.output_of = fills
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work, "a.rs")
+            source.write_text("let a = 1;")
+            said = module.run(("ui", "a.rs", "a = 1", "a = 2", "a_test"), work, "/clean")
+            self.assertEqual(source.read_text(), "let a = 1;")
+        self.assertEqual(said, "errored: a program of the tests took more than 3 GB of memory")
 
 
 if __name__ == "__main__":

@@ -19,8 +19,8 @@
 //! | `Handshake` | secrets for both directions with the ServerHello | the same, when the ServerHello has come |
 //! | `Application` | write secret with its flight, read secret with the client's `Finished` (section 5.7) | both with the server's `Finished` |
 //!
-//! There is no 0-RTT: no ticket is sent or kept, and none is offered. The AEAD is always that of
-//! [`CIPHER_SUITE`]. The key update of QUIC (section 6) needs nothing from here.
+//! There is no 0-RTT: no ticket is sent or kept, and none is offered. A [`Secret`] says which
+//! suite it is for. The key update of QUIC (section 6) needs nothing from here but [`Secret::derive`].
 //!
 //! # What is refused
 //!
@@ -62,10 +62,8 @@ use crate::extension::{Extensions, types};
 use crate::handshake::{Message, MessageReader, types as handshake_types};
 use crate::reader::Reader;
 use crate::recordlayer::{Event, RecordLayer};
-use crate::schedule::TrafficSecret;
+use crate::schedule::{self, Hash, TrafficSecret};
 use crate::suite::Suite;
-
-pub use crate::negotiate::CIPHER_SUITE;
 
 /// The most bytes that go to the message reader at once.
 const MAX_PIECE: usize = 1 << 14;
@@ -78,13 +76,42 @@ pub enum Level {
     Application,
 }
 
-/// A traffic secret for one direction of one level. The packet keys come from it with the labels of RFC 9001
-/// section 5.1, not with those of TLS records.
-pub struct Secret([u8; 32]);
+/// A traffic secret for one direction of one level, with its cipher suite. The packet keys come from it with the labels
+/// of RFC 9001 section 5.1, not with those of TLS records.
+#[derive(Clone)]
+pub struct Secret {
+    suite: Suite,
+    bytes: Hash,
+}
 
 impl Secret {
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
+    /// A secret that does not come from a handshake: that of the Initial packets (section 5.2), or a test's. `None` if
+    /// it is not as long as the hash of the suite.
+    pub fn new(suite: Suite, bytes: &[u8]) -> Option<Secret> {
+        Some(Secret { suite, bytes: Hash::from_slice(suite.hash(), bytes)? })
+    }
+
+    pub fn suite(&self) -> Suite {
+        self.suite
+    }
+
+    /// 32 bytes, or 48 for the suite with SHA-384.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// `HKDF-Expand-Label(secret, label, "", N)` with the hash of the suite. The label is one of the few of QUIC: a
+    /// label that is empty or longer than 249 bytes, and more than 8160 bytes asked for, are a panic.
+    pub fn expand<const N: usize>(&self, label: &[u8]) -> [u8; N] {
+        let mut out = [0; N];
+        schedule::expand(&self.bytes, label, &[], &mut out);
+        out
+    }
+
+    /// Another secret from this one, for the same suite and as long: `quic ku` of a key update (section 6.1), and
+    /// `client in` and `server in` (section 5.2).
+    pub fn derive(&self, label: &[u8]) -> Secret {
+        Secret { suite: self.suite, bytes: schedule::expand_to_hash(&self.bytes, label, &[]) }
     }
 }
 
@@ -135,22 +162,18 @@ impl Layer {
         }
     }
 
-    /// The suites that this side offers or takes, the preferred one first.
-    pub(crate) fn suites(&self) -> &'static [Suite] {
-        Suite::preferred(self.is_quic())
-    }
-
-    /// The suite that the handshake chose. (QUIC has one, and protects its packets itself.)
+    /// The suite that the handshake chose. (QUIC protects its packets itself: it goes out with the secrets.)
     pub(crate) fn set_suite(&mut self, suite: Suite) {
-        if let Layer::Records(records) = self {
-            records.set_suite(suite);
+        match self {
+            Layer::Records(records) => records.set_suite(suite),
+            Layer::Quic(crypto) => crypto.suite = suite,
         }
     }
 
     pub(crate) fn suite(&self) -> Suite {
         match self {
             Layer::Records(records) => records.suite(),
-            Layer::Quic(_) => Suite::ChaCha20Poly1305,
+            Layer::Quic(crypto) => crypto.suite,
         }
     }
 
@@ -287,6 +310,8 @@ pub(crate) struct CryptoLayer {
     read_level: Level,
     write_level: Level,
     is_client: bool,
+    /// The suite of the secrets: set before the first of them.
+    suite: Suite,
     is_prepared: bool,
     outputs: VecDeque<Output>,
     ours: Vec<u8>,
@@ -305,6 +330,7 @@ impl CryptoLayer {
             read_level: Level::Initial,
             write_level: Level::Initial,
             is_client,
+            suite: Suite::ChaCha20Poly1305,
             is_prepared: false,
             outputs: VecDeque::new(),
             ours,
@@ -365,7 +391,8 @@ impl CryptoLayer {
             return Err(self.violate("handshake bytes left over at a level that is finished"));
         }
         self.read_level = above(self.read_level)?;
-        self.outputs.push_back(Output::ReadSecret { level: self.read_level, secret: Secret(secret.bytes()) });
+        let secret = Secret { suite: self.suite, bytes: *secret.bytes() };
+        self.outputs.push_back(Output::ReadSecret { level: self.read_level, secret });
         Ok(())
     }
 
@@ -374,7 +401,8 @@ impl CryptoLayer {
         // `KeyUpdate`, which `check` refuses)
         if let Ok(level) = above(self.write_level) {
             self.write_level = level;
-            self.outputs.push_back(Output::WriteSecret { level, secret: Secret(secret.bytes()) });
+            let secret = Secret { suite: self.suite, bytes: *secret.bytes() };
+            self.outputs.push_back(Output::WriteSecret { level, secret });
         }
     }
 

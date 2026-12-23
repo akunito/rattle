@@ -3,7 +3,11 @@
 
 //! `openid`: signs people in at any OpenID Connect provider, from the button to a checked ID token
 //! (OpenID Connect Core 1.0, section 3.1: the authorization code flow, always with PKCE). See issue #1408.
-//! `AccountSignIn` does the same at GitHub and Discord, which have no ID token and tell who it is themselves (#1411).
+//! `AccountSignIn` does the same at GitHub, Discord, X, Amazon, Facebook and LinkedIn, where the provider is asked who it
+//! is (#1411, #1409). LinkedIn alone takes no PKCE from a website.
+//! `DesktopSignIn` does it from an app on the person's own computer, through the system's browser (#1413).
+//! `SteamSignIn` signs people in at Steam, which speaks the older OpenID 2.0, and `SteamApi` checks a game's session
+//! ticket, reads a player's name (#1412), and sets and reads achievements, stats and scores (#1438).
 //!
 //! Owns: the requests to the provider over `https` (its discovery document, its keys, the change of the code for
 //! tokens, a person's profile, the renewal and the return of a token), the sign-ins that wait for the person to come back, and the cookie that ties each to one browser.
@@ -37,14 +41,17 @@
 //! - A name that came through the browser, as Apple's does, fills a gap at most. An address that came so is not read.
 //! - A provider without an ID token is asked who holds the access token, and only one that this server got for its own
 //!   code. An answer without a usable id signs nobody in.
+//! - A desktop app listens on 127.0.0.1 only, for one sign-in at a time, and only an answer with that sign-in's state
+//!   ends the wait.
+//! - An answer from Steam names somebody only when Steam itself, asked by this server, confirmed it (`auth::steam`).
 //! - A renewal always leaves the refresh token to use next: the new one, or the old one when none came.
-//! - The client secret, the code and the tokens are in no error and in no `Debug`, and neither is a profile.
+//! - The client secret, Steam's web API key, the code, the tokens and the tickets are in no error and in no `Debug`, and neither is a profile.
 
 use auth::discovery::{self, Document};
 use auth::id_token::{self, Expected, IdToken, Issuer};
 use auth::jwk::{KeySet, SetError};
 use auth::oauth::{self, AuthorizationRequest, Nonce, RedirectResult, State, Token, Verifier};
-use auth::providers::ClientAuth;
+use auth::providers::{ClientAuth, TokenRequest};
 use client::{Options, Roots};
 use session::base64url;
 use session::cookie::{Cookies, SameSite, SetCookie};
@@ -55,14 +62,18 @@ use waiting::{Pending, Waiting};
 
 mod account;
 mod apple;
+mod desktop;
 mod known;
 mod profile;
+mod steam;
 mod waiting;
 
 pub use account::{Account, AccountSignIn};
 pub use apple::AppleKey;
+pub use desktop::{DesktopSignIn, Started};
 pub use known::{Tenant, TokenIssuer};
 pub use profile::Profile;
+pub use steam::{SteamApi, SteamSignIn};
 pub use waiting::{LIFETIME, MAX_WAITING};
 
 /// The cookie that names the browser. It holds a random value and nothing else.
@@ -165,6 +176,13 @@ pub enum Error {
     Profile,
     /// The provider's document names no address for this.
     NotOffered,
+    /// A desktop app could not open its port on this computer: `AddrInUse` when another program, or another sign-in,
+    /// has the one that is registered.
+    NoPort(std::io::ErrorKind),
+    /// The person has not come back to the desktop app yet.
+    NobodyCame,
+    /// An answer about somebody at Steam was refused, or Steam did not confirm it.
+    Steam(auth::steam::Refused),
 }
 
 /// Somebody who signed in.
@@ -184,6 +202,23 @@ struct Keys {
     asked: u64,
 }
 
+/// What a provider's own pages want otherwise than RFC 6749, RFC 7636 and OpenID Connect Core 1.0.
+#[derive(Clone, Copy)]
+struct Ways {
+    /// How the code goes to the token endpoint.
+    token_request: TokenRequest,
+    /// Whether to send the PKCE challenge and its verifier.
+    pkce: bool,
+    /// Whether the nonce goes along with the scope `openid`: not where nobody would look for it in the answer.
+    nonce: bool,
+    /// Whether a token answer may leave out `token_type`.
+    typeless: bool,
+}
+
+impl Ways {
+    const STANDARD: Ways = Ways { token_request: TokenRequest::PostForm, pkce: true, nonce: true, typeless: false };
+}
+
 /// What every sign-in with a code does, whatever then says who the person is.
 struct Flow {
     app: App,
@@ -191,7 +226,14 @@ struct Flow {
     options: Options,
     /// The `User-Agent` field, for a provider that wants one.
     agent: Option<&'static str>,
-    waiting: Waiting,
+    ways: Ways,
+    waiting: Waiting<Kept>,
+}
+
+/// What a sign-in with a code keeps here until the person comes back.
+struct Kept {
+    verifier: Verifier,
+    nonce: Nonce,
 }
 
 /// A person who came back with a good code.
@@ -228,7 +270,7 @@ impl SignIn {
         let document = discovery::read(&get(&url, &options)?, &names.in_document(&app)).map_err(Error::Discovery)?;
         let set = Arc::new(fetch_keys(&document, &options)?);
         let keys = Mutex::new(Keys { set, asked: now });
-        let flow = Flow { app, document, options, agent: None, waiting: Waiting::new(MAX_WAITING) };
+        let flow = Flow { app, document, options, agent: None, ways: Ways::STANDARD, waiting: Waiting::new(MAX_WAITING) };
         Ok(SignIn { flow, names, keys, fetching: Mutex::new(()) })
     }
 
@@ -242,7 +284,12 @@ impl SignIn {
     ///
     /// Start the app's own session for the account of `id`, with a new session id, and send the browser on.
     pub fn finish(&self, request: &http::request::Request, body: &[u8], now: u64) -> Result<SignedIn, Error> {
-        let Back { token, nonce, unsigned } = self.flow.finish(request, body, now)?;
+        self.who(self.flow.finish(request, body, now)?, now)
+    }
+
+    /// Who came back, by the ID token.
+    fn who(&self, back: Back, now: u64) -> Result<SignedIn, Error> {
+        let Back { token, nonce, unsigned } = back;
         let text = token.id_token.as_deref().ok_or(Error::NoIdToken)?;
         let id = self.check(text, &nonce, now)?;
         Ok(SignedIn { id, token, unsigned })
@@ -335,34 +382,32 @@ impl SignIn {
 
 impl Flow {
     fn start(&self, request: &http::request::Request, now: u64) -> Result<http::response::Response, Error> {
-        // One name for each browser, so sign-ins in two tabs do not disturb each other.
-        let browser = match browser_of(request, self.app.cookie()) {
-            Some(browser) => browser,
-            None => base64url::encode(&random()?),
-        };
+        let browser = browser_for(request, self.app.cookie())?;
+        let (address, state, kept) = self.begin(&self.app.redirect_uri)?;
+        let same_site = if self.app.comes_back_in_a_form() { SameSite::None } else { SameSite::Lax };
+        let cookie = SetCookie::new(self.app.cookie(), &browser).max_age(LIFETIME).same_site(same_site);
+        self.waiting.put(Pending { browser, state, kept, started: now }, now);
+        sent_to(&address, cookie)
+    }
+
+    /// Makes a sign-in that comes back to `redirect_uri`: the provider's address for it, and what to keep until then.
+    fn begin(&self, redirect_uri: &str) -> Result<(String, State, Kept), Error> {
         // Three buffers: the state is in the address, and must say nothing about the other two.
         let verifier = Verifier::new(&random()?).map_err(Error::Request)?;
         let state = State::new(&random()?).map_err(Error::Request)?;
         let nonce = Nonce::new(&random()?).map_err(Error::Request)?;
         let asked = AuthorizationRequest {
             client_id: &self.app.client_id,
-            redirect_uri: &self.app.redirect_uri,
+            redirect_uri,
             scope: Some(&self.app.scope),
             state: &state,
-            verifier: &verifier,
+            verifier: self.ways.pkce.then_some(&verifier),
             resource: None,
-            nonce: self.app.asks_for_an_id_token().then_some(&nonce),
+            nonce: (self.ways.nonce && self.app.asks_for_an_id_token()).then_some(&nonce),
             extra: self.app.extra,
         };
         let address = oauth::authorization_url(&self.document.authorization_endpoint, &asked).map_err(Error::Request)?;
-        let same_site = if self.app.comes_back_in_a_form() { SameSite::None } else { SameSite::Lax };
-        let cookie = SetCookie::new(self.app.cookie(), &browser).max_age(LIFETIME).same_site(same_site);
-        self.waiting.put(Pending { browser, verifier, state, nonce, started: now }, now);
-        let answer = http::response::Response::new(302)
-            .header("Location", &address)
-            .and_then(|answer| answer.header("Cache-Control", "no-store"))
-            .map_err(|_| Error::Request(oauth::Refused::Endpoint))?;
-        cookie.add_to(answer).map_err(|_| Error::Settings("the cookie could not be written"))
+        Ok((address, state, Kept { verifier, nonce }))
     }
 
     fn finish(&self, request: &http::request::Request, body: &[u8], now: u64) -> Result<Back, Error> {
@@ -373,22 +418,32 @@ impl Flow {
             .zip(state_of(query))
             .and_then(|(browser, state)| self.waiting.take(&browser, &state, now))
             .ok_or(Error::NotStarted)?;
+        self.back(query, &pending.state, pending.kept, &self.app.redirect_uri, now)
+    }
+
+    /// Reads what the person came back to `redirect_uri` with, and changes the code for tokens.
+    fn back(&self, query: &str, state: &State, kept: Kept, redirect_uri: &str, now: u64) -> Result<Back, Error> {
         let issuer = self.document.iss_parameter.then_some(self.document.issuer.as_str());
-        let code = match oauth::check_redirect(query, &pending.state, issuer).map_err(Error::Redirect)? {
+        let code = match oauth::check_redirect(query, state, issuer).map_err(Error::Redirect)? {
             RedirectResult::Code(code) => code,
             RedirectResult::Error { error, .. } => return Err(Error::Denied(error)),
         };
-        let token = self.change(&code, &pending.verifier, now)?;
-        let name = oauth::redirect_parameter(query, "user").filter(|_| form).and_then(|user| apple::name(&user));
-        Ok(Back { token, nonce: pending.nonce, unsigned: Profile { name, email: None, email_verified: None } })
+        let token = self.change(&code, &kept.verifier, redirect_uri, now)?;
+        let name = oauth::redirect_parameter(query, "user").filter(|_| self.app.comes_back_in_a_form()).and_then(|user| apple::name(&user));
+        Ok(Back { token, nonce: kept.nonce, unsigned: Profile { name, email: None, email_verified: None } })
     }
 
     /// Changes the code for tokens at the token endpoint.
-    fn change(&self, code: &str, verifier: &Verifier, now: u64) -> Result<Token, Error> {
-        self.tokens(now, |secret| oauth::code_request_body(code, &self.app.client_id, &self.app.redirect_uri, verifier, secret))
+    fn change(&self, code: &str, verifier: &Verifier, redirect_uri: &str, now: u64) -> Result<Token, Error> {
+        let verifier = self.ways.pkce.then_some(verifier);
+        self.tokens(now, |secret| oauth::code_request_body(code, &self.app.client_id, redirect_uri, verifier, secret))
     }
 
     fn renew(&self, refresh_token: &str, now: u64) -> Result<Token, Error> {
+        // Facebook, which has no refresh tokens.
+        if self.ways.token_request == TokenRequest::GetQuery {
+            return Err(Error::NotOffered);
+        }
         let mut token = self.tokens(now, |secret| oauth::refresh_request_body(refresh_token, &self.app.client_id, secret))?;
         token.refresh_token.get_or_insert_with(|| refresh_token.to_string());
         token.id_token = None;
@@ -407,13 +462,14 @@ impl Flow {
     fn tokens(&self, now: u64, body: impl FnOnce(Option<&str>) -> Result<String, oauth::Refused>) -> Result<Token, Error> {
         let (status, text) = self.post(&self.document.token_endpoint, now, body)?;
         // GitHub says no with a 200 as well.
-        if status == 200 && oauth::parse_error_response(&text).is_err() {
-            return oauth::parse_token_response(&text).map_err(Error::Token);
+        if status == 200 && refusal(&text).is_none() {
+            let read = if self.ways.typeless { oauth::parse_bearer_response } else { oauth::parse_token_response };
+            return read(&text).map_err(Error::Token);
         }
         Err(denied(status, &text))
     }
 
-    /// Posts a form as this app. `body` gets the secret when it goes in the form.
+    /// Sends a form as this app, in the way the provider takes it. `body` gets the secret when it goes in the form.
     fn post(&self, url: &str, now: u64, body: impl FnOnce(Option<&str>) -> Result<String, oauth::Refused>) -> Result<(u16, String), Error> {
         let secret = match &self.app.client_secret {
             Secret::None => None,
@@ -422,6 +478,13 @@ impl Flow {
         };
         let secret = secret.as_deref();
         let body = body(secret.filter(|_| self.document.client_auth == ClientAuth::Parameters)).map_err(Error::Request)?;
+        if self.ways.token_request == TokenRequest::GetQuery {
+            // The secret is in this address. It is in no error of `client`, and nothing here keeps it.
+            let request = client::request::Request::new("GET", &format!("{url}?{body}"))
+                .and_then(|r| r.header("Accept", "application/json"))
+                .map_err(Error::Http)?;
+            return self.send(request);
+        }
         let mut request = client::request::Request::new("POST", url)
             .and_then(|r| r.header("Content-Type", "application/x-www-form-urlencoded"))
             .and_then(|r| r.header("Accept", "application/json"))
@@ -451,10 +514,26 @@ impl Flow {
     }
 }
 
-/// Why the provider said no. RFC 6749 section 5.2: the reason is in the body. Something in front of the provider may
-/// answer otherwise.
+/// Why the provider said no. Something in front of the provider may answer without a reason.
 fn denied(status: u16, text: &str) -> Error {
-    oauth::parse_error_response(text).map_or(Error::Status(status), |refused| Error::TokenDenied(refused.error))
+    refusal(text).map_or(Error::Status(status), Error::TokenDenied)
+}
+
+/// The reason in a body that says no: the `error` code of RFC 6749, section 5.2, or the type and the number in the
+/// object that Facebook's Graph API puts there, such as `OAuthException 100`. Its message is not taken: nothing says
+/// what may be in it.
+fn refusal(text: &str) -> Option<String> {
+    if let Ok(refused) = oauth::parse_error_response(text) {
+        return Some(refused.error);
+    }
+    let answer = json::decode(text).ok()?;
+    let error = answer.get("error").filter(|error| !matches!(error, json::Value::Null))?;
+    let kind = error.get("type").and_then(json::Value::as_str).unwrap_or("error");
+    let kind = if kind.len() <= 64 && kind.bytes().all(|b| b.is_ascii_alphanumeric()) { kind } else { "error" };
+    Some(match error.get("code") {
+        Some(json::Value::Number(code)) => format!("{kind} {code}"),
+        _ => kind.to_string(),
+    })
 }
 
 /// 256 bits from the OS.
@@ -469,6 +548,24 @@ fn browser_of(request: &http::request::Request, name: &str) -> Option<String> {
         [one] if base64url::decode(one).is_ok_and(|bytes| bytes.len() == oauth::MIN_RANDOM) => Some(one.to_string()),
         _ => None,
     }
+}
+
+/// The browser's name in the cookie `name`, or a new one. One name for each browser, so sign-ins in two tabs do not
+/// disturb each other.
+fn browser_for(request: &http::request::Request, name: &str) -> Result<String, Error> {
+    Ok(match browser_of(request, name) {
+        Some(browser) => browser,
+        None => base64url::encode(&random()?),
+    })
+}
+
+/// The answer that sends the browser to the provider at `address`, with the cookie that names it.
+fn sent_to(address: &str, cookie: SetCookie) -> Result<http::response::Response, Error> {
+    let answer = http::response::Response::new(302)
+        .header("Location", address)
+        .and_then(|answer| answer.header("Cache-Control", "no-store"))
+        .map_err(|_| Error::Request(oauth::Refused::Endpoint))?;
+    cookie.add_to(answer).map_err(|_| Error::Settings("the cookie could not be written"))
 }
 
 /// The first `state` of a query. `oauth::check_redirect` reads the query in full and refuses a second one.
