@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The macOS port builds only in a two-hour job, so these cheap tests hold what a merge has broken before."""
+"""The macOS port builds only in long jobs, so these cheap tests hold what a merge has broken before."""
 from pathlib import Path
 import re
 import sys
