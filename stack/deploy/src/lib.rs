@@ -6,7 +6,8 @@
 //! Owns: `App`, its checks (`app`), and the writers: Fly.io's
 //! `fly.toml` (`fly`), a Cloud Run service (`cloud_run`), an Amazon ECS
 //! template (`ecs`), an Oracle Cloud container instance
-//! (`container_instances`) and a Kubernetes Deployment with its Service
+//! (`container_instances`), Cloudflare Containers with the Worker in front
+//! (`cloudflare`) and a Kubernetes Deployment with its Service
 //! (`kubernetes`). Never absorbs: building or pushing the image (`cloud/Containerfile`), calling a host's API, or
 //! secrets (the host keeps them; a file here never holds one).
 //!
@@ -20,6 +21,7 @@
 
 mod app;
 pub mod cloud_run;
+pub mod cloudflare;
 pub mod container_instances;
 pub mod ecs;
 pub mod fly;
