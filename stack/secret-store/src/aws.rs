@@ -1,9 +1,9 @@
 //! AWS Secrets Manager: the `GetSecretValue` call.
 //!
 //! Owns: `Config` (region and keys), `Store`, the request it signs with
-//! `object_store::sigv4`, and reading the answer. Finding the keys is the
-//! caller's part: a server on AWS gets its own from the environment or the
-//! metadata service, and they change every few hours.
+//! `object_store::sigv4`, and reading the answer. The keys of a container's
+//! role are `Credentials::of_task_role`, which are renewed while the store
+//! is used. Other keys are the caller's part.
 
 use crate::exchange::Place;
 use crate::{base64, Error, Secret, Version};
@@ -23,7 +23,8 @@ pub struct Config {
     /// Such as `"us-east-1"`.
     pub region: String,
     pub credentials: Credentials,
-    /// The third part of temporary keys, which a role gives. Keys of a user have none.
+    /// The third part of temporary keys, for `credentials` without a token of
+    /// their own. Keys of a user have none.
     pub session_token: Option<String>,
 }
 
@@ -91,12 +92,12 @@ impl Store {
             Header::new("content-type", "application/x-amz-json-1.1"),
             Header::new("x-amz-target", "secretsmanager.GetSecretValue"),
         ];
-        if let Some(token) = &self.config.session_token {
-            headers.push(Header::new("x-amz-security-token", token));
-        }
+        let credentials = self.config.credentials.current().map_err(Error::Keys)?;
+        let given = || self.config.session_token.as_ref().map(|token| Header::new("x-amz-security-token", token));
+        headers.extend(credentials.token_header().or_else(given));
         let mut request = self.place.request("POST", "/")?;
         let signed = sigv4::sign(
-            &self.config.credentials,
+            &credentials,
             "POST",
             "/",
             "",

@@ -106,7 +106,7 @@ rows:
     rust: "async closures and AsyncFn (Rust 1.85)"
     openrattle: "No"
     issue: 225
-    reason: "REFERENCE.md: an async closure can't lend its captures yet, and there is no AsyncFn."
+    reason: "AsyncFn, AsyncFnMut and AsyncFnOnce bounds work (rattle/tests/dialect/async_bounds). REFERENCE.md: an async closure can't lend its captures to its future yet, so one that changes a capture is only AsyncFnOnce."
   - id: lang-macros-by-example
     area: language
     feature: "Macros by example (macro_rules!)"
@@ -153,14 +153,14 @@ rows:
     rust: "union"
     openrattle: "No"
     issue: 228
-    reason: "REFERENCE.md lists union as missing. Needed for some C interop."
+    reason: "A union is defined, made from one field, and read and written by field in unsafe code (tests/dialect/unions). It can't be matched, held by a constant or passed to C by value, and fields of different types must have sizes known where it is declared."
   - id: lang-repr-c
     area: language
     feature: "repr(C) and repr(packed) layouts"
     rust: "#[repr(C)], #[repr(packed)]"
     openrattle: "No"
     issue: 229
-    reason: "REFERENCE.md lists repr(C) and repr(packed) as missing; C and Python interop need repr(C)."
+    reason: "repr(C) works on structs and on enums, and repr(packed) and repr(packed(N)) on structs, tested in rattle/tests/dialect/c_layouts against rustc's sizes and offsets. Still refused: a packed struct with a field aligned to more than N, and a repr(C) enum where a variant's first field needs less alignment than another variant's fields. MIR has no layout rule for either."
   - id: lang-inline-asm
     area: language
     feature: "Inline assembly (asm!) and core::arch intrinsics"
@@ -228,7 +228,7 @@ rows:
     rust: "Reproducible rustc builds"
     openrattle: "No"
     issue: 233
-    reason: "Two machines got the same bytes from source at 163b03906 (rattle/docs/bootstrap-linux.md). It stays No: no test repeats the bootstrap and compares its hash."
+    reason: "Two machines got the same bytes from source at 163b03906 (rattle/docs/bootstrap-linux.md). The weekly bootstrap.yml now builds it twice and compares the bytes. It stays No until that has passed once."
   - id: compiler-llvm-backend
     area: compiler
     feature: "Cross-compile to every Rust target through an LLVM backend (unproved)"
@@ -1592,11 +1592,14 @@ rows:
     area: backend
     feature: "HTTP/3 over QUIC"
     rust: "quinn, h3"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/http3/src/quic/connection.rs, stack/http3/src/quic/places.rs, stack/https/src/h3.rs]
+    test_file: stack/https/src/tests/h3.rs
+    test_name: a_client_gets_the_answers_that_it_would_get_over_http_2
     issue: 273
-    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), and has a connection's IDs, address validation, idle timeout and closing (sections 5.1, 8 and 10). Still missing: the TLS handshake, the connection that joins these parts, and the server's UDP socket."
-    done_steps: [packets and their protection, header compression, frames and requests, acknowledgements and lost packets, streams and their limits, connection IDs and closing]
-    open_steps: [the TLS handshake, the connection that joins the parts, the UDP socket of the server]
+    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), has a connection's IDs, address validation with Retry and tokens, idle timeout and closing (sections 5.1, 8 and 10), and joins these parts with the TLS handshake in one connection, and has the server's side of HTTP/3 on a connection's streams (RFC 9114), tested in memory. stack/https serves the routes of stack/server with it on a UDP socket, tested against curl. A client that moves to another address keeps its connection (RFC 9000 section 9). Not in it: 0-RTT, server push, WebSockets over HTTP/3, a client side, and a run against a browser."
+    achieved_at: 2026-12-22
   - id: server-websocket
     area: backend
     feature: "WebSockets"
@@ -2756,14 +2759,14 @@ rows:
     rust: "#[link(name = ..)], extern \"system\", extern { static X: T; }"
     openrattle: "No"
     issue: 886
-    reason: "REFERENCE.md lists all three as refused."
+    reason: "Statics in extern \"C\" blocks work on x86-64 Linux (tests/ffi/statics). REFERENCE.md lists #[link] and extern \"system\" as refused."
   - id: lang-volatile-global-alloc
     area: language
     feature: "Volatile memory access and a custom global allocator"
     rust: "ptr::read_volatile, #[global_allocator] with GlobalAlloc"
     openrattle: "No"
     issue: 886
-    reason: "REFERENCE.md: read_volatile and GlobalAlloc are refused."
+    reason: "Volatile reads and writes work (rattle/tests/dialect/volatile). GlobalAlloc is still refused."
   - id: lib-net-ipv6-dns
     area: library
     feature: "IPv6 addresses and DNS lookups"
@@ -3595,37 +3598,57 @@ rows:
     area: frontend
     feature: "Progress bar"
     rust: "Rust UI libraries: progress component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/progress.rs]
+    test_file: stack/ui-primitives/src/tests/progress.rs
+    test_name: the_tree_has_a_named_progressbar_with_its_range_and_value
+    achieved_at: 2026-12-23
   - id: ui-spinner
     area: frontend
     feature: "Loading spinner and skeleton"
     rust: "Rust UI libraries: skeleton component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/loading.rs]
+    test_file: stack/ui-primitives/src/tests/loading.rs
+    test_name: a_skeleton_announces_loading_with_one_hidden_line_for_each
+    achieved_at: 2026-12-23
   - id: ui-avatar-badge
     area: frontend
     feature: "Avatar and badge"
     rust: "Rust UI libraries: avatar component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/avatar.rs, stack/ui-primitives/src/badge.rs]
+    test_file: stack/ui-primitives/src/tests/avatar.rs
+    test_name: an_avatar_shows_the_image_and_falls_back_to_initials_when_it_fails
+    achieved_at: 2026-12-23
   - id: ui-breadcrumb
     area: frontend
     feature: "Breadcrumb"
     rust: "Rust UI libraries: breadcrumb component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/breadcrumb.rs]
+    test_file: stack/ui-primitives/src/tests/breadcrumb.rs
+    test_name: the_tree_is_a_named_navigation_with_the_current_page_last
+    achieved_at: 2026-12-23
   - id: ui-pagination
     area: frontend
     feature: "Pagination"
     rust: "Rust UI libraries: pagination component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/pagination.rs]
+    test_file: stack/ui-primitives/src/tests/pagination.rs
+    test_name: the_tree_is_a_named_navigation_with_the_current_page_marked
+    achieved_at: 2026-12-23
   - id: ui-navigation-menu
     area: frontend
     feature: "Navigation menu and sidebar"
@@ -3895,18 +3918,18 @@ rows:
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1426
-    reason: "stack/cloud-jobs works with a queue of Amazon SQS, tested against a test server on one machine. It has never used a real queue."
-    done_steps: [send and receive and delete with a wait that doubles after a failure]
-    open_steps: [a run against a real queue, the queues of the other clouds]
+    reason: "stack/cloud-jobs sends and runs jobs of Amazon SQS, Google Cloud Pub/Sub, Azure Queue Storage and Oracle Cloud Queue, tested against stand-ins on one machine that do what the documentation says. It has never used a real queue."
+    done_steps: [the same calls for the queues of AWS and Google Cloud and Azure and Oracle Cloud, a job that fails comes back after a wait that doubles, a job delivered twice runs once]
+    open_steps: [a run against a real queue in each cloud]
   - id: infra-scheduler
     area: cloud
     feature: "Run a job on a schedule from the cloud"
     rust: "cloud schedulers"
     openrattle: "No"
     issue: 1426
-    reason: "stack/cloud-jobs checks the signed call of Google Cloud Scheduler, tested with calls made on one machine. No real scheduler has ever called it."
-    done_steps: [a forged or foreign call is refused]
-    open_steps: [a run with a job of the real scheduler, the schedulers of the other clouds]
+    reason: "stack/cloud-jobs checks the calls of Google Cloud Scheduler, of an Azure Logic Apps workflow and of an Amazon EventBridge API destination, tested with tokens signed by a key of its own. No real schedule has called it."
+    done_steps: [Google Cloud - the token of Cloud Scheduler, Azure - the token of a workflow with a managed identity, AWS - the shared secret of an API destination or a message in SQS]
+    open_steps: [Google Cloud - a run from a real schedule, Azure - a run from a real workflow, AWS - a run from a real schedule, Oracle Cloud - a scheduled call]
   - id: infra-static-cdn
     area: cloud
     feature: "Publish a static site to storage behind a CDN"
@@ -3922,7 +3945,9 @@ rows:
     rust: "opentelemetry"
     openrattle: "No"
     issue: 1428
-    reason: "Logs are JSON lines and a metrics endpoint exists (cloud-health-metrics); nothing sends them on."
+    reason: "stack/telemetry sends logs and spans and metrics with OTLP over HTTP, tested against a collector on one machine. It has never sent to the monitoring of a cloud."
+    done_steps: [a queue with a limit and one sending thread, lost lines are counted]
+    open_steps: [a run against the monitoring of each cloud]
   - id: infra-deploy-action
     area: cloud
     feature: "Deploy from GitHub Actions to each cloud"
@@ -4145,7 +4170,9 @@ rows:
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1429
-    reason: "DynamoDB only (`stack/cloud-db`). Firestore and Cosmos DB are missing."
+    reason: "stack/cloud-db reads and writes DynamoDB and Firestore and Cosmos DB, tested against test servers on one machine. It has never used a real database."
+    done_steps: [get and put and delete and query for the three databases, writes that fail when the item changed]
+    open_steps: [a run against each real database]
   - id: infra-warehouse
     area: cloud
     feature: "Data warehouses: load rows and run queries"
@@ -4159,9 +4186,14 @@ rows:
     area: cloud
     feature: "AI models hosted by a cloud, called from a server"
     rust: "the cloud SDKs"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ai-models/src/lib.rs, stack/ai-models/src/stream.rs, stack/ai-models/README.md]
+    test_file: stack/ai-models/src/tests.rs
+    test_name: a_recorded_answer_is_read_whole_and_streamed
     issue: 1431
-    reason: "No client yet."
+    reason: "The chat completions API, whole or streamed, tested against answers recorded from vLLM; no answer of a hosted service has been read yet."
+    achieved_at: 2026-12-23
   - id: infra-spanner
     area: cloud
     feature: "Google Cloud: Spanner database"
