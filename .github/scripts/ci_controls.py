@@ -86,8 +86,12 @@ CONTROLS = [
     ("scripts/rattle_refs.py", 'if end not in (".rt", ".antt") or', 'if end not in (".rt",) or',
      "test_rattle_refs", ("test_compiler_a_lemma_module_in_neither_folder", "test_logic_a_module_whose_file_is_gone")),
     # A listener with a name that is dropped lines later goes unseen, as it did in four tests of stack/.
-    ("scripts/free_ports.py", "in sorted(numbers.union(dropped_later(text))):", "in sorted(numbers):",
+    ("scripts/free_ports.py", "in sorted(numbers.union(dropped_later(text), pair_dropped(text))):",
+     "in sorted(numbers.union(pair_dropped(text))):",
      "test_free_ports", ("test_bind_then_drop_on_later_lines_is_refused", "test_a_block_whose_value_is_the_port_is_refused")),
+    # So does one that a helper made, as in two tests of stack/.
+    ("scripts/free_ports.py", "dropped_later(text), pair_dropped(text))", "dropped_later(text))",
+     "test_free_ports", "test_a_listener_from_a_helper_that_is_dropped_is_refused"),
     # A bound kept in a variable goes unseen.
     ("scripts/flaky_tests.py", "if not elapsed and not re.search(", "if not elapsed or not re.search(",
      "test_flaky_tests", "test_a_tight_elapsed_bound_is_refused"),

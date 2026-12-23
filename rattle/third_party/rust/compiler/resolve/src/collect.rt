@@ -98,6 +98,8 @@ pub(crate) struct Collector<'a, 's> {
     is_tested: bool,
     is_rs: bool,
     is_rs_root: bool,
+    /// The year of the file's.
+    edition: u16,
     is_expansion: bool,
     /// Whether the build is for `x86_64-windows`.
     is_windows: bool,
@@ -133,6 +135,10 @@ impl<'a, 's> Collector<'a, 's> {
             is_tested: source.is_tested(outer),
             is_rs: source.extension == Extension::Rs,
             is_rs_root: source.extension == Extension::Rs && source.module == outer.names().root(),
+            edition: source
+                .extension
+                .conditions(&outer.settings.configuration)
+                .edition(),
             is_expansion: source.is_expansion,
             is_windows: outer.is_windows(),
             input: source.file.input(),
@@ -534,7 +540,8 @@ impl<'a, 's> Collector<'a, 's> {
         }
         let mut rules = at(
             name.span(),
-            Macro::new(self.names.root(), written, is_rooted).map_err(Error::Macro),
+            Macro::new(self.names.root(), written, is_rooted, self.edition)
+                .map_err(Error::Macro),
         )?;
         rules.set_home(MacroHome::new(self.source, name.as_str(), written));
         crate::macros::helpers::declare(item, &mut rules)?;
