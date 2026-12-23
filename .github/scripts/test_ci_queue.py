@@ -168,8 +168,10 @@ def fill(template, context):
     return re.sub(r"\$\{\{(.*?)\}\}", lambda m: shown(Expression(m[1], context).value()), template)
 
 
-def group_of(text, context):
-    """(group, cancels a run in progress) of a workflow for one event."""
+def group_of(text, context, job=None):
+    """(group, cancels a run in progress) of a workflow, or of one job in it, for one event."""
+    if job:
+        text = f"jobs:\n  {job}:\n{jobs(text)[job]}"
     group, cancel = concurrency(text)
     return fill(group, context), fill(cancel, context) == "true"
 

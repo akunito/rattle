@@ -62,7 +62,7 @@ class Groups(unittest.TestCase):
         self.assertRegex(job, r"(?m)^    timeout-minutes: \d+$")
         # One sweep runs and one waits: the sweep cannot fill the queue itself.
         for how in (event("schedule"), event("workflow_run"), event("workflow_dispatch")):
-            self.assertEqual(group_of(sweep, how), ("ci-sweep", False))
+            self.assertEqual(group_of(sweep, how, "sweep"), ("ci-sweep", False))
 
 
 if __name__ == "__main__":
