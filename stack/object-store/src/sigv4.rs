@@ -18,9 +18,11 @@
 //! the AWS documentation where the values are ones we are sure of (marked in
 //! comments), and against self-computed values otherwise.
 //!
-//! The secret key is never printed: the `Debug` of `Credentials` hides it.
+//! The secret key and the token of temporary keys are never printed: the
+//! `Debug` of `Credentials` hides them.
 
 use crate::encode::{encode_query, Param};
+use crate::role::Role;
 use crypto::{hmac_sha256, sha256};
 
 /// The algorithm identifier used in SigV4.
@@ -33,19 +35,38 @@ pub const TERMINATOR: &str = "aws4_request";
 /// included in the signature.
 pub const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 
+/// The payload hash of a request with no body: the SHA-256 of nothing. The sign-in tokens of AWS databases are presigned
+/// with it.
+pub const EMPTY_PAYLOAD: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
 /// The length of a SHA-256 digest in bytes.
 pub const DIGEST_LEN: usize = 32;
 
-/// Access key ID and secret access key. The secret is kept out of `Debug`.
+/// Access key ID and secret access key, and the token that temporary keys
+/// have as a third part. The last two are kept out of `Debug`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     pub access_key: String,
     secret_key: String,
+    session_token: Option<String>,
+    /// Where `current` finds the keys, if they are a role's.
+    pub(crate) role: Option<Role>,
 }
 
 impl Credentials {
     pub fn new(access_key: &str, secret_key: &str) -> Credentials {
-        Credentials { access_key: access_key.to_string(), secret_key: secret_key.to_string() }
+        Credentials { access_key: access_key.to_string(), secret_key: secret_key.to_string(), session_token: None, role: None }
+    }
+
+    /// Temporary keys: the same with the token that came with them.
+    pub fn with_token(self, token: &str) -> Credentials {
+        Credentials { session_token: Some(token.to_string()), ..self }
+    }
+
+    /// The header that a request with temporary keys needs: give it to `sign`
+    /// and send it. `presign` adds the token by itself.
+    pub fn token_header(&self) -> Option<Header> {
+        self.session_token.as_ref().map(|token| Header::new("x-amz-security-token", token))
     }
 
     /// The secret key, for signing. Not exposed through `Debug`.
@@ -56,10 +77,12 @@ impl Credentials {
 
 impl std::fmt::Debug for Credentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // The secret key is never printed.
+        // The secret key and the token are never printed.
         f.debug_struct("Credentials")
             .field("access_key", &self.access_key)
             .field("secret_key", &"[redacted]")
+            .field("session_token", &self.session_token.as_ref().map(|_| "[redacted]"))
+            .field("of_a_role", &self.role.is_some())
             .finish()
     }
 }
@@ -270,6 +293,23 @@ pub fn presign(
     host: &str,
     expires: u32,
 ) -> Vec<Param> {
+    presign_payload(credentials, method, uri, query, date, region, service, host, expires, UNSIGNED_PAYLOAD)
+}
+
+/// `presign` with the payload hash that the service expects: `UNSIGNED_PAYLOAD`, or `EMPTY_PAYLOAD`.
+#[allow(clippy::too_many_arguments)]
+pub fn presign_payload(
+    credentials: &Credentials,
+    method: &str,
+    uri: &str,
+    query: &[(String, String)],
+    date: &Date,
+    region: &str,
+    service: &str,
+    host: &str,
+    expires: u32,
+    payload_hash: &str,
+) -> Vec<Param> {
     let amz_date = date.amz_date();
     let date_stamp = date.date_stamp();
     let scope = format!("{date_stamp}/{region}/{service}/{TERMINATOR}");
@@ -286,6 +326,9 @@ pub fn presign(
         Param { key: "X-Amz-Expires".into(), value: expires.to_string() },
         Param { key: "X-Amz-SignedHeaders".into(), value: "host".into() },
     ];
+    if let Some(token) = &credentials.session_token {
+        result.push(Param { key: "X-Amz-Security-Token".into(), value: token.clone() });
+    }
 
     // The caller's own parameters are signed too, but not returned: they are in the URL already.
     let mut all_params: Vec<Param> = query
@@ -295,7 +338,7 @@ pub fn presign(
     all_params.extend(result.iter().cloned());
 
     let query_string = encode_query(&all_params);
-    let (canonical, _signed) = canonical_request(method, uri, &query_string, &[host_header], UNSIGNED_PAYLOAD);
+    let (canonical, _signed) = canonical_request(method, uri, &query_string, &[host_header], payload_hash);
     let to_sign = string_to_sign(date, &scope, &canonical);
     let key = signing_key(credentials.secret(), &date_stamp, region, service);
     let signature = hex_digest(&hmac_sha256(&key, to_sign.as_bytes()));

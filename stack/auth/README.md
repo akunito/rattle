@@ -10,6 +10,7 @@ Password hashes, bearer tokens, passkeys, one-time codes, recovery codes and the
 | `jwk` | `KeySet::from_json(text)` reads the public keys a sign-in provider publishes at its `jwks_uri` (RFC 7517) |
 | `id_token` | `verify(&keys, id_token, now, &Expected::new(issuer, client_id, nonce))` checks an OpenID Connect ID token signed with RS256 or ES256 and gives its `subject()` and claims |
 | `providers` | Addresses, scopes and quirks of Google, Apple, Microsoft, GitHub, Facebook, Amazon, X, Discord, LinkedIn and GitLab, each with a link to the provider's own page; `Profile::subject(body)`; `steam_id(claimed_id)` |
+| `steam` | Sign-in with Steam: `start_url` and `read` for a website (OpenID 2.0), the `question()` that Steam has to confirm before `confirmed` gives the id, and the queries and answers of the web API for a session ticket and a player's name; in `steam::scores`, those for achievements, stats and leaderboards. [`openid`](../openid/README.md) makes the requests |
 | `discovery` | `url(issuer)` and `read(text, issuer)`: the same settings for any OpenID Connect provider, from its discovery document. [`openid`](../openid/README.md) makes the requests and joins these parts into a sign-in |
 | `passkey` | `register(client_data, attestation_object, &expected)` gives the `Credential` to store; `sign_in(&credential, client_data, authenticator_data, signature, &expected)` checks a sign-in with it (WebAuthn Level 3) |
 | `otp` | `Totp::default().verify(&secret, code, now, DEFAULT_WINDOW, last_step)` checks a TOTP code (RFC 6238); `hotp`, `hotp_verify` (RFC 4226); `generate_secret(len)`; `uri(issuer, account, &secret, &totp)` writes the `otpauth://totp/` link of a QR code |
@@ -62,14 +63,14 @@ match id_token::verify(&keys, &id_token, now, &expected) {
 | Google | ID token | Two spellings of the issuer |
 | Apple | ID token | The answer comes as a cross-site POST; the secret is a JWT you sign; the name comes once |
 | Microsoft | ID token | One issuer for each organization (`Issuer::PerTenant`) |
-| LinkedIn | ID token | Guide and discovery document name different issuers |
+| LinkedIn | ID token, or its profile address (`LINKEDIN_PERSON`) | Guide and discovery document name different issuers. No nonce and no PKCE on its pages, and no `token_type` in the answer: `oauth::parse_bearer_response` |
 | GitLab | ID token | Your own server: `discovery` |
 | GitHub | profile | Ask for `Accept: application/json`; send a `User-Agent` |
 | Facebook | profile | The secret goes in the address of a GET; the addresses carry a version that expires |
 | Amazon | profile | |
 | X | profile | PKCE required; Basic client authentication; a code lives 30 seconds |
 | Discord | profile | Send a `User-Agent` |
-| Steam | OpenID 2.0 | No OAuth; `steam_id` reads the id, and you have to ask Steam whether the answer is real |
+| Steam | OpenID 2.0 | No OAuth. `steam` checks the answer and gives the id once Steam has confirmed that the answer is its own |
 | Any other | ID token | `discovery` |
 
 ```rust
@@ -191,7 +192,7 @@ let url = oauth::authorization_url("https://server.example.com/authorize", &oaut
     redirect_uri: "https://client.example.com/cb",
     scope: Some("read"),
     state: &state,
-    verifier: &verifier,
+    verifier: Some(&verifier),
     resource: None,                                   // RFC 8707 audience
     nonce: None,                                      // OpenID Connect
     extra: &[],                                       // what one server wants
@@ -202,7 +203,7 @@ let url = oauth::authorization_url("https://server.example.com/authorize", &oaut
 match oauth::check_redirect(&query_from_the_redirect, &state, Some("https://server.example.com/"))? {
     oauth::RedirectResult::Code(code) => {
         // 3. exchange the code at the token endpoint
-        let body = oauth::code_request_body(&code, "my-client", "https://client.example.com/cb", &verifier, None)?;
+        let body = oauth::code_request_body(&code, "my-client", "https://client.example.com/cb", Some(&verifier), None)?;
         // POST `body` to the token endpoint, then:
         let token = oauth::parse_token_response(&response_body)?;
         // use token.access_token; keep token.refresh_token for later
