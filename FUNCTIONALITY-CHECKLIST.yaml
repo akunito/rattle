@@ -106,7 +106,7 @@ rows:
     rust: "async closures and AsyncFn (Rust 1.85)"
     openrattle: "No"
     issue: 225
-    reason: "REFERENCE.md: an async closure can't lend its captures yet, and there is no AsyncFn."
+    reason: "AsyncFn, AsyncFnMut and AsyncFnOnce bounds work (rattle/tests/dialect/async_bounds). REFERENCE.md: an async closure can't lend its captures to its future yet, so one that changes a capture is only AsyncFnOnce."
   - id: lang-macros-by-example
     area: language
     feature: "Macros by example (macro_rules!)"
@@ -153,14 +153,14 @@ rows:
     rust: "union"
     openrattle: "No"
     issue: 228
-    reason: "REFERENCE.md lists union as missing. Needed for some C interop."
+    reason: "A union is defined, made from one field, and read and written by field in unsafe code (tests/dialect/unions). It can't be matched, held by a constant or passed to C by value, and fields of different types must have sizes known where it is declared."
   - id: lang-repr-c
     area: language
     feature: "repr(C) and repr(packed) layouts"
     rust: "#[repr(C)], #[repr(packed)]"
     openrattle: "No"
     issue: 229
-    reason: "REFERENCE.md lists repr(C) and repr(packed) as missing; C and Python interop need repr(C)."
+    reason: "repr(C) works on structs and on enums, and repr(packed) and repr(packed(N)) on structs, tested in rattle/tests/dialect/c_layouts against rustc's sizes and offsets. Still refused: a packed struct with a field aligned to more than N, and a repr(C) enum where a variant's first field needs less alignment than another variant's fields. MIR has no layout rule for either."
   - id: lang-inline-asm
     area: language
     feature: "Inline assembly (asm!) and core::arch intrinsics"
@@ -2760,14 +2760,14 @@ rows:
     rust: "#[link(name = ..)], extern \"system\", extern { static X: T; }"
     openrattle: "No"
     issue: 886
-    reason: "REFERENCE.md lists all three as refused."
+    reason: "Statics in extern \"C\" blocks work on x86-64 Linux (tests/ffi/statics). REFERENCE.md lists #[link] and extern \"system\" as refused."
   - id: lang-volatile-global-alloc
     area: language
     feature: "Volatile memory access and a custom global allocator"
     rust: "ptr::read_volatile, #[global_allocator] with GlobalAlloc"
     openrattle: "No"
     issue: 886
-    reason: "REFERENCE.md: read_volatile and GlobalAlloc are refused."
+    reason: "Volatile reads and writes work (rattle/tests/dialect/volatile). GlobalAlloc is still refused."
   - id: lib-net-ipv6-dns
     area: library
     feature: "IPv6 addresses and DNS lookups"
