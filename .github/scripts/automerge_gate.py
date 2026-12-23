@@ -55,6 +55,7 @@ REASONS = {
     "generated": "the bot's own checklist PR does not match a fresh regeneration",
     "unreadable": "the bot could not read the change",
     "moved": "the PR's head moved while the bot was reading it",
+    "merged-tree": "merged with today's main it breaks a check of the whole tree, such as a link to a file that has moved",
 }
 
 # Reasons that clear up on their own: the bot does not comment about them.
@@ -63,7 +64,7 @@ TRANSIENT = {"off", "main-red", "ci", "too-new", "rate", "state", "moved"}
 REQUIRED_CHECKS = ("ci-ok", "trusted-base")
 PASSING = {"success", "skipped", "neutral"}
 # Checks that report but do not gate, exactly as ci-ok treats them: the
-# Windows lanes are known red until #16/#17, and the landing gate joins ci-ok
+# Windows lanes are known red until #16, and the landing gate joins ci-ok
 # once it has passed three times in a row (#5). Move a name out of here when
 # it joins ci-ok.
 ADVISORY = {"release build (Windows x86-64)", "release build (Windows arm64)",
@@ -171,7 +172,7 @@ def says_something(run, repo):
     """
     return (run.get("event") in ("push", "workflow_dispatch") and run.get("head_branch") == "main"
             and (run.get("head_repository") or {}).get("full_name") == repo
-            and run.get("conclusion") != "cancelled")
+            and run.get("conclusion") not in ("cancelled", "skipped"))
 
 
 def main_runs(page_of, repo, pages=5):
@@ -224,15 +225,18 @@ def verdict(jobs):
     return None if no_machine else "red"
 
 
-def main_red(runs, repo, jobs_of):
-    """True unless the newest run of main in this repo with a verdict is green.
+def main_verdict(runs, repo, jobs_of):
+    """(`green` or `red`, commit) of the newest run of main in this repo with a verdict, or (None, None).
+
+    The one answer to "did main pass?": the merge bot asks it through
+    main_red(), and a push to main is judged from that commit
+    (ci_queue.py passed_base()).
 
     runs: finished workflow runs newest first; jobs_of(run_id) lists a run's
     jobs. A cancelled run says nothing, and neither does one that failed only
     because a machine never came (verdict()): the run before it decides, and
     ci_slots.py pump starts another run on main. A real failure is red until
-    a later run passes. With no verdict in the newest VERDICT_READS runs
-    that could have one, main counts as red: the bot pauses rather than guess.
+    a later run passes.
     """
     reads = 0
     for run in runs:
@@ -243,11 +247,16 @@ def main_red(runs, repo, jobs_of):
         reads += 1
         jobs = jobs_of(run["id"])
         if not any(j.get("name") == "ci-ok" for j in jobs):
-            return run.get("conclusion") != "success"
+            return ("green" if run.get("conclusion") == "success" else "red"), run.get("head_sha")
         said = verdict(jobs)
         if said is not None:
-            return said == "red"
-    return True
+            return said, run.get("head_sha")
+    return None, None
+
+
+def main_red(runs, repo, jobs_of):
+    """True unless main_verdict() is green: with no verdict the bot pauses rather than guess."""
+    return main_verdict(runs, repo, jobs_of)[0] != "green"
 
 
 def merge_result(base, head, cwd=ROOT):
@@ -258,6 +267,48 @@ def merge_result(base, head, cwd=ROOT):
     a revert of a trusted file. The merged tree has no such blind spot.
     """
     return _git(["merge-tree", "--write-tree", "--no-messages", base, head], cwd).split()[0].decode("ascii")
+
+
+# The lists tools/maintainer/land-pr.sh merges by itself when they conflict
+# (test_land_pr.py holds the two in step).
+SELF_MERGING = ("FORK-CHANGES.yaml", "MISTAKES.yaml", "REDTEST-CHECKLIST.yaml")
+PLAIN_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+-]*\Z")
+CONFLICTS_SHOWN = 10
+
+
+def conflicts(base, head, cwd=ROOT):
+    """The files in which merging head into base conflicts, sorted; [] when it
+    merges cleanly. Raises when git cannot answer."""
+    done = subprocess.run(["git", "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only",
+                           "--no-messages", "-z", base, head], cwd=cwd, capture_output=True)
+    if done.returncode == 0:
+        return []
+    # On a conflict git exits 1 and prints the tree's name, then each file that
+    # conflicts. It also exits 1, printing nothing, for a commit it cannot find.
+    fields = done.stdout.split(b"\0")
+    if done.returncode != 1 or not re.fullmatch(rb"[0-9a-f]{40,64}", fields[0]):
+        raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    return sorted({f.decode("utf-8", "surrogateescape") for f in fields[1:] if f})
+
+
+def conflict_text(files):
+    """What the bot tells the author of a pull request that conflicts with
+    main: in which files, and whose move it is. Pure.
+
+    A file name is the author's own text and would be read as Markdown, so
+    only a plain name is shown; the others are counted.
+    """
+    shown = [f for f in files if PLAIN_PATH.match(f)][:CONFLICTS_SHOWN]
+    rest = len(files) - len(shown)
+    lines = [f"- `{f}`" for f in shown] + ([f"- and {rest} more"] if rest else [])
+    text = ("This pull request conflicts with `main` in:\n\n" + "\n".join(lines)
+            + "\n\nGitHub runs no checks on a pull request that conflicts, so nothing here moves until the conflict is gone.\n\n")
+    if all(f in SELF_MERGING for f in files):
+        return text + ("Each of these is a list that the maintainers' landing script merges by itself, so a maintainer "
+                       "can land this as it is, and you don't need to do anything. To start the checks sooner, merge "
+                       "`main` into your branch yourself and push.")
+    return text + ("This one is your move: merge `main` into your branch, resolve the files above, and push. "
+                   "The checks start again on that push.")
 
 
 def collect(base, head, cwd=ROOT, max_files=None):

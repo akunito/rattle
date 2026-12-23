@@ -1,0 +1,138 @@
+# The compiler's own test programs (#1493): each `program_test` of rattle/tests
+# is built without proofs, run, and compared with the status and the output that
+# its BUILD.bazel file asks for. The scripts of rattle/tests/unproved, which test
+# builds of the changed parts of a crate, run too. rattle/tests has no other lane:
+# through Bazel most of these programs are proved as well, which takes more than
+# a free runner has.
+#
+# A free runner cannot build the compiler in one job either. bootstrap.yml does
+# it once a week, in two, and then calls this workflow: that run has the compiler
+# of exactly this commit. It can also be started by hand. On a pull request it
+# runs only when that changes this lane. There the newest compiler in the cache is
+# from an earlier commit, so a program that needs a newer one fails; the job
+# summary says which compiler it was.
+#
+# What it does not run is counted in the job summary, with the reason.
+name: rattle-programs
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - ".github/workflows/rattle-programs.yml"
+      - "rattle/tests/windows/programs/**"
+      - "rattle/tests/windows/std/compare.py"
+      - "rattle/tests/unproved/*.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rattle-programs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Nothing starts for a pull request nobody ran the checks on (pr_box.py).
+  ready:
+    name: the author ran the checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: The base's copy of the box check, never the pull request's own
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Its author ran tools/check.py (the line in the description)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B base/.github/scripts/pr_box.py "$PR"
+
+  programs:
+    needs: ready
+    name: rattle/tests programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
+        run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
+      # Only restored here: bootstrap.yml saves it, under the sources it was built from.
+      - name: Restore the compiler that bootstrap.yml built
+        id: compiler
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/rattle
+          key: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
+          restore-keys: compiler-${{ runner.os }}-
+      - name: Say which compiler it is
+        id: compiler_state
+        env:
+          EVENT: ${{ github.event_name }}
+          EXACT: ${{ steps.compiler.outputs.cache-hit }}
+          MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}
+        run: |
+          if [ -x rattle/build/rattle ]; then
+            if [ "$EXACT" = true ]; then
+              echo "The compiler was built from these sources (\`$MATCHED\`)." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "The compiler was built from earlier sources (\`$MATCHED\`). The library and the programs are this commit's, so one that needs a newer compiler fails." >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          fi
+          echo "No compiler is cached (bootstrap.yml fills the cache), so no program ran." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EVENT" = pull_request ]; then
+            echo "::notice::no cached compiler: no program of rattle/tests ran"
+            echo "cold=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::no cached compiler: no program of rattle/tests ran"
+            exit 1
+          fi
+      # `-` is the Windows linker, which a build for Linux does not use.
+      - name: Build and run the programs
+        if: steps.compiler_state.outputs.cold != 'true'
+        env:
+          FOLDERS: arrays,buffer_lists,config,dialect,expansion,ffi,files,first_programs,language,library,main,panic,programs,prover,random,unproved
+        run: |
+          python3 -B rattle/tests/windows/programs/build.py --linux --jobs 4 --folders "$FOLDERS" \
+            rattle/build/rattle - rattle "$RUNNER_TEMP/programs"
+      - name: Compare them with what their tests ask for
+        if: steps.compiler_state.outputs.cold != 'true'
+        run: |
+          cd "$RUNNER_TEMP/programs"
+          status=0
+          python3 -B "$GITHUB_WORKSPACE/rattle/tests/windows/std/compare.py" manifest.json linux.results "$GITHUB_WORKSPACE/rattle" > compared.txt || status=$?
+          cat compared.txt
+          for log in logs/*.txt; do
+            [ -f "$log" ] && { echo "::group::$log"; tail -n 30 "$log"; echo "::endgroup::"; }
+          done
+          {
+            echo "## $(tail -n 1 compared.txt)"
+            echo
+            echo '````text'
+            grep '^FAIL' compared.txt || true
+            echo "Not run, and why:"
+            grep '^skip' compared.txt | cut -d' ' -f3- | sort | uniq -c | sort -rn
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Build the changed parts of a crate
+        if: ${{ !cancelled() && steps.compiler_state.outcome == 'success' && steps.compiler_state.outputs.cold != 'true' }}
+        run: |
+          set -o pipefail
+          bash rattle/tests/unproved/run.sh rattle/build/rattle "$RUNNER_TEMP/unproved" | tee unproved.txt
+          { echo; echo "rattle/tests/unproved: $(tail -n 1 unproved.txt)."; } >> "$GITHUB_STEP_SUMMARY"

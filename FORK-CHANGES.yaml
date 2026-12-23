@@ -2,13 +2,16 @@
 # .github/scripts/fork_changes.py checks this list against the real diff from upstream (CI and the pre-push hook).
 # Each entry under files is one line of JSON, so two pull requests that add entries merge by keeping both lines.
 # A file may have several rows, one reason each: add a row of your own, and leave the rows that are there alone.
+# A pull request may put its rows in a file of its own, fork-changes/NAME.yaml (the line `files:`, then rows like
+# the ones here), and leave this file alone: rows added at the end here conflict with every other open pull request
+# that adds some, and two files with different names never conflict. The check reads all of them as one list.
 schema: fork-changes-v1
 document: FORK-CHANGES
 title: What this fork changes in upstream's files
 purpose: "Open Rattle adds files freely, but every file it edits, renames or deletes from anthropics/rattle (https://github.com/anthropics/rattle) is listed here with the reason. Each one can conflict when we merge upstream, and Apache 2.0 section 4(b) asks that changed files say so."
 rules:
   wrap-dont-edit: Prefer a new file to an edit of an upstream file.
-  same-pr: "An edit, rename or delete of an upstream file adds an entry here in the same PR."
+  same-pr: "An edit, rename or delete of an upstream file adds an entry in the same PR: here, or in a file of the PR's own, fork-changes/NAME.yaml, named after its branch."
   add-dont-rewrite: "A second edit of a file adds a second row with its own reason; rewriting a row that is there makes every other open PR that touches it conflict. The check refuses a reason said twice for one file."
   drop-when-upstream-takes-it: When upstream takes one of these changes, the entry goes away.
   check: python3 -B .github/scripts/fork_changes.py refs/upstream/main
@@ -54,6 +57,18 @@ files:
   - {"path": "antt/crates/antt-elab/src/matter/not_yet_supported.rs", "change": "edited", "why": "`unfold-in-uses-a-recursive-call` now names only the calls a form cannot be lifted over (#31)"}
   - {"path": "antt/crates/antt-elab/src/session/below.rs", "change": "edited", "why": "Windows: hold a folder of parts open by its file id (`antt-process-sys`), so that a folder that a step replaced is seen there as on Unix (#16)"}
   - {"path": "antt/crates/antt-values/src/bitset.rs", "change": "edited", "why": "Test `BitSet::add_up` at word and iteration widths"}
+  - {"path": "antt/crates/antt-bytes/src/bytes.rs", "change": "edited", "why": "Refuse a number that does not fit 64 bits instead of wrapping it (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-bytes/src/wire.rs", "change": "edited", "why": "Refuse a number that does not fit its width instead of wrapping it (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-text/src/wire.rs", "change": "edited", "why": "Refuse a number that does not fit 64 bits instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-tree/src/bytes.rs", "change": "edited", "why": "Refuse a number that does not fit 64 bits instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-values/src/globals/load.rs", "change": "edited", "why": "Refuse a number that does not fit 128 bits instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-elab/src/second_reading.rs", "change": "edited", "why": "Refuse a length that does not fit `usize` instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/kernels/proved/src/books.rs", "change": "edited", "why": "Give no rank for a number that does not fit 128 bits instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-formats/src/head.rs", "change": "edited", "why": "Refuse a second header line of a kind that a file has once instead of letting it replace the first (anthropics/rattle#1451)"}
+  - {"path": "antt/crates/antt-formats/src/rows.rs", "change": "edited", "why": "Refuse a number in an interface that does not fit its type instead of cutting it down (anthropics/rattle#1452)"}
+  - {"path": "antt/crates/antt-formats/src/parts/index.rs", "change": "edited", "why": "`marks_of` refuses a level count that does not fit its 24 bits instead of cutting it down (anthropics/rattle#1452)"}
+  - {"path": "antt/crates/antt-elab/src/artifact.rs", "change": "edited", "why": "Pass on the refusal of an interface's `takes` that does not fit 32 bits (anthropics/rattle#1452)"}
+  - {"path": "antt/crates/antt-elab/src/carried/shelf.rs", "change": "edited", "why": "Pass on the refusal of `marks_of` (anthropics/rattle#1452)"}
   - {"path": "antt/crates/antt-values/src/raw.rs", "change": "edited", "why": "Windows: the five memory calls over `VirtualAlloc`, behind the code that Unix runs; a test in steps of 64 KiB; `Words` and `Cells` reserve their whole range there and commit it as they grow (#16)"}
   - {"path": "antt/docs/overview.md", "change": "edited", "why": "Say this fork takes contributions and describe the macOS cache and process memory limit"}
   - {"path": "antt/crates/antt-core/tests/core/shown.rs", "change": "edited", "why": "Skip the `/dev/full` case off Linux: macOS and Windows have none"}
@@ -760,6 +775,150 @@ files:
   - {"path": "antt/crates/antt-core/src/files.rs", "change": "edited", "why": "Read a GNU archive that starts with a symbol index (anthropics/rattle#1455)"}
   - {"path": "antt/crates/antt-core/tests/core/forged.rs", "change": "edited", "why": "Tests for a GNU archive's symbol index, leading or misplaced (anthropics/rattle#1455)"}
   - {"path": "antt/docs/core-checker.md", "change": "edited", "why": "Say that an archive's leading symbol index is not read (anthropics/rattle#1455)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Volatile reads and writes are supported (#886); statics in `extern` blocks are supported (#886 statics); #228 unions are no longer missing; AsyncFn, AsyncFnMut and AsyncFnOnce, and their limits (#225); what `repr(C)` and `repr(packed)` accept (#229)"}
+  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "AsyncFn bounds (#225); `repr(packed)` is no longer listed as missing (#229); #228 unions are no longer missing"}
+  - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`packed` and `packed(N)` in a `repr` (#229)"}
+  - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "errors for a `packed` enum, `packed` with `align` and two `packed`s, and `repr(C)` alone doesn't allow written discriminants beside fields (#229); refuses a static outside `extern \"C\"`, or with a value (#886 statics); #228 which unions are not supported yet"}
+  - {"path": "rattle/compiler/resolve/src/headers.rt", "change": "edited", "why": "the header of a foreign static (#886 statics); export `own_layout` (#229)"}
+  - {"path": "rattle/compiler/resolve/src/headers/lang.rt", "change": "edited", "why": "#228 resolves a union as a struct whose fields share one place; the three AsyncFn lang items are traits with a tuple parameter (#225)"}
+  - {"path": "rattle/compiler/resolve/proofs/Invariants.antt", "change": "edited", "why": "#228 lists the invariant of `push_union`"}
+  - {"path": "rattle/compiler/typeck/src/checker/calls/function_values.rt", "change": "edited", "why": "#1165 one body's uses of a function's name share a closure type"}
+  - {"path": "rattle/compiler/types/lang_items/src/expected.rt", "change": "edited", "why": "#228 a variant can be a union, and the lang item `union_from`; how the three AsyncFn traits have to be declared (#225)"}
+  - {"path": "rattle/compiler/types/proofs/Answers/Items.antt", "change": "edited", "why": "#228 a variant can be a union, and the lang item `union_from`; the three AsyncFn lang items (#225)"}
+  - {"path": "rattle/compiler/types/proofs/Answers/Lang.antt", "change": "edited", "why": "#228 a variant can be a union, and the lang item `union_from`; the three AsyncFn lang items (#225)"}
+  - {"path": "rattle/compiler/types/specs/Closure/Mentions.antt", "change": "edited", "why": "a case for `Implementation.Address` (#886 statics); #228 a variant can be a union, and the lang item `union_from`; the three AsyncFn lang items (#225)"}
+  - {"path": "rattle/compiler/types/specs/Formats/LangLangItem.antt", "change": "edited", "why": "#228 a variant can be a union, and the lang item `union_from`; the three AsyncFn lang items (#225)"}
+  - {"path": "rattle/compiler/types/specs/Tags/LangLangItem.antt", "change": "edited", "why": "#228 a variant can be a union, and the lang item `union_from`; the three AsyncFn lang items (#225)"}
+  - {"path": "rattle/compiler/types/src/closed.rt", "change": "edited", "why": "#228 a variant can be a union, and the lang item `union_from`; the three AsyncFn lang items (#225)"}
+  - {"path": "rattle/compiler/types/src/lang.rt", "change": "edited", "why": "#228 a variant can be a union, and the lang item `union_from`; the three AsyncFn lang items (#225)"}
+  - {"path": "rattle/compiler/typeck/src/message.rt", "change": "edited", "why": "the words for a foreign static (#886 statics); #228 errors for making and matching a union"}
+  - {"path": "rattle/compiler/types/proofs/Answers/Item/Signature.antt", "change": "edited", "why": "the answer for the tag of `Implementation::Address` (#886 statics)"}
+  - {"path": "rattle/compiler/types/src/item/members.rt", "change": "edited", "why": "`is_address` (#886 statics)"}
+  - {"path": "rattle/compiler/types/src/item/signature.rt", "change": "edited", "why": "`Implementation::Address`, a foreign static (#886 statics)"}
+  - {"path": "rattle/tests/errors/foreign/blocks.stderr", "change": "edited", "why": "new messages (#886 statics)"}
+  - {"path": "rattle/third_party/rust/compiler/typeck/src/checker/calls.rt", "change": "edited", "why": "a use of a foreign static is a read through its address (#886 statics)"}
+  - {"path": "rattle/third_party/rust/compiler/typeck/src/checker/structs.rt", "change": "edited", "why": "#228 checks making a union and reading its fields"}
+  - {"path": "rattle/compiler/backend/abi/ffi/README.md", "change": "edited", "why": "enums with a `repr(C)` may cross (#229); says how a static of an `extern \"C\"` block works (#886 statics)"}
+  - {"path": "rattle/compiler/cli/src/messages/compile.rt", "change": "edited", "why": "messages for a `repr` whose layout MIR can't give (#229); #228 unions are no longer an unsupported feature of the parser"}
+  - {"path": "rattle/compiler/syntax/specs/Internal/Tests.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/lemmas/Grammar/Items.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/lemmas/Grammar/Depth/Items.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/proofs/Answers/Parser/Items.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/specs/Grammar/Items.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/specs/Internal/Productions/Items.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/src/parser/items.rt", "change": "edited", "why": "#228 parses a union and shows it in the syntax views"}
+  - {"path": "rattle/compiler/syntax/tests/src/items.rt", "change": "edited", "why": "#228 a test of parsing a union"}
+  - {"path": "rattle/compiler/backend/abi/ffi/adapters/src/code.rt", "change": "edited", "why": "a foreign static is a routine that gives its address (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/adapters/src/lib.rt", "change": "edited", "why": "lists the statics with the functions (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/crossing.rt", "change": "edited", "why": "`Role::Address`, a function that gives a static's address (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/lib.rt", "change": "edited", "why": "checks and names foreign statics (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/c.rt", "change": "edited", "why": "#228 refuses a union passed to or from foreign code by value"}
+  - {"path": "rattle/compiler/proving/prover/src/theorem/foreign.rt", "change": "edited", "why": "no verdict for a program that names a foreign static (#886 statics)"}
+  - {"path": "rattle/compiler/resolve/src/collect/foreign.rt", "change": "edited", "why": "collects the statics of an `extern \"C\"` block (#886 statics)"}
+  - {"path": "rattle/compiler/driver/src/outputs.rt", "change": "edited", "why": "#228 finds the field of a union that an error is about"}
+  - {"path": "rattle/third_party/rust/compiler/syntax/specs/Grammar/Expressions.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/routines.rt", "change": "edited", "why": "the routine that reads a static's address from the import table (#886 statics)"}
+  - {"path": "rattle/compiler/driver/src/lib.rt", "change": "edited", "why": "it exports `Misfit` (#229)"}
+  - {"path": "rattle/compiler/types/src/lib.rt", "change": "edited", "why": "#228 a variant can be a union, and the lang item `union_from`"}
+  - {"path": "rattle/compiler/lower/order/src/lib.rt", "change": "edited", "why": "#228 sizes of types, for the room that a union takes; `mod fitting` (#229)"}
+  - {"path": "rattle/compiler/resolve/src/lib.rt", "change": "edited", "why": "exports `own_layout` (#229)"}
+  - {"path": "rattle/compiler/typeck/src/checker.rt", "change": "edited", "why": "#1165 keeps the closures that stand for function names; #228 a union field needs `unsafe` to be read, and offset 0"}
+  - {"path": "rattle/compiler/typeck/src/checker/closures.rt", "change": "edited", "why": "#1165 makes a closure's type with `closure_type`"}
+  - {"path": "rattle/compiler/typeck/src/error.rt", "change": "edited", "why": "#228 errors for making and matching a union"}
+  - {"path": "rattle/compiler/syntax/src/view/items.rt", "change": "edited", "why": "#228 parses a union and shows it in the syntax views"}
+  - {"path": "rattle/compiler/resolve/src/headers/type_definition/repr.rt", "change": "edited", "why": "`repr(C)` on any enum, `repr(packed)` and `repr(packed(N))` on a struct, and what each asks of the layout (#229); #228 resolves a union as a struct whose fields share one place"}
+  - {"path": "rattle/library/core/src/prelude.rt", "change": "edited", "why": "export the AsyncFn traits (#225)"}
+  - {"path": "rattle/tests/errors/dialect/alignments.stderr", "change": "edited", "why": "Expected text of the message about an unsupported `repr` (#229)"}
+  - {"path": "rattle/third_party/rust/compiler/resolve/src/collect.rt", "change": "edited", "why": "#228 collects a union as a type"}
+  - {"path": "rattle/tests/errors/foreign/blocks.rt", "change": "edited", "why": "its static has a value, which is refused (#886 statics)"}
+  - {"path": "rattle/compiler/syntax/specs/Views.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/typeck/proofs/Invariants.antt", "change": "edited", "why": "#1165 lists the invariant of `as_earlier_forwarder`; #228 lists the invariant of `use_uniquely`"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "#1165 says which types have a `TypeId`; #228 says what unions can and cannot do"}
+  - {"path": "rattle/compiler/resolve/src/resolver/stages.rt", "change": "edited", "why": "#228 resolves a union as a struct whose fields share one place"}
+  - {"path": "rattle/library/core/BUILD.bazel", "change": "edited", "why": "`ptr/unproved.rt` has no contracts (#886)"}
+  - {"path": "rattle/library/core/README.md", "change": "edited", "why": "Volatile accesses, and that they have no contract (#886); what `next_if_map` promises (#881)"}
+  - {"path": "rattle/library/core/src/ptr.rt", "change": "edited", "why": "`mod unproved` for `read_volatile` and `write_volatile` (#886)"}
+  - {"path": "rattle/compiler/traits/src/solver/spelling.rt", "change": "edited", "why": "#1165 passes the item that a body belongs to"}
+  - {"path": "rattle/compiler/traits/src/solver/spelling/template.rt", "change": "edited", "why": "#1165 a function item or a closure of a function with no parameters has a spelling, so it is `Any`"}
+  - {"path": "rattle/compiler/typeck/src/checker/calls/function_names.rt", "change": "edited", "why": "#1165 shares two helpers with function_values.rt"}
+  - {"path": "rattle/compiler/typeck/src/checker/methods/boxing.rt", "change": "edited", "why": "#1165 a new argument of `unwritten_closure`"}
+  - {"path": "rattle/compiler/typeck/src/context/terms.rt", "change": "edited", "why": "#1165 `closure_type` notes which function a closure stands for"}
+  - {"path": "rattle/compiler/types/src/inference.rt", "change": "edited", "why": "#1165 keeps which function each closure stands for"}
+  - {"path": "rattle/library/core/src/any.rt", "change": "edited", "why": "#1165 says which types are `Any`"}
+  - {"path": "rattle/tests/errors/traits/any.rt", "change": "edited", "why": "#1165 a closure of a generic function isn't `Any`"}
+  - {"path": "rattle/tests/errors/traits/any.stderr", "change": "edited", "why": "#1165 a closure of a generic function isn't `Any`"}
+  - {"path": "rattle/compiler/typeck/proofs/Invariants/Checker/Calls/FunctionValues.antt", "change": "edited", "why": "#1165 the invariant of `as_earlier_forwarder`"}
+  - {"path": "rattle/compiler/backend/abi/ffi/adapters/src/pointers.rt", "change": "edited", "why": "a foreign static has no code to point at (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/specs/TheConstants.antt", "change": "edited", "why": "the size of an import's jump, and where its distance is (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/boundary.rt", "change": "edited", "why": "keeps the statics that a program names (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/image.rt", "change": "edited", "why": "defines an address routine for each static (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/table.rt", "change": "edited", "why": "the size of an import's jump, and where its distance is (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Answers/Image.antt", "change": "edited", "why": "a turn of the loop over the statics' names keeps its invariant (#886 statics)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Invariants/Image.antt", "change": "edited", "why": "the invariant of the loop over the statics' names (#886 statics)"}
+  - {"path": "rattle/compiler/lower/lemmas/Lookups/OnItems/Typings.antt", "change": "edited", "why": "a case for `Implementation.Address` (#886 statics)"}
+  - {"path": "rattle/compiler/typeck/src/checker/forms.rt", "change": "edited", "why": "a constant can't name a foreign static (#886 statics)"}
+  - {"path": "rattle/compiler/types/specs/Formats/Items/ItemSignatureImplementation.antt", "change": "edited", "why": "the encoding of `Implementation.Address` (#886 statics)"}
+  - {"path": "rattle/compiler/lower/order/src/simple.rt", "change": "edited", "why": "#228 the layout of a type in another table; `layouts_of` is visible to `mod fitting` (#229)"}
+  - {"path": "rattle/compiler/proving/descriptions/src/data.rt", "change": "edited", "why": "#228 reads the fields of a union as of a struct"}
+  - {"path": "rattle/compiler/proving/statements/src/data/invariants.rt", "change": "edited", "why": "#228 reads the fields of a union as of a struct"}
+  - {"path": "rattle/compiler/proving/statements/src/declared.rt", "change": "edited", "why": "#228 reads the fields of a union as of a struct"}
+  - {"path": "rattle/compiler/resolve/src/collect/checks.rt", "change": "edited", "why": "#228 resolves a union as a struct whose fields share one place"}
+  - {"path": "rattle/compiler/resolve/src/headers/type_definition.rt", "change": "edited", "why": "#228 resolves a union as a struct whose fields share one place; Checks a `packed` and passes the variants to the `repr` check (#229)"}
+  - {"path": "rattle/compiler/resolve/src/macros/helpers.rt", "change": "edited", "why": "#228 resolves a union as a struct whose fields share one place"}
+  - {"path": "rattle/compiler/resolve/src/steps.rt", "change": "edited", "why": "#228 resolves a union as a struct whose fields share one place"}
+  - {"path": "rattle/compiler/resolve/src/steps/derived.rt", "change": "edited", "why": "#228 resolves a union as a struct whose fields share one place"}
+  - {"path": "rattle/compiler/resolve/src/update/file.rt", "change": "edited", "why": "#228 resolves a union as a struct whose fields share one place"}
+  - {"path": "rattle/compiler/syntax/expand/src/derive/projections.rt", "change": "edited", "why": "#228 parses a union and shows it in the syntax views"}
+  - {"path": "rattle/compiler/syntax/lemmas/Grammar/Items/Fields.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/specs/Ast.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/specs/Internal/Meaning.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/specs/Internal/Roles.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/specs/Tags/Form.antt", "change": "edited", "why": "#228 the grammar and views of a union item"}
+  - {"path": "rattle/compiler/syntax/src/error.rt", "change": "edited", "why": "#228 parses a union and shows it in the syntax views"}
+  - {"path": "rattle/compiler/syntax/src/form.rt", "change": "edited", "why": "#228 parses a union and shows it in the syntax views"}
+  - {"path": "rattle/compiler/syntax/src/view/blocks.rt", "change": "edited", "why": "#228 parses a union and shows it in the syntax views"}
+  - {"path": "rattle/compiler/syntax/src/view/items/declarations.rt", "change": "edited", "why": "#228 parses a union and shows it in the syntax views"}
+  - {"path": "rattle/compiler/typeck/src/checker/coercions.rt", "change": "edited", "why": "#228 a union field needs `unsafe` to be read, and offset 0"}
+  - {"path": "rattle/compiler/typeck/src/checker/destructuring.rt", "change": "edited", "why": "#228 a union field needs `unsafe` to be read, and offset 0"}
+  - {"path": "rattle/compiler/typeck/src/checker/operators.rt", "change": "edited", "why": "#228 a union field needs `unsafe` to be read, and offset 0"}
+  - {"path": "rattle/compiler/typeck/src/checker/patterns/fields.rt", "change": "edited", "why": "#228 a union field needs `unsafe` to be read, and offset 0"}
+  - {"path": "rattle/compiler/typeck/src/checker/structs/offsets.rt", "change": "edited", "why": "#228 a union field needs `unsafe` to be read, and offset 0"}
+  - {"path": "rattle/compiler/types/src/definition.rt", "change": "edited", "why": "#228 a variant can be a union, and the lang item `union_from`"}
+  - {"path": "rattle/library/core/src/mem/unproved.rt", "change": "edited", "why": "#228 `union_from` makes a union from one field"}
+  - {"path": "rattle/tests/errors/missing/unions.rs", "change": "deleted", "why": "#228 unions are no longer missing"}
+  - {"path": "rattle/tests/errors/missing/unions.stderr", "change": "deleted", "why": "#228 unions are no longer missing"}
+  - {"path": "rattle/compiler/resolve/proofs/Answers/Resolver/Stages.antt", "change": "edited", "why": "#228 the answer follows `resolve_fields`, now split in two"}
+  - {"path": "rattle/compiler/resolve/proofs/Invariants/Headers/TypeDefinition.antt", "change": "edited", "why": "#228 the invariant of `push_union`"}
+  - {"path": "rattle/compiler/resolve/proofs/Answers/Headers/TypeDefinition.antt", "change": "edited", "why": "#228 the answer for `push_union`"}
+  - {"path": "rattle/compiler/typeck/proofs/Invariants/Checker/Structs.antt", "change": "edited", "why": "#228 declares the module with the invariant of `use_uniquely`"}
+  - {"path": "rattle/library/core/src/lang/rust/slices.rt", "change": "edited", "why": "`strip_circumfix` (#881)"}
+  - {"path": "rattle/library/core/src/num.rt", "change": "edited", "why": "`bool`'s `ok_or` and `ok_or_else` (#881)"}
+  - {"path": "rattle/library/core/src/num/nonzero/unsigned.rt", "change": "edited", "why": "the lowest and highest one, and `bit_width` (#881)"}
+  - {"path": "rattle/library/core/src/ops/flow.rt", "change": "edited", "why": "`break_ok` and `continue_ok` (#881)"}
+  - {"path": "rattle/library/std/src/collections/linked_list.rt", "change": "edited", "why": "`push_front_mut` and `push_back_mut` (#881)"}
+  - {"path": "rattle/library/third_party/rust/core/src/iter/order.rt", "change": "edited", "why": "`next_if_map` and `next_if_map_mut` (#881)"}
+  - {"path": "rattle/library/third_party/rust/core/src/num/signed/dividing.rt", "change": "edited", "why": "the wrapping, overflowing and strict Euclidean forms (#881)"}
+  - {"path": "rattle/library/third_party/rust/core/src/num/unsigned/dividing.rt", "change": "edited", "why": "the wrapping, overflowing and strict Euclidean forms (#881)"}
+  - {"path": "rattle/library/third_party/rust/core/src/time.rt", "change": "edited", "why": "`from_nanos_u128` (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/collections/binary_heap/methods.rt", "change": "edited", "why": "`try_reserve_exact` and `shrink_to` (#881)"}
+  - {"path": "rattle/tests/library/collections/BUILD.bazel", "change": "edited", "why": "a test of rarer methods (#881)"}
+  - {"path": "rattle/tests/library/integers/BUILD.bazel", "change": "edited", "why": "a test of rarer methods (#881)"}
+  - {"path": "rattle/tests/library/iterators/BUILD.bazel", "change": "edited", "why": "a test of rarer methods (#881)"}
+  - {"path": "rattle/tests/library/operators/BUILD.bazel", "change": "edited", "why": "a test of rarer methods (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/lang/rust/collections/binary_heap.rt", "change": "edited", "why": "`try_reserve_exact` and `shrink_to` (#881)"}
+  - {"path": "rattle/library/std/proofs/Collections/Linked/Answers.antt", "change": "edited", "why": "#881 the answer for `LinkedList::push_back_mut`"}
+  - {"path": "rattle/compiler/resolve/src/scope/bound.rt", "change": "edited", "why": "AsyncFn(A) -> R reads as Fn(A) -> R does (#225)"}
+  - {"path": "rattle/compiler/typeck/src/checker/closures/expectations.rt", "change": "edited", "why": "An AsyncFn bound gives a closure its parameters and kind (#225)"}
+  - {"path": "rattle/compiler/typeck/src/context/items.rt", "change": "edited", "why": "Say which Fn trait an AsyncFn trait is for (#225)"}
+  - {"path": "rattle/library/core/src/ops.rt", "change": "edited", "why": "Export the AsyncFn traits (#225)"}
+  - {"path": "rattle/compiler/driver/src/error.rt", "change": "edited", "why": "The error for a `repr` whose layout MIR can't give (#229)"}
+  - {"path": "rattle/compiler/driver/src/passes/demands.rt", "change": "edited", "why": "Refuses a type whose `repr` asks for a layout that isn't MIR's (#229)"}
+  - {"path": "rattle/compiler/traits/src/check.rt", "change": "edited", "why": "Checks the fields of a union (#228)"}
+  - {"path": "rattle/compiler/traits/src/error.rt", "change": "edited", "why": "The error for a union's field that may need a drop (#228)"}
+  - {"path": "rattle/compiler/traits/proofs/Invariants/Check.antt", "change": "edited", "why": "Names the module for a union's fields (#228)"}
+  - {"path": "rattle/compiler/traits/proofs/Invariants.antt", "change": "edited", "why": "Names the module for a union's fields (#228)"}
+  - {"path": "rattle/compiler/driver/src/passes.rt", "change": "edited", "why": "Checks the fields of each union (#228)"}
+  - {"path": "rattle/compiler/traits/proofs/Answers/Check.antt", "change": "edited", "why": "Names the module for a union's fields (#228)"}
   - {"path": "rattle/library/third_party/rust/std/src/sync/mutex/condvar.rt", "change": "edited", "why": "`mod timed` for `wait_timeout`, `wait_timeout_while` and `WaitTimeoutResult` (#1356)"}
   - {"path": "rattle/library/third_party/rust/std/src/sync/mutex.rt", "change": "edited", "why": "Export `WaitTimeoutResult` (#1356)"}
   - {"path": "rattle/library/std/src/sync.rt", "change": "edited", "why": "Export `WaitTimeoutResult` (#1356)"}
@@ -769,3 +928,27 @@ files:
   - {"path": "rattle/library/std/proofs/Invariants.antt", "change": "edited", "why": "Export it (#1356)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "The plain `Condvar` has `wait_timeout` and `wait_timeout_while` (#1356)"}
   - {"path": "rattle/library/std/specs/Allows.antt", "change": "edited", "why": "The timed waits of the plain `Condvar` read the clock (#1356)"}
+  - {"path": "rattle/library/std/src/lang/rust/collections/btree_map.rt", "change": "edited", "why": "Contracts for the Rust dialect's `BTreeMap`: reads in order, first and last, `retain`, `append`, `split_off` and conversions (#235)"}
+  - {"path": "rattle/library/std/src/lang/rust/collections/btree_set.rt", "change": "edited", "why": "Contracts for the Rust dialect's `BTreeSet`, as for its map (#235)"}
+  - {"path": "rattle/library/third_party/hashbrown/std/src/collections/hash_map/loose.rt", "change": "edited", "why": "Contracts for what `LooseMap` does without looking up a key: iterators, `drain`, `clear`, `retain`, `capacity` (#235)"}
+  - {"path": "rattle/library/third_party/hashbrown/std/src/lang/rust/collections/hash_set.rt", "change": "edited", "why": "Contracts for the same methods of the Rust dialect's `HashSet` (#235)"}
+  - {"path": "rattle/library/third_party/rust/std/src/lang/rust/collections/hash_map.rt", "change": "edited", "why": "Contracts for the same methods of the Rust dialect's `HashMap` (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections/Sorted/Map.antt", "change": "edited", "why": "`last_key` is public, for the sets of the Rust dialect (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections.antt", "change": "edited", "why": "`pub mod LooseHeap` and `pub mod LooseSets`: the answers of the Rust dialect's collections (#235)"}
+  - {"path": "rattle/library/third_party/rust/std/src/collections/binary_heap/sifting.rt", "change": "edited", "why": "`sink` says that it keeps the elements (#235)"}
+  - {"path": "rattle/library/third_party/rust/std/src/lang/rust/collections/binary_heap.rt", "change": "edited", "why": "Contracts for the Rust dialect's `BinaryHeap`: which elements it holds; its order still has none (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections/Heap.antt", "change": "edited", "why": "Three lemmas on lists and permutations are public, for the heap of the Rust dialect (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections/Mending.antt", "change": "edited", "why": "`either_first` is public, for the heap of the Rust dialect (#235)"}
+  - {"path": "rattle/library/std/proofs/Collections/Sinking.antt", "change": "edited", "why": "`permutes` is public, for the heap of the Rust dialect (#235)"}
+  - {"path": "rattle/library/std/proofs/Invariants/Heap.antt", "change": "edited", "why": "Loop invariants of the Rust dialect's heap (#235)"}
+  - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Reject a leading plus in size arguments, as antt check does"}
+  - {"path": "antt/crates/antt-core/tests/core/honest.rs", "change": "edited", "why": "Check that all three size options reject a leading plus with exit status 2"}
+  - {"path": "rattle/tests/language/long_tuples/src/main.rt", "change": "edited", "why": "The default of a tuple is that of one with twelve fields, the most that has `Default` (#1493)"}
+  - {"path": "rattle/tests/language/long_tuples/stdout", "change": "edited", "why": "The output of that line (#1493)"}
+  - {"path": "rattle/tests/library/net/BUILD.bazel", "change": "edited", "why": "The test `unix_sockets`: listeners and datagrams named by paths (#1493)"}
+  - {"path": "rattle/compiler/syntax/expand/tests/src/lib.rt", "change": "edited", "why": "The tests of a derived impl's header, `derived_headers` (#113)"}
+  - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "`expand` is shared with the tests of a derived impl's header (#113)"}
+  - {"path": "antt/crates/antt-elab/src/tests/words.rs", "change": "edited", "why": "Exercise instance and instances after spaces, qualified names and similar suffixes"}
+  - {"path": "antt/tools/words/words.json", "change": "edited", "why": "Record the lexer readings of those six instance examples"}
+  - {"path": "antt/tools/antt_words.py", "change": "edited", "why": "Match a whole let or pub before an instance keyword even across extra spaces"}
+  - {"path": "antt/editors/antt.tmLanguage.json", "change": "edited", "why": "Regenerate the TextMate rules for instance and instances"}

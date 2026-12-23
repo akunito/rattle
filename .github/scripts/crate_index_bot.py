@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""The read-only bot of the package index (step 4 of rfcs/0000-package-index.md).
+"""The read-only bot of the package index (step 4 of rfcs/0554-package-index.md).
 
 It runs in the index repository (`openrattleorg/crates-index`), from a workflow that checks this repository out at a
 pinned commit. It reads every open pull request of the index as git data, asks `crate_index.py` (V1 to V3) whether

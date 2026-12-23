@@ -353,6 +353,16 @@ fn the_code_request_body_carries_the_verifier() {
 }
 
 #[test]
+fn the_revocation_request_body() {
+    assert_eq!(revocation_request_body("a&b", "9001", None).unwrap(), "token=a%26b&client_id=9001");
+    assert_eq!(revocation_request_body("token", "id", Some("s=1")).unwrap(), "token=token&client_id=id&client_secret=s%3D1");
+    let long = "a".repeat(MAX_VALUE + 1);
+    for (token, id, secret) in [(long.as_str(), "id", None), ("token", long.as_str(), None), ("token", "id", Some(long.as_str()))] {
+        assert_eq!(revocation_request_body(token, id, secret), Err(Refused::TooLong));
+    }
+}
+
+#[test]
 fn the_refresh_request_body() {
     let body = refresh_request_body("a-refresh-token", "9001", None).unwrap();
     assert_eq!(
@@ -613,4 +623,20 @@ fn debug_prints_neither_the_nonce_nor_the_id_token() {
         parse_token_response(r#"{"access_token":"a","token_type":"b","id_token":"SEEN.id.token"}"#).unwrap();
     let shown = format!("{token:?}");
     assert!(!shown.contains("SEEN") && shown.contains("id_token: \"hidden\""), "{shown}");
+}
+
+#[test]
+fn basic_authorization_encodes_both_parts_and_then_the_pair() {
+    // RFC 6749 section 2.3.1.
+    assert_eq!(basic_authorization("s6BhdRkqt3", "gX1fBat3bV").unwrap(), "Basic czZCaGRSa3F0MzpnWDFmQmF0M2JW");
+    // "a%3Ab:c%20d", "a:%3E" and "a:%3F%3F": each length of padding.
+    assert_eq!(basic_authorization("a:b", "c d").unwrap(), "Basic YSUzQWI6YyUyMGQ=");
+    assert_eq!(basic_authorization("a", ">").unwrap(), "Basic YTolM0U=");
+    assert_eq!(basic_authorization("a", "??").unwrap(), "Basic YTolM0YlM0Y=");
+    assert_eq!(basic_authorization("", "").unwrap(), "Basic Og==");
+    // The standard alphabet of base64, not the one for addresses.
+    assert_eq!(basic_authorization("a", "~~~").unwrap(), "Basic YTp+fn4=");
+    let long = "x".repeat(MAX_VALUE + 1);
+    assert_eq!(basic_authorization(&long, "s"), Err(Refused::TooLong));
+    assert_eq!(basic_authorization("a", &long), Err(Refused::TooLong));
 }

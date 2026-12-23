@@ -440,6 +440,54 @@ class Report(unittest.TestCase):
         self.assertIn("| antt: release build (macOS arm64) | 0 | 1 | 60.0 |", text)
 
 
+class NearLimit(unittest.TestCase):
+    TEXTS = {"antt.yml": "name: antt\njobs:\n  stack:\n    name: stack library tests (part ${{ matrix.part }})\n"
+                         "    timeout-minutes: 30\n  repo:\n    name: repo checks\n    timeout-minutes: 10\n"}
+
+    def near(self, *jobs, path=".github/workflows/antt.yml"):
+        rows = [(dict(run(1), path=path),
+                 [{"name": name, "started_at": ago(60), "completed_at": ago(60 - took), "runner_name": "r",
+                   "steps": [{}], "conclusion": said} for name, took, said in jobs])]
+        return S.near_limit(rows, self.TEXTS, LIMITS)
+
+    def test_a_required_job_over_half_its_limit_is_named(self):
+        found = self.near(("stack library tests (part 1)", 10, "success"), ("stack library tests (part 4)", 16, "success"))
+        self.assertEqual([(n, took, limit) for n, _, took, limit in found], [("antt.yml", 16.0, 30)])
+        self.assertIn("16 of 30 minutes", S.near_limit_text(found, LIMITS))
+
+    def test_a_job_within_half_its_limit_is_not(self):
+        self.assertEqual(self.near(("stack library tests (part 1)", 15, "success"), ("repo checks", 5, "success")), [])
+        self.assertIsNone(S.near_limit_text([], LIMITS))
+
+    def test_a_job_its_limit_ended_counts_and_one_that_failed_does_not(self):
+        self.assertEqual(self.near(("repo checks", 9, "failure")), [])
+        self.assertEqual([took for *_, took, _ in self.near(("repo checks", 10, "cancelled"))], [10.0])
+
+    def test_a_job_of_another_workflow_does_not_count(self):
+        self.assertEqual(self.near(("repo checks", 9, "success"), path=".github/workflows/landing.yml"), [])
+
+    def test_the_required_workflows_have_limits_to_compare(self):
+        for name in S.REQUIRED:
+            blocks = S.job_blocks((WF / name).read_text(encoding="utf-8"))
+            self.assertTrue(blocks and all(S.job_minutes(b) for b in blocks.values()), name)
+
+    def test_the_report_opens_one_issue_for_it(self):
+        made = []
+
+        def api(path, *args, check=True):
+            if "/actions/runs?created" in path:
+                return {"workflow_runs": [dict(done(1, "success"), path=".github/workflows/antt.yml")]}
+            if path.endswith("/runs/1/jobs?per_page=100"):
+                return {"jobs": [{"name": "ci-ok", "started_at": ago(60), "completed_at": ago(56), "runner_name": "r",
+                                  "steps": [{}], "conclusion": "success"}]}
+            if path == "repos/o/r/issues":
+                made.append(args)
+            return [] if path.startswith("repos/o/r/issues?") else {}
+        with contextlib.redirect_stdout(io.StringIO()):
+            S.report("o/r", False, NOW, api)
+        self.assertEqual(sum(f"title={S.CLOSE_TITLE}" in a for a in made), 1)
+
+
 GOOD_TESTS = f"""name: t
 on:
   pull_request:

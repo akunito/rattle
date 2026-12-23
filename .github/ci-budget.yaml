@@ -59,6 +59,9 @@ report_job_reads: 300
 # The report opens an issue for a workflow that failed this many times in a
 # day, outside pull requests, and did not pass once.
 broken_after_failures: 3
+# The report opens an issue for a required job that took more than this share
+# of its time limit. At half, a machine twice as slow still finishes.
+near_limit_percent: 50
 
 # Every workflow file and how it takes machines. ci_slots.py check fails a
 # workflow that is not listed, and one that does not keep to its kind:
@@ -74,7 +77,9 @@ workflows:
   landing.yml: long
   slow-kernel.yml: paths
   codegen-bench.yml: paths
+  models.yml: paths
   crypto-proofs.yml: paths
+  rattle-programs.yml: paths
   platforms.yml: gated
   macos.yml: gated
   windows-tests.yml: own-file

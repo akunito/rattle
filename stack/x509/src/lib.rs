@@ -2,7 +2,7 @@
 //! parser (RFC 5280), and a check of a server's certificate chain. Bytes in,
 //! values out; no input or output, no clock, no files.
 //!
-//! This is the first step of a TLS client's certificate checking (`rfcs/0000-https.md` covers
+//! This is the first step of a TLS client's certificate checking (`rfcs/0398-https.md` covers
 //! the server). A parser comes first because every later check
 //! reads what the parser gives it, and because it handles bytes that a stranger
 //! chose before anything has been checked. The rules it is held to:
