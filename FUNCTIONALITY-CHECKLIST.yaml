@@ -1809,12 +1809,11 @@ rows:
     area: cloud
     feature: "Google Cloud: read and write Cloud Storage from a Rattle server"
     rust: "google-cloud-rust"
-    openrattle: "Yes"
-    origin: fork
-    evidence: [stack/google-storage/src/storage.rs, stack/google-storage/src/token.rs, stack/google-storage/src/service_account.rs, stack/google-storage/README.md]
-    test_file: stack/google-storage/src/tests.rs
-    test_name: an_object_is_put_read_looked_at_and_deleted
-    achieved_at: 2026-12-23
+    openrattle: "No"
+    issue: 1417
+    reason: "stack/google-storage gets and puts and heads and deletes an object, tested against a test server on one machine. It has never stored an object in a real bucket."
+    done_steps: [the four calls with a test, a token from the metadata service or a key file, checksums both ways]
+    open_steps: [a run that stores and reads an object in a real bucket]
   - id: infra-aws
     area: cloud
     feature: "AWS: read and write S3 with signed requests from a Rattle server"
@@ -3801,46 +3800,38 @@ rows:
     area: cloud
     feature: "Message queues: send and receive jobs"
     rust: "the cloud SDKs"
-    openrattle: "Yes"
+    openrattle: "No"
     issue: 1426
-    origin: fork
-    evidence: [stack/cloud-jobs/src/sqs.rs]
-    test_file: stack/cloud-jobs/src/tests.rs
-    test_name: a_job_that_fails_comes_back_after_a_wait_that_doubles
-    achieved_at: 2026-12-23
+    reason: "stack/cloud-jobs works with a queue of Amazon SQS, tested against a test server on one machine. It has never used a real queue."
+    done_steps: [send and receive and delete with a wait that doubles after a failure]
+    open_steps: [a run against a real queue, the queues of the other clouds]
   - id: infra-scheduler
     area: cloud
     feature: "Run a job on a schedule from the cloud"
     rust: "cloud schedulers"
-    openrattle: "Yes"
+    openrattle: "No"
     issue: 1426
-    origin: fork
-    evidence: [stack/cloud-jobs/src/schedule.rs]
-    test_file: stack/cloud-jobs/src/tests.rs
-    test_name: a_forged_scheduled_call_is_refused
-    achieved_at: 2026-12-23
+    reason: "stack/cloud-jobs checks the signed call of Google Cloud Scheduler, tested with calls made on one machine. No real scheduler has ever called it."
+    done_steps: [a forged or foreign call is refused]
+    open_steps: [a run with a job of the real scheduler, the schedulers of the other clouds]
   - id: infra-static-cdn
     area: cloud
     feature: "Publish a static site to storage behind a CDN"
     rust: "community tools"
-    openrattle: "Yes"
+    openrattle: "No"
     issue: 1427
-    origin: fork
-    achieved_at: 2026-12-23
-    evidence: [stack/publish-site/src/lib.rs]
-    test_file: stack/publish-site/src/tests.rs
-    test_name: a_second_run_sends_only_what_changed
+    reason: "stack/publish-site sends a folder to S3-compatible storage, tested against a test server on one machine. It has never completed an upload to a real bucket."
+    done_steps: [only changed files are sent and pages go last, cache headers for hashed files]
+    open_steps: [a run that publishes a site to a real bucket behind a CDN]
   - id: infra-metrics-export
     area: cloud
     feature: "Send logs and metrics to each cloud's monitoring"
     rust: "opentelemetry"
-    openrattle: "Yes"
+    openrattle: "No"
     issue: 1428
-    origin: fork
-    achieved_at: 2026-12-23
-    evidence: [stack/telemetry/src/lib.rs]
-    test_file: stack/telemetry/src/tests.rs
-    test_name: a_collector_receives_logs_spans_and_metrics
+    reason: "stack/telemetry sends logs and spans and metrics with OTLP over HTTP, tested against a collector on one machine. It has never sent to the monitoring of a cloud."
+    done_steps: [a queue with a limit and one sending thread, lost lines are counted]
+    open_steps: [a run against the monitoring of each cloud]
   - id: infra-deploy-action
     area: cloud
     feature: "Deploy from GitHub Actions to each cloud"
