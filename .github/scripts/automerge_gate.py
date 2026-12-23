@@ -275,9 +275,6 @@ def merge_result(base, head, cwd=ROOT):
     return _git(["merge-tree", "--write-tree", "--no-messages", base, head], cwd).split()[0].decode("ascii")
 
 
-<<<<<<< HEAD
-def collect(base, head, cwd=ROOT, max_files=None, max_bytes=None):
-=======
 # The lists tools/maintainer/land-pr.sh merges by itself when they conflict
 # (test_land_pr.py holds the two in step).
 SELF_MERGING = ("FORK-CHANGES.yaml", "MISTAKES.yaml", "REDTEST-CHECKLIST.yaml")
@@ -320,8 +317,7 @@ def conflict_text(files):
                    "The checks start again on that push.")
 
 
-def collect(base, head, cwd=ROOT, max_files=None):
->>>>>>> refs/up/main
+def collect(base, head, cwd=ROOT, max_files=None, max_bytes=None):
     """What merging head into base changes, file by file, read as data.
 
     Returns a list of dicts: path, status, old_mode, new_mode, data (bytes or
