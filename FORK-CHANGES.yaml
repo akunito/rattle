@@ -944,3 +944,5 @@ files:
   - {"path": "rattle/compiler/syntax/expand/proofs/Invariants.antt", "change": "edited", "why": "Names an invariant of `derive(Debug)` for `packed` structs (#229)"}
   - {"path": "rattle/compiler/syntax/expand/proofs/Invariants/BuiltIn/Debug.antt", "change": "edited", "why": "The loops that look for `repr(packed)` (#229)"}
   - {"path": "rattle/compiler/typeck/proofs/Answers/Checker/Structs.antt", "change": "edited", "why": "Names the module about moved fields (#229)"}
+  - {"path": "rattle/compiler/driver/src/passes/failures.rt", "change": "edited", "why": "Lets the check of a struct's fields read their types (#229)"}
+  - {"path": "rattle/compiler/typeck/proofs/Answers/Checker/Calls/FunctionValues.antt", "change": "edited", "why": "The loops of a constructor as a closure also turn values into moved fields (#229)"}
