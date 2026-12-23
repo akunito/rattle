@@ -43,6 +43,7 @@ words:
   - {"word": "docs", "meaning": "Documentation"}
   - {"word": "files", "meaning": "Files served from a folder"}
   - {"word": "foreign", "meaning": "Code from another language"}
+  - {"word": "games", "meaning": "What games share: scores and achievements"}
   - {"word": "gpu", "meaning": "Graphics processing unit"}
   - {"word": "http", "meaning": "HTTP"}
   - {"word": "https", "meaning": "HTTP over TLS"}
