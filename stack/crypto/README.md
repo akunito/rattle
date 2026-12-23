@@ -455,6 +455,7 @@ What the proof does not say, beyond what the SHA-256, ChaCha20 and Poly1305 proo
 | `sha1` | `sha1(bytes) -> [u8;20]`, `Sha1`: `new/update/finish`, `Clone` | FIPS 180-4, RFC 3174. **Here only because HOTP and TOTP (RFC 4226, RFC 6238) are HMAC-SHA-1 by default in every authenticator app. Do not use it for anything new:** two messages with one SHA-1 digest can be made, so it must not sign, identify or commit to anything. Use `sha256` |
 | `hmac` | `HmacSha1`: `new/update/finish/verify`; `hmac_sha1(key, msg) -> [u8;20]` | RFC 2104 with SHA-1, checked against RFC 2202. For one-time codes only, like `sha1`. HMAC does not need collision resistance, so the known attacks on SHA-1 do not forge a tag, but that is no reason to choose it |
 | `hkdf` | `extract`, `expand`, `expand_label` | RFC 5869 and `HKDF-Expand-Label` of TLS 1.3 (RFC 9846, 7.1). An error, not a panic, for a bad length, label or context |
+| `hkdf_sha384` | `expand_label`, `extract`, `expand` | The same with HMAC-SHA-384, for `TLS_AES_256_GCM_SHA384`. Not proved: the proof is of `hkdf` |
 | `pbkdf2` | `pbkdf2_sha256(password, salt, iterations, out)` | RFC 8018, 5.2, any output length. Checked against RFC 7914's vectors. SCRAM's `Hi` and the `auth` crate's password hashes |
 | `ct` | `eq(a, b) -> bool` | Constant-time equality, the one function a crypto library gets wrong most often (timing leaks) |
 | `chacha20` | `block`, `apply` | RFC 8439 sections 2.1 to 2.4; the counter never wraps |
@@ -466,7 +467,7 @@ What the proof does not say, beyond what the SHA-256, ChaCha20 and Poly1305 proo
 | `random` | `fill(buf)`, `array::<N>()` | Bytes from the kernel's generator, all of them or an error: never a short fill, never a fallback. Unix and Windows |
 | `x25519` | `public_key(secret)`, `shared_secret(secret, peer) -> Result` | RFC 7748; limbs mod 2^255 - 19; an error if the result is all zeros (RFC 9846 section 7.4.2). The raw `x25519(k, u)` is private on purpose |
 | `p256` | `SigningKey::from_bytes -> Result`, `public_key()`, `sign(message) -> Signature`; `Signature::to_bytes`, `to_der`, `from_bytes`, `from_der`; `VerifyingKey::from_bytes`, `verify` | ECDSA on P-256 with SHA-256 (FIPS 186-5), nonce by RFC 6979; strict DER and point checks when reading |
-| `rsa` | `PublicKey::from_components(modulus, exponent) -> Result`; `verify_pkcs1_v15(key, hash, message, signature)`, `verify_pss(key, hash, salt_len, message, signature)` | RSA **verification only** (RFC 8017), 2048 to 4096 bits, SHA-256/384/512. Public data: plain code, not constant time (see its module doc). PKCS#1 v1.5 builds the whole encoded message and compares bytes; it never parses the padding. No function panics on any input |
+| `rsa` | `PublicKey::from_components(modulus, exponent) -> Result`, `components()`; `verify_pkcs1_v15(key, hash, message, signature)`, `verify_pss(key, hash, salt_len, message, signature)` | RSA **verification only** (RFC 8017), 2048 to 4096 bits, SHA-256/384/512. Public data: plain code, not constant time (see its module doc). PKCS#1 v1.5 builds the whole encoded message and compares bytes; it never parses the padding. No function panics on any input |
 | `rsa_sign` | `PrivateKey::from_components(modulus, exponent, private) -> Result`, `public_key()`, `sign_pkcs1_v15(hash, message) -> Result` | RSA signatures, PKCS#1 v1.5 only, with the keys that `rsa` takes. No branch and no address depends on the private exponent; each signature is checked before it is given out |
 | `p384` | `VerifyingKey::from_bytes(04 \|\| x \|\| y) -> Result`, `verify(hash, message, der_signature)` | ECDSA on P-384 with SHA-256, SHA-384 or SHA-512, **verification only**. Public data: plain code, not constant time. Strict DER, on-curve check, `r` and `s` in `1..n`. No function panics on any input |
 | `ecdh_p256` | `SecretKey::generate`, `from_bytes`, `public_key() -> [u8;65]`, `shared_secret(peer) -> Result<[u8;32]>` | ECDH on P-256 for the `secp256r1` key share of TLS 1.3 (RFC 9846 sections 4.3.8.2 and 7.4.2): the peer's point is checked (form, range, curve), and a zero secret is refused |
@@ -486,7 +487,9 @@ Run them with `stack/test.sh crypto`. They check:
   keys and messages at the borders of the 64-byte and the 128-byte block;
 - the SHA-256 cases (1 to 3) of RFC 5869, appendix A, and the 255-block limit;
 - the key schedule of RFC 8448, section 3, through `expand_label`, and the bytes
-  of the `HkdfLabel` it builds.
+  of the `HkdfLabel` it builds;
+- HKDF with SHA-384 against values that `make_hkdf_sha384_vectors.py` makes with
+  two other implementations, since no RFC has any.
 
 A pass means the code is correct on these vectors, not that it is proved
 correct. `stack/controls.py` plants a realistic bug for each guard (a wrong

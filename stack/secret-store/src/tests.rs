@@ -10,10 +10,13 @@
 use crate::aws::{Config, Store};
 use crate::{azure, base64, google, oracle, Error, Secret, Version};
 use client::Roots;
+use datetime::zone::Offset;
+use datetime::DateTime;
 use object_store::sigv4::{Credentials, Date};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const KEY: &str = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
 const TOKEN: &str = "EXAMPLE-SESSION-TOKEN";
@@ -90,6 +93,47 @@ fn a_secret_is_read_by_name_and_version() {
         assert!(request.contains(&format!("\r\nx-amz-security-token: {TOKEN}\r\n")), "{request}");
         assert!(request.ends_with(&format!("\r\n\r\n{body}")), "{request}");
     }
+}
+
+/// The keys of a role from a server that gives `answer` once and is gone.
+fn role(status: &str, answer: &str) -> Result<Credentials, object_store::role::Error> {
+    let (address, asked) = serve(status, answer);
+    let full = format!("http://{address}/keys");
+    let credentials = Credentials::of_task_role_with(None, |name| (name == "AWS_CONTAINER_CREDENTIALS_FULL_URI").then(|| full.clone()));
+    assert!(asked.join().unwrap().starts_with("GET /keys HTTP/1.1\r\n"));
+    credentials
+}
+
+/// The answer of such a server, with keys that end in `left` seconds.
+fn role_keys(left: u64) -> String {
+    let end = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + left;
+    let end = DateTime::from_unix(end as i64, 0, Offset::UTC).unwrap().rfc3339();
+    format!(r#"{{"AccessKeyId":"ROLEKEY","SecretAccessKey":"{KEY}","Token":"ROLE-TOKEN","Expiration":"{end}"}}"#)
+}
+
+#[test]
+fn a_secret_is_read_with_the_keys_of_a_role() {
+    let credentials = role("200 OK", &role_keys(3600)).unwrap();
+    let (address, thread) = serve("200 OK", &text_answer());
+    // The token of the role wins over one that is left in the settings.
+    let store = Store::on_this_machine(Config { credentials, ..config() }, address).unwrap();
+    store.get(NAME, Version::Latest).unwrap();
+    let request = thread.join().unwrap();
+    assert!(request.contains("Credential=ROLEKEY/"), "{request}");
+    assert!(request.contains("\r\nx-amz-security-token: ROLE-TOKEN\r\n"), "{request}");
+    assert!(!request.contains(TOKEN), "{request}");
+}
+
+#[test]
+fn a_store_without_keys_of_its_role_sends_nothing() {
+    let credentials = role("200 OK", &role_keys(3)).unwrap();
+    std::thread::sleep(Duration::from_millis(3100));
+    // Nothing listens there, which would be another error.
+    let nobody = SocketAddr::from(([127, 0, 0, 1], 1));
+    let store = Store::on_this_machine(Config { credentials, ..config() }, nobody).unwrap();
+    assert!(matches!(store.get(NAME, Version::Latest), Err(Error::Keys(_))));
+    let refused = Error::Keys(role("403 Forbidden", "").unwrap_err());
+    assert_eq!(refused.to_string(), "the address for the role's keys refused with status 403");
 }
 
 #[test]
@@ -214,7 +258,7 @@ fn plain_http_never_leaves_this_machine() {
     }
 }
 
-const GOOGLE: &str = r#"{"name":"projects/123456789012/secrets/database/versions/7","payload":{"data":"RVhBTVBMRS1QQVNTV09SRA==","dataCrc32c":"1"}}"#;
+const GOOGLE: &str = r#"{"name":"projects/123456789012/secrets/database/versions/7","payload":{"data":"RVhBTVBMRS1QQVNTV09SRA==","dataCrc32c":"3838302237"}}"#;
 const AZURE: &str = r#"{"value":"EXAMPLE-PASSWORD","id":"https://myvault.vault.azure.net/secrets/mysecretname/4387e9f3d6e14c459867679a90fd0f79","attributes":{"enabled":true}}"#;
 const AZURE_ID: &str = "4387e9f3d6e14c459867679a90fd0f79";
 
@@ -277,6 +321,27 @@ fn google_and_azure_refuse_an_answer_about_something_else() {
     assert_eq!(ask_google("200 OK", GOOGLE, "database", Version::Id("8")).0.map(|_| ()), version);
     assert_eq!(ask_azure("200 OK", AZURE, "mysecret", Version::Latest).0.map(|_| ()), secret);
     assert_eq!(ask_azure("200 OK", AZURE, "mysecretname", Version::Id("5")).0.map(|_| ()), version);
+}
+
+#[test]
+fn google_answers_are_held_to_their_checksum() {
+    let ask = |body: &str| ask_google("200 OK", body, "database", Version::Latest).0.map(|secret| secret.text().map(str::to_string));
+    let damaged = Err(Error::BadAnswer("its value does not fit its checksum"));
+    assert_eq!(ask(&GOOGLE.replace("3838302237", "3838302238")), damaged);
+    assert_eq!(ask(&GOOGLE.replace("RVhB", "RVhC")), damaged);
+    // A number that is no text, or no number at all, is not taken for a missing one.
+    assert_eq!(ask(&GOOGLE.replace("\"3838302237\"", "3838302237")), damaged);
+    assert_eq!(ask(&GOOGLE.replace("3838302237", "")), damaged);
+    assert_eq!(ask(&GOOGLE.replace(",\"dataCrc32c\":\"3838302237\"", "")), Ok(Some(PASSWORD.to_string())));
+}
+
+#[test]
+fn a_token_of_google_storage_is_taken() {
+    let tokens = google_storage::Tokens::new(|| Ok((google_storage::Token::new(TOKEN)?, std::time::Duration::from_secs(3600))));
+    let config = google::Config { project: "my-project".to_string(), token: tokens.get().unwrap().text().to_string() };
+    let (address, thread) = serve("200 OK", GOOGLE);
+    google::Store::on_this_machine(config, address).unwrap().get("database", Version::Latest).unwrap();
+    assert!(thread.join().unwrap().contains(&format!("\r\nauthorization: Bearer {TOKEN}\r\n")));
 }
 
 #[test]
@@ -414,6 +479,34 @@ mt1uJbjzacS6Xr0Adnd4xGXxLoWReuHlZElpvVoJEvyXhqw/cOUprQOPs2GP1W5eEA2MeJscXrHiEIGe
     let authorization = format!(r#"Signature version="1",keyId="{KEY_ID}",algorithm="rsa-sha256",headers="{headers}",signature="{signature}""#);
     let head = String::from_utf8(request.head_bytes()).unwrap();
     assert!(head.contains(&format!("\r\nauthorization: {authorization}\r\n")), "{head}");
+}
+
+#[test]
+fn only_a_request_with_a_body_has_it_signed_for_oracle() {
+    use client::request::Request;
+    let signer = oracle::Signer::new(KEY_ID, ORACLE_KEY).unwrap();
+    let key = tls::pem::rsa_key(ORACLE_KEY).unwrap();
+    let start = |method: &str| format!("date: Wed, 23 Dec 2026 08:05:09 GMT\n(request-target): {method} /20210201/queues/q?limit=1\nhost: queue.example:8443");
+    // The digest is that of `{}`, by `shasum -a 256`.
+    let digest = "RBNvo1WzZ4oRRq0W9+hknpT7T8If536DEMBg9hyq/4o=";
+    let more = format!("\ncontent-length: 2\ncontent-type: application/json\nx-content-sha256: {digest}");
+    for (method, names, signed) in [
+        ("GET", "", start("get")),
+        ("DELETE", "", start("delete")),
+        ("POST", " content-length content-type x-content-sha256", start("post") + &more),
+        ("PUT", " content-length content-type x-content-sha256", start("put") + &more),
+    ] {
+        let mut request = Request::new(method, "https://queue.example:8443/20210201/queues/q?limit=1").unwrap();
+        if !names.is_empty() {
+            request = request.body(b"{}");
+        }
+        let head = String::from_utf8(signer.sign(request, 1_798_013_109).unwrap().head_bytes()).unwrap();
+        let signature = base64::encode(&key.sign_pkcs1_v15(crypto::rsa::Hash::Sha256, signed.as_bytes()).unwrap());
+        let field = format!(r#"headers="date (request-target) host{names}",signature="{signature}""#);
+        assert!(head.contains(&field), "{method}: {head}");
+        assert_eq!(head.contains(&format!("x-content-sha256: {digest}\r\n")), !names.is_empty(), "{head}");
+    }
+    assert_eq!(format!("{signer:?}"), "Signer(hidden)");
 }
 
 #[test]

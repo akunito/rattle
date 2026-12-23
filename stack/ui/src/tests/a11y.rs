@@ -146,6 +146,7 @@ fn widget_roles_are_named_and_tabs_say_which_is_selected() {
             el("div", &[("role", "tooltip")], vec![text("Ctrl+S")]),
             el("div", &[("role", "status")], vec![]),
             el("div", &[("role", "alert")], vec![]),
+            el("div", &[("role", "progressbar"), ("aria-label", "Upload")], vec![]),
         ],
     );
     let root = tree(&page);
@@ -164,6 +165,7 @@ fn widget_roles_are_named_and_tabs_say_which_is_selected() {
             (Role::Tooltip, "Ctrl+S", None),
             (Role::Status, "", None),
             (Role::Alert, "", None),
+            (Role::ProgressBar, "Upload", None),
         ]
     );
     let unnamed = el("div", &[], vec![el("li", &[("role", "menuitem")], vec![]), el("b", &[("role", "tab")], vec![])]);

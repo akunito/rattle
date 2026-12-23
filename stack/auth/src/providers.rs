@@ -285,7 +285,10 @@ pub const DISCORD: Provider = Provider {
 };
 
 /// LinkedIn. Its guide names one issuer and its discovery document another, so
-/// both are taken.
+/// both are taken. Neither says that the ID token repeats the nonce, and PKCE is
+/// only for native apps that LinkedIn enabled it for, so `openid` asks
+/// `LINKEDIN_PERSON` who signed in. The token answer in its guide has no
+/// `token_type`: `oauth::parse_bearer_response`.
 /// <https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2>
 /// <https://www.linkedin.com/oauth/.well-known/openid-configuration>
 pub const LINKEDIN: Provider = Provider {
@@ -302,6 +305,11 @@ pub const LINKEDIN: Provider = Provider {
         jwks_uri: "https://www.linkedin.com/oauth/openid/jwks",
     },
 };
+
+/// Where LinkedIn tells who holds an access token, with the same id as in its ID
+/// token. Read on 24 December 2026.
+/// <https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2>
+pub const LINKEDIN_PERSON: Profile = Profile { url: "https://api.linkedin.com/v2/userinfo", id: &["sub"] };
 
 /// GitLab.com. For GitLab on your own server use `discovery` with its address.
 /// <https://docs.gitlab.com/integration/openid_connect_provider/>
@@ -323,9 +331,11 @@ pub const GITLAB: Provider = Provider {
 };
 
 /// Steam's OpenID 2.0 endpoint. OpenID 2.0 is not OpenID Connect: there is no
-/// `client_id`, no code and no token.
+/// `client_id`, no code and no token. Steam's page names
+/// <https://steamcommunity.com/openid/>, whose document named this address as
+/// the endpoint on 23 December 2026.
 /// <https://partner.steamgames.com/doc/features/auth>
-pub const STEAM_ENDPOINT: &str = "https://steamcommunity.com/openid/";
+pub const STEAM_ENDPOINT: &str = "https://steamcommunity.com/openid/login";
 
 /// The 64-bit Steam id in `openid.claimed_id`. Steam's two pages write that
 /// address with `http` and with `https`; both are read.
@@ -337,6 +347,7 @@ pub const STEAM_ENDPOINT: &str = "https://steamcommunity.com/openid/";
 /// before, `openid.signed` lists these fields and `openid.claimed_id`, and
 /// Steam itself answers `is_valid:true` when all the fields are posted back to
 /// `STEAM_ENDPOINT` with `openid.mode` changed to `check_authentication`.
+/// `steam::read` does the checks and `openid::SteamSignIn` asks Steam.
 /// <https://openid.net/specs/openid-authentication-2_0.html#verification>
 /// <https://partner.steamgames.com/doc/features/auth>
 /// <https://steamcommunity.com/dev>
@@ -344,6 +355,11 @@ pub fn steam_id(claimed_id: &str) -> Option<u64> {
     let digits = ["https://steamcommunity.com/openid/id/", "http://steamcommunity.com/openid/id/"]
         .iter()
         .find_map(|start| claimed_id.strip_prefix(start))?;
+    steam_number(digits)
+}
+
+/// A Steam id written as a number.
+pub(crate) fn steam_number(digits: &str) -> Option<u64> {
     // `parse` alone would take "+1" and "01", a second name for one account.
     if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;

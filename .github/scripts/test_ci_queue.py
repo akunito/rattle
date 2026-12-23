@@ -566,6 +566,35 @@ class WhatAPushToMainStarts(unittest.TestCase):
         shared = self.commit({"stack/test.sh": STACK_TEST_SH + "\n"})
         self.outputs("pull_request", "7/merge", base=docs, head=shared)
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+        # A change that brings its own control runs that crate's controls, not all of them.
+        control = self.commit({"stack/controls.py": STACK_CONTROLS.replace('("c", "c/x.rs")', '("a", "a/y.rs"), ("c", "c/x.rs")')})
+        self.outputs("pull_request", "7/merge", base=shared, head=control)
+        self.assertEqual(self.scope(), ("a", "true", "[1]"))
+        runner = self.commit({"stack/controls.py": STACK_CONTROLS + "PER_RUN = 1\n"})
+        self.outputs("pull_request", "7/merge", base=control, head=runner)
+        self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+
+    def move(self, old, new, **files):
+        (self.dir / old).unlink()
+        return self.commit({new: "// the same text\n", **files})
+
+    def test_a_file_moved_out_of_a_crate_still_counts_there(self):
+        base = self.commit({"stack/a/x.rs": "// the same text\n"})
+        self.git("checkout", "-q", "-b", "topic")
+        head = self.move("stack/a/x.rs", "stack/cargo-rattle/x.rs")
+        self.outputs("pull_request", "7/merge", base=base, head=head)
+        self.assertEqual(self.scope(), ("a b", "true", "[1]"))
+        self.git("checkout", "-q", "-b", "other", base)
+        # a's own control goes with the file; b's still plants its bug in a/x.rs.
+        controls = STACK_CONTROLS.replace('("a", "a/x.rs"), ', "")
+        head = self.move("stack/a/x.rs", "stack/c/x.rs", **{"stack/controls.py": controls})
+        self.outputs("pull_request", "7/merge", base=base, head=head)
+        self.assertEqual(self.scope(), ("b c", "true", "[1,2,3,4]"))
+
+    def test_a_file_moved_out_of_antt_on_main_still_counts_there(self):
+        base = self.commit({"antt/a.rs": "// the same text\n"})
+        self.move("antt/a.rs", "docs/a.rs")
+        self.assertEqual(self.outputs(passed=base), {"antt": "true", "stack": "false"})
 
     def test_main_runs_every_control(self):
         self.commit({"stack/c/y.rs": "2"})
