@@ -3,6 +3,9 @@
 
 mod accordion;
 mod alert_dialog;
+mod avatar;
+mod badge;
+mod breadcrumb;
 mod calendar;
 mod carousel;
 mod color_picker;
@@ -12,12 +15,16 @@ mod data_table;
 mod date_picker;
 mod dialog;
 mod hover_card;
+mod loading;
 mod menu;
 mod navigation_menu;
 mod number_field;
+mod pagination;
 mod popover;
+mod progress;
 mod pull_to_refresh;
 mod resizable_panels;
+mod rich_text;
 mod right_to_left;
 mod roving;
 mod scroll_area;
