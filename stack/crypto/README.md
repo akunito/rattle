@@ -455,6 +455,7 @@ What the proof does not say, beyond what the SHA-256, ChaCha20 and Poly1305 proo
 | `sha1` | `sha1(bytes) -> [u8;20]`, `Sha1`: `new/update/finish`, `Clone` | FIPS 180-4, RFC 3174. **Here only because HOTP and TOTP (RFC 4226, RFC 6238) are HMAC-SHA-1 by default in every authenticator app. Do not use it for anything new:** two messages with one SHA-1 digest can be made, so it must not sign, identify or commit to anything. Use `sha256` |
 | `hmac` | `HmacSha1`: `new/update/finish/verify`; `hmac_sha1(key, msg) -> [u8;20]` | RFC 2104 with SHA-1, checked against RFC 2202. For one-time codes only, like `sha1`. HMAC does not need collision resistance, so the known attacks on SHA-1 do not forge a tag, but that is no reason to choose it |
 | `hkdf` | `extract`, `expand`, `expand_label` | RFC 5869 and `HKDF-Expand-Label` of TLS 1.3 (RFC 9846, 7.1). An error, not a panic, for a bad length, label or context |
+| `hkdf_sha384` | `expand_label`, `extract`, `expand` | The same with HMAC-SHA-384, for `TLS_AES_256_GCM_SHA384`. Not proved: the proof is of `hkdf` |
 | `pbkdf2` | `pbkdf2_sha256(password, salt, iterations, out)` | RFC 8018, 5.2, any output length. Checked against RFC 7914's vectors. SCRAM's `Hi` and the `auth` crate's password hashes |
 | `ct` | `eq(a, b) -> bool` | Constant-time equality, the one function a crypto library gets wrong most often (timing leaks) |
 | `chacha20` | `block`, `apply` | RFC 8439 sections 2.1 to 2.4; the counter never wraps |
@@ -486,7 +487,9 @@ Run them with `stack/test.sh crypto`. They check:
   keys and messages at the borders of the 64-byte and the 128-byte block;
 - the SHA-256 cases (1 to 3) of RFC 5869, appendix A, and the 255-block limit;
 - the key schedule of RFC 8448, section 3, through `expand_label`, and the bytes
-  of the `HkdfLabel` it builds.
+  of the `HkdfLabel` it builds;
+- HKDF with SHA-384 against values that `make_hkdf_sha384_vectors.py` makes with
+  two other implementations, since no RFC has any.
 
 A pass means the code is correct on these vectors, not that it is proved
 correct. `stack/controls.py` plants a realistic bug for each guard (a wrong
