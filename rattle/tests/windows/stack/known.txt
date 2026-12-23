@@ -1,0 +1,1 @@
+# What does not work on Windows yet: "CRATE library|why", "CRATE program|why", "CRATE tests|why" or "path::of::the_test|why".

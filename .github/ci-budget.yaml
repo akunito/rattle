@@ -80,6 +80,7 @@ workflows:
   models.yml: paths
   crypto-proofs.yml: paths
   rattle-programs.yml: paths
+  windows-programs.yml: paths
   platforms.yml: gated
   windows-tests.yml: own-file
   stack-cloud.yml: light

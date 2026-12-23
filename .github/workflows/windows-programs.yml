@@ -1,0 +1,148 @@
+# Programs that Rattle built, run on a Windows machine (#294). A Linux job builds
+# them for Windows: the programs of rattle/tests, first_programs included, and the
+# crates of stack/ with their tests. A Windows job runs them. What does not work
+# on Windows yet is listed, each with its reason, in
+# rattle/tests/windows/programs/differences.py and rattle/tests/windows/stack/known.txt;
+# a new failure is an error, and so is a line that is no longer true.
+#
+# A free runner cannot build the compiler, so this uses the newest one that
+# bootstrap.yml put in the cache, as rattle-programs.yml does. On a pull request it
+# may be older than the sources; the job summary says which one it was.
+# Nothing is proved: nothing models Windows yet (rattle/docs/windows.md).
+name: windows-programs
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - ".github/workflows/windows-programs.yml"
+      - "rattle/tests/windows/**"
+      - "rattle/compiler/backend/windows/**"
+      - "rattle/library/os/src/windows/**"
+      - "rattle/library/**.windows.rt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-programs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Nothing starts for a pull request nobody ran the checks on (pr_box.py).
+  ready:
+    name: the author ran the checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: The base's copy of the box check, never the pull request's own
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Its author ran tools/check.py (the line in the description)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B base/.github/scripts/pr_box.py "$PR"
+
+  build:
+    needs: ready
+    name: build for Windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
+        run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
+      # Only restored here: bootstrap.yml saves it, under the sources it was built from.
+      - name: Restore the compiler that bootstrap.yml built
+        id: compiler
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/rattle
+          key: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
+          restore-keys: compiler-${{ runner.os }}-
+      - name: Say which compiler it is
+        env:
+          MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}
+        run: |
+          [ -x rattle/build/rattle ] || { echo "::error::no compiler is cached (bootstrap.yml fills the cache)"; exit 1; }
+          echo "The compiler: \`$MATCHED\`." >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the linker for Windows
+        working-directory: rattle
+        run: |
+          set -euo pipefail
+          source bootstrap/steps.sh
+          mkdir -p "$RUNNER_TEMP/linker"
+          compile "$PWD/build/rattle" "$RUNNER_TEMP/linker" compiler/cli/link_windows
+          link "$PWD/build/rattle" "$RUNNER_TEMP/linker" link_windows
+      - name: Build the programs of rattle/tests
+        run: |
+          python3 -B rattle/tests/windows/programs/build.py --jobs 4 --folders first_programs,programs,library \
+            rattle/build/rattle "$RUNNER_TEMP/linker/link_windows" rattle "$RUNNER_TEMP/programs" | tail -n 30
+      - name: Build the crates of stack
+        run: |
+          python3 -B rattle/tests/windows/stack/build.py --jobs 4 rattle/build/rattle "$RUNNER_TEMP/linker/link_windows" \
+            . "$RUNNER_TEMP/stack"
+      - name: Keep what Windows needs
+        run: |
+          mkdir -p "$RUNNER_TEMP/out/programs" "$RUNNER_TEMP/out/stack"
+          cd "$RUNNER_TEMP/programs"
+          rm -f exe/*.object exe/*.rto
+          mkdir -p cwd inputs
+          echo > cwd/empty
+          cp -r exe cwd inputs manifest.json "$RUNNER_TEMP/out/programs/"
+          cp -r "$RUNNER_TEMP/stack/run/." "$RUNNER_TEMP/out/stack/"
+          tar -C "$RUNNER_TEMP/out" -czf "$RUNNER_TEMP/programs.tar.gz" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-programs
+          path: ${{ runner.temp }}/programs.tar.gz
+          compression-level: 0
+          retention-days: 3
+
+  run:
+    needs: build
+    name: run on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            rattle/tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-programs
+          path: built
+      - name: Unpack them
+        shell: bash
+        run: tar -C built -xzf built/programs.tar.gz
+      - name: Run the programs of rattle/tests
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File rattle\tests\windows\std\run.ps1 "$PWD\built\programs" > results.txt
+          python -B rattle\tests\windows\std\compare.py built\programs\manifest.json results.txt rattle rattle\tests\windows\programs\differences.py > compared.txt
+          $status = $LASTEXITCODE
+          Select-String -Path compared.txt -Pattern '^(FAIL|known)' | ForEach-Object { $_.Line }
+          Get-Content compared.txt | Select-Object -Last 1
+          exit $status
+      - name: Run the tests of the stack
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python -B rattle/tests/windows/stack/run.py --jobs 4 built/stack
