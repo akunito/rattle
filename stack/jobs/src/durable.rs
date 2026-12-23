@@ -163,11 +163,28 @@ impl Durable {
             Err(TryLockError::WouldBlock) => return Err(Error::Locked),
             Err(TryLockError::Error(e)) => return Err(Error::Io(e)),
         }
-        Self::open_locked(path, lock)
+        match Self::open_locked(path) {
+            Ok((file, entries, next_id)) => Ok(Durable {
+                path: path.to_path_buf(),
+                lock,
+                file,
+                entries,
+                next_id,
+                broken: false,
+            }),
+            Err(e) => {
+                // As in `drop`: a child process started at this moment holds
+                // a copy of the handle until its program runs, and with it
+                // the lock.
+                let _ = lock.unlock();
+                Err(e)
+            }
+        }
     }
 
-    /// Opens the file and replays it; `lock` is already held.
-    fn open_locked(path: &Path, lock: File) -> Result<Durable, Error> {
+    /// Opens the file and replays it, with the lock already held. Returns
+    /// the file, its entries and the next id.
+    fn open_locked(path: &Path) -> Result<(File, Vec<Entry>, u64), Error> {
         let mut reader = OpenOptions::new().read(true).write(true).create(true).open(path)?;
         let (entries, next_id, kept) = replay(&mut reader)?;
         // A torn record left in place would sit in front of the next one.
@@ -178,14 +195,7 @@ impl Durable {
         drop(reader);
         sync_directory(path)?;
         let file = OpenOptions::new().append(true).open(path)?;
-        Ok(Durable {
-            path: path.to_path_buf(),
-            lock,
-            file,
-            entries,
-            next_id,
-            broken: false,
-        })
+        Ok((file, entries, next_id))
     }
 
     /// Adds a job and fsyncs it before returning its id. `max_attempts` is
