@@ -19,13 +19,13 @@ scripts:
   crate_site.py: Builds the static package website.
   first_proof.py: Keeps antt/docs/first-proof.md true.
   flaky_tests.py: Refuses a stack test with a tight clock or a temporary folder shared by all tests of its process.
-  floor_docs.py: Fails a floor document that is missing or a rule with no check.
+  floor_docs.py: Fails a floor document that is missing, a rule with no check, or a root document DOCUMENTATION.yaml does not list.
   fork_changes.py: Checks FORK-CHANGES.yaml against the real diff from upstream.
   fork_table.py: Rebuilds the site's fork comparison table.
   free_ports.py: Refuses a test port taken from a dropped listener.
   functionality_checklist.py: Keeps FUNCTIONALITY-CHECKLIST.yaml honest.
   indexnow.py: Tells search engines which site pages changed.
-  md_links.py: Fails a Markdown link to a repo file that is not there.
+  md_links.py: Fails a link, in a Markdown file or a root YAML document, to a repo file or heading that is not there.
   mistakes.py: Fails a MISTAKES.yaml lesson whose guard does not exist.
   model_declaration.py: Fails an AI disclosure that does not name the harness and the exact model.
   model_checks.py: Builds the Lean models of ARM64, PTX and Windows and needs a wrong rule planted in each to fail (models.yml).

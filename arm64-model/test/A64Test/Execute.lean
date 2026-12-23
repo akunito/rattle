@@ -115,6 +115,24 @@ def s7 : State :=
 theorem blThenRet :
     check (runN 2 s7) (fun s => (readReg s 30 == 4) && (s.pc == 4)) = true := by decide
 
+-- RET drops the tag byte of a user address and leaves X30 as it was. With
+-- bit 55 set the target is not a user address and keeps all its bits.
+def retTo (target : Word) : State :=
+  { (initSt 0 |> withCode 0 (encode (.ret 30))) with regs := fun _ => target }
+
+theorem retDropsTag :
+    check (runN 1 (retTo 0x2A00200000000808))
+      (fun s => (s.pc == 0x0000200000000808) && (readReg s 30 == 0x2A00200000000808)) =
+      true := by decide
+
+theorem retDropsOnlyTopByte :
+    check (runN 1 (retTo 0xFF7FFFFFFFFFFFFC)) (fun s => s.pc == 0x007FFFFFFFFFFFFC) = true := by
+  decide
+
+theorem retKeepsKernelAddress :
+    check (runN 1 (retTo 0x2A80200000000808)) (fun s => s.pc == 0x2A80200000000808) = true := by
+  decide
+
 -- B #8 skips the instruction at 4 and runs the MOVZ at 8.
 def s8 : State :=
   (initSt 0)
