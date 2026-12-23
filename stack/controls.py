@@ -3938,7 +3938,7 @@ CONTROLS = [
      "openid_is_asked_for_where_it_is_what_brings_the_id_token"),
     ("auth", "auth/src/providers.rs",
      "if digits.starts_with('0') || ", "if ",
-     "a_steam_id_is_read_only_from_steams_own_address"),
+     ("a_steam_id_is_read_only_from_steams_own_address", "a_ticket_names_a_player_only_when_steam_says_ok")),
     ("auth", "auth/src/providers.rs",
      " || !digits.bytes().all(|b| b.is_ascii_digit())", "",
      "a_steam_id_is_read_only_from_steams_own_address"),
