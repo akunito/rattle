@@ -34,6 +34,14 @@ State: NZCV, 31 general-purpose registers, SP, PC, and two partial maps:
 addresses. `step` yields `none` on a fetch miss or an undecodable word; no
 faults are modelled. An LDR from an unmapped address reads as zero.
 
+`RET` and the effective addresses of loads and stores follow Linux user mode,
+where the top byte of a user address is a tag that the processor drops: with
+bit 55 of the address clear, bits 63 to 56 are zero. With bit 55 set the
+address is not a user address and stays as it is (hardware then faults on the
+fetch or access). A system that turns address tags off keeps the byte, and
+this model does not cover that. A pair with base writeback accesses memory at
+the untagged address while the base register keeps its tag.
+
 Register 31 means what real A64 says for each field. It is SP as the base
 of `LDR`/`STR`/`LDP`/`STP`, as `Rd` or `Rn` of `ADD`/`SUB` immediate or extended
 register (so `MOV` to and from SP), as `Rn` of `ADDS`/`SUBS` immediate or
@@ -67,5 +75,6 @@ when `A64Test` builds, in the style of x86-model's example library.
 
 ## Co-simulation
 
-Not done yet: the model has not been run against ARM64 hardware or Sail-arm.
-Tracked in #7.
+`test/hardware/` replays 40 single instructions recorded on one ARM64
+processor under Linux. A comparison with Sail-arm and a larger hardware run
+are not done yet. Tracked in #7.
