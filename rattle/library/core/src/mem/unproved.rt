@@ -23,6 +23,17 @@ impl<T> MaybeUninit<T> {
     }
 }
 
+/// `U { k: value }`, for a union `U` with a field of type `K`. Its other bytes stay uninitialized.
+#[lang = "union_from"]
+#[inline]
+pub const unsafe fn union_from<U, K>(value: K) -> U {
+    let mut room = MaybeUninit::<U>::uninit();
+    unsafe {
+        ptr::write(room.as_mut_ptr() as *mut K, value);
+        room.assume_init()
+    }
+}
+
 impl<T> ManuallyDrop<T> {
     pub unsafe fn take(slot: &mut Self) -> T {
         unsafe { intrinsics::load::<T>(&**slot) }

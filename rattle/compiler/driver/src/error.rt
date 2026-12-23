@@ -65,6 +65,8 @@ pub enum Error {
     /// A type or a future holds itself by value.
     InfiniteType,
     TypeTooLarge,
+    /// Its `repr` asks for a layout that isn't MIR's.
+    Misfit(field_order::Misfit),
     /// The backend gives no code for the item.
     Refused(codegen::Refusal),
     /// The crate doesn't list the target that code is being made for.
