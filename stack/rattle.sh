@@ -42,6 +42,7 @@ cd "$(dirname "$0")"
 #   rpc: tests::a_client_build_holds_no_server_body (runs rustc) and
 #       form::tests::a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script (runs node),
 #       both with std::process::Command
+#   supervisor: tests::live (6 tests) (starts workers with std::process::Command, as `run`, left out too, does)
 
 # The library does not build. Its dependents are not built either, and are not listed.
 KNOWN_LIBRARY=(

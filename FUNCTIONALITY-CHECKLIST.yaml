@@ -1510,12 +1510,11 @@ rows:
     area: backend
     feature: "A handler that panics gets 500 and the server keeps running"
     rust: "tower-http CatchPanic"
-    openrattle: "Yes"
-    origin: fork
-    evidence: [stack/server/src/lib.rs]
-    test_file: stack/server/src/tests.rs
-    test_name: a_panicking_handler_gets_500
-    achieved_at: 2026-12-20
+    openrattle: "No"
+    issue: 1162
+    reason: "Holds only when the server is built with rustc (a_panicking_handler_gets_500 in stack/server). Rattle does not unwind: a panic aborts the process. stack/supervisor starts it again with the port kept open, but the request gets no 500 and the others in that process are lost."
+    done_steps: ["500 and go on, built with rustc", "a process that dies is replaced, with its port kept open"]
+    open_steps: ["500 for the request that panicked, built with Rattle", "the other requests of the process live on"]
   - id: server-example-app
     area: backend
     feature: "An example app: accounts, a page and a JSON API from the whole stack"

@@ -80,6 +80,7 @@ words:
   - {"word": "session", "meaning": "User sessions and cookies"}
   - {"word": "src", "meaning": "Source"}
   - {"word": "state", "meaning": "App state"}
+  - {"word": "supervisor", "meaning": "A program that starts others and replaces those that die"}
   - {"word": "terminal", "meaning": "A text terminal"}
   - {"word": "tls", "meaning": "TLS"}
   - {"word": "toml", "meaning": "TOML, a configuration file format"}
