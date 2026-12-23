@@ -57,6 +57,9 @@ CONTROLS = [
     # A rule with no check slips through: only refs that are listed get looked at.
     ("scripts/floor_docs.py", "        for k in sorted(body - set(enforcement)):\n", "        for k in sorted(set()):\n",
      "test_floor_docs", "test_a_rule_with_no_check_is_refused"),
+    # A lesson that only our own reader can read passes.
+    ("scripts/mistakes.py", "order_problems(text) + yaml_problems(text)", "order_problems(text)",
+     "test_mistakes", "test_text_another_yaml_reader_refuses_is_named"),
     # A required document that is missing passes.
     ("scripts/floor_docs.py", "            problems.append(f\"{name}.yaml: missing, and every checkout holds it\")\n",
      "            pass\n",
@@ -72,8 +75,14 @@ CONTROLS = [
     ("scripts/floor_docs.py", "for n in sorted(listed - real)]", "for n in sorted(set())]",
      "test_floor_docs", "test_a_listed_script_that_is_gone_is_refused"),
     # A not-planned cell shows a count, as if the work were coming.
-    ("scripts/support_matrix.py", "cells.append([status, note, issue, NOT_PLANNED])", 'cells.append([status, note, issue, "0 of 0 features"])',
+    ("scripts/support_matrix.py", "cells.append([status, note, issue, NOT_PLANNED])", 'cells.append([status, note, issue, "0/0 features"])',
      "test_support_matrix", "test_a_not_planned_cell_says_so_and_counts_nothing"),
+    # Our own work is counted as the original Rattle's.
+    ("scripts/support_matrix.py", 'r["origin"] == "upstream" for r in done', 'r["origin"] != "" for r in done',
+     "test_support_matrix", "test_the_original_rattle_is_counted_by_origin_in_a_table_of_its_own"),
+    # A yellow cell says a word again instead of how many checkpoints are done.
+    ("scripts/support_matrix.py", 'CARRIED = "2/3 checkpoints"', 'CARRIED = "In dev"',
+     "test_support_matrix", "test_the_ui_table_says_where_each_feature_works"),
     # A run whose commit is an open pull request's head is cancelled anyway
     # when that commit also headed a pull request that closed.
     (Q, "            if sha in heads:\n                continue\n",
@@ -120,6 +129,10 @@ CONTROLS = [
     (G, "            if j.get(\"runner_name\") or j.get(\"steps\"):\n                return \"red\"\n",
         "            if j.get(\"runner_name\") and not j.get(\"steps\"):\n                return \"red\"\n",
      "test_automerge_gate", "test_a_job_cut_off_by_its_time_limit_is_red"),
+    # The bot tells its own checklist branch that a first contribution waits for a maintainer
+    # (MISTAKES.yaml bot-greets-its-own-branch).
+    ("scripts/automerge_bot.py", "        if own_branch(raw):\n", "        if False:\n",
+     "test_automerge_gate", "test_the_bots_own_branch_gets_no_first_contribution_note"),
     # One pusher may fill every slot (MISTAKES.yaml own-pushes-crowd-out-contributors).
     (S, 'if own >= limits["author_runs"]:', 'if own > limits["pr_runs"]:',
      "test_ci_slots", "test_one_pusher_starts_no_more_than_their_share"),
@@ -142,9 +155,13 @@ CONTROLS = [
     (S, 'return "no-machine" if cancelled and not failed else "real"', 'return "no-machine" if cancelled else "real"',
      "test_ci_slots", "test_a_run_that_waits_is_told_from_one_that_failed"),
     # The hour-long landing gate starts before the tests passed (MISTAKES.yaml long-job-holds-ci-slots).
-    (S, 'if run is None or held(pr) or pr["head"]["sha"] not in passed or run.get("status") != "completed":',
-        'if run is None or held(pr) or run.get("status") != "completed":',
+    (S, 'if run is None or parked(pr) or pr["head"]["sha"] not in passed or run.get("status") != "completed":',
+        'if run is None or parked(pr) or run.get("status") != "completed":',
      "test_ci_slots", "test_a_long_job_starts_only_after_the_tests_passed"),
+    # The label `hold` parks a pull request's tests and landing gate too, and nothing says so on it.
+    (S, 'if run is None or parked(pr) or pr["head"]["sha"] not in passed or run.get("status") != "completed":',
+        'if run is None or held(pr) or pr["head"]["sha"] not in passed or run.get("status") != "completed":',
+     "test_ci_slots", "test_the_hold_label_stops_merging_and_nothing_else"),
     # Two long jobs run while test runs wait for a machine.
     (S, '(limits["long_jobs"] if tests_wait else limits["long_jobs_idle"])', 'limits["long_jobs_idle"]',
      "test_ci_slots", "test_one_long_job_while_tests_wait"),
@@ -160,6 +177,18 @@ CONTROLS = [
     # The alarm forgets to look at when main last moved (MISTAKES.yaml stalled-merging-unnoticed).
     (S, "    if now - last_merge < limit:\n        return []\n", "    if not prs:\n        return []\n",
      "test_ci_slots", ("test_green_pull_requests_and_no_merge_is_a_stall", "test_the_alarm_is_one_issue_that_opens_and_closes")),
+    # A workflow that also passed now and then is called broken, so the alarm cries wolf
+    # (MISTAKES.yaml a-workflow-failed-every-run-unseen).
+    (S, 'if c["failure"] >= limits["broken_after_failures"] and not c["success"])',
+     'if c["failure"] >= limits["broken_after_failures"])',
+     "test_ci_slots", ("test_a_workflow_that_failed_every_time_is_named", "test_the_report_opens_and_closes_the_issue")),
+    # A pull request's red runs count as a broken workflow.
+    (S, 'if run.get("event") in ("pull_request", "pull_request_target", "dynamic"):', 'if run.get("event") in ("dynamic",):',
+     "test_ci_slots", "test_a_workflow_that_failed_every_time_is_named"),
+    # All new issues share one line again, so the second cancels the first one's greeting.
+    ("workflows/welcome.yml", "  group: welcome-${{ github.event_name }}-${{ github.event.issue.number }}\n",
+     "  group: welcome-${{ github.event_name }}\n",
+     "test_ci_slots", "test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours"),
     # A matrix takes a machine for every part at once again.
     (ANTT, "      max-parallel: 9\n", "",
      "test_ci_slots", "test_the_tree_keeps_to_its_budget"),
@@ -206,6 +235,19 @@ CONTROLS = [
     # The pump starts a run the box holds, line or no line.
     (S, 'return pr_box.problem(pr) is None and pr_box.waits(pr) is None', 'return True',
      "test_ci_slots", "test_a_run_held_by_the_box_starts_once_the_description_is_right"),
+    # Anyone's owner-approved status opens the owner's paths.
+    ("scripts/trusted_base.py", 's.get("context") == APPROVAL and (s.get("creator") or {}).get("id") == owner',
+     's.get("context") == APPROVAL',
+     "test_trusted_base", ("test_an_approval_by_anyone_but_the_owner_counts_for_nothing",
+                           "test_the_owner_takes_an_approval_back_with_a_newer_status")),
+    # The owner's paths need no approval at all.
+    ("scripts/trusted_base.py", "if not approved(statuses(head)):", "if False:",
+     "test_trusted_base", ("test_the_owners_paths_fail_whoever_wrote_the_pr",
+                           "test_an_approval_by_anyone_but_the_owner_counts_for_nothing",
+                           "test_the_owner_takes_an_approval_back_with_a_newer_status")),
+    # The owner's approval stands in for the reason the rest of the trusted base needs.
+    ("scripts/trusted_base.py", "trusted(f, pats) and f not in alone]", "trusted(f, pats) and not alone]",
+     "test_trusted_base", "test_an_approval_does_not_excuse_the_rest_of_the_trusted_base"),
     # Pushes to main cancel the run in progress.
     (ANTT, "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
         "  cancel-in-progress: true\n",
@@ -240,6 +282,7 @@ def run(control):
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(ROOT / "GC.yaml", base / "GC.yaml")  # ci_queue.py reads its limits there
         shutil.copy2(ROOT / "MAINTAINERS", base / "MAINTAINERS")  # pr_box.py asks who is a core maintainer
+        shutil.copy2(ROOT / "MISTAKES.yaml", base / "MISTAKES.yaml")  # test_mistakes.py reads the real file
         (base / "stack").mkdir()
         for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)

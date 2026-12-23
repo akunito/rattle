@@ -307,7 +307,12 @@ impl<'a> Writer<'a> {
                 self.check.push_str(&format!(
                     "_Static_assert(__builtin_offsetof({in_c}, {field}) == {at}, \"the place of {field} in {in_c}\");\n"
                 ));
-                self.check.push_str(&format!("_Static_assert(sizeof((({in_c} *)0)->{field}) == {size}, \"the size of {field} in {in_c}\");\n"));
+                // C has no sizeof for an array without a length, but it has one for its element.
+                let (size, first) = match header.resolve(kind) {
+                    Type::Array(of, None) => (header.layout(of).map_or(0, |(size, _)| size), "[0]"),
+                    _ => (size, ""),
+                };
+                self.check.push_str(&format!("_Static_assert(sizeof((({in_c} *)0)->{field}{first}) == {size}, \"the size of {field}{first} in {in_c}\");\n"));
             }
             if tag.kind == Kind::Struct {
                 at += size;

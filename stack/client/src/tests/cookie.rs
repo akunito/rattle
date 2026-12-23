@@ -238,7 +238,7 @@ fn max_age_expires_the_cookie_at_the_callers_clock() {
 }
 
 #[test]
-fn expires_is_read_as_an_http_date() {
+fn expires_is_read_as_a_cookie_date() {
     // Sun, 06 Nov 1994 08:49:37 GMT is 784111777 seconds after 1970.
     let mut jar = new_jar();
     jar.store("example.com", "/", false, NOW, &["sid=abc; Expires=Sun, 06 Nov 1994 08:49:37 GMT"]);
@@ -255,10 +255,10 @@ fn expires_is_read_as_an_http_date() {
 }
 
 #[test]
-fn expires_accepts_all_three_http_date_formats() {
-    // RFC 9110 section 5.6.7: a recipient of an HTTP-date accepts
-    // IMF-fixdate, obs-date and asctime-date. The three fields below name
-    // the same instant, 784111777 seconds after 1970.
+fn expires_accepts_the_common_cookie_date_formats() {
+    // The cookie-date algorithm finds the fields in each of these orders,
+    // regardless of the day name and zone. All three name the same instant,
+    // 784111777 seconds after 1970.
     let mut jar = new_jar();
     jar.store("example.com", "/", false, NOW, &["fix=1; Expires=Sun, 06 Nov 1994 08:49:37 GMT"]);
     jar.store("example.com", "/", false, NOW, &["obs=1; Expires=Sun, 06 Nov 94 08:49:37 GMT"]);
@@ -270,26 +270,104 @@ fn expires_accepts_all_three_http_date_formats() {
 }
 
 #[test]
-fn an_obs_date_year_follows_the_fifty_year_rule() {
-    // RFC 9110 section 5.6.7: an obs-date two-digit year that appears to
-    // be more than 50 years in the future is the most recent past year
-    // with the same last two digits. With a clock in November 2023, `94`
-    // reads as 1994, already past, so the cookie deletes the one it
-    // replaces instead of being kept until 2094.
+fn a_two_digit_cookie_date_year_follows_the_rfc_rule() {
+    // RFC 6265 section 5.1.1: 70 to 99 mean 1970 to 1999, and 0 to 69 mean
+    // 2000 to 2069. With a clock in November 2023, `94` reads as 1994,
+    // already past, so the cookie deletes the one it replaces.
     let later = 1_700_000_000; // November 2023
     let mut jar = new_jar();
     jar.store("example.com", "/", false, later, &["sid=abc"]);
     jar.store("example.com", "/", false, later, &["sid=x; Expires=Sun, 06 Nov 94 08:49:37 GMT"]);
     assert_eq!(jar.cookies().len(), 0);
-    // A year within 50 years ahead of the clock stays in the future.
+    // `50` is 2050 and stays in the future.
     jar.store("example.com", "/", false, later, &["keep=1; Expires=Sun, 06 Nov 50 08:49:37 GMT"]);
     let keep = jar.cookies().iter().find(|c| c.name == "keep").unwrap();
     assert!(keep.expires.is_some_and(|e| e > later));
 }
 
 #[test]
+fn the_cookie_date_spellings_servers_use_for_deletion_delete_a_cookie() {
+    for date in [
+        "Thu, 01-Jan-1970 00:00:01 GMT",
+        "Thu, 01-Jan-70 00:00:01 GMT",
+        "Thursday, 01-Jan-70 00:00:01 GMT",
+        "thu, 01 jan 1970 00:00:01 gmt",
+        "00:00:01 GMT 1970 Jan Thu 01",
+        // The first year that is a date.
+        "Mon, 01-Jan-1601 00:00:00 GMT",
+    ] {
+        let mut jar = new_jar();
+        jar.store("example.com", "/", false, NOW, &["sid=abc"]);
+        jar.store("example.com", "/", false, NOW, &[&format!("sid=deleted; Expires={date}")]);
+        assert_eq!(jar.cookies().len(), 0, "{date}");
+    }
+}
+
+#[test]
+fn a_cookie_date_is_seconds_since_1970() {
+    for date in [
+        "Wed, 20-Jan-2027 08:00:00 GMT",
+        // Each range of delimiters separates the fields.
+        "Wed~20@Jan_2027\t08:00:00",
+        // The first match of each field wins.
+        "Wed, 20-Jan-2027 08:00:00 GMT 09:30:00 Feb 2030",
+    ] {
+        let mut jar = new_jar();
+        jar.store("example.com", "/", false, NOW, &[&format!("sid=abc; Expires={date}")]);
+        assert_eq!(jar.cookies()[0].expires, Some(1_800_432_000), "{date}");
+    }
+}
+
+#[test]
+fn a_cookie_date_ignores_non_ascii_text_and_time_suffixes() {
+    for (name, date) in [
+        ("emoji", "Wed, 20-Jan-2027 08:00:00 GMT 🍪"),
+        ("adjacent", "Wed, 20-Jan-2027 08:00:00é GMT"),
+        ("suffix", "Wed, 20-Jan-2027 08:00:00x:1 GMT"),
+    ] {
+        let mut jar = new_jar();
+        jar.store("example.com", "/", false, NOW, &[&format!("{name}=1; Expires={date}")]);
+        assert_eq!(jar.cookies()[0].expires, Some(1_800_432_000), "{date}");
+    }
+}
+
+#[test]
+fn the_cookie_date_two_digit_year_boundary_is_69_and_70() {
+    let mut jar = new_jar();
+    jar.store("example.com", "/", false, NOW, &["future=1; Expires=Wed, 01-Jan-69 00:00:00 GMT"]);
+    assert_eq!(jar.cookies()[0].expires, Some(3_124_224_000));
+    let mut jar = new_jar();
+    jar.store("example.com", "/", false, 0, &["past=1; Expires=Thu, 01-Jan-70 00:00:01 GMT"]);
+    assert_eq!(jar.cookies()[0].expires, Some(1));
+}
+
+#[test]
+fn an_invalid_cookie_date_is_ignored() {
+    for date in [
+        "Thu, 01-Jan-1970 GMT",
+        "Thu, 01-Jan 00:00:01 GMT",
+        "Thu, 30-Feb-2027 00:00:01 GMT",
+        "Thu, 01-Jan-2027 24:00:00 GMT",
+        "Thu, 01-Jan-2027 00:60:00 GMT",
+        "Thu, 01-Jan-2027 00:00:60 GMT",
+        "Thu, 01-Jan-2027 01x:00:00 GMT",
+        "Thu, 01-Jan-2027 01:00x:00 GMT",
+        "Thu, 01-Jan-1600 00:00:01 GMT",
+        "Thu, 01-Jan-7 00:00:01 GMT",
+        "Thu, 001-Jan-2027 00:00:01 GMT",
+        "Thu, 00-Jan-2027 00:00:01 GMT",
+    ] {
+        let mut jar = new_jar();
+        jar.store("example.com", "/", false, NOW, &[&format!("sid=abc; Expires={date}")]);
+        assert_eq!(jar.cookies().len(), 1, "{date}");
+        assert_eq!(jar.cookies()[0].expires, None, "{date}");
+        assert_eq!(jar.cookie_header("example.com", "/", false, NOW), Some("sid=abc".to_string()), "{date}");
+    }
+}
+
+#[test]
 fn a_pre_1970_expires_date_deletes_instead_of_becoming_a_session_cookie() {
-    // Wed, 01 Jan 1969 00:00:00 GMT is a valid IMF-fixdate, but before
+    // Wed, 01 Jan 1969 00:00:00 GMT is a valid cookie-date, but before
     // 1970: the cookie is already expired, so it deletes the one it
     // replaces (RFC 6265bis section 5.3) instead of being kept forever
     // as a session cookie.

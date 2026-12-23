@@ -110,10 +110,10 @@ files:
   - {"path": "antt/crates/antt/tests/cli_streams_that_cannot_be_written.rs", "change": "edited", "why": "Skip the `/dev/full` and `ulimit -v` cases on macOS; Windows: leave out the case that needs a shell, and write an editor's URI (#289)"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "`DEVLOOP_SERIAL=1`, so the landing gate fits a 16 GB free runner"}
   - {"path": "antt/docs/README.md", "change": "edited", "why": "Index rows for the macOS build page, the first-proof tutorial and the Windows build id"}
-  - {"path": "antt/devloop.sh", "change": "edited", "why": "a Miri record as `miri.sh` writes it in this tree is taken"}
+  - {"path": "antt/devloop.sh", "change": "edited", "why": "a Miri record as `miri.sh` writes it in this tree is taken; no step needs GNU `sed` or `paste`, so the gate runs on macOS"}
   - {"path": "antt/docs/README.md", "change": "edited", "why": "Index rows for the macOS build page and the first-proof tutorial"}
   - {"path": "antt/tools/long-mismatches/long_mismatches.py", "change": "edited", "why": "Self-test stand-ins signalled by a marker file, not an environment variable"}
-  - {"path": "antt/tools/nesting-floor/floor.py", "change": "edited", "why": "Self-test signal stand-ins disable core dumps (`RLIMIT_CORE` and Linux `PR_SET_DUMPABLE`) so piped crash handlers such as Apport do not delay `SIGABRT`/`SIGSEGV` past the 1-second timeout"}
+  - {"path": "antt/tools/nesting-floor/floor.py", "change": "edited", "why": "Self-test signal stand-ins disable core dumps (`RLIMIT_CORE` and Linux `PR_SET_DUMPABLE`) so piped crash handlers such as Apport do not delay `SIGABRT`/`SIGSEGV` past the 1-second timeout; the case of a signal without a name is left out, saying so, where there is no signal 40 (macOS)"}
   - {"path": "antt/tools/paste-back/paste_back.py", "change": "edited", "why": "Same as above"}
   - {"path": "antt/tools/sketch-sweep/sweep.py", "change": "edited", "why": "Its self-test passes on macOS"}
   - {"path": "antt/tools/par-tests/par_tests.py", "change": "edited", "why": "Reject empty paths for `--ignored` and `--without` before running tests (#146)"}
@@ -242,7 +242,7 @@ files:
   - {"path": "antt/docs/packaging.md", "change": "edited", "why": "Say where the default cache folder is on Windows"}
   - {"path": "antt/docs/what-accepted-says.md", "change": "edited", "why": "Say where the default cache folder is on Windows"}
   - {"path": "antt/editors/tree-sitter/README.md", "change": "edited", "why": "Clarify that imported syntax is not modeled and belongs to the importing plug-in's language"}
-  - {"path": "antt/crates/antt-export/tests/command.rs", "change": "edited", "why": "Windows: leave out the tests that need links, a socket or `ulimit` (#289)"}
+  - {"path": "antt/crates/antt-export/tests/command.rs", "change": "edited", "why": "Windows: leave out the tests that need links, a socket or `ulimit` (#289); macOS: leave out the two that need `ulimit -v`"}
   - {"path": "antt/crates/antt/tests/cli_axioms.rs", "change": "edited", "why": "Windows: compare paths with `/`; leave out the test that needs links (#289)"}
   - {"path": "antt/crates/antt/tests/cli_fmt_operators.rs", "change": "edited", "why": "Windows: leave out the row that needs a link (#289)"}
   - {"path": "antt/crates/antt/tests/cli_import_at_a_limit.rs", "change": "edited", "why": "Windows: compare paths with `/` (#289)"}
@@ -382,6 +382,7 @@ files:
   - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "Declare the modules `host`, `paths` and `windows_link`, which spell a source root for a Windows program (#291) and link one (#291); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Spell the source roots of the command line for a Windows program before parsing it (#291); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/driver/tests/BUILD.bazel", "change": "edited", "why": "The driver's tests depend on `//compiler/cli`, to test the spelling of source roots (#291)"}
+  - {"path": "antt/tools/recursion-audit/recursion_audit.py", "change": "edited", "why": "Try `c++filt` without `-i` last, an option that macOS's refuses, so that the audit runs there"}
   - {"path": "antt/tools/recursion-audit/allowed.txt", "change": "edited", "why": "Excuse `antt_matches::rec::together::one_part`, whose recursion through `together` is three levels at most: a part of a cut `mutual` block is not cut again"}
   - {"path": "rattle/NOTICE", "change": "edited", "why": "Name what is ported from or follows Rust's standard library for Windows: the four twins of `std::path`, the command-line parser, and the splitting and joining of path lists in `std::env` (#294)"}
   - {"path": "rattle/README.md", "change": "edited", "why": "A line saying that the text is upstream's, the guide before the long build, and \"currently targets\" with a link to the roadmap in place of \"only supports\""}
@@ -568,7 +569,7 @@ files:
   - {"path": "rattle/compiler/backend/abi/tables/listings/line.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "antt/kernels/judge/src/machine.rs", "change": "edited", "why": "Windows: the heap, stack, code and row tables are committed as the machine reaches them; what Unix runs is unchanged (#16)"}
   - {"path": "antt/kernels/judge/src/raw/tests.rs", "change": "edited", "why": "A Windows test that counts the committed pages; two tests ask for their memory before they write it (#16)"}
-  - {"path": "antt/crates/antt-ide/src/lib.rs", "change": "edited", "why": "Normalize `Span::visible` starts to UTF-8 character boundaries and test the behavior"}
+  - {"path": "antt/crates/antt-ide/src/lib.rs", "change": "edited", "why": "Normalize `Span::visible` starts to UTF-8 character boundaries and keep diagnostics on forbidden trailing whitespace"}
   - {"path": "rattle/library/core/src/slice.rt", "change": "edited", "why": "A failed index check names the length and the index, as Rust does (#125); `mod trimming` for `trim_prefix` and `trim_suffix` (#881)"}
   - {"path": "rattle/library/third_party/rust/core/src/panicking.rt", "change": "edited", "why": "`abort_bounds`: a panic message with two numbers in it, for bounds checks (#125)"}
   - {"path": "rattle/library/third_party/rust/alloc/src/vec/editing.rt", "change": "edited", "why": "`insert`, `remove`, `swap_remove` and `split_off` panic with Rust's words and numbers (#125)"}
@@ -727,3 +728,6 @@ files:
   - {"path": "rattle/reference/mounts/syntax_types/src/Lib.antt", "change": "edited", "why": "The copy of the parser's item parts has `BeforeBound`, as the compiler does (#1061)"}
   - {"path": "rattle/reference/src/Encoding/Lang.antt", "change": "edited", "why": "The system call `getcwd`, which the compiler makes for the line tables of `-g` (#1261)"}
   - {"path": "rattle/reference/mounts/generate.sh", "change": "edited", "why": "Runs with any awk and sed, so CI and a Mac can run its --check"}
+  - {"path": "antt/crates/antt-core/src/files.rs", "change": "edited", "why": "Read a GNU archive that starts with a symbol index (anthropics/rattle#1455)"}
+  - {"path": "antt/crates/antt-core/tests/core/forged.rs", "change": "edited", "why": "Tests for a GNU archive's symbol index, leading or misplaced (anthropics/rattle#1455)"}
+  - {"path": "antt/docs/core-checker.md", "change": "edited", "why": "Say that an archive's leading symbol index is not read (anthropics/rattle#1455)"}

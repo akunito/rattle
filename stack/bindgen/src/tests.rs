@@ -268,8 +268,27 @@ fn the_c_compiler_agrees_with_every_layout_and_constant() {
     // The flag packs every struct, and nothing in the header says so.
     let error = run::generate(&options(&folder, SAMPLE, &["-fpack-struct=1"])).err().unwrap();
     assert!(error.contains("doesn't agree") && error.contains("the size of point"), "{error}");
+    // The flag makes the enum one byte, and only the element of the array shows it.
+    let short_enums = "struct a { long n; enum { A, B } data[]; };\n";
+    let error = run::generate(&options(&folder, short_enums, &["-fshort-enums"])).err().unwrap();
+    assert!(error.contains("doesn't agree") && error.contains("the size of data[0] in struct a"), "{error}");
     let error = run::generate(&options(&folder, "#include <missing.h>\n", &[])).err().unwrap();
     assert!(error.contains("can't read the header"), "{error}");
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn an_array_without_a_length_has_its_place_and_its_element_checked() {
+    let folder = folder("flexible");
+    let header = "struct packet { long id; char kind; char data[]; };\ntypedef char payload[];\nstruct message { long id; payload data; };\nint send_packet(const struct packet *p);\n";
+    let written = run::generate(&options(&folder, header, &[])).unwrap();
+    assert!(written.rattle.contains("pub data: [c_char; 0],"), "{}", written.rattle);
+    assert!(written.rattle.contains("pub fn send_packet(p: *const packet) -> c_int;"), "{}", written.rattle);
+    for tag in ["struct packet", "struct message"] {
+        assert!(written.check.contains(&format!("offsetof({tag}, data)")), "the place of data in {tag}: {}", written.check);
+        assert!(written.check.contains(&format!("sizeof((({tag} *)0)->data[0]) == 1")), "the size of data[0] in {tag}: {}", written.check);
+    }
     fs::remove_dir_all(&folder).unwrap();
 }
 

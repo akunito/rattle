@@ -35,7 +35,9 @@ variables, `va_list`, `long double` and complex numbers.
 **The C compiler checks the result** before anything is written. It gets an
 assertion for the size and alignment of each struct and union, for the place
 and size of each named field, and for each integer constant. If one is false,
-the command fails. A function's parameters have no such check.
+the command fails. An array without a length (`char data[]`) has no size in C,
+so its place and the size of its element are checked. A function's parameters
+have no such check.
 
 It declares what the header says and no more: no contract, and no `safe`. Both
 need someone who has read the library's documentation.
