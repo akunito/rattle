@@ -17,10 +17,8 @@ checker-structs-moved-impl-Checker-moved_around = record {
 abbrev pub checker-structs-moved-impl-Checker-same_path :
     goal.checker-structs-moved-impl-Checker-same_path-given {0}
 checker-structs-moved-impl-Checker-same_path = record {
-  loop-self = λ now.
-      Grows now.self-initial.old.cx now.self.old.cx
-      × HasExpr now.self.old.cx now.start
-      × All (HasExpr now.self.old.cx) now.steps;
+  loop-self =
+      λ now. HasExpr now.self.old.cx now.start × All (HasExpr now.self.old.cx) now.steps;
   loop-steps = λ now.
       Grows now.self-initial.old.cx now.self.old.cx
       × HasExpr now.self.old.cx now.made
