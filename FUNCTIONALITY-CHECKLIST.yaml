@@ -1592,11 +1592,14 @@ rows:
     area: backend
     feature: "HTTP/3 over QUIC"
     rust: "quinn, h3"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/http3/src/quic/connection.rs, stack/http3/src/quic/places.rs, stack/https/src/h3.rs]
+    test_file: stack/https/src/tests/h3.rs
+    test_name: a_client_gets_the_answers_that_it_would_get_over_http_2
     issue: 273
-    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), and has a connection's IDs, address validation, idle timeout and closing (sections 5.1, 8 and 10). Still missing: the TLS handshake, the connection that joins these parts, and the server's UDP socket."
-    done_steps: [packets and their protection, header compression, frames and requests, acknowledgements and lost packets, streams and their limits, connection IDs and closing]
-    open_steps: [the TLS handshake, the connection that joins the parts, the UDP socket of the server]
+    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), has a connection's IDs, address validation with Retry and tokens, idle timeout and closing (sections 5.1, 8 and 10), and joins these parts with the TLS handshake in one connection, and has the server's side of HTTP/3 on a connection's streams (RFC 9114), tested in memory. stack/https serves the routes of stack/server with it on a UDP socket, tested against curl. A client that moves to another address keeps its connection (RFC 9000 section 9). Not in it: 0-RTT, server push, WebSockets over HTTP/3, a client side, and a run against a browser."
+    achieved_at: 2026-12-22
   - id: server-websocket
     area: backend
     feature: "WebSockets"

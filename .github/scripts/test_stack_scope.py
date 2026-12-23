@@ -6,6 +6,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import stack_scope as S
 
@@ -49,7 +50,7 @@ class Scope(unittest.TestCase):
         self.assertEqual(S.scope(["antt/src/lib.rs", "README.md"], GRAPH), set())
 
     def test_shared_files_and_the_runner_run_everything(self):
-        for f in ("stack/test.sh", "stack/controls.py", "stack/README.md", "stack/assets/x.css",
+        for f in ("stack/test.sh", "stack/controls.py", "stack/rattle.sh", "stack/assets/x.css",
                   ".github/workflows/antt.yml", ".github/scripts/stack_scope.py"):
             self.assertIsNone(S.scope(["stack/log/src/lib.rs", f], GRAPH), f)
 
@@ -59,6 +60,81 @@ class Scope(unittest.TestCase):
         graph = S.crates((ROOT / "stack/test.sh").read_text(encoding="utf-8"))
         for control in S.load_controls(ROOT / "stack/controls.py"):
             self.assertIn(control[0], S.scope(["stack/" + control[1]], graph), control[:2])
+
+
+CONTROLS = '''"""Doc."""
+LIVE = ("a_live_test",)
+CONTROLS = [
+    ("log", "log/src/lib.rs", "a", "b", "t"),
+    ("http", "http/src/lib.rs", "a", "b", LIVE[0]),
+]
+
+
+def run():
+    return 1
+'''
+NEW_ROW = '    ("ws", "ws/src/lib.rs", "a", "b", ("t", "u")),\n]\n'
+
+
+class SharedFiles(unittest.TestCase):
+    """controls.py and test.sh hold one row for each control and each crate: a new row is not a new runner."""
+
+    def controls(self, new):
+        return S.changed_controls(CONTROLS, new)
+
+    def test_only_the_crates_of_changed_controls_count(self):
+        self.assertEqual(self.controls(CONTROLS), set())
+        self.assertEqual(self.controls(CONTROLS.replace("\n]\n", "\n" + NEW_ROW)), {"ws"})
+        self.assertEqual(self.controls(CONTROLS.replace('lib.rs", "a", "b", "t"', 'lib.rs", "a", "c", "t"')), {"log"})
+        self.assertEqual(self.controls(CONTROLS.replace("CONTROLS = [\n", "CONTROLS = [\n    # A comment.\n")), set())
+
+    def test_a_removed_control_counts(self):
+        self.assertEqual(self.controls(CONTROLS.replace('    ("log", "log/src/lib.rs", "a", "b", "t"),\n', "")), {"log"})
+
+    def test_a_change_to_the_runner_beside_a_new_control_runs_everything(self):
+        for old, new in (("return 1", "return 0"), ('("a_live_test",)', '("b",)'), ("\n\n\ndef", "\nCONTROLS = CONTROLS[:1]\n\n\ndef")):
+            text = CONTROLS.replace(old, new)
+            self.assertNotEqual(text, CONTROLS)
+            try:
+                self.assertIsNone(self.controls(text), new)
+            except ValueError as e:  # compare() runs everything for this too
+                self.assertIn("assigns CONTROLS 2 times", str(e))
+
+    def test_only_the_changed_rows_of_test_sh_count(self):
+        row = '  "tls:rattle_tls:"\n'
+        self.assertEqual(S.changed_crates(TEST_SH, TEST_SH), set())
+        self.assertEqual(S.changed_crates(TEST_SH, TEST_SH.replace(row, row + '  # New.\n  "x509:x509:rattle_tls"\n')), {"x509"})
+        self.assertEqual(S.changed_crates(TEST_SH, TEST_SH.replace(row, '  "tls:rattle_tls:rattle_log"\n')), {"tls"})
+        self.assertIsNone(S.changed_crates(TEST_SH, TEST_SH + "echo\n"))
+        self.assertIsNone(S.changed_crates(TEST_SH, TEST_SH.replace(row, row + "  $(ls)\n")))
+
+    def test_a_control_adds_its_crate_and_a_crate_row_adds_its_dependents(self):
+        files = ["stack/tls/src/lib.rs", "stack/controls.py", "stack/test.sh"]
+        self.assertEqual(S.scope(files, GRAPH, {"stack/controls.py": {"http"}, "stack/test.sh": set()}), {"tls", "http"})
+        self.assertEqual(S.scope(files, GRAPH, {"stack/controls.py": set(), "stack/test.sh": {"http"}}),
+                         {"tls", "http", "ws", "server"})
+        self.assertIsNone(S.scope(files, GRAPH, {"stack/controls.py": {"http"}, "stack/test.sh": None}))
+        self.assertIsNone(S.scope(files, GRAPH, {"stack/controls.py": {"http"}}))
+
+    def test_a_base_that_cannot_be_read_runs_everything(self):
+        with mock.patch("sys.stderr"):
+            found = S.compare("no-such-commit", ["stack/controls.py", "stack/test.sh", "stack/log/a.rs"])
+        self.assertEqual(found, {"stack/controls.py": None, "stack/test.sh": None})
+
+    def test_the_real_files_can_be_compared(self):
+        controls = (ROOT / "stack/controls.py").read_text(encoding="utf-8")
+        self.assertEqual(S.changed_controls(controls, controls), set())
+        test_sh = (ROOT / "stack/test.sh").read_text(encoding="utf-8")
+        self.assertEqual(S.changed_crates(test_sh, test_sh), set())
+
+    def test_no_crate_reads_what_no_control_can_notice(self):
+        self.assertEqual(S.scope(["stack/cargo-rattle/cargo-rattle", "stack/README.md"], GRAPH), set())
+        graph = S.crates((ROOT / "stack/test.sh").read_text(encoding="utf-8"))
+        self.assertNotIn("cargo-rattle", graph)
+        readers = [ROOT / "stack/test.sh"]
+        readers += [f for folder in graph for f in (ROOT / "stack" / folder).rglob("*") if f.suffix in (".rs", ".rt")]
+        for f in readers:
+            self.assertNotRegex(f.read_text(encoding="utf-8"), r"cargo-rattle/|\.\./\.\./README", str(f))
 
 
 class Plan(unittest.TestCase):
@@ -97,6 +173,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("if: needs.changes.outputs.stack_controls == 'true'", job)
         self.assertRegex(job, r'controls\.py --shard "[^"]+" \$CRATES')
         changes = text[text.index("\n  changes:\n"):text.index("\n  macos:\n")]
+        self.assertIn('stack_scope.py --base "$BASE" $all', changes)
         self.assertEqual(len(re.findall(r"stack_scope\.py", changes)), 3, "outputs comment, everything(), the diff")
 
 
