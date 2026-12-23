@@ -407,17 +407,19 @@ fn a_get_over_https_gives_the_file_for_each_kind_of_leaf_key() {
 }
 
 #[test]
-fn a_server_that_has_only_aes_128_gcm_is_reached_over_https() {
+fn a_server_that_has_only_aes_gcm_is_reached_over_https() {
     live!();
     let folder = Folder::new();
     let ca = make_ca(&folder.0, "ca", "Test CA");
     let body = page(3000);
     std::fs::write(folder.0.join("page.txt"), &body).unwrap();
     let leaf = make_leaf(&folder.0, "leaf", Kind::P256, "DNS:localhost", When::Valid, &ca);
-    let server = Server::with_suite("TLS_AES_128_GCM_SHA256", &folder.0, &leaf, None, &["-WWW"], false);
-    let url = format!("https://localhost:{}/page.txt", server.port);
-    let answer = send(&get(&url), &options_with(roots_of(&[&ca]))).unwrap();
-    assert_eq!((answer.status, answer.body), (200, body));
+    for suite in ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"] {
+        let server = Server::with_suite(suite, &folder.0, &leaf, None, &["-WWW"], false);
+        let url = format!("https://localhost:{}/page.txt", server.port);
+        let answer = send(&get(&url), &options_with(roots_of(&[&ca]))).unwrap();
+        assert_eq!((answer.status, &answer.body), (200, &body), "{suite}");
+    }
 }
 
 #[test]
@@ -679,6 +681,7 @@ fn a_connection_that_ends_without_close_notify_is_an_error_in_the_middle_of_the_
     let proxy = Proxy::start(server.address(), Cut::After(100_000));
     let error = send(&get(&format!("https://localhost:{}/big.txt", proxy.port)), &options).unwrap_err();
     assert_eq!(error, Error::Tls(TlsError::Truncated));
+    assert!(error.is_cut_off());
     proxy.finish();
 
     // After every byte of the body, but without the `close_notify`: this is the cut that looks like a whole answer.
