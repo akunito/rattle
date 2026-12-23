@@ -1289,21 +1289,27 @@ rows:
     rust: "Rust UI libraries: desktop window APIs"
     openrattle: "No"
     issue: 347
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "macOS done: an app opens more windows, each with an app of its own, changes their size, place, title and zoom, and hears of their events; stack/ui-desktop/test.py does it with real windows. No test puts a real window in front, on top or in full screen, since those need one on the screen. On Windows the windows and their events are there, and the calls that change a window do nothing yet (stack/ui-desktop/README.md). Linux has no window."
+    done_steps: [several windows and their events in the shared code, macOS - several windows with their size and place and title and zoom, macOS - a test opens a second real window and closes it, Windows - several windows and their events]
+    open_steps: [macOS - a test of full screen and on top and focus with a real window, Windows - the calls that change a window, Windows - a test opens a second real window, Linux - several windows]
   - id: ui-desktop-tray-menu
     area: frontend
     feature: "Icon in the system tray or menu bar"
     rust: "Rust UI libraries: tray icons and native menus"
     openrattle: "No"
     issue: 348
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "macOS done: an app sets an icon in the menu bar with a menu of its own that follows its signals; stack/ui-desktop/test.py chooses an item of a real one. Windows and Linux have no tray icon yet."
+    done_steps: [the icon and its menu in the shared code, macOS - the icon and its menu, macOS - a test chooses an item of a real icon]
+    open_steps: [Windows - the icon and its menu, Linux - the icon and its menu]
   - id: ui-global-shortcuts
     area: frontend
     feature: "Global keyboard shortcuts, while another app is in front"
     rust: "Rust UI libraries: global shortcuts"
     openrattle: "No"
     issue: 349
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "macOS done: an app registers a shortcut for the whole system, hears when another program holds it, and gives it back; stack/ui-desktop/test.py does it with a second program that holds one. On Windows every shortcut is refused as failed, and Linux has none."
+    done_steps: [register and refuse and give back in the shared code, macOS - shortcuts for the whole system, macOS - a test with another program that holds one]
+    open_steps: [Windows - shortcuts for the whole system, Linux - shortcuts for the whole system]
   - id: ui-native-plugins
     area: frontend
     feature: "Call platform APIs from components (Kotlin/JNI, Swift/Objective-C)"
@@ -4141,7 +4147,9 @@ rows:
     rust: "Rust UI libraries: native menus"
     openrattle: "No"
     issue: 348
-    reason: "Not built yet: there is no way to give an app its own menus."
+    reason: "macOS done: an app sets its menus, with shortcuts, separators, menus inside menus, and items that are enabled or checked from its signals; stack/ui-desktop/test.py chooses items of the real menu bar. Windows and Linux have no menus yet."
+    done_steps: [the menus in the shared code, macOS - the menu bar, macOS - a test chooses items of the real menu bar]
+    open_steps: [Windows - the menu bar, Linux - the menu bar]
   - id: ui-trackpad-gestures
     area: frontend
     feature: "Trackpad gestures: pinch, rotate and swipe"

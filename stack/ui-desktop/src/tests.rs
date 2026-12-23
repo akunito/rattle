@@ -337,7 +337,7 @@ mod several {
         fn view(state: &Heard) -> Element {
             let names = ["add", "open", "act", "send", "refuse", "hear", "choose"];
             let button = |name| Element::node(Node::new("button").unwrap().attr("data-on-click", name).unwrap());
-            let main = names.into_iter().fold(Node::new("main").unwrap(), |main, name| main.child(button(name)).unwrap());
+            let main = names.into_iter().fold(Node::new("main").unwrap().attr("data-on-window-closed", "hear").unwrap(), |main, name| main.child(button(name)).unwrap());
             Element::node(main.child(Element::text(&format!("{} {:?}", state.count, state.heard))).unwrap())
         }
         fn message(_: &str) -> Option<()> {
@@ -491,6 +491,30 @@ mod several {
         assert_eq!(acts(&mut windows), [(2, Act::Close)]);
         drop(windows);
         assert_eq!(std::rc::Rc::strong_count(&owned), 1);
+    }
+
+    #[test]
+    fn a_second_window_closes_and_the_first_lives_on() {
+        let mut windows = desk();
+        click(&mut windows, 1, 1);
+        ask(&mut windows, 2, "start", b"");
+        assert!(click(&mut windows, 2, 0).contains("\"1 []\""), "the second has its own count");
+        acts(&mut windows);
+        windows.happened(2, Happened::CloseAsked);
+        assert_eq!(scripts(&mut windows), [(2, r#"("window-close", {}, true)"#.to_owned())]);
+        ask(&mut windows, 2, "close", b"");
+        assert_eq!(acts(&mut windows), [(2, Act::Close)]);
+        windows.happened(2, Happened::Closed);
+        assert_eq!(scripts(&mut windows), [(1, r#"("window-closed", {"window":2}, false)"#.to_owned())]);
+        // What the first window's page then sends.
+        let words = [4, 0, "window-closed".len() as u32].map(u32::to_le_bytes);
+        let body = [words.as_flattened(), b"window-closed", br#"{"window":2}"#].concat();
+        let (status, answer) = ask(&mut windows, 1, "event", &body);
+        assert_eq!(status, 200);
+        assert!(answer.contains("0 [Closed { window: Window(2) }]"), "its handler ran, and the page shows it: {answer}");
+        assert!(click(&mut windows, 1, 0).contains("1 [Closed"), "and it goes on");
+        assert_eq!(ask(&mut windows, 2, "start", b"").0, 404, "the second is gone");
+        assert_eq!(acts(&mut windows), []);
     }
 
     #[test]
