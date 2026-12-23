@@ -59,6 +59,11 @@
 //! - `providers`: the addresses, scopes and quirks of ten providers, each with
 //!   a link to the provider's own page, and the reading of a person's id from
 //!   a profile answer. `steam_id` reads an id and proves nothing.
+//! - `steam`: sign-in with Steam. `read` checks the answer of a website
+//!   sign-in (OpenID 2.0, section 11) and gives the id only for the text in
+//!   which Steam confirmed it; `Player` and `name` read the web API's answers
+//!   about a game's session ticket and a player's name. `steam::scores` has
+//!   the forms and the answers for achievements, stats and leaderboards.
 //! - `discovery`: the settings of any OpenID Connect provider from its own
 //!   document (Discovery 1.0). `read` refuses a document about another issuer
 //!   and any address that is not plain `https`.
@@ -112,6 +117,7 @@ pub mod passkey;
 pub mod password;
 pub mod providers;
 pub mod recovery;
+pub mod steam;
 pub mod token;
 
 #[cfg(test)]

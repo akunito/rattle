@@ -83,9 +83,10 @@ fn the_plain_method_is_never_offered() {
             redirect_uri: "https://client.example.com/cb",
             scope: None,
             state: &state(),
-            verifier: &v,
+            verifier: Some(&v),
             resource: None,
             nonce: None,
+            extra: &[],
         },
     )
     .unwrap();
@@ -104,9 +105,10 @@ fn the_authorization_url_encodes_every_value() {
             redirect_uri: "https://client.example.com/cb?x=1&y=2",
             scope: Some("read write#admin"),
             state: &s,
-            verifier: &v,
+            verifier: Some(&v),
             resource: Some("https://api.example.com/v1?key=a b"),
             nonce: None,
+            extra: &[],
         },
     )
     .unwrap();
@@ -134,9 +136,10 @@ fn the_authorization_url_refuses_a_bad_endpoint() {
                 redirect_uri: "https://client.example.com/cb",
                 scope: None,
                 state: &s,
-                verifier: &v,
+                verifier: Some(&v),
                 resource: None,
                 nonce: None,
+                extra: &[],
             },
         )
     };
@@ -335,7 +338,7 @@ fn the_code_request_body_carries_the_verifier() {
         "SplxlOBeZQQYbYS6WxSbIA",
         "9001",
         "https://client.example.com/cb",
-        &v,
+        Some(&v),
         None,
     )
     .unwrap();
@@ -348,8 +351,48 @@ fn the_code_request_body_carries_the_verifier() {
         )
     );
     // With a client secret in the body.
-    let body = code_request_body("code", "id", "https://c.example.com/cb", &v, Some("s e&cret")).unwrap();
+    let body = code_request_body("code", "id", "https://c.example.com/cb", Some(&v), Some("s e&cret")).unwrap();
     assert!(body.contains("client_secret=s%20e%26cret"), "{body}");
+}
+
+/// For a server that takes no PKCE from this kind of app: nothing of it is sent, and nobody puts it back by hand.
+#[test]
+fn without_a_verifier_nothing_of_pkce_is_sent() {
+    let state = state();
+    let address = |extra| {
+        authorization_url("https://server.example.com/authorize", &AuthorizationRequest {
+            client_id: "9001",
+            redirect_uri: "https://client.example.com/cb",
+            scope: None,
+            state: &state,
+            verifier: None,
+            resource: None,
+            nonce: None,
+            extra,
+        })
+    };
+    assert_eq!(
+        address(&[]).unwrap(),
+        format!("https://server.example.com/authorize?response_type=code&client_id=9001&redirect_uri=https%3A%2F%2Fclient.example.com%2Fcb&state={}", state.as_str())
+    );
+    assert_eq!(address(&[("code_challenge", "x")]), Err(Refused::Parameter));
+    assert_eq!(address(&[("code_challenge_method", "plain")]), Err(Refused::Parameter));
+    assert_eq!(
+        code_request_body("code", "9001", "https://client.example.com/cb", None, Some("s")).unwrap(),
+        "grant_type=authorization_code&code=code&redirect_uri=https%3A%2F%2Fclient.example.com%2Fcb&client_id=9001&client_secret=s"
+    );
+}
+
+#[test]
+fn a_missing_token_type_is_bearer_only_where_it_was_asked_for() {
+    let without = r#"{"access_token":"a","expires_in":5184000,"scope":"openid"}"#;
+    assert_eq!(parse_token_response(without), Err(ReadRefused::Member));
+    let token = parse_bearer_response(without).unwrap();
+    assert_eq!((token.access_token.as_str(), token.token_type.as_str(), token.expires_in), ("a", "Bearer", Some(5_184_000)));
+    assert_eq!(parse_bearer_response(r#"{"access_token":"a","token_type":"other"}"#).unwrap().token_type, "other");
+    for bad in [r#"{"access_token":"a","token_type":null}"#, r#"{"access_token":"a","token_type":1}"#, r#"{"token_type":"Bearer"}"#, "[]"] {
+        assert!(parse_bearer_response(bad).is_err(), "{bad}");
+    }
 }
 
 #[test]
@@ -528,9 +571,10 @@ fn reusing_one_random_buffer_makes_the_state_the_verifier() {
             redirect_uri: "https://client.example.com/cb",
             scope: None,
             state: &s,
-            verifier: &v,
+            verifier: Some(&v),
             resource: None,
             nonce: None,
+            extra: &[],
         },
     )
     .unwrap();
@@ -564,9 +608,10 @@ fn a_request_refuses_an_over_long_value() {
                 redirect_uri: "https://client.example.com/cb",
                 scope: None,
                 state: &s,
-                verifier: &v,
+                verifier: Some(&v),
                 resource: None,
                 nonce: None,
+                extra: &[],
             },
         )
     };
@@ -574,11 +619,11 @@ fn a_request_refuses_an_over_long_value() {
     assert!(request(&"x".repeat(MAX_VALUE)).is_ok());
     // The code request body.
     assert_eq!(
-        code_request_body(&long, "id", "https://c.example.com/cb", &v, None),
+        code_request_body(&long, "id", "https://c.example.com/cb", Some(&v), None),
         Err(Refused::TooLong)
     );
     assert_eq!(
-        code_request_body("code", &long, "https://c.example.com/cb", &v, None),
+        code_request_body("code", &long, "https://c.example.com/cb", Some(&v), None),
         Err(Refused::TooLong)
     );
     // The refresh request body.
@@ -596,9 +641,10 @@ fn a_nonce_is_sent_only_when_given() {
             redirect_uri: "https://client.example.com/cb",
             scope: Some("openid email"),
             state: &s,
-            verifier: &v,
+            verifier: Some(&v),
             resource: None,
             nonce,
+            extra: &[],
         };
         authorization_url("https://server.example.com/authorize", &request).unwrap()
     };
@@ -639,4 +685,40 @@ fn basic_authorization_encodes_both_parts_and_then_the_pair() {
     let long = "x".repeat(MAX_VALUE + 1);
     assert_eq!(basic_authorization(&long, "s"), Err(Refused::TooLong));
     assert_eq!(basic_authorization("a", &long), Err(Refused::TooLong));
+}
+
+#[test]
+fn an_extra_parameter_is_encoded_and_takes_no_name_of_the_request() {
+    let (v, s) = (verifier(), state());
+    let url = |extra: &[(&str, &str)]| {
+        let request = AuthorizationRequest {
+            client_id: "client",
+            redirect_uri: "https://client.example.com/cb",
+            scope: None,
+            state: &s,
+            verifier: Some(&v),
+            resource: None,
+            nonce: None,
+            extra,
+        };
+        authorization_url("https://server.example.com/authorize", &request)
+    };
+    let two = url(&[("response_mode", "form_post"), ("a&b", "c=d&state=e")]).unwrap();
+    assert!(two.ends_with("&response_mode=form_post&a%26b=c%3Dd%26state%3De"), "{two}");
+    for name in ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource", "nonce"] {
+        assert_eq!(url(&[(name, "x")]), Err(Refused::Parameter), "{name}");
+    }
+    assert_eq!(url(&[("prompt", "a"), ("prompt", "b")]), Err(Refused::Parameter));
+    let long = "x".repeat(MAX_VALUE + 1);
+    assert_eq!(url(&[("prompt", &long)]), Err(Refused::TooLong));
+    assert_eq!(url(&[(&long, "x")]), Err(Refused::TooLong));
+}
+
+#[test]
+fn another_parameter_of_the_redirect_is_read_like_the_rest() {
+    let read = |query| redirect_parameter(query, "user");
+    assert_eq!(read("code=a&user=%7B%22b%22%3A+1%7D").as_deref(), Some(r#"{"b": 1}"#));
+    for none in ["code=a", "", "user=a&user=b", "user=%zz", "other=user"] {
+        assert_eq!(read(none), None, "{none}");
+    }
 }

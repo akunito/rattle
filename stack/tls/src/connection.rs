@@ -1,6 +1,7 @@
-//! The server side of one TLS 1.3 connection (RFC 9846) with `TLS_CHACHA20_POLY1305_SHA256`, X25519 and one
-//! signature key, as a state machine: bytes in, bytes out, application data both ways. No socket, no clock, no
-//! randomness of its own: the caller gives bytes and a [`Random`], and the key signs through a [`Signer`].
+//! The server side of one TLS 1.3 connection (RFC 9846) with `TLS_CHACHA20_POLY1305_SHA256` or, for a client
+//! that does not have it, `TLS_AES_128_GCM_SHA256` or `TLS_AES_256_GCM_SHA384`; X25519 and one signature key, as a
+//! state machine: bytes in, bytes out, application data both ways. No socket, no clock, no randomness of its own: the
+//! caller gives bytes and a [`Random`], and the key signs through a [`Signer`].
 //!
 //! ```text
 //!   receive(bytes) -> RecordLayer -> events -> this machine -> RecordLayer -> output()
@@ -28,10 +29,13 @@
 //! Both directions. The peer's update moves the read keys to the next secret (section 7.2), at a record boundary,
 //! and an `update_requested` is answered once, however many came in one `receive`, before any application data of
 //! ours. Our own update (`update_not_requested`) is sent before a write that would be the `rekey_after`-th record
-//! or later under one key (2^24: far below 2^64, a margin and not a need, since section 5.5 gives ChaCha20-Poly1305
-//! no earlier limit); a write of several records counts all of them. At 2^48 - 1 updates of ours nothing more is
-//! sent: no update of our own and no answer. `close()` before the handshake is done ends it (nothing more is read,
-//! no flight is written); after the peer's `close_notify` everything is dropped; after ours no `KeyUpdate` is sent.
+//! or later under one key (2^24: far below 2^64, a margin and not a need for ChaCha20-Poly1305, which section 5.5
+//! gives no earlier limit); a write of several records counts all of them. **For AES-GCM it is a need**:
+//! section 5.5 allows 2^24.5 records of full size under one key, so whatever `rekey_after` says, an update goes out
+//! before a write that would pass 2^24 ([`Suite::record_limit`]). At 2^48 - 1 updates of ours no more is sent: no
+//! update of our own and no answer; a key of AES-GCM that is then used up ends the connection with
+//! `internal_error`. `close()` before the handshake is done ends it (nothing more is read, no flight is written);
+//! after the peer's `close_notify` everything is dropped; after ours no `KeyUpdate` is sent.
 //!
 //! # What each state takes
 //!
@@ -41,7 +45,7 @@
 //! | `RetryWait` | a `ClientHello` | `second_hello`: the first again but for the share, else `illegal_parameter` |
 //! | `WaitFinished` | `Finished`, right `verify_data` | `Connected`; read keys: the client's application keys |
 //! | `WaitFinished` | `Finished` with a wrong value (section 4.5.3) | `decrypt_error` |
-//! | `WaitFinished` | `Finished` that is not 32 bytes | `decode_error` |
+//! | `WaitFinished` | `Finished` that is not as long as the hash (32 or 48 bytes) | `decode_error` |
 //! | `Connected` | application data | queued for `read` |
 //! | `Connected` | `KeyUpdate`, 0 or 1 | new read keys; an answer (once) if 1 |
 //! | `Connected` | `KeyUpdate` of another value / of another size | `illegal_parameter` / `decode_error` |
@@ -88,6 +92,7 @@ use crate::quic::Layer;
 use crate::recordlayer::{Event, RecordLayer};
 use crate::schedule::{EarlySecret, FinishedKey, Hash, TrafficSecret, Transcript};
 use crate::server::{self, CertificateEntryOut, ServerHelloOut};
+use crate::suite::Suite;
 
 /// A source of random bytes, per connection (see [`SystemRandom`]; the tests script one).
 pub trait Random: Send {
@@ -142,7 +147,8 @@ pub struct Limits {
     pub max_ignored: usize,
     /// How many `KeyUpdate` messages may come in a row with no application data between them.
     pub max_key_updates: usize,
-    /// After how many records under one write key our own `KeyUpdate` is sent (before the next write).
+    /// After how many records under one write key our own `KeyUpdate` is sent (before the next write). The limit of
+    /// the cipher ([`Suite::record_limit`]) holds as well, whatever this says.
     pub rekey_after: u64,
 }
 
@@ -205,8 +211,12 @@ struct Pending {
 
 enum State {
     Start,
-    /// After our HelloRetryRequest, with the first hello (a whole message, at most `max_message` bytes).
-    RetryWait(Vec<u8>),
+    /// After our HelloRetryRequest, with the first hello (a whole message, at most `max_message` bytes) and the
+    /// transcript up to the request.
+    RetryWait {
+        first: Vec<u8>,
+        transcript: Transcript,
+    },
     WaitFinished(Pending),
     Connected {
         alpn: Option<Vec<u8>>,
@@ -220,7 +230,6 @@ pub struct ServerConnection {
     random: Box<dyn Random>,
     pub(crate) layer: Layer,
     state: State,
-    transcript: Transcript,
     queue: VecDeque<u8>,
     ignored: usize,
     /// The compatibility `change_cipher_spec` has been written (after a HelloRetryRequest).
@@ -272,7 +281,6 @@ impl ServerConnection {
             random,
             layer,
             state: State::Start,
-            transcript: Transcript::new(),
             queue: VecDeque::new(),
             ignored: 0,
             ccs_written: false,
@@ -374,6 +382,9 @@ impl ServerConnection {
                     return Err(self.fail(error));
                 }
             }
+            if let Err(error) = self.keep_record_limit(n.div_ceil(MAX_RECORD) as u64) {
+                return Err(self.fail(error));
+            }
             if let Err(error) = self.layer.write_data(&data[..n]) {
                 return Err(self.fail(error));
             }
@@ -412,6 +423,11 @@ impl ServerConnection {
             State::Connected { alpn, .. } => alpn.as_deref(),
             _ => None,
         }
+    }
+
+    /// The cipher suite of the connection, once the handshake is done.
+    pub fn cipher_suite(&self) -> Option<Suite> {
+        matches!(self.state, State::Connected { .. }).then(|| self.layer.suite())
     }
 
     pub fn status(&self) -> Status {
@@ -499,7 +515,7 @@ impl ServerConnection {
                 self.layer.set_ccs_window(true);
                 self.on_client_hello(&message)
             }
-            State::RetryWait(first) => self.on_second_hello(&message, &first),
+            State::RetryWait { first, transcript } => self.on_second_hello(&message, &first, transcript),
             State::WaitFinished(pending) if message.msg_type() == handshake_types::FINISHED => {
                 self.on_finished(&message, pending)
             }
@@ -555,55 +571,77 @@ impl ServerConnection {
         Ok(())
     }
 
+    /// Section 5.5: one key protects only so many records of a cipher. Before `records` more would pass that, a
+    /// `KeyUpdate` goes out; if there can be none (the epoch is at its limit), the connection ends.
+    fn keep_record_limit(&mut self, records: u64) -> Result<()> {
+        let limit = self.layer.suite().record_limit();
+        if self.sent_records.saturating_add(records) > limit {
+            self.send_update()?;
+        }
+        if self.sent_records.saturating_add(records) > limit {
+            return Err(internal("the write key has protected all that it may"));
+        }
+        Ok(())
+    }
+
     fn on_client_hello(&mut self, message: &Message) -> Result<()> {
         let config = Arc::clone(&self.config);
         let hello = ClientHello::parse_message(message.as_bytes())?;
-        let policy = Policy { alpn: &config.alpn, signature_algorithm: config.signer.algorithm() };
+        let policy = self.policy(&config);
         let outcome = negotiate::first_hello(&hello, &policy)?;
         self.layer.check_client_hello(&hello)?;
         match outcome {
             Outcome::Proceed(choice) => {
-                self.transcript
-                    .add(message.as_bytes())
-                    .map_err(|_| internal("the transcript refused a ClientHello"))?;
-                self.flight(&config, &hello, &choice)
+                let mut transcript = Transcript::new(choice.cipher_suite.hash());
+                transcript.add(message.as_bytes()).map_err(|_| internal("the transcript refused a ClientHello"))?;
+                self.flight(&config, &hello, &choice, transcript)
             }
-            Outcome::Retry(group) => self.retry(message, &hello, group),
+            Outcome::Retry(group) => self.retry(message, &hello, negotiate::choose_suite(&hello, &policy)?, group),
         }
+    }
+
+    fn policy<'c>(&self, config: &'c ServerConfig) -> Policy<'c> {
+        let signature_algorithm = config.signer.algorithm();
+        Policy { alpn: &config.alpn, signature_algorithm, suites: Suite::preferred() }
     }
 
     /// A HelloRetryRequest (section 4.2.4), once: the transcript starts again as `message_hash` of the first hello
     /// (section 4.4.1), the request is added, and the compatibility record follows it if the client asked for that
     /// mode (Appendix E.4: after the server's first handshake message, and then not again after the ServerHello).
-    fn retry(&mut self, message: &Message, hello: &ClientHello<'_>, group: u16) -> Result<()> {
-        let mut transcript = Transcript::after_retry_of(message.as_bytes())
+    fn retry(&mut self, message: &Message, hello: &ClientHello<'_>, suite: Suite, group: u16) -> Result<()> {
+        let mut transcript = Transcript::after_retry_of(suite.hash(), message.as_bytes())
             .map_err(|_| internal("the transcript refused a ClientHello"))?;
-        let request =
-            server::write_hello_retry_request(hello.legacy_session_id, negotiate::CIPHER_SUITE, Some(group), None)?;
+        let request = server::write_hello_retry_request(hello.legacy_session_id, suite.id(), Some(group), None)?;
         transcript.add(&request).map_err(|_| internal("the transcript refused a HelloRetryRequest"))?;
         self.layer.write_handshake(&request)?;
         if !hello.legacy_session_id.is_empty() {
             self.layer.write_compatibility_ccs()?;
             self.ccs_written = true;
         }
-        self.transcript = transcript;
-        self.state = State::RetryWait(message.as_bytes().to_vec());
+        self.state = State::RetryWait { first: message.as_bytes().to_vec(), transcript };
         Ok(())
     }
 
     /// The hello after our request: the first one again, but for the share, then the flight as for a first hello.
-    fn on_second_hello(&mut self, message: &Message, first: &[u8]) -> Result<()> {
+    fn on_second_hello(&mut self, message: &Message, first: &[u8], mut transcript: Transcript) -> Result<()> {
         let config = Arc::clone(&self.config);
         let first = ClientHello::parse_message(first).map_err(|_| internal("the first hello does not parse again"))?;
         let second = ClientHello::parse_message(message.as_bytes())?;
-        let policy = Policy { alpn: &config.alpn, signature_algorithm: config.signer.algorithm() };
+        let policy = self.policy(&config);
         let choice = negotiate::second_hello(&first, &second, &policy)?;
-        self.transcript.add(message.as_bytes()).map_err(|_| internal("the transcript refused a ClientHello"))?;
-        self.flight(&config, &second, &choice)
+        // (its hash function is the one of this suite: the second hello has the suites of the first)
+        transcript.add(message.as_bytes()).map_err(|_| internal("the transcript refused a ClientHello"))?;
+        self.flight(&config, &second, &choice, transcript)
     }
 
     /// The flight, made whole before any of it is written. The transcript holds everything up to the hello.
-    fn flight(&mut self, config: &ServerConfig, hello: &ClientHello<'_>, choice: &Choice<'_>) -> Result<()> {
+    fn flight(
+        &mut self,
+        config: &ServerConfig,
+        hello: &ClientHello<'_>,
+        choice: &Choice<'_>,
+        mut transcript: Transcript,
+    ) -> Result<()> {
         let mut server_random = [0u8; 32];
         let mut secret = [0u8; 32];
         self.random.fill(&mut server_random).map_err(|_| internal("no random bytes"))?;
@@ -615,13 +653,13 @@ impl ServerConnection {
         let server_hello = server::write_server_hello(&ServerHelloOut {
             random: &server_random,
             legacy_session_id_echo: hello.legacy_session_id,
-            cipher_suite: choice.cipher_suite,
+            cipher_suite: choice.cipher_suite.id(),
             key_share: Some(KeyShareEntry { group: choice.group, key_exchange: &public }),
             pre_shared_key: None,
         })?;
-        self.transcript.add(&server_hello).map_err(|_| internal("the transcript refused a ServerHello"))?;
-        let handshake = EarlySecret::without_psk().into_handshake(&shared);
-        let hash = self.transcript.hash();
+        transcript.add(&server_hello).map_err(|_| internal("the transcript refused a ServerHello"))?;
+        let handshake = EarlySecret::without_psk(choice.cipher_suite.hash()).into_handshake(&shared);
+        let hash = transcript.hash();
         let client_secret = handshake.client_traffic(&hash);
         let server_secret = handshake.server_traffic(&hash);
 
@@ -641,22 +679,23 @@ impl ServerConnection {
             config.chain.iter().map(|c| CertificateEntryOut { cert_data: c, extensions: &[] }).collect();
         flight.push(server::write_certificate(&[], &entries)?);
         for message in &flight {
-            self.transcript.add(message).map_err(|_| internal("the transcript refused a message"))?;
+            transcript.add(message).map_err(|_| internal("the transcript refused a message"))?;
         }
-        let signed = server::certificate_verify_input(true, &self.transcript.hash());
+        let signed = server::certificate_verify_input(true, &transcript.hash());
         let signature = config.signer.sign(&signed).map_err(|_| internal("the signer failed"))?;
         flight.push(server::write_certificate_verify(choice.signature_algorithm, &signature)?);
-        self.transcript.add(&flight[2]).map_err(|_| internal("the transcript refused a message"))?;
-        let finished = server::write_finished(&server_secret.finished_key().verify_data(&self.transcript.hash()))?;
-        self.transcript.add(&finished).map_err(|_| internal("the transcript refused a message"))?;
+        transcript.add(&flight[2]).map_err(|_| internal("the transcript refused a message"))?;
+        let finished = server::write_finished(&server_secret.finished_key().verify_data(&transcript.hash()))?;
+        transcript.add(&finished).map_err(|_| internal("the transcript refused a message"))?;
         flight.push(finished);
-        let hash = self.transcript.hash();
+        let hash = transcript.hash();
         let main = handshake.into_main();
         let application_client = main.client_traffic(&hash);
         let application_server = main.server_traffic(&hash);
 
         // Writing: the hello in the clear, the compatibility record if the client asked for that mode, then the
         // rest under the handshake keys, then the application keys.
+        self.layer.set_suite(choice.cipher_suite);
         self.layer.set_read_keys(&client_secret)?;
         self.layer.write_handshake(&server_hello)?;
         if !hello.legacy_session_id.is_empty() && !self.ccs_written {
@@ -741,6 +780,11 @@ pub(crate) mod harness {
     /// Sets the count of our updates, to reach the limit of the epoch without 2^48 of them.
     pub(crate) fn set_write_epoch(conn: &mut ServerConnection, epoch: u64) {
         conn.write_epoch = epoch;
+    }
+
+    /// Sets the count of the records under the write key, to reach the limit of a cipher without 2^24 of them.
+    pub(crate) fn set_sent_records(conn: &mut ServerConnection, records: u64) {
+        conn.sent_records = records;
     }
 
     pub(crate) fn key() -> crypto::p256::SigningKey {

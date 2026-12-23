@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
+mod h3;
 mod wss;
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -222,6 +223,20 @@ fn openssl_s_client_verifies_the_chain_gets_http_1_1_and_an_answer() {
     // the chain that it verified is the one in the file: leaf, then the CA
     assert!(out.contains("0 s:CN=localhost") && out.contains("1 s:CN=Test CA"), "{out}");
     assert_eq!(running.stop(), Report { cut_off: 0, woken: true });
+}
+
+#[test]
+fn a_client_that_has_only_aes_gcm_gets_an_answer() {
+    let Some(pki) = pki() else { return };
+    let running = up(&pki);
+    let request = b"GET /hi HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    for suite in ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"] {
+        let only = ["-tls1_3", "-ciphersuites", suite];
+        let (_, out) = s_client(&pki, running.address.port(), &only, request);
+        assert!(out.contains("TLSv1.3") && out.contains(suite), "{out}");
+        assert!(out.contains("HTTP/1.1 200 OK") && out.contains("\r\n\r\nhi"), "{out}");
+    }
+    running.stop();
 }
 
 #[test]

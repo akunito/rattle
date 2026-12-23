@@ -15,9 +15,10 @@ mod tests {
     use crate::error::AlertDescription as A;
     use crate::extension::{Extension, types};
     use crate::handshake::{self, types as ht};
-    use crate::quic::{Level, Output, QuicHandshake, Refusal};
+    use crate::quic::{Level, Output, QuicHandshake, Refusal, Secret};
     use crate::server;
-    use crate::testing::Rng;
+    use crate::suite::Suite;
+    use crate::testing::{Rng, unhex};
 
     const CLIENT_PARAMS: &[u8] = b"the client's parameters";
     const SERVER_PARAMS: &[u8] = b"the server's parameters";
@@ -47,8 +48,8 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     enum Out {
         Bytes(Level, Vec<u8>),
-        Read(Level, [u8; 32]),
-        Write(Level, [u8; 32]),
+        Read(Level, Vec<u8>),
+        Write(Level, Vec<u8>),
     }
 
     fn drain(side: &mut QuicHandshake) -> Vec<Out> {
@@ -56,8 +57,8 @@ mod tests {
         while let Some(output) = side.next_output() {
             all.push(match output {
                 Output::Crypto { level, bytes } => Out::Bytes(level, bytes),
-                Output::ReadSecret { level, secret } => Out::Read(level, *secret.as_bytes()),
-                Output::WriteSecret { level, secret } => Out::Write(level, *secret.as_bytes()),
+                Output::ReadSecret { level, secret } => Out::Read(level, secret.as_bytes().to_vec()),
+                Output::WriteSecret { level, secret } => Out::Write(level, secret.as_bytes().to_vec()),
             });
         }
         all
@@ -159,7 +160,7 @@ mod tests {
             for (from, to) in [(&ours, &theirs), (&theirs, &ours)] {
                 for output in from.iter() {
                     if let Out::Write(level, secret) = output {
-                        assert!(to.contains(&Out::Read(*level, *secret)), "the other side reads with it");
+                        assert!(to.contains(&Out::Read(*level, secret.clone())), "the other side reads with it");
                         secrets += 1;
                     }
                 }
@@ -237,6 +238,88 @@ mod tests {
             let hello = ClientHello::parse_message(bytes).unwrap();
             assert!(hello.legacy_session_id.is_empty());
             assert_eq!(hello.extensions.as_ref().unwrap().get(types::QUIC_TRANSPORT_PARAMETERS), Some(CLIENT_PARAMS));
+        }
+    }
+
+    #[test]
+    fn each_suite_gives_secrets_as_long_as_its_hash_that_say_which_suite_they_are_for() {
+        for suite in Suite::preferred() {
+            let mut config = client_config();
+            config.suites = vec![*suite];
+            let (mut c, mut s) = (client_with(config), server());
+            let up = drain(&mut c);
+            let sent = messages(&up, Level::Initial);
+            let offered = ClientHello::parse_message(&sent[0]).unwrap();
+            assert_eq!(offered.cipher_suites.iter().collect::<Vec<_>>(), [suite.id()]);
+            give(&mut s, &up, 1 << 20).unwrap();
+            let mut secrets = 0;
+            let mut down = Vec::new();
+            while let Some(output) = s.next_output() {
+                match output {
+                    Output::Crypto { level, bytes } => down.push(Out::Bytes(level, bytes)),
+                    Output::ReadSecret { secret, .. } | Output::WriteSecret { secret, .. } => {
+                        assert_eq!((secret.suite(), secret.as_bytes().len()), (*suite, suite.hash().output_len()));
+                        secrets += 1;
+                    }
+                }
+            }
+            assert_eq!(secrets, 3);
+            give(&mut c, &down, 1 << 20).unwrap();
+            give(&mut s, &drain(&mut c), 1 << 20).unwrap();
+            assert!(c.is_complete() && s.is_complete());
+        }
+    }
+
+    #[test]
+    fn over_quic_all_suites_are_offered_and_the_server_takes_chacha20_if_it_can() {
+        let up = messages(&drain(&mut client()), Level::Initial);
+        let offered = ClientHello::parse_message(&up[0]).unwrap();
+        assert_eq!(offered.cipher_suites.iter().collect::<Vec<_>>(), [0x1303, 0x1301, 0x1302]);
+        for (suites, expected) in [
+            (vec![0x13, 4], None),
+            (vec![0x13, 2], Some(Suite::Aes256Gcm)),
+            (vec![0x13, 2, 0x13, 1], Some(Suite::Aes128Gcm)),
+            (vec![0x13, 2, 0x13, 1, 0x13, 3], Some(Suite::ChaCha20Poly1305)),
+        ] {
+            let mut hello = hello();
+            hello.suites = suites;
+            let mut s = server();
+            let result = s.receive(Level::Initial, &hello.message());
+            let Some(expected) = expected else {
+                assert_eq!(alert(result), A::HandshakeFailure);
+                continue;
+            };
+            assert_eq!(result, Ok(()));
+            let Some(Output::ReadSecret { secret, .. }) = s.next_output() else { panic!("a secret") };
+            assert_eq!(secret.suite(), expected);
+        }
+    }
+
+    /// The labels of RFC 9001 for secrets of both lengths. The first case is appendix A.5 of the RFC, the second was
+    /// computed by `sha384_vectors.py`, which knows nothing of this crate.
+    #[test]
+    fn a_secret_expands_and_derives_with_the_hash_of_its_suite_and_has_its_length() {
+        let secret = unhex("9ac312a7f877468ebe69422748ad00a15443f18203a07d6060f688f30f21632b");
+        let secret = Secret::new(Suite::ChaCha20Poly1305, &secret).unwrap();
+        let key = "c6d98ff3441c3fe1b2182094f69caa2ed4b716b65488960a7a984979fb23e1c8";
+        assert_eq!(secret.expand::<32>(b"quic key").to_vec(), unhex(key));
+        let next = secret.derive(b"quic ku");
+        assert_eq!(next.suite(), Suite::ChaCha20Poly1305);
+        assert_eq!(next.as_bytes(), unhex("1223504755036d556342ee9361d253421a826c9ecdf3c7148684b36b714881f9"));
+        let secret = Secret::new(Suite::Aes256Gcm, &(0..48).collect::<Vec<u8>>()).unwrap();
+        let key = secret.expand::<32>(b"quic key");
+        assert_eq!(key[..], unhex("95c517eea81b6469ff8f27a065fd04c1a27b3023591b93e273a9df5f921d1f68"));
+        assert_eq!(secret.expand::<12>(b"quic iv").to_vec(), unhex("a8d8316bf5bb0bbfa74cbf17"));
+        let mask = secret.expand::<32>(b"quic hp");
+        assert_eq!(mask[..], unhex("307135de335efef95873468a03d3dfa1e38050df7cc6ab7f22fd7aced73b66e5"));
+        let next = secret.derive(b"quic ku");
+        assert_eq!(next.suite(), Suite::Aes256Gcm);
+        let ku = "d21f524277390ba96b86484d9c687f850f1e4d1f997033bba06051129179a762a94067d065f3f715e83d65a7bf8c79b9";
+        assert_eq!(next.as_bytes(), unhex(ku));
+        for (suite, len) in [(Suite::ChaCha20Poly1305, 32), (Suite::Aes128Gcm, 32), (Suite::Aes256Gcm, 48)] {
+            for other in [0, 31, 32, 33, 47, 48, 49] {
+                assert_eq!(Secret::new(suite, &vec![1; other]).is_some(), other == len, "{suite:?} {other}");
+            }
         }
     }
 

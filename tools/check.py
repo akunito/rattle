@@ -37,6 +37,9 @@ PY = [sys.executable, "-B"]
 # Their tests need more memory or time than a check before each push should
 # take, and no required job runs them.
 LONG_TESTS = {"antt", "antt-elab"}
+# How much of a failed step's output is shown: its end, and before that the lines that name what failed.
+END, NAMED = 40, 30
+NAMES_A_FAILURE = re.compile(r"(FAIL|ERROR|FAILED|MISSED)\b|error(\[\w+\])?:|test .* \.\.\. FAILED$")
 
 
 class Step:
@@ -65,6 +68,8 @@ def repo_steps(base, upstream):
         Step("test ports", script("free_ports.py")),
         Step("reference copy of the compiler's types", ["bash", "rattle/reference/mounts/generate.sh", "--check"],
              missing=None if new_enough_bash() else "generate.sh needs bash 4.4 (on macOS: brew install bash)"),
+        Step("names in Rattle's build files", script("rattle_refs.py")),
+        Step("the Windows model's functions", PY + ["win-model/win-user/docs/check_lists.py"]),
         Step("CODEOWNERS matches MAINTAINERS", script("codeowners.py", "--check")),
         Step("names follow Rust", script("naming.py", "--check")),
         Step("workflow time limits", script("workflow_limits.py", "--check")),
@@ -133,8 +138,8 @@ def has_chrome():
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
 
 
-def stack_steps(files):
-    said = subprocess.run(script("stack_scope.py"), cwd=ROOT, input="\n".join(files) + "\n",
+def stack_steps(files, base):
+    said = subprocess.run(script("stack_scope.py", "--base", base), cwd=ROOT, input="\n".join(files) + "\n",
                           capture_output=True, text=True, check=True).stdout
     scope = dict(line.split("=", 1) for line in said.splitlines() if "=" in line)
     crates = scope["stack_crates"].split()
@@ -164,7 +169,7 @@ def steps_for(files, base, upstream, quick=False):
     if ci or any(f.startswith("antt/") for f in files):
         steps += antt_steps(files)
     if ci or f"{SCRIPTS}/stack_scope.py" in files or any(f.startswith("stack/") for f in files):
-        steps += stack_steps(files)
+        steps += stack_steps(files, base)
     return steps
 
 
@@ -188,6 +193,18 @@ def run(step):
     return code, out, time.time() - start
 
 
+def shown(out):
+    """The lines of a failed step to show. Many tests can run after the one that failed, so its end may not name it."""
+    lines = out.rstrip().splitlines()
+    cut = lines[:-END]
+    named = [line for line in cut if NAMES_A_FAILURE.match(line)]
+    if len(named) > NAMED:
+        named[NAMED:] = [f"({len(named) - NAMED} more lines like these)"]
+    if cut:
+        named.append(f"(the last {END} of {len(lines)} lines)")
+    return named + lines[-END:]
+
+
 def report(steps, runner=None, say=None):
     """Run each step; returns (names that failed, names not run)."""
     runner, say = runner or run, say or print
@@ -201,7 +218,7 @@ def report(steps, runner=None, say=None):
         say(f"{'ok     ' if code == 0 else 'FAILED '}  {step.name} ({took:.0f} s)")
         if code:
             failed.append(step.name)
-            say("    " + "\n    ".join(out.rstrip().splitlines()[-40:]))
+            say("    " + "\n    ".join(shown(out)))
             say(f"    to run it alone: (cd {step.cwd} && {' '.join(step.cmd)})")
     return failed, skipped
 
