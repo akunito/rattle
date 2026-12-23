@@ -116,6 +116,16 @@ class GitTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.refused("is not the name of a branch", "--branch", name)
 
+    def test_a_package_name_the_build_cannot_use_is_refused(self):
+        make_package(self.repo, name="Bad")
+        self.commit()
+        self.refused("lowercase letters and digits")
+
+    def test_a_package_version_the_build_cannot_use_is_refused(self):
+        make_package(self.repo, name="tiny", version="0.1")
+        self.commit()
+        self.refused("three numbers")
+
     def test_the_flags_need_git_and_go_one_at_a_time(self):
         self.assertIn("go with --git", self.rattle("add", "tiny", "--tag", "v1", code=1)[1])
         self.assertIn("one of the two", self.add("--path", "x", code=1)[1])
