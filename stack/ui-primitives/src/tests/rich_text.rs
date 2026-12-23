@@ -82,15 +82,32 @@ fn enter_splits_ends_a_list_and_leaves_a_heading() {
     editor.split();
     assert_eq!(shown(&editor), "<h1>Ti</h1><h1>tle</h1><p>Text</p>");
 
-    let mut editor = typed("one");
-    editor.set_kind(Kind::Bullet);
-    editor.split();
-    editor.insert("two");
-    editor.split();
-    assert_eq!(shown(&editor), "<ul><li>one</li><li>two</li><li><br></li></ul>");
-    editor.split();
-    assert_eq!(shown(&editor), "<ul><li>one</li><li>two</li></ul><p><br></p>");
-    assert_eq!(editor.selection(), at(2, 0));
+    for (kind, list) in [(Kind::Bullet, "ul"), (Kind::Numbered, "ol")] {
+        let mut editor = typed("one");
+        editor.set_kind(kind);
+        editor.split();
+        editor.insert("two");
+        editor.split();
+        assert_eq!(shown(&editor), format!("<{list}><li>one</li><li>two</li><li><br></li></{list}>"));
+        editor.split();
+        assert_eq!(shown(&editor), format!("<{list}><li>one</li><li>two</li></{list}><p><br></p>"));
+        assert_eq!(editor.selection(), at(2, 0));
+    }
+}
+
+#[test]
+fn several_lines_at_once_go_on_as_items_and_not_as_headings() {
+    for (kind, want) in [
+        (Kind::Heading1, "<h1>Tix</h1><p>ytle</p>"),
+        (Kind::Bullet, "<ul><li>Tix</li><li>ytle</li></ul>"),
+        (Kind::Numbered, "<ol><li>Tix</li><li>ytle</li></ol>"),
+    ] {
+        let mut editor = typed("Title");
+        editor.set_kind(kind);
+        caret(&mut editor, 0, 2);
+        editor.insert("x\ny");
+        assert_eq!(shown(&editor), want);
+    }
 }
 
 #[test]
