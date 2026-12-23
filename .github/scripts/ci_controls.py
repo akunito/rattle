@@ -35,6 +35,20 @@ SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 
 CONTROLS = [
+    # A folder that moved goes unseen in each mount of it.
+    ("scripts/rattle_refs.py", "if not WRITTEN.search(path) and not tree.has(path):", "if not WRITTEN.search(path) and not path:",
+     "test_rattle_refs", ("test_logic_a_mounted_folder_that_moved", "test_reference_a_mount_of_nothing",
+                          "test_x86_model_a_mount_that_antt_does_not_have")),
+    # A link counts as its own target, so none is ever broken.
+    ("scripts/rattle_refs.py", "if link.startswith(FOLDERS) and not tree.has(link):", "if link.startswith(FOLDERS) and link not in tree.files:",
+     "test_rattle_refs", ("test_antt_a_link_to_nothing", "test_bootstrap_a_link_to_nothing")),
+    # A label of a package that is gone is passed over like one of Bazel's own.
+    ("scripts/rattle_refs.py", "if folder in computed:", "if folder in computed or folder not in packages:",
+     "test_rattle_refs", ("test_compiler_a_label_of_a_package_that_is_gone", "test_examples_a_label_of_nothing",
+                          "test_manifests_a_label_in_the_top_build_file")),
+    # Only .rt modules are looked up, so the logic and the lemmas can lose a file.
+    ("scripts/rattle_refs.py", 'if end not in (".rt", ".antt") or', 'if end not in (".rt",) or',
+     "test_rattle_refs", ("test_compiler_a_lemma_module_in_neither_folder", "test_logic_a_module_whose_file_is_gone")),
     # A listener with a name that is dropped lines later goes unseen, as it did in four tests of stack/.
     ("scripts/free_ports.py", "in sorted(numbers.union(dropped_later(text))):", "in sorted(numbers):",
      "test_free_ports", ("test_bind_then_drop_on_later_lines_is_refused", "test_a_block_whose_value_is_the_port_is_refused")),
@@ -112,10 +126,19 @@ CONTROLS = [
     # A gate whose branch lost its pull request runs on.
     (Q, '.split("@")[0] not in BRANCH_GATES:', '.split("@")[0]:',
      "test_ci_queue", "test_a_branch_without_an_open_pull_request_runs_nothing"),
-    # A cancelled run of main counts as the newest verdict.
-    (Q, 'if not on_main(run, repo) or run.get("conclusion") in ("cancelled", "skipped"):',
-        'if not on_main(run, repo):',
-     "test_ci_queue", "test_cancelled_runs_tested_nothing"),
+    # A push to main is judged from a commit whose run was red, so what broke there is not run again.
+    (Q, 'return sha if said == "green" else None', 'return sha',
+     "test_ci_queue", ("test_the_newest_finished_run_decides", "test_only_runs_of_main_in_this_repo_count",
+                       "test_passed_base_and_the_merge_bot_agree")),
+    # A lesson's guard is a workflow file that exists, whatever step went from it.
+    ("scripts/mistakes.py", "return None if name in named else", "return None if named else",
+     "test_mistakes", "test_a_workflow_ref_names_a_step_or_a_job_that_is_there"),
+    # The merge bot looks at a pull request's own tree, not at what the merge would make.
+    ("scripts/automerge_bot.py", 'tree = G.merge_result("origin/main", head, ROOT)', 'tree = head',
+     "test_automerge_bot", "test_two_changes_that_only_break_together_are_held"),
+    # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
+    ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
+     "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
     # The sweep force-cancels every run it cancelled, runs of main included.
     (Q, "forced = {run_id for run_id, _, force in todo if force is True}",
         "forced = {run_id for run_id, _, _ in todo}",

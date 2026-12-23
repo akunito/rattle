@@ -5,46 +5,46 @@ enforcement:
   every-job-has-a-time-limit:
   - lint:.github/scripts/workflow_limits.py
   - test:.github/scripts/test_workflow_limits.py::test_a_job_without_a_timeout_is_refused
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::Every job has a time limit, every workflow a concurrency group
   every-workflow-has-a-concurrency-group:
   - test:.github/scripts/test_workflow_limits.py::test_a_workflow_without_concurrency_is_refused
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::Every job has a time limit, every workflow a concurrency group
   code-scanning-is-a-repo-workflow:
   - lint:.github/scripts/workflow_limits.py
   - test:.github/scripts/test_workflow_limits.py::test_codeql_on_pull_requests_is_refused
-  - workflow:.github/workflows/codeql.yml
+  - workflow:.github/workflows/codeql.yml::analyze (${{ matrix.language }})
   closed-prs-stop-their-runs:
   - gate:.github/scripts/ci_queue.py
   - test:.github/scripts/test_ci_queue.py::test_a_closed_pull_requests_runs_are_cancelled
   - test:.github/scripts/test_ci_queue.py::test_an_open_pull_requests_head_is_never_cancelled
   repo-check-scripts-are-tested:
   - gate:.github/scripts/ci_controls.py
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::Unit tests for the repo-check scripts
   merge-only-the-reviewed-head:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
   every-workflow-is-in-the-ci-budget:
   - lint:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_is_not_in_the_budget_is_refused
   - test:.github/scripts/test_ci_slots.py::test_the_tree_keeps_to_its_budget
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::Every workflow is in the CI budget and keeps to its kind (.github/ci-budget.yaml)
   one-pusher-holds-a-bounded-share-of-ci:
   - gate:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_one_pusher_starts_no_more_than_their_share
   - test:.github/scripts/test_ci_slots.py::test_maintainers_never_take_the_last_slot
   - test:.github/scripts/test_ci_slots.py::test_a_pusher_over_their_share_is_cancelled
-  - workflow:.github/workflows/ci-sweep.yml
+  - workflow:.github/workflows/ci-sweep.yml::Start the runs that wait for a slot, in a fair order
   long-jobs-start-after-the-tests-pass:
   - gate:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_a_long_job_starts_only_after_the_tests_passed
   - test:.github/scripts/test_ci_slots.py::test_a_long_job_cannot_hide_in_the_tests
-  - workflow:.github/workflows/landing.yml
+  - workflow:.github/workflows/landing.yml::devloop --landing (Linux x86-64)
   main-is-red-only-on-a-real-failure:
   - gate:.github/scripts/automerge_gate.py
   - test:.github/scripts/test_automerge_gate.py::test_a_job_that_got_no_machine_says_nothing
   - test:.github/scripts/test_automerge_gate.py::test_a_real_failure_is_red
   stalled-merging-raises-an-alarm:
   - test:.github/scripts/test_ci_slots.py::test_green_pull_requests_and_no_merge_is_a_stall
-  - workflow:.github/workflows/ci-sweep.yml
+  - workflow:.github/workflows/ci-sweep.yml::Open an issue when green pull requests wait and nothing merges
 body:
   every-job-has-a-time-limit: Every job sets timeout-minutes, so a hung run never holds a free runner for six hours.
   every-workflow-has-a-concurrency-group: Every workflow has a concurrency group, so a new push replaces the run it makes stale.

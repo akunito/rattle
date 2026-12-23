@@ -3598,37 +3598,57 @@ rows:
     area: frontend
     feature: "Progress bar"
     rust: "Rust UI libraries: progress component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/progress.rs]
+    test_file: stack/ui-primitives/src/tests/progress.rs
+    test_name: the_tree_has_a_named_progressbar_with_its_range_and_value
+    achieved_at: 2026-12-23
   - id: ui-spinner
     area: frontend
     feature: "Loading spinner and skeleton"
     rust: "Rust UI libraries: skeleton component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/loading.rs]
+    test_file: stack/ui-primitives/src/tests/loading.rs
+    test_name: a_skeleton_announces_loading_with_one_hidden_line_for_each
+    achieved_at: 2026-12-23
   - id: ui-avatar-badge
     area: frontend
     feature: "Avatar and badge"
     rust: "Rust UI libraries: avatar component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/avatar.rs, stack/ui-primitives/src/badge.rs]
+    test_file: stack/ui-primitives/src/tests/avatar.rs
+    test_name: an_avatar_shows_the_image_and_falls_back_to_initials_when_it_fails
+    achieved_at: 2026-12-23
   - id: ui-breadcrumb
     area: frontend
     feature: "Breadcrumb"
     rust: "Rust UI libraries: breadcrumb component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/breadcrumb.rs]
+    test_file: stack/ui-primitives/src/tests/breadcrumb.rs
+    test_name: the_tree_is_a_named_navigation_with_the_current_page_last
+    achieved_at: 2026-12-23
   - id: ui-pagination
     area: frontend
     feature: "Pagination"
     rust: "Rust UI libraries: pagination component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/pagination.rs]
+    test_file: stack/ui-primitives/src/tests/pagination.rs
+    test_name: the_tree_is_a_named_navigation_with_the_current_page_marked
+    achieved_at: 2026-12-23
   - id: ui-navigation-menu
     area: frontend
     feature: "Navigation menu and sidebar"
@@ -3836,16 +3856,22 @@ rows:
     area: cloud
     feature: "AWS: a deploy file for containers on ECS"
     rust: "community templates"
-    openrattle: "No"
-    issue: 1418
-    reason: "No ECS deploy file yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/deploy/src/ecs.rs]
+    test_file: stack/deploy/src/tests.rs
+    test_name: an_ecs_template_has_the_service_and_its_two_roles
+    achieved_at: 2026-12-23
   - id: infra-oracle-containers
     area: cloud
     feature: "Oracle Cloud: a deploy file for Container Instances"
     rust: "community templates"
-    openrattle: "No"
-    issue: 1418
-    reason: "No Oracle Cloud deploy file yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/deploy/src/container_instances.rs]
+    test_file: stack/deploy/src/tests.rs
+    test_name: an_oracle_instance_runs_without_root_on_a_read_only_root
+    achieved_at: 2026-12-23
   - id: infra-kubernetes-managed
     area: cloud
     feature: "The Kubernetes deploy file run on GKE, EKS, AKS and OKE"
@@ -4513,9 +4539,13 @@ rows:
     area: cloud
     feature: "Sign in with any OpenID Connect provider"
     rust: "oauth2, openidconnect"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1408
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/openid/src/lib.rs, stack/openid/src/waiting.rs]
+    test_file: stack/openid/src/tests.rs
+    test_name: a_person_signs_in
+    achieved_at: 2026-12-23
   - id: signin-apps
     area: cloud
     feature: "Sign in from an app through the system's browser"
@@ -4552,23 +4582,35 @@ rows:
     area: cloud
     feature: "Read the signed-in person's name and email from the provider"
     rust: "oauth2, openidconnect"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1414
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/openid/src/profile.rs]
+    test_file: stack/openid/src/tests.rs
+    test_name: the_name_and_the_address_come_from_the_provider_and_may_be_missing
+    achieved_at: 2026-12-23
   - id: signin-refresh
     area: cloud
     feature: "Stay signed in: renew a provider's token"
     rust: "oauth2, openidconnect"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1414
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/openid/src/lib.rs]
+    test_file: stack/openid/src/tests.rs
+    test_name: a_renewal_leaves_the_refresh_token_to_use_next
+    achieved_at: 2026-12-23
   - id: signin-revoke
     area: cloud
     feature: "Sign out at the provider: revoke its token"
     rust: "oauth2, openidconnect"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1414
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/openid/src/lib.rs]
+    test_file: stack/openid/src/tests.rs
+    test_name: a_token_that_was_given_back_is_dead
+    achieved_at: 2026-12-23
   - id: signin-passkeys
     area: cloud
     feature: "Sign in with a passkey (WebAuthn)"
