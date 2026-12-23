@@ -67,7 +67,7 @@ jobs:
           gh api "repos/$GH_REPO/pulls?state=open&per_page=100" \
             --jq '.[] | select(.author_association == "FIRST_TIME_CONTRIBUTOR" or .author_association == "FIRST_TIMER") | .number' |
           while read -r pr; do
-            if gh pr view "$pr" --json comments --jq '.comments[].body' | grep -qF "$mark"; then continue; fi
+            if gh pr view "$pr" --json comments --jq '.comments[].body' | grep -F "$mark" > /dev/null; then continue; fi
             gh pr comment "$pr" --body "$body"
           done
       # The alarm for the page's live numbers. tools/site-stats writes

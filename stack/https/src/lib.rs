@@ -1,6 +1,6 @@
 //! `https`: HTTPS for `server`. It joins three crates that know nothing of each other: `tls` (the protocol, as
 //! bytes in and bytes out), `server` (HTTP over a stream, with its limits and its stop) and the operating system's
-//! socket. See [the plan](../../rfcs/0000-https.md), step 8.
+//! socket. See [the plan](../../rfcs/0398-https.md), step 8.
 //!
 //! ```text
 //!   let tls = https::Tls::from_pem_files(chain_path, key_path)?;      // read once, at start
@@ -36,6 +36,7 @@
 //!   client that offers `h2` gets HTTP/2 from `server` on the decrypted stream, with no look for the preface
 //!   (RFC 9113 sections 3.2 and 3.4); one that offers `http/1.1` and not `h2` gets HTTP/1.1. A client that offers
 //!   ALPN with neither is refused (`no_application_protocol`); one that offers none is served HTTP/1.1.
+//!   HTTP/3 is not chosen here: it has a socket of its own, in [`h3`].
 //! * The rules of RFC 9113 section 9.2 that the code can see. TLS 1.3 only (`tls` refuses an older hello with
 //!   `protocol_version`), so the TLS 1.2 rules (9.2.1: no renegotiation; 9.2.2: the cipher suite blocklist) have
 //!   nothing to apply to, and TLS 1.3 has no renegotiation and no compression (`tls` takes the one null method).
@@ -56,6 +57,8 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+pub mod h3;
 
 use crypto::p256::SigningKey;
 use http::response::Wire;
@@ -110,6 +113,8 @@ impl From<PemError> for ConfigError {
 #[derive(Clone)]
 pub struct Tls {
     config: Arc<ServerConfig>,
+    /// The same for HTTP/3.
+    quic: Arc<ServerConfig>,
 }
 
 impl Tls {
@@ -122,15 +127,18 @@ impl Tls {
         if pem::certificate_p256_key(first)? != key.public_key() {
             return Err(ConfigError::KeyDoesNotMatch);
         }
-        let config = ServerConfig {
+        let config = |chain, alpn, key| ServerConfig {
             chain,
-            // (in the order of our preference: RFC 7301 section 3.2 lets the server choose)
-            alpn: vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+            alpn,
             signer: Box::new(EcdsaP256(key)),
             // (a hello is a few kilobytes; nothing else that is read before the handshake is done is larger)
             limits: Limits { max_message: 16 * 1024, ..Limits::default() },
         };
-        Ok(Tls { config: Arc::new(config) })
+        // (HTTP/3 has a list of its own, since it is spoken over QUIC and nowhere else: RFC 9114 section 3.1)
+        let quic = config(chain.clone(), vec![b"h3".to_vec()], key.clone());
+        // (in the order of our preference: RFC 7301 section 3.2 lets the server choose)
+        let config = config(chain, vec![b"h2".to_vec(), b"http/1.1".to_vec()], key);
+        Ok(Tls { config: Arc::new(config), quic: Arc::new(quic) })
     }
 
     /// From the text of a chain file (`fullchain.pem`) and of a key file (`privkey.pem`).

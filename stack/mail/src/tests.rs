@@ -262,6 +262,47 @@ fn a_display_name_is_encoded_but_the_address_stays_as_is() {
 }
 
 #[test]
+fn a_quoted_display_name_is_encoded_without_its_syntax() {
+    let cases = [
+        (
+            "\"M\u{fc}ller, J\u{f6}rg\" <j@example.com>",
+            "From: =?UTF-8?B?TcO8bGxlciwgSsO2cmc=?= <j@example.com>\r\n",
+        ),
+        (
+            "\"J\u{f6}rg \\\"The Boss\\\" \\\\ M\u{fc}ller\" <j@example.com>",
+            "From: =?UTF-8?B?SsO2cmcgIlRoZSBCb3NzIiBcIE3DvGxsZXI=?= <j@example.com>\r\n",
+        ),
+        (
+            "\"J\u{f6}rg\" M\u{fc}ller <j@example.com>",
+            "From: =?UTF-8?B?SsO2cmcgTcO8bGxlcg==?= <j@example.com>\r\n",
+        ),
+        (
+            "\"Alice\" <alice@example.com>",
+            "From: \"Alice\" <alice@example.com>\r\n",
+        ),
+        (
+            "AC\\DC \"J\u{f6}rg\" <j@example.com>",
+            "From: =?UTF-8?B?QUNcREMgSsO2cmc=?= <j@example.com>\r\n",
+        ),
+    ];
+    for (from, expected) in cases {
+        let mut msg = basic_message();
+        msg.from = from.to_string();
+        let text = String::from_utf8(msg.build().unwrap()).unwrap();
+        assert!(text.contains(expected), "got: {text}");
+    }
+
+    let mut msg = basic_message();
+    msg.to = vec![
+        "\"M\u{fc}ller, J\u{f6}rg\" <j@example.com>".to_string(),
+        "J\u{f6}rg <jorg@example.com>".to_string(),
+    ];
+    let text = String::from_utf8(msg.build().unwrap()).unwrap();
+    let expected = "To: =?UTF-8?B?TcO8bGxlciwgSsO2cmc=?= <j@example.com>, =?UTF-8?B?SsO2cmc=?= <jorg@example.com>\r\n";
+    assert!(text.contains(expected), "got: {text}");
+}
+
+#[test]
 fn a_non_ascii_addr_spec_is_refused_not_encoded() {
     // RFC 2047 section 5: an encoded-word MUST NOT appear in an
     // addr-spec. A non-ASCII address therefore cannot be written as
@@ -660,4 +701,63 @@ fn multiline_replies_are_read_correctly() {
     let port = addr.port();
     let client = Client::connect("127.0.0.1", port, Options::default());
     assert!(client.is_ok(), "multiline replies should work: {:?}", client.err());
+}
+
+#[test]
+fn bare_reply_codes_are_accepted() {
+    // RFC 5321 section 4.2: the client acts on the code alone and must
+    // accept a reply with no text after the code.
+    let (addr, handle) = fake_server("220", vec!["250", "250", "250", "354", "250", "221"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    client.send("a@b.c", &["d@e.f".to_string()], b"x").unwrap();
+    client.quit().unwrap();
+    handle.join().unwrap();
+}
+
+#[test]
+fn a_code_with_only_a_trailing_space_or_ending_a_multiline_reply_is_accepted() {
+    for reply in ["250 ", "250-fake.server\r\n250"] {
+        let (addr, _handle) = fake_server("220 ready", vec![reply]);
+        let result = Client::connect("127.0.0.1", addr.port(), Options::default());
+        assert!(result.is_ok(), "{reply:?}: {:?}", result.err());
+    }
+}
+
+#[test]
+fn a_bare_server_error_keeps_its_code_and_resets_the_transaction() {
+    let (addr, handle) = fake_server("220 ready", vec!["250 hello", "250 sender ok", "550"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    let error = client.send("a@b.c", &["d@e.f".to_string()], b"x").unwrap_err();
+    assert_eq!(error, crate::smtp::Error::Server(550, String::new()));
+    client.quit().unwrap();
+    let received = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
+    assert!(received.contains("RSET\r\n"), "got: {received}");
+}
+
+#[test]
+fn a_server_error_with_non_utf8_text_keeps_its_code() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"220 ready\r\n").unwrap();
+        let mut received = Vec::new();
+        let _ = read_line(&mut stream, &mut received); // EHLO
+        stream.write_all(b"250 ok\r\n").unwrap();
+        let _ = read_line(&mut stream, &mut received); // MAIL FROM
+        stream.write_all(b"550-caf\xE9\r\n550 not \xFC allowed\r\n").unwrap();
+    });
+    let mut client = Client::connect("127.0.0.1", address.port(), Options::default()).unwrap();
+    let error = client.send("a@b.c", &["d@e.f".to_string()], b"x").unwrap_err();
+    assert_eq!(error, crate::smtp::Error::Server(550, "not \u{fffd} allowed".to_string()));
+    handle.join().unwrap();
+}
+
+#[test]
+fn malformed_reply_lines_are_protocol_errors() {
+    for bad in ["25", "2500", "250x"] {
+        let (addr, _handle) = fake_server("220 ready", vec![bad]);
+        let result = Client::connect("127.0.0.1", addr.port(), Options::default());
+        assert!(matches!(result, Err(crate::smtp::Error::Protocol(_))), "{bad}: {:?}", result.err());
+    }
 }

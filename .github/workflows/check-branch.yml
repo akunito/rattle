@@ -1,0 +1,46 @@
+# Runs tools/check.py on a branch that has no pull request yet, on a runner
+# instead of the author's own machine. The whole check of a change to stack/
+# takes most of an hour, so finished branches queued for one computer for
+# hours while every runner was free (MISTAKES.yaml
+# finished-work-waits-for-one-machine). It is the same command, and it prints
+# the same line for the pull request's description. It replaces no gate: the
+# pull request still has to pass ci-ok.
+#
+# Who has write access starts it: gh workflow run check-branch.yml --ref BRANCH
+name: check a branch
+run-name: check ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-branch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: tools/check.py
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The branch is compared with main, and with upstream's history.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        working-directory: antt
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - name: The whole check
+        run: |
+          set -o pipefail
+          python3 -u -B tools/check.py 2>&1 | tee check.log
+      - name: Show the result and the line for the description
+        if: ${{ !cancelled() }}
+        run: |
+          { echo '````text'; tail -n 40 check.log; echo '````'; } >> "$GITHUB_STEP_SUMMARY"
