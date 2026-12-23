@@ -1,6 +1,6 @@
 # https
 
-HTTPS for [`server`](../server/README.md): a certificate chain and a P-256 key from PEM files, and one call that serves your routes over TLS 1.3. It joins [`tls`](../tls/README.md) (the protocol, as bytes in and bytes out), `server` (HTTP over a stream, with its limits, timeouts and clean stop) and the operating system's socket. Tracking: [#271](https://github.com/openrattleorg/rattle/issues/271), [the plan](../../rfcs/0000-https.md) step 8.
+HTTPS for [`server`](../server/README.md): a certificate chain and a P-256 key from PEM files, and one call that serves your routes over TLS 1.3. It joins [`tls`](../tls/README.md) (the protocol, as bytes in and bytes out), `server` (HTTP over a stream, with its limits, timeouts and clean stop) and the operating system's socket. Tracking: [#271](https://github.com/openrattleorg/rattle/issues/271), [the plan](../../rfcs/0398-https.md) step 8.
 
 ```rust
 use std::{net::TcpListener, path::Path};

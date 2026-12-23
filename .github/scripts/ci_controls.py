@@ -35,6 +35,20 @@ SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 
 CONTROLS = [
+    # A folder that moved goes unseen in each mount of it.
+    ("scripts/rattle_refs.py", "if not WRITTEN.search(path) and not tree.has(path):", "if not WRITTEN.search(path) and not path:",
+     "test_rattle_refs", ("test_logic_a_mounted_folder_that_moved", "test_reference_a_mount_of_nothing",
+                          "test_x86_model_a_mount_that_antt_does_not_have")),
+    # A link counts as its own target, so none is ever broken.
+    ("scripts/rattle_refs.py", "if link.startswith(FOLDERS) and not tree.has(link):", "if link.startswith(FOLDERS) and link not in tree.files:",
+     "test_rattle_refs", ("test_antt_a_link_to_nothing", "test_bootstrap_a_link_to_nothing")),
+    # A label of a package that is gone is passed over like one of Bazel's own.
+    ("scripts/rattle_refs.py", "if folder in computed:", "if folder in computed or folder not in packages:",
+     "test_rattle_refs", ("test_compiler_a_label_of_a_package_that_is_gone", "test_examples_a_label_of_nothing",
+                          "test_manifests_a_label_in_the_top_build_file")),
+    # Only .rt modules are looked up, so the logic and the lemmas can lose a file.
+    ("scripts/rattle_refs.py", 'if end not in (".rt", ".antt") or', 'if end not in (".rt",) or',
+     "test_rattle_refs", ("test_compiler_a_lemma_module_in_neither_folder", "test_logic_a_module_whose_file_is_gone")),
     # A listener with a name that is dropped lines later goes unseen, as it did in four tests of stack/.
     ("scripts/free_ports.py", "in sorted(numbers.union(dropped_later(text))):", "in sorted(numbers):",
      "test_free_ports", ("test_bind_then_drop_on_later_lines_is_refused", "test_a_block_whose_value_is_the_port_is_refused")),
@@ -106,9 +120,12 @@ CONTROLS = [
     (Q, "if run[\"head_branch\"] not in branches and now - made > BRANCH_GRACE:",
         "if run[\"head_branch\"] not in branches:",
      "test_ci_queue", "test_a_branch_without_an_open_pull_request_runs_nothing"),
-    # The whole check of a branch is cancelled for having no pull request, before it can finish.
-    (Q, '.split("@")[0] == CHECK_BRANCH:', '.split("@")[0] is None:',
-     "test_ci_queue", "test_the_check_of_a_branch_without_a_pull_request_is_never_cancelled"),
+    # A run started by hand is cancelled because its branch has no pull request, before it can finish.
+    (Q, '.split("@")[0] not in BRANCH_GATES:', '.split("@")[0] is None:',
+     "test_ci_queue", "test_a_run_started_by_hand_on_a_branch_is_never_cancelled"),
+    # A gate whose branch lost its pull request runs on.
+    (Q, '.split("@")[0] not in BRANCH_GATES:', '.split("@")[0]:',
+     "test_ci_queue", "test_a_branch_without_an_open_pull_request_runs_nothing"),
     # A cancelled run of main counts as the newest verdict.
     (Q, 'if not on_main(run, repo) or run.get("conclusion") in ("cancelled", "skipped"):',
         'if not on_main(run, repo):',

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for `cargo rattle publish`, `yank` and `unyank`: the author's side of the
-package index (rfcs/0000-package-index.md).
+package index (rfcs/0554-package-index.md).
 
 Each rule of the index that the entry could break has a test that a package which
 breaks it is refused with its code and words, and a good package gives the exact

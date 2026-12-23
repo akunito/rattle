@@ -39,6 +39,19 @@ class Naming(unittest.TestCase):
         [error] = naming.check(root, files)
         self.assertIn("rattle/bazel/fangs.bzl", error)
 
+    def test_a_second_design_note_without_its_number_is_refused(self):
+        one = {"rfcs/0000-template.md": "", "rfcs/0000-a.md": ""}
+        root, files = tree(one)
+        self.assertEqual(naming.check(root, files), [])
+        root, files = tree({**one, "rfcs/0000-b.md": ""})
+        [error] = naming.check(root, files)
+        self.assertIn("rfcs/0000-a.md, rfcs/0000-b.md: only one design note", error)
+
+    def test_a_design_note_missing_from_the_index_is_refused(self):
+        root, files = tree({"rfcs/README.md": "| [0058](0058-a.md) |", "rfcs/0058-a.md": "", "rfcs/0059-b.md": ""})
+        self.assertEqual(naming.check(root, files),
+                         ["rfcs/0059-b.md: the index in rfcs/README.md has no row for it"])
+
     def test_a_retired_name_in_text_or_a_path_is_refused(self):
         root, files = tree({"docs/a.md": "Install Buzztail first", "tools/buzztail.sh": ""})
         errors = naming.check(root, files)

@@ -25,10 +25,12 @@ mod links;
 // "abort" there, and "unwind" with rustc.
 #[cfg(panic = "unwind")]
 mod mapped;
+mod motion;
 mod mounted;
 mod observe;
 mod memos;
 mod props;
+mod query;
 mod render_writes;
 mod resource;
 mod root_context;
