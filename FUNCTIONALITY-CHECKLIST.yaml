@@ -3816,16 +3816,22 @@ rows:
     area: cloud
     feature: "AWS: a deploy file for containers on ECS"
     rust: "community templates"
-    openrattle: "No"
-    issue: 1418
-    reason: "No ECS deploy file yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/deploy/src/ecs.rs]
+    test_file: stack/deploy/src/tests.rs
+    test_name: an_ecs_template_has_the_service_and_its_two_roles
+    achieved_at: 2026-12-23
   - id: infra-oracle-containers
     area: cloud
     feature: "Oracle Cloud: a deploy file for Container Instances"
     rust: "community templates"
-    openrattle: "No"
-    issue: 1418
-    reason: "No Oracle Cloud deploy file yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/deploy/src/container_instances.rs]
+    test_file: stack/deploy/src/tests.rs
+    test_name: an_oracle_instance_runs_without_root_on_a_read_only_root
+    achieved_at: 2026-12-23
   - id: infra-kubernetes-managed
     area: cloud
     feature: "The Kubernetes deploy file run on GKE, EKS, AKS and OKE"
