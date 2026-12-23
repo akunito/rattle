@@ -1,8 +1,8 @@
 # The compiler's own test programs (#1493): each `program_test` of rattle/tests
 # is built without proofs, run, and compared with the status and the output that
 # its BUILD.bazel file asks for. The scripts of rattle/tests/unproved, which test
-# builds of the changed parts of a crate, run too, and the tests of cargo rattle
-# that need a real compiler. rattle/tests has no other lane:
+# builds of the changed parts of a crate, run too, and so do the tests of
+# cargo rattle that need a real compiler. rattle/tests has no other lane:
 # through Bazel most of these programs are proved as well, which takes more than
 # a free runner has.
 #
@@ -139,6 +139,7 @@ jobs:
           set -o pipefail
           bash rattle/tests/unproved/run.sh rattle/build/rattle "$RUNNER_TEMP/unproved" | tee unproved.txt
           { echo; echo "rattle/tests/unproved: $(tail -n 1 unproved.txt)."; } >> "$GITHUB_STEP_SUMMARY"
+      # Its other tests use a stand-in for the compiler (tools/check.py). A test that is skipped fails this step.
       - name: Test cargo rattle with this compiler
         if: ${{ !cancelled() && steps.compiler_state.outcome == 'success' && steps.compiler_state.outputs.cold != 'true' }}
         run: |

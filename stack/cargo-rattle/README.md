@@ -940,7 +940,7 @@ $ cargo rattle test --no-doc
 ```
 
 As `cargo test` does with rustdoc, `test` also runs the code examples in the doc comments
-(`///` and `//!`) of the libraries of the package that you are in, after the test targets
+(`///` and `//!`, and `/** */` and `/*! */` that start their line) of the libraries of the package that you are in, after the test targets
 pass (`--no-run` and `--target` skip them). The package is the nearest folder at or above you with a
 `Rattle.json`; its libraries are the `crates` that have a `src/lib.rt` (or `lib.rs`).
 `--doc` runs only the examples and needs no Bazel.
@@ -960,13 +960,15 @@ Rustdoc's rules, as far as Rattle has them:
 - **`ignore`** (and `ignore-WORD`) is listed as ignored and never built. **`no_run`** builds the
   example and does not run it. **`compile_fail`** passes if the build fails. **`should_panic`**
   passes if the program panics (it is aborted by an illegal instruction: status 132, or the
-  signal 4). `test_harness` is listed as ignored. The `editionYYYY` words are accepted and mean
+  signal 4; on an arm64 Mac 133, or the signal 5). `test_harness` is listed as ignored. The `editionYYYY` words are accepted and mean
   nothing.
 - **Hidden lines.** A line that starts with `# ` (or is only `#`) is compiled and, in a
   rendering, hidden; `##` is a visible `#`. `#[attr]` and `#![attr]` lines are not hidden.
 - **`fn main`.** An example with no `fn main` is put into one, with its `#![...]` and
   `extern crate` lines above it. The example names the library by its crate name
   (`use tiny::add;`), and its dependencies in the manifest are in reach as well.
+- **`?`.** An example that ends with `(())`, as in `Ok::<(), String>(())` (often a hidden line),
+  may use `?`. It is then the body of a function that returns that `Result`, and an `Err` is a panic.
 - **Names.** `test src/lib.rt - inner::twice (line 14) ... ok`: the file from the package,
   the item's path (empty for the docs of the crate root), and the line of the opening fence.
   FILTER keeps the tests whose name has that text. The summary is
@@ -975,9 +977,8 @@ Rustdoc's rules, as far as Rattle has them:
 - **Which files.** The root and the files that it reaches through `mod name;`
   (`name.rt`, `name/mod.rt`, `.rs` too), not a module with a `#[path]`.
 
-Not supported: `/** */` doc comments, a `?` at the end of an example (the wrapper's `main`
-returns nothing), doc comments from macros, and an example that needs a crate from another
-package (it is refused, as Rattle has none yet). The scan reads lines, not Rattle: a `///` line
+Not supported: doc comments from macros or `#[doc = "..."]`, a `/** */` after code on its line, and
+an example that needs a crate from another package (it is refused). The scan reads lines, not Rattle: a `///` line
 inside a raw string, or braces in a raw string, can confuse the name of a test, never what runs.
 The examples are not run by Bazel, so they do not show in `bazel test //...`.
 
@@ -1303,8 +1304,11 @@ a real library from C.
 `tests/real_compiler.py` builds a compiler package from a `rattle` and runs the tests of
 `test_crate_type.py` that need it; `.github/workflows/rattle-programs.yml` does that.
 `tests/test_doc_tests.py` covers the doc tests: the fences, hidden lines, the wrapper, the names (also in
-nested modules), each attribute and the refusals, against a stand-in compiler (a shell script); with
+nested modules), `?`, each attribute and the refusals, against a stand-in compiler (a shell script); with
 `RATTLE_COMPILER` set to a compiler package it also builds and runs real examples.
+`tests/real_compiler.py COMPILER OUT` makes such a package from a `rattle` and this checkout's library, and runs the
+tests that need one, except those with the C library: none may be skipped. `.github/workflows/rattle-programs.yml`
+does that each week, with the compiler of that week's commit.
 
 `tests/test_bench.py` covers `bench`: finding the targets, the statistics (interval, outliers, change,
 the words of the verdict), the saved samples, and the running against a stand-in compiler; with
