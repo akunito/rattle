@@ -29,8 +29,8 @@ binding = "binding.c"   # defines PyInit_fast
 
 ## What is proved, and what is trusted
 
-- **Stated in contracts:** `fast_xor_into` changes `out` to the exclusive-or of both, or leaves it alone if the lengths differ. `fast_summarize` counts the values, refuses an empty list, and writes nothing when it refuses. `#![total]` adds that both always return. The proofs are in `fast/proofs`; `bazel build //:fast` in `fast/` is to check them. **They have not passed the checker yet, so take these contracts as claims.** No CI job checks them.
-- **Only tested:** that the least, the greatest and the sum are right.
+- **Stated in contracts:** `fast_xor_into` changes `out` to the exclusive-or of both, or leaves it alone if the lengths differ. `fast_summarize` counts the values, refuses an empty list, and writes nothing when it refuses. `#![total]` adds that both always return. The proofs are in `fast/proofs`; They passed the checker once, run by hand; `bazel build //:fast` in `fast/` is to check them, and nobody has run that yet. No CI job checks them, so a later change could break them unnoticed.
+- **Only tested:** that the least, the greatest and the sum are right. The sum is a NaN if both infinities are among the values.
 - **Trusted:** the C binding, CPython, the C compiler and linker, and the code generator where no theorem covers the build. No proof looks at `binding.c`: a mistake there can break memory whatever the contracts say. The wheel's own `METADATA` lists all of it, with the hypotheses H1 to H8 of the RFC.
 
 `wheel.py` runs no proof, and says so each time.

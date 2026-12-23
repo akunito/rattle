@@ -47,6 +47,9 @@ class Values(unittest.TestCase):
             total += value
         self.assertEqual(fast.summarize(array.array("d", values)), (10000, min(values), max(values), total))
         self.assertEqual(fast.summarize((ctypes.c_double * 2)(-1.0, math.inf)), (2, -1.0, math.inf, math.inf))
+        count, least, greatest, total = fast.summarize(array.array("d", [math.inf, 1.0, -math.inf]))
+        self.assertEqual((count, least, greatest), (3, -math.inf, math.inf))
+        self.assertTrue(math.isnan(total))  # as infinity minus infinity is in Python
 
 
 class Strange:

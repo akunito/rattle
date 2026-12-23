@@ -8,6 +8,7 @@
 #![total]
 
 use std::ffi::c_int;
+use std::num::MaybeNan;
 
 /// The arguments were right.
 pub const DONE: c_int = 0;
@@ -22,9 +23,9 @@ pub const NOT_A_NUMBER: c_int = 2;
 #[unsafe(no_mangle)]
 pub extern "C" fn fast_xor_into(out: &mut [u8], other: &[u8]) -> c_int
     ensures same_length {
-        length out.old ≡ length other.now → (result ≡ 0) × (out.new ≡ specs.xor out.old other.now)
+        length out.old ≡ length other.now → (result ≡ specs.code 0) × (out.new ≡ specs.xor out.old other.now)
     }
-    ensures lengths_differ { length out.old ≢ length other.now → (result ≡ 1) × (out.new ≡ out.old) }
+    ensures lengths_differ { length out.old ≢ length other.now → (result ≡ specs.code 1) × (out.new ≡ out.old) }
 {
     if out.len() != other.len() {
         return LENGTHS_DIFFER;
@@ -42,23 +43,24 @@ pub struct Summary {
     pub count: u64,
     pub least: f64,
     pub greatest: f64,
-    /// The sum from the first value to the last, rounded after each addition.
-    pub total: f64,
+    /// The sum from the first value to the last, rounded after each addition. It is a NaN if both infinities
+    /// are among them.
+    pub total: MaybeNan<f64>,
 }
 
 /// Writes the number of `values`, the least, the greatest and their sum.
 #[unsafe(no_mangle)]
 pub extern "C" fn fast_summarize(values: &[f64], out: &mut Summary) -> c_int
-    ensures counted { result ≡ 0 → out.new.count ≡ length values.now }
-    ensures empty { length values.now ≡ 0 → result ≡ 1 }
-    ensures refused { result ≢ 0 → out.new ≡ out.old }
+    ensures counted { result ≡ specs.code 0 → out.new.count ≡ length values.now }
+    ensures empty { length values.now ≡ 0 → result ≡ specs.code 1 }
+    ensures refused { result ≢ specs.code 0 → out.new ≡ out.old }
 {
     if values.is_empty() {
         return EMPTY;
     }
     let mut least = values[0];
     let mut greatest = values[0];
-    let mut total = 0.0;
+    let mut total = MaybeNan::new(0.0);
     for value in values {
         let value = *value;
         if value.is_nan() {
@@ -70,7 +72,7 @@ pub extern "C" fn fast_summarize(values: &[f64], out: &mut Summary) -> c_int
         if value > greatest {
             greatest = value;
         }
-        total += value;
+        total += MaybeNan::new(value);
     }
     *out = Summary { count: values.len() as u64, least, greatest, total };
     DONE

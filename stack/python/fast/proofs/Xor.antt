@@ -27,10 +27,10 @@ xor-snoc (p ∷ a) [] x y same = absurd (omega same)
 -- One more byte of `out`, changed with the byte of `other` beside it.
 pub fast_xor_into-loop-byte-preserved : needs.fast_xor_into-loop-byte-preserved-goal
 fast_xor_into-loop-byte-preserved known =
-    let step = rw known.in-Some-next.is at known.next-2.ensures.value in
+    let step = rw known.in-Some.is at known.next.ensures.value in
     let inv = known.loop-byte.invariant in
-    let x = known.in-Some-next.field-0 in
-    let after = known.borrow-next-2.new in
+    let x = known.in-Some.field-0 in
+    let after = known.borrow-next.new in
     let left = step.0.lower in
     let right = step.1.lower in
     let done = inv.0 in
@@ -56,7 +56,7 @@ fast_xor_into-returns-clause-same_length known same =
     let inner = known.loop-byte.invariant in
     let start = known.zip.result in
     let it = known.loop-byte.byte-iterator in
-    let step = rw known.in-None.is at known.next-2.ensures.value in
+    let step = rw known.in-None.is at known.next.ensures.value in
     let lends = known.iter_mut.ensures.value in
     let left-is : start.left ≡ known.iter_mut.result = known.zip.ensures.left in
     let start-old : start.left.rest.old ≡ T = ap (λ l. l.rest.old) left-is ∙ ap (λ r. r.old) lends.0 in
@@ -84,7 +84,8 @@ fast_xor_into-returns-clause-same_length known same =
     let used : inner.1 ≡ K =
       sym (append-nil _) ∙ ap (λ l. inner.1 ++ l) (sym ends.2) ∙ sym inner.3 ∙ start-right in
     (refl,
-      sym start-new
+      known.end-out
+      ∙ sym start-new
       ∙ inner.5
       ∙ ap (λ l. xor inner.0 inner.1 ++ l) ends.1
       ∙ append-nil _

@@ -4,7 +4,12 @@
 -- What src/lib.rt computes, over lists of bytes below 256.
 
 from Prim.Native.Nat use bit_xor, ℕ
+from RattleIntegers.Integer use pos, ℤ
 from std.List use List, [], ◌∷◌
+
+-- What a C function returns for one of the constants there.
+abbrev pub code : ℕ → ℤ
+code n = pos n
 
 -- The exclusive-or of two lists of one length, byte by byte.
 abbrev pub xor : List ℕ → List ℕ → List ℕ
