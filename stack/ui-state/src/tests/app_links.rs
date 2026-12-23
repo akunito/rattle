@@ -104,7 +104,7 @@ fn a_link_the_browser_wrapped_goes_to_its_route() {
         ("https://example.org/open?link=Notes%3A%2F%2Fblog%2F42", Page::Post(42)),
         ("/open?link=notes%3A%2F%2Fsearch%3Fq%3Da%2520b%23c", search),
         ("/open?link=notes%3A%2F%2Fblog%2F42&from=mail", Page::Post(42)),
-        ("/open?link=notes%3A%2F%2Fblog%2F42#top", Page::Post(42)),
+        ("/open?link=notes%3A%2F%2Fsearch%3Fq%3D1#top", Page::Search(Some("1".into()), None)),
     ] {
         assert_eq!(route(address), Ok(page), "{address}");
     }
