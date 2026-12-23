@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The editor's side of the Rattle language server: starts the program that the
-// user's own settings name, and shows its errors, hovers, definitions and
-// completions. It has no other parts, downloads nothing and sends nothing.
+// user's own settings name, and shows its errors, hovers, definitions,
+// completions and the parameters of a call. It has no other parts, downloads
+// nothing and sends nothing.
 "use strict";
 
 const vscode = require("vscode");
@@ -38,6 +39,7 @@ function activate(context) {
         languages.registerHoverProvider(FILES, {provideHover: hover}),
         languages.registerDefinitionProvider(FILES, {provideDefinition: definition}),
         languages.registerCompletionItemProvider(FILES, {provideCompletionItems: completion}, ".", ":"),
+        languages.registerSignatureHelpProvider(FILES, {provideSignatureHelp: signature}, "(", ","),
     );
     return restart();
 }
@@ -149,6 +151,17 @@ async function completion(document, position) {
         return Object.assign(item, {sortText, detail});
     });
     return new vscode.CompletionList(items, found.isIncomplete);
+}
+
+async function signature(document, position) {
+    const found = await ask("signatureHelp", document, position);
+    if (!found) return null;
+    const signatures = found.signatures.map(({label, documentation, parameters}) => {
+        const one = new vscode.SignatureInformation(label, documentation && new vscode.MarkdownString(documentation.value));
+        return Object.assign(one, {parameters: parameters.map((it) => new vscode.ParameterInformation(it.label))});
+    });
+    const {activeSignature, activeParameter} = found;
+    return Object.assign(new vscode.SignatureHelp(), {signatures, activeSignature, activeParameter});
 }
 
 function notice(method, params) {

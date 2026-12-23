@@ -19,6 +19,7 @@ use crate::frame;
 use crate::lookup::{self, Found};
 use crate::place::{path_of, plain, units, uri_of};
 use crate::report::{self, Problem};
+use crate::signature;
 use crate::source::{Source, What};
 use crate::symbols::{symbols, Symbol};
 use crate::uses;
@@ -146,6 +147,7 @@ impl Server {
             (State::Ready, "textDocument/hover") => Ok(self.hover(asked).unwrap_or(Value::Null)),
             (State::Ready, "textDocument/definition") => Ok(self.definition(asked).unwrap_or(Value::Null)),
             (State::Ready, "textDocument/completion") => Ok(self.completion(asked).unwrap_or(Value::Null)),
+            (State::Ready, "textDocument/signatureHelp") => Ok(self.signature(asked).unwrap_or(Value::Null)),
             (State::Ready, "textDocument/references") => Ok(self.references(asked).unwrap_or(Value::Null)),
             (State::Ready, "textDocument/documentSymbol") => Ok(self.symbols(asked).unwrap_or(Value::Null)),
             (State::Ready, "textDocument/prepareRename") => self.rename(asked, false),
@@ -415,6 +417,19 @@ impl Server {
         Some(object([("contents", contents)]))
     }
 
+    fn signature(&mut self, asked: &Value) -> Option<Value> {
+        let (path, offset) = self.place(asked)?;
+        let found = signature::signature(&mut self.workspace, &path, offset)?;
+        let parameters = found.parameters.iter().map(|text| object([("label", string(text))]));
+        let mut entries = vec![("label", string(&found.label)), ("parameters", Value::Array(parameters.collect()))];
+        if !found.docs.is_empty() {
+            entries.push(("documentation", object([("kind", string("markdown")), ("value", string(&found.docs))])));
+        }
+        let signatures = Value::Array(vec![object(entries)]);
+        let active = Value::Number(found.active as f64);
+        Some(object([("signatures", signatures), ("activeSignature", number(0)), ("activeParameter", active)]))
+    }
+
     fn completion(&mut self, asked: &Value) -> Option<Value> {
         let (path, offset) = self.place(asked)?;
         let (offers, cut) = lookup::completions(&mut self.workspace, &path, offset);
@@ -455,6 +470,7 @@ fn root(asked: &Value) -> PathBuf {
 fn abilities() -> Value {
     let sync = object([("openClose", Value::Bool(true)), ("change", number(1)), ("save", Value::Bool(true))]);
     let triggers = Value::Array(vec![string("."), string(":")]);
+    let in_call = Value::Array(vec![string("("), string(",")]);
     let abilities = object([
         ("textDocumentSync", sync),
         ("hoverProvider", Value::Bool(true)),
@@ -463,6 +479,7 @@ fn abilities() -> Value {
         ("documentSymbolProvider", Value::Bool(true)),
         ("renameProvider", object([("prepareProvider", Value::Bool(true))])),
         ("completionProvider", object([("triggerCharacters", triggers)])),
+        ("signatureHelpProvider", object([("triggerCharacters", in_call)])),
     ]);
     object([("capabilities", abilities), ("serverInfo", object([("name", string("rattle-lsp"))]))])
 }
