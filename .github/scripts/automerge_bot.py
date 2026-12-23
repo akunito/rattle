@@ -14,8 +14,10 @@ to only report), GITHUB_STEP_SUMMARY (optional).
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import automerge_gate as G
@@ -415,16 +417,54 @@ def reconcile():
 
 
 def try_reconcile():
-    """reconcile(), but a refusal (such as GitHub not letting Actions open a PR) never stops merging."""
+    """reconcile(), but a refusal (such as GitHub not letting Actions open a PR) never stops merging.
+
+    False when it was refused: merge() then ends the run red, once the merging is done.
+    """
     try:
-        return reconcile()
+        reconcile()
+        return True
     except subprocess.CalledProcessError as e:
         log(f"reconcile: refused, merging goes on: {(e.stderr or '').strip()[:300]}")
         git("checkout", "--quiet", "--detach", "origin/main", check=False)
-        return 0
+        return False
 
 
 # ---------- merge ----------
+
+# The quick checks of the whole tree. Two changes can each pass alone and break one of these
+# together, such as a new link to a file that main has moved since.
+TREE_CHECKS = (("md_links.py",), ("windows_paths.py",), ("naming.py", "--check"), ("support_matrix.py", "--check"),
+               ("free_ports.py",), ("flaky_tests.py",), ("mistakes.py",))
+
+
+def broken_by_merge(head):
+    """The first tree check that fails on what merging `head` into today's main makes, or None.
+
+    Main's own copies of the checks run, on the merged tree as data: nothing in the pull request runs.
+    """
+    with tempfile.TemporaryDirectory(prefix="merged-tree-") as tmp:
+        index, folder = Path(tmp, "index"), Path(tmp, "tree")
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        tree = G.merge_result("origin/main", head, ROOT)
+        subprocess.run(["git", "read-tree", tree], cwd=ROOT, env=env, check=True, capture_output=True)
+        subprocess.run(["git", "checkout-index", "--all", f"--prefix={folder}/"], cwd=ROOT, env=env, check=True,
+                       capture_output=True)
+        # The checks list the tracked files, so the folder is a repository with that index.
+        subprocess.run(["git", "init", "--quiet", str(folder)], check=True, capture_output=True)
+        shutil.copy2(index, folder / ".git" / "index")
+        scripts = folder / ".github" / "scripts"
+        shutil.rmtree(scripts, ignore_errors=True)
+        shutil.copytree(ROOT / ".github" / "scripts", scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        clean = {k: v for k, v in os.environ.items() if not k.endswith("TOKEN")}
+        for name, *args in TREE_CHECKS:
+            done = subprocess.run([sys.executable, "-B", str(scripts / name), *args], cwd=folder, env=clean,
+                                  capture_output=True, text=True)
+            if done.returncode != 0:
+                log(f"  merged tree: {name} fails: {(done.stdout + done.stderr).strip()[:500]}")
+                return name
+    return None
+
 
 def dispatch_main_gates(paths):
     """A merge by GITHUB_TOKEN starts no push runs; start main's gates by hand."""
@@ -452,6 +492,7 @@ def merge():
     stale, fresh = checklist_stale()
     ctx["regenerated"] = fresh
     merged = 0
+    refused = False
     rows = []
     for raw in sorted(open_prs(), key=lambda p: p["number"]):
         number = raw["number"]
@@ -477,6 +518,8 @@ def merge():
         ctx["author_merges_today"] = per_author.get(facts["author_id"], 0)
         ctx["repo_merges_today"] = total
         verdict, reasons = G.judge(facts, files, head_checks(facts["head_sha"]), ctx)
+        if verdict == "auto" and not reconcile_case and broken_by_merge(facts["head_sha"]):
+            verdict, reasons = "hold", ["merged-tree"]
         rows.append((number, verdict, reasons))
         if verdict != "auto":
             durable = [r for r in reasons if r not in G.TRANSIENT]
@@ -507,15 +550,15 @@ def merge():
         stale, fresh = checklist_stale()
         ctx["regenerated"] = fresh
         if stale:
-            try_reconcile()
+            refused = not try_reconcile()
         else:
             dispatch_main_gates([f["path"] for f in files or []])
     log("| PR | verdict | reasons |\n|---|---|---|")
     for number, verdict, reasons in rows:
         log(f"| #{number} | {verdict} | {', '.join(reasons)} |")
     if stale:
-        try_reconcile()
-    return 0
+        refused = not try_reconcile()
+    return 1 if refused else 0
 
 
 if __name__ == "__main__":

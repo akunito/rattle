@@ -54,6 +54,18 @@ files:
   - {"path": "antt/crates/antt-elab/src/matter/not_yet_supported.rs", "change": "edited", "why": "`unfold-in-uses-a-recursive-call` now names only the calls a form cannot be lifted over (#31)"}
   - {"path": "antt/crates/antt-elab/src/session/below.rs", "change": "edited", "why": "Windows: hold a folder of parts open by its file id (`antt-process-sys`), so that a folder that a step replaced is seen there as on Unix (#16)"}
   - {"path": "antt/crates/antt-values/src/bitset.rs", "change": "edited", "why": "Test `BitSet::add_up` at word and iteration widths"}
+  - {"path": "antt/crates/antt-bytes/src/bytes.rs", "change": "edited", "why": "Refuse a number that does not fit 64 bits instead of wrapping it (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-bytes/src/wire.rs", "change": "edited", "why": "Refuse a number that does not fit its width instead of wrapping it (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-text/src/wire.rs", "change": "edited", "why": "Refuse a number that does not fit 64 bits instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-tree/src/bytes.rs", "change": "edited", "why": "Refuse a number that does not fit 64 bits instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-values/src/globals/load.rs", "change": "edited", "why": "Refuse a number that does not fit 128 bits instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-elab/src/second_reading.rs", "change": "edited", "why": "Refuse a length that does not fit `usize` instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/kernels/proved/src/books.rs", "change": "edited", "why": "Give no rank for a number that does not fit 128 bits instead of wrapping it, with a test (anthropics/rattle#1446)"}
+  - {"path": "antt/crates/antt-formats/src/head.rs", "change": "edited", "why": "Refuse a second header line of a kind that a file has once instead of letting it replace the first (anthropics/rattle#1451)"}
+  - {"path": "antt/crates/antt-formats/src/rows.rs", "change": "edited", "why": "Refuse a number in an interface that does not fit its type instead of cutting it down (anthropics/rattle#1452)"}
+  - {"path": "antt/crates/antt-formats/src/parts/index.rs", "change": "edited", "why": "`marks_of` refuses a level count that does not fit its 24 bits instead of cutting it down (anthropics/rattle#1452)"}
+  - {"path": "antt/crates/antt-elab/src/artifact.rs", "change": "edited", "why": "Pass on the refusal of an interface's `takes` that does not fit 32 bits (anthropics/rattle#1452)"}
+  - {"path": "antt/crates/antt-elab/src/carried/shelf.rs", "change": "edited", "why": "Pass on the refusal of `marks_of` (anthropics/rattle#1452)"}
   - {"path": "antt/crates/antt-values/src/raw.rs", "change": "edited", "why": "Windows: the five memory calls over `VirtualAlloc`, behind the code that Unix runs; a test in steps of 64 KiB; `Words` and `Cells` reserve their whole range there and commit it as they grow (#16)"}
   - {"path": "antt/docs/overview.md", "change": "edited", "why": "Say this fork takes contributions and describe the macOS cache and process memory limit"}
   - {"path": "antt/crates/antt-core/tests/core/shown.rs", "change": "edited", "why": "Skip the `/dev/full` case off Linux: macOS and Windows have none"}
@@ -762,3 +774,8 @@ files:
   - {"path": "rattle/library/std/proofs/Invariants.antt", "change": "edited", "why": "Export it (#1356)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "The plain `Condvar` has `wait_timeout` and `wait_timeout_while` (#1356)"}
   - {"path": "rattle/library/std/specs/Allows.antt", "change": "edited", "why": "The timed waits of the plain `Condvar` read the clock (#1356)"}
+  - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Reject a leading plus in size arguments, as antt check does"}
+  - {"path": "antt/crates/antt-core/tests/core/honest.rs", "change": "edited", "why": "Check that all three size options reject a leading plus with exit status 2"}
+  - {"path": "rattle/tests/language/long_tuples/src/main.rt", "change": "edited", "why": "The default of a tuple is that of one with twelve fields, the most that has `Default` (#1493)"}
+  - {"path": "rattle/tests/language/long_tuples/stdout", "change": "edited", "why": "The output of that line (#1493)"}
+  - {"path": "rattle/tests/library/net/BUILD.bazel", "change": "edited", "why": "The test `unix_sockets`: listeners and datagrams named by paths (#1493)"}

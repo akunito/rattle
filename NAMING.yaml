@@ -25,6 +25,7 @@ words:
   - {"word": "bindgen", "meaning": "Rust declarations from a C header, as Rust's bindgen makes"}
   - {"word": "cargo", "meaning": "Rust's package tool; ours is run through it"}
   - {"word": "cbindgen", "meaning": "A C header from a crate's exports, as Rust's cbindgen makes"}
+  - {"word": "charts", "meaning": "Charts: numbers drawn as lines, bars or slices"}
   - {"word": "checked", "meaning": "Checked by a proof or test"}
   - {"word": "choice", "meaning": "A choice between rules"}
   - {"word": "client", "meaning": "The side that sends requests"}
@@ -63,6 +64,7 @@ words:
   - {"word": "panic", "meaning": "A panic, the abort of a program"}
   - {"word": "object", "meaning": "An object in object storage, a named piece of data"}
   - {"word": "store", "meaning": "A place that keeps data, as in Rust's object_store crate"}
+  - {"word": "openid", "meaning": "OpenID Connect, the standard for signing in through another provider"}
   - {"word": "postgres", "meaning": "PostgreSQL"}
   - {"word": "primitives", "meaning": "Basic building blocks"}
   - {"word": "proofs", "meaning": "Proofs"}
@@ -90,6 +92,6 @@ words:
   - {"word": "ws", "meaning": "WebSockets"}
   - {"word": "x", "meaning": "X.509 certificates, as in TLS (the folder is `x509`; the script drops trailing digits, so its word is `x`)"}
 retired:
-  - {"name": "buzztail", "instead": "`cargo rattle`, crates, `Rattle.json`, `crates.bzl`", "kept_only_in": ["rfcs/0000-packages.md", "MISTAKES.yaml", ".github/scripts/test_naming.py"]}
-  - {"name": "rattle-pkg", "instead": "`cargo rattle`", "kept_only_in": ["rfcs/0000-packages.md"]}
+  - {"name": "buzztail", "instead": "`cargo rattle`, crates, `Rattle.json`, `crates.bzl`", "kept_only_in": ["rfcs/0157-packages.md", "MISTAKES.yaml", ".github/scripts/test_naming.py"]}
+  - {"name": "rattle-pkg", "instead": "`cargo rattle`", "kept_only_in": ["rfcs/0157-packages.md"]}
   - {"name": "packages.openrattle.org", "instead": "`crates.openrattle.org`", "kept_only_in": []}

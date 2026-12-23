@@ -28,12 +28,14 @@ scripts:
   md_links.py: Fails a Markdown link to a repo file that is not there.
   mistakes.py: Fails a MISTAKES.yaml lesson whose guard does not exist.
   model_declaration.py: Fails an AI disclosure that does not name the harness and the exact model.
+  model_checks.py: Builds the Lean models of ARM64, PTX and Windows and needs a wrong rule planted in each to fail (models.yml).
   naming.py: Enforces NAMING.yaml (Rust or plain names only).
   plan.py: Fails a second order of work, and an open row, goal or chore left on a closed issue.
   no_secrets.py: Refuses a change that adds a key, token or key file.
   platform_lanes.py: Decides whether a pull request builds the Linux arm64 and Windows lanes (main always does).
   pr_box.py: Holds a pull request, and every long CI job, until its description has the line tools/check.py prints.
   project_yaml.py: Keeps the project YAML templates, their samples and antt's copy in step.
+  rattle_refs.py: Fails a link, mount, Bazel label or module in Rattle's build files that names nothing in the tree.
   redtest_checklist.py: Writes or checks REDTEST-CHECKLIST.yaml.
   site_assets.py: Versions stylesheet and script links by content hash.
   site_faq.py: Keeps the FAQ markup and the visible questions equal.

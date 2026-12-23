@@ -14,7 +14,8 @@
 //!   in an address value only the display name is encoded, never the
 //!   addr-spec: a value whose addr-spec is not ASCII is refused
 //!   (`Error::NonAsciiAddrSpec`), because an encoded-word must not
-//!   appear in an addr-spec (RFC 2047 section 5);
+//!   appear in an addr-spec (RFC 2047 section 5). A quoted display name
+//!   is encoded without its quotes and escaping backslashes;
 //! - No line of the output exceeds 998 bytes (RFC 5322 section 2.1.1);
 //!   a line that cannot fit is refused with `Error::LineTooLong`;
 //! - Text parts are quoted-printable (line breaks in the text become
@@ -300,10 +301,11 @@ fn push_line(out: &mut String, name: &'static str, value: &str) -> Result<(), Er
 
 /// Encodes one address header value. In `Name <addr>`, only the display
 /// name is encoded: an encoded-word must not appear in an addr-spec
-/// (RFC 2047 section 5). A value whose addr-spec is not ASCII — a bare
-/// address, a malformed angle address, or a non-ASCII address inside
-/// the brackets — is refused, never encoded as a whole. Pure ASCII is
-/// kept as-is.
+/// (RFC 2047 section 5). What is encoded is the name's `phrase_value`,
+/// because the quotes would show inside an encoded-word. A value whose
+/// addr-spec is not ASCII — a bare address, a malformed angle address,
+/// or a non-ASCII address inside the brackets — is refused, never
+/// encoded as a whole. Pure ASCII is kept as-is.
 fn encode_address(header: &'static str, value: &str) -> Result<String, Error> {
     if value.is_ascii() {
         return Ok(value.to_string());
@@ -315,13 +317,35 @@ fn encode_address(header: &'static str, value: &str) -> Result<String, Error> {
             if phrase.is_empty() {
                 Ok(value[i..].to_string())
             } else {
-                Ok(format!("{} {}", encoded_word(phrase), &value[i..]))
+                Ok(format!("{} {}", encoded_word(&phrase_value(phrase)), &value[i..]))
             }
         }
         // Anything else has a non-ASCII addr-spec, which cannot be
         // written as an encoded-word (RFC 2047 section 5).
         _ => Err(Error::NonAsciiAddrSpec(header)),
     }
+}
+
+/// The value of a phrase: quotes delimit a quoted-string and are not
+/// part of its value, and a backslash inside one quotes the next
+/// character (RFC 5322 section 3.2.4). Text outside quotes stays as
+/// written, so quoted and unquoted words may be mixed.
+fn phrase_value(phrase: &str) -> String {
+    let mut value = String::with_capacity(phrase.len());
+    let mut chars = phrase.chars();
+    let mut in_quote = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => in_quote = !in_quote,
+            '\\' if in_quote => {
+                if let Some(escaped) = chars.next() {
+                    value.push(escaped);
+                }
+            }
+            _ => value.push(c),
+        }
+    }
+    value
 }
 
 /// The index of the `<` that starts the angle address of `value`: the

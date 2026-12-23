@@ -104,3 +104,12 @@ jobs:
         with:
           path: rattle/build/rattle
           key: ${{ steps.sources.outputs.key }}
+
+  # The new compiler on the programs of rattle/tests (#1493): it is of exactly
+  # this commit, and no pull request's lane has one that is.
+  programs:
+    needs: second
+    uses: ./.github/workflows/rattle-programs.yml
+    permissions:
+      contents: read
+      pull-requests: read

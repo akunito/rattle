@@ -283,6 +283,20 @@ fn presign_produces_the_x_amz_query_parameters() {
 }
 
 #[test]
+fn presign_signs_the_callers_parameters_and_does_not_return_them() {
+    let presign = |query: &[(String, String)]| {
+        sigv4::presign(&example_credentials(), "GET", "/b/k", query, &example_date(), "us-east-1", "s3", "s3.amazonaws.com", 3600)
+    };
+    let query = [("X-Amz-Meta".to_string(), "one".to_string()), ("other".to_string(), "2".to_string())];
+    let (with, mut without) = (presign(&query), presign(&[]));
+    assert_ne!(with.last(), without.last(), "the signature has to cover the caller's parameters");
+    // Nothing but the signature differs.
+    assert_eq!(with.len(), 6);
+    *without.last_mut().unwrap() = with.last().unwrap().clone();
+    assert_eq!(with, without);
+}
+
+#[test]
 fn presign_is_deterministic() {
     let cred = example_credentials();
     let d = example_date();
