@@ -4,7 +4,7 @@ document: MISTAKES
 enforcement:
   a-clean-merge-broke-the-macos-build:
   - test:.github/scripts/test_macos_port.py::test_a_crate_lists_every_target_of_the_crates_that_use_it
-  - workflow:.github/workflows/macos.yml
+  - workflow:.github/workflows/macos.yml::Self-host Stage 2 to Stage 4 until it reproduces itself
   a-workflow-failed-every-run-unseen:
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_failed_every_time_is_named
   - test:.github/scripts/test_ci_slots.py::test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours
