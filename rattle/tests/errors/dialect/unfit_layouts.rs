@@ -21,8 +21,9 @@ pub enum Generic<T> {
 }
 
 #[repr(C, packed)]
-pub struct Moved {
+pub struct Pinned {
     kind: u8,
+    #[pin]
     length: u32,
 }
 

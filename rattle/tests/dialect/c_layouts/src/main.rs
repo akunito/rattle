@@ -1,7 +1,7 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Enums with fields under `repr(C)`, and `packed` structs. Each enum is read and written as the struct
+//! Enums with fields under `repr(C)`, and `packed` structs, also with fields that aren't aligned. Each enum is read and written as the struct
 //! that C would declare for one of its variants. `rustc` accepts this file too, and its program prints
 //! the same.
 
@@ -95,6 +95,34 @@ struct Loose(u32, u8);
 #[derive(Clone, Copy)]
 struct Bytes([u8; 3]);
 
+/// Each field but the first lies where its type isn't aligned.
+#[repr(C, packed)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+struct Record {
+    kind: u8,
+    length: u32,
+    point: (i16, i64),
+    list: [u16; 3],
+    ratio: f64,
+}
+
+#[repr(C, packed(2))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Outer {
+    first: u8,
+    // This is packed too, so it isn't moved.
+    inner: Inner,
+    code: Option<char>,
+    next: *const u8,
+}
+
+#[repr(packed)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Inner(u16, u64);
+
+const FIXED: Inner = Inner(7, 1 << 40);
+static RECORD: Record = Record { kind: 1, length: 2, point: (3, 4), list: [5, 6, 7], ratio: 0.5 };
+
 fn area(shape: Shape) -> f32 {
     match shape {
         Shape::Circle(radius) => 3.0 * radius * radius,
@@ -163,7 +191,54 @@ fn structs() {
     println!("{:?}", { Bytes([8, 9, 10]).0 });
 }
 
+fn double(it: &mut Record) -> u32 {
+    it.length *= 2;
+    it.length
+}
+
+fn moved() {
+    println!("{} {}", size_of::<Record>(), align_of::<Record>());
+    let mut record = Record { kind: 9, length: 0x01020304, point: (-1, -2), list: [1, 2, 3], ratio: 1.5 };
+    println!("{} {} {}", { record.length }, { record.point }.1, { record.list[2] });
+    println!("{:?}", record);
+
+    record.length = 5;
+    record.length += 6;
+    record.point = (record.point.0 - 1, 1 << 33);
+    record.ratio /= 4.0;
+    println!("{} {}", double(&mut record), record.length.count_ones());
+    (record.kind, record.length) = (record.kind + 1, record.length - 1);
+    println!("{:?} {:?}", record, RECORD);
+
+    let start = &raw const record as *const u8;
+    let length = &raw const record.length;
+    println!("{}", length as usize - start as usize);
+    println!("{}", unsafe { length.read_unaligned() });
+    unsafe { (&raw mut record.ratio).write_unaligned(8.0) };
+    unsafe { (&raw mut record.list[1]).write_unaligned(44) };
+    let changed = Record { kind: 0, ..record };
+    println!("{:?} {} {}", changed, changed == record, changed < record);
+    println!("{:?} {}", Record::default(), RECORD == RECORD);
+    let read = || record.length + 1;
+    println!("{}", read());
+
+    let bytes: [u8; 10] = unsafe { transmute(Inner(0x0102, 0x030405060708090a)) };
+    println!("{:?}", bytes);
+    println!("{} {}", size_of::<Outer>(), align_of::<Outer>());
+    let mut outer = Outer { first: 1, inner: FIXED, code: Some('x'), next: std::ptr::null() };
+    outer.inner.1 += 1;
+    println!("{:?} {}", { outer.code }, outer.next.is_null());
+    println!("{} {}", { outer.inner.1 }, outer.inner == FIXED);
+    let make = [(1, 2), (3, 4)].map(|(a, b)| Inner(a, b));
+    println!("{:?}", make);
+    if let Some(letter) = outer.code {
+        println!("{}", letter);
+    }
+    println!("{} {}", std::mem::offset_of!(Record, ratio), std::mem::offset_of!(Outer, code));
+}
+
 fn main() {
     enums();
     structs();
+    moved();
 }
