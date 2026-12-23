@@ -123,7 +123,7 @@ may be read-only.
 ```
 
 A crate with `src/main.rt` (or `.rs`) is a program, one with `src/lib.rt` a library, and a crate
-has one of the two. A name in `deps` is a crate of the standard library or another crate of the
+has one of the two. More programs need no entry: see "Several programs, examples and tests". A name in `deps` is a crate of the standard library or another crate of the
 project, which is built before the crates that need it, and a circle is refused. A manifest may also
 have `packages` (see `add`), each with a `path`, or a `url` and `sha256`: the crates of those packages
 are crates of the project, by their names. An archive is checked as `vendor` checks it, unpacked into
@@ -140,13 +140,41 @@ is one `rattle build --unproved` of the program and the crates below it; the sta
 compiled again. The output is written under a temporary name and moved into place, so a build that is
 stopped leaves no half of a program, and a build that fails leaves the old one. A build whose sources
 (every file below each crate's `src/`), compiler, standard library and options are the ones of the last
-build is not run again: the second `cargo rattle run` prints no `Compiling`. The compiler's own
+build is not run again: the second `cargo rattle run` prints no `Compiling`. This counts only for what
+your own builds made and nobody changed since: each record in `target` is sealed with a key that the
+first build puts in `~/.rattle/build-key`, so a `target` that came with a project, or from another
+computer, is built again. Where that key cannot be kept, every build runs. The compiler's own
 `--incremental` is a process that keeps running and builds again for each line it reads, and a build
 that ends has no use for it. A library is built by the compiler's steps (`interface`, `bodies`,
 `object`) into `target/debug/NAME.rti` and its companions. `check` runs `interface` and `bodies` only,
 into `target/check`: it reads the code and checks its types, which is what a type error needs, and
 makes no program. `clean` removes `target` (`--release`: only `target/release`) and says how much; a
 `target` that is a link is unlinked and what it points to is left alone.
+
+**Several programs, examples and tests.** As Cargo does, the commands find these in the package's folders,
+with no entry in the manifest:
+
+| File | What it is | Command |
+|---|---|---|
+| `src/bin/NAME.rt` | another program | `run --bin NAME`; `build` makes them all |
+| `examples/NAME.rt` | a program that shows how to use the package | `run --example NAME`, `build --example NAME` or `--examples` |
+| `tests/NAME.rt` | a program that tests the package from outside | `test`, or `test --test NAME` |
+| `benches/NAME.rt` | a program to time | `bench` |
+
+`NAME/main.rt` works too, and so does `.rs`. Another folder there (`tests/common/mod.rt`) is a module that
+they can share. Each is a crate of its own with a `main`: it names every library of the package, and the
+crates in the `deps` of the package's crates, and sees only what those make `pub`. A crate in `test_deps` is
+for `tests/` and `examples/` alone, like Cargo's `dev-dependencies`: the package's libraries and programs
+cannot name it, and `build` does not build it. (`bench` and the doc tests do not read `test_deps` yet.) Its program goes to
+`target/debug/NAME`, `target/debug/examples/NAME` or `target/debug/tests/NAME`. The package still needs a
+crate with `src/lib.rt` or `src/main.rt`. Two programs with one name are refused. `src/bin/` is left alone
+when the crate has a module `bin` (`src/bin.rt` or `src/bin/mod.rt`). These folders of a dependency are not
+read. Bazel does not read them either: a program that is to be proved needs a `rattle_binary`.
+
+**Links.** A project from somewhere else can bring links, so no command writes through one below the
+project's folder (`target`, `Rattle.json`, `Rattle.lock.json`, `vendor` and so on): it stops and names the
+link. To build on another disk, name the folder with `--target-dir`. `pack` refuses a link in the package,
+and a build refuses a link or a pipe among the sources.
 
 **A program that calls the C library** (an `unsafe extern "C"` block, as `getpid` or `__errno_location`)
 cannot be linked by the compiler alone: it needs an image, a program with the C library in it, which the
@@ -161,7 +189,8 @@ was proved. The C compiler is looked for as the Rattle compiler is: only in the 
 `PATH`, never in the project's folder. With none, the build stops with a message that says what is
 missing and how to install it. Only libc is linked: another C library (`-lsqlite3`) and a C source file
 need a place in `Rattle.json`, which is not decided, so a program that needs one stops in the C linker,
-and the message says so. `test`, `bench`, `fuzz` and doc tests have no such step yet, and Windows has
+and the message says so. A program of `examples/` or `tests/` is linked in the same way; `bench`, `fuzz` and
+doc tests have no such step yet, and Windows has
 none for `build` (the message says so).
 
 **Nothing is proved.** The compiler packages hold no proofs of the standard library, so every build is
@@ -180,7 +209,7 @@ decides, and the command ends with the program. No command uses a shell; a path 
 outside ASCII is one argument. The compiler splits `NAME=ROOT,DEPENDENCY` at commas, so a crate's root file with a comma in its path
 (counted from the project's folder) is refused.
 
-Not yet: other C libraries and C sources for a program that calls foreign code, `fix`, `--features`, `test_deps`, workspaces for `build`, a build of a program
+Not yet: other C libraries and C sources for a program that calls foreign code, `fix`, `--features`, workspaces for `build`, a build of a program
 and a library in one crate, a cache across crates (each build compiles the crates below the program
 again; for a small program that is 0.3 seconds), and a dependency's `requires`.
 
@@ -615,7 +644,10 @@ of the wrong type, ends the command; a key that is not read gets a warning.
 
 - **Aliases** stand for a `cargo rattle` command and its arguments, never for a program of the
   system. What follows the alias is kept. An alias may use another alias; one that goes round
-  is refused. A real command always wins, so an alias cannot change what `publish` does.
+  is refused. A real command always wins, so an alias cannot change what `publish` does. A settings
+  file can come with a project, so an alias from any file but the one of your home folder may not
+  name a place outside the folder you are in, `--compiler` or `--submit`, nor stand for `install`,
+  `uninstall` or `toolchain`. What you type after the alias is not limited.
 - **Registries** are other indexes, in the form of the public one (a checkout of it is one).
   `publish`, `yank`, `unyank`, `search` and `update` take `--registry NAME`. `--index` beats
   the default, and the two flags together are refused.
@@ -772,10 +804,31 @@ Where it differs from Cargo, and why:
 ## Running tests
 
 ```console
-$ cargo rattle test [FILTER] [--target LABEL] [--no-run] [-- BAZEL-ARGS]
+$ cargo rattle test [FILTER] [--target LABEL] [--test NAME] [--no-run] [-- BAZEL-ARGS]
 ```
 
-Rattle has one way to run a crate's tests: the Bazel rule `rattle_test`
+It runs the `rattle_test` targets of the Bazel module, then the programs in the package's `tests/`, then
+the doc tests, and stops at the first of the three that fails.
+
+**`tests/` needs no Bazel.** Each `tests/NAME.rt` is a program that uses the package's libraries from
+outside. It is built as `build` does it (nothing is proved), started in the package's folder, and passes
+when it ends with status 0; a failed `assert!` panics, which is a failure. All of them run, also after one
+fails, and one that runs for 10 minutes is stopped and fails.
+
+```rust
+// tests/api.rt
+fn main() {
+    assert!(tiny::twice(21) == 42);
+}
+```
+
+`--test NAME` runs only that program, and FILTER keeps those whose name contains it. This differs from
+Cargo, whose `tests/` files hold `#[test]` functions: only Bazel's harness runs those, so a file there that
+has one is refused, since nothing would run it. A `tests/` with a `BUILD.bazel` of its own belongs to Bazel
+and is not read. `test` does not build the examples, as Cargo's does. In a workspace the selected members'
+tests run.
+
+Rattle has one way to run `#[test]` functions: the Bazel rule `rattle_test`
 (`rattle/bazel/rules.bzl`), which runs each `#[test]` in a process of its own. `test`
 finds the `rattle_test` targets of the Bazel module that you are in (it looks for a
 `MODULE.bazel` upward from the current folder, and lists the targets with `bazel query`,
@@ -1123,6 +1176,9 @@ order of crates, what makes a build fresh, a failed build and Ctrl+C, paths with
 letters, packages by path and by archive, and the status lines. The compiler is a stand-in (`run_compiler`),
 so no test needs the real one; with `RATTLE_COMPILER` set to a Linux compiler package it also builds and runs
 real programs.
+`tests/test_package_targets.py` covers `src/bin/`, `examples/` and `tests/`: what is found, each refusal, the
+right program for each name, and passing, failing and unbuildable tests, with and without a Bazel module; with
+`RATTLE_COMPILER` set it also builds and runs a real package.
 `tests/test_doc_tests.py` covers the doc tests: the fences, hidden lines, the wrapper, the names (also in
 nested modules), each attribute and the refusals, against a stand-in compiler (a shell script); with
 `RATTLE_COMPILER` set to a compiler package it also builds and runs real examples.

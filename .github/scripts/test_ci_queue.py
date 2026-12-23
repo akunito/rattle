@@ -282,6 +282,18 @@ class Sweep(unittest.TestCase):
         got = planned(runs, open_prs=[a_pr(3, ref="upstream-sync"), a_pr(4, ref="land-7", repo="fork/r")])
         self.assertEqual(sorted(got), [1, 2])
 
+    def test_the_check_of_a_branch_without_a_pull_request_is_never_cancelled(self):
+        # It takes most of an hour, longer than the grace period.
+        runs = [a_run(i, "workflow_dispatch", "topic", minutes=200, status="in_progress") for i in (1, 2, 3)]
+        runs[0]["path"] = ".github/workflows/check-branch.yml"
+        runs[1]["path"] = ".github/workflows/check-branch.yml@refs/heads/topic"
+        runs[2]["path"] = ".github/workflows/antt.yml"
+        self.assertEqual(sorted(planned(runs)), [3])
+        # The name the sweep knows is the workflow's, and that one bounds itself.
+        text = workflow_texts()[Path(Q.CHECK_BRANCH).name]
+        self.assertEqual(concurrency(text), ("check-branch-${{ github.ref }}", "true"))
+        self.assertRegex(text, r"(?m)^    timeout-minutes: \d+$")
+
     def test_the_sweep_never_cancels_itself_or_a_finished_run(self):
         runs = [a_run(1, sha="gone"), a_run(2, sha="gone", status="completed")]
         self.assertEqual(planned(runs, own=1), {})

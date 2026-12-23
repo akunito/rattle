@@ -60,6 +60,7 @@ import argparse
 import base64
 import fnmatch
 import hashlib
+import hmac
 import io
 import json
 import lzma
@@ -69,6 +70,7 @@ import posixpath
 import random
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -82,7 +84,7 @@ import urllib.request
 import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 VERSION = "0.1.0"
@@ -93,7 +95,7 @@ MOST_BYTES = 32 << 20
 # A package name: lowercase letters and digits, starting with a letter. What
 # crates.bzl accepts. Dashes (the rattle-* repo convention) are refused there,
 # so a package is named by its crate, not by its repo.
-_NAME_OK = re.compile(r"^[a-z][a-z0-9]*$")
+_NAME_OK = re.compile(r"^[a-z][a-z0-9]*\Z")  # `$` would let a last newline by
 # Build wiring, in lowercase, the files crates.bzl's _sources refuses inside a
 # crate folder (it regenerates the build file from the manifest, so a package
 # carries none). Plus .git. Everything else is package content and goes in.
@@ -129,6 +131,61 @@ def sha256_file(path):
         for chunk in iter(lambda: f.read(1 << 16), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+# A project that was cloned or unpacked can bring links: what is written through one lands
+# in another place of the user's disk, and what is read through one is not the project's.
+# So a command writes below the project only where no link is on the way.
+
+def is_link(path):
+    """Whether `path` itself is a symbolic link, or a junction (Windows). A path that is not
+    there is none."""
+    try:
+        found = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(found.st_mode) or getattr(found, "st_reparse_tag", 0) == 0xA0000003
+
+
+def own_path(path, root, why="nothing is written through one: put a file or a folder of the "
+             "project in its place"):
+    """`path`, which has to be below `root`, or die if it or a folder between the two is a link."""
+    path, at = Path(path), Path(root)
+    for part in path.relative_to(root).parts:  # from the top, so nothing is asked through a link
+        at = at / part
+        if is_link(at):
+            die("%s is a link, and %s" % (at, why))
+    return path
+
+
+def own_file(path, root):
+    """`own_path` for a file that is about to be written: a pipe or a device is refused too."""
+    own_path(path, root)
+    if path.exists() and not path.is_file():
+        die("%s is not a file, so it cannot be written" % path)
+    return path
+
+
+def write_own(path, root, text):
+    """Write `text` (as UTF-8, with the line ends that it has) or bytes to a file of the project."""
+    own_file(path, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text if type(text) is bytes else text.encode("utf-8"))
+
+
+def named_folder(text):
+    """The folder that an argument names, resolved. A relative one is a place in the current
+    folder, so no link may be on the way to it; an absolute one is taken as it is."""
+    if not os.path.isabs(text):
+        here = Path.cwd()
+        path = Path(os.path.normpath(here / text))
+        if here in path.parents:
+            own_path(path, here, "a command writes only below the current folder there: name the "
+                     "folder that it leads to by its absolute path")
+    return Path(text).resolve()
+
+
+_IN_SOURCES = "a build reads only the files of the project: put what it leads to in its place"
 
 
 def read_json(path):
@@ -202,6 +259,9 @@ def pack_folder(folder):
             "slash, space or other character that a file name cannot have" % version)
     top = "%s-%s" % (name, version)
     out = Path(top + ".zip")
+    own_file(Path.cwd() / out, Path.cwd())
+    in_package = "a package holds files and folders only: put what it leads to in its place"
+    own_path(folder / MANIFEST, folder, in_package)
 
     # The bytes of an archive depend on the folder's contents and on nothing else:
     # not on the files' times or modes (a fresh checkout has new times, and Windows
@@ -215,8 +275,16 @@ def pack_folder(folder):
     # stored size, which is what a user downloads.
     members = []
     for path in folder.rglob("*"):
-        if path.is_dir() or _skip(path, folder) or path == folder / MANIFEST:
+        if _skip(path, folder) or path == folder / MANIFEST:
             continue  # the manifest is written first, from what we just read
+        if path.parent == folder and is_link(path) and (
+                path.name == "target" or path.name.startswith("bazel-")):
+            continue  # build output, which is no part of a package: Bazel makes these links
+        own_path(path, folder, in_package)
+        if path.is_dir():
+            continue
+        if not path.is_file():  # reading a pipe would never end
+            die("%s is neither a file nor a folder, and a package holds nothing else" % path)
         # The archive being written, and an earlier one of this package beside it,
         # are no part of the package: packing "." in the package folder would
         # otherwise put the archive inside itself.
@@ -260,8 +328,7 @@ def write_program_entry(name, entry):
     prog = Path.cwd() / PROGRAM_MANIFEST
     prog_manifest = read_json(prog) if prog.exists() else {"packages": {}}
     prog_manifest.setdefault("packages", {})[name] = entry
-    prog.write_text(json.dumps(prog_manifest, indent=2) + "\n",
-                    encoding="utf-8", newline="\n")
+    write_own(prog, prog.parent, json.dumps(prog_manifest, indent=2) + "\n")
 
 
 def add_from_index(args):
@@ -378,7 +445,7 @@ def add_folder(given):
         print("cargo rattle: %s %s is %s already" % (name, version, path))
         return
     program["packages"][name] = new
-    prog.write_text(json.dumps(program, indent=2) + "\n", encoding="utf-8", newline="\n")
+    write_own(prog, here, json.dumps(program, indent=2) + "\n")
     print("cargo rattle: added %s %s (%s)" % (name, version, path))
     if type(old) is dict:
         print("  it replaces %s %s (%s) for every package that uses it"
@@ -424,8 +491,7 @@ def cmd_add(args):
     prog_manifest = read_json(prog) if prog.exists() else {"packages": {}}
     prog_manifest.setdefault("packages", {})[name] = {
         "version": version, "url": url, "sha256": digest}
-    prog.write_text(json.dumps(prog_manifest, indent=2) + "\n",
-                    encoding="utf-8", newline="\n")
+    write_own(prog, prog.parent, json.dumps(prog_manifest, indent=2) + "\n")
     print("cargo rattle: added %s %s" % (name, version))
     print("  sha256: %s" % digest)
     print("  wrote the entry into %s; Bazel fetches the archive and checks the"
@@ -527,7 +593,7 @@ def cmd_remove(args):
     if args.dry_run:
         print("cargo rattle: warning: not writing %s, because of --dry-run" % MANIFEST)
         return
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+    write_own(path, ws.root if ws else path.parent, json.dumps(data, indent=2) + "\n")
     print("cargo rattle: wrote %s" % (path.relative_to(ws.root).as_posix() if ws else path.name))
     if gone:
         print("  take it out of `use_repo` in MODULE.bazel and out of `deps` too, if it is there")
@@ -648,17 +714,20 @@ def _archive_manifest(path, sha256):
             return None, "unreadable", "the archive is over %d bytes" % MOST_BYTES
         if sha256_file(path) != sha256:
             return None, "sha256-mismatch", "%s has another sha256" % path.name
-        with zipfile.ZipFile(path) as z:
-            inner = [i for i in z.infolist()
-                     if re.fullmatch(r"[^/]+/" + re.escape(MANIFEST), i.filename)]
-            if len(inner) != 1 or inner[0].file_size > MOST_MANIFEST:
-                return None, "unreadable", "no one %s in the top folder" % MANIFEST
-            manifest = json.loads(z.read(inner[0]))
-    except (OSError, ValueError, zipfile.BadZipFile) as e:
+        return read_archive_manifest(path.read_bytes()), "archive", None
+    except Refusal as refusal:
+        return None, "unreadable", "%s: %s" % (path.name, refusal.detail)
+    except OSError as e:
         return None, "unreadable", "%s: %s" % (path.name, e)
-    if type(manifest) is not dict:
-        return None, "unreadable", "the %s is not a JSON object" % MANIFEST
-    return manifest, "archive", None
+
+
+def _entry_problem(name, version):
+    """Why an entry of `packages` cannot name an archive, or None. Its name and its version
+    go into the name of a file, so no path may be made of them."""
+    if _NAME_OK.fullmatch(name) and _VERS.fullmatch(version):
+        return None
+    return ("a name has only lowercase letters and digits, and a version three numbers, as in "
+            "1.2.3, not %r %r" % (name, version))
 
 
 def _load_dependency(name, entry, base, archives, problems):
@@ -682,7 +751,12 @@ def _load_dependency(name, entry, base, archives, problems):
     elif type(entry.get("url")) is str and type(entry.get("sha256")) is str:
         url = entry["url"]
         info["source"] = {"kind": "url", "url": url, "sha256": entry["sha256"]}
-        if url.startswith("file:///"):
+        why = _entry_problem(name, entry["version"])
+        if why:
+            info["status"] = "unreadable"
+            problems.append({"package": name, "message": why})
+            candidate = None
+        elif url.startswith("file:///"):
             candidate = Path(urllib.request.url2pathname(urllib.parse.urlparse(url).path))
         elif archives is not None:
             candidate = archives / ("%s-%s.zip" % (name, entry["version"]))
@@ -1353,7 +1427,7 @@ def _fresh_lock(folder, archives, offline, fetch, known, comparing=False):
                     continue
                 entry = {"version": node["version"], "url": node["source"]["url"],
                          "sha256": node["source"]["sha256"]}
-                body, why = _vendor_fetch(node["name"], entry, archives, offline, tmp)
+                body, why = _vendor_fetch(node["name"], entry, archives, offline)
                 if body is None:
                     # Offline, the old lock may still say what is required.
                     if not (offline and known is not None):
@@ -1420,10 +1494,11 @@ def cmd_lock(args):
     known = {p["name"]: p for p in old["packages"]} if old else None
     lock = _fresh_lock(folder, archives, args.offline, True, known)
     text = _lock_text(lock)
+    own_file(path, path.parent)
     if path.is_file() and path.read_text(encoding="utf-8") == text:
         print("cargo rattle: %s is unchanged (%d package(s))" % (path.name, len(lock["packages"])))
         return
-    path.write_text(text, encoding="utf-8", newline="\n")
+    write_own(path, path.parent, text)
     print("cargo rattle: wrote %s (%d package(s))" % (path.name, len(lock["packages"])))
 
 
@@ -1442,11 +1517,14 @@ VENDOR_FOLDER = "vendor"
 CHECKSUM_FILE = ".cargo-checksum.json"
 
 
-def _vendor_fetch(name, entry, archives, offline, tmp):
+def _vendor_fetch(name, entry, archives, offline):
     """(bytes, None) of the archive that an entry names, or (None, why). The
     archive is taken from a `file:///` url, then from NAME-VERSION.zip in the
-    `archives` folder, then downloaded (unless `offline`). Its sha256 has to be
-    the entry's."""
+    `archives` folder, then downloaded (unless `offline`), with the limits of
+    `fetch`. Its sha256 has to be the entry's. Nothing is written."""
+    why = _entry_problem(name, entry["version"])
+    if why:
+        return None, why
     url = entry["url"]
     spelled = "%s-%s.zip" % (name, entry["version"])
     if url.startswith("file:///"):
@@ -1456,17 +1534,18 @@ def _vendor_fetch(name, entry, archives, offline, tmp):
     elif offline:
         return None, "its archive is not here and --offline allows no download of %s" % url
     elif url.startswith("https://"):
-        source = Path(tmp) / spelled
-        try:
-            urllib.request.urlretrieve(url, source)
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            return None, "could not download %s: %s" % (url, e)
+        source = None
     else:
         return None, "its url has to start with https:// or file:///, not %s" % q(url)
     try:
-        if source.stat().st_size > MOST_BYTES:
+        if source is None:
+            data = fetch(url, MOST_BYTES)
+        elif source.stat().st_size > MOST_BYTES:
             return None, "%s is over %d bytes" % (source.name, MOST_BYTES)
-        data = source.read_bytes()
+        else:
+            data = source.read_bytes()
+    except Refusal as refusal:
+        return None, "could not download %s: %s" % (url, refusal.detail)
     except OSError as e:
         return None, "could not read %s: %s" % (source, e)
     digest = hashlib.sha256(data).hexdigest()
@@ -1481,20 +1560,23 @@ def _vendor_unpack(data, name, version, stage):
     names, no link, a manifest that says the same name and version) and write
     the files below that folder into `stage`. None, or why not."""
     try:
-        manifest = read_archive_manifest(data)
+        manifest, files = read_archive(data)
     except Refusal as refusal:
         return "the archive is refused (%s): %s" % (refusal.code, refusal.detail)
     if manifest.get("name") != name or manifest.get("version") != version:
         return ("its manifest says %s %s, but the entry names %s %s"
                 % (q(manifest.get("name")), q(manifest.get("version")), name, version))
-    prefix = "%s-%s/" % (name, version)
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        for info in z.infolist():
-            if info.filename.endswith("/"):
-                continue
-            target = stage / info.filename[len(prefix):]
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(z.read(info))
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for rel, info in files:
+                target = stage.joinpath(*rel.split("/"))
+                if ".." in target.parts or stage not in target.parents:  # the names are checked: never so
+                    return "the entry %s leaves the folder of the package" % q(rel)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with open(target, "xb") as out:
+                    out.write(entry_bytes(z, info))
+    except _ZIP_ERRORS as e:
+        return "the archive cannot be read: %s" % e
     return None
 
 
@@ -1530,7 +1612,7 @@ def cmd_vendor(args):
     manifest_file = Path(args.manifest_path or MANIFEST)
     if manifest_file.name != MANIFEST or not manifest_file.is_file():
         die(no_program_manifest(args.manifest_path, manifest_file))
-    base = manifest_file.resolve().parent
+    base = manifest_file.parent.resolve()  # its own folder, also when the manifest is a link
     found = locate(base)
     if found is not None:
         # All members, one folder: the paths are those from the root of the workspace.
@@ -1542,7 +1624,7 @@ def cmd_vendor(args):
         members = None
         if type(packages) is not dict:
             die("`packages` of %s has to be an object" % manifest_file)
-    out = Path(args.path or VENDOR_FOLDER).resolve()
+    out = named_folder(args.path or VENDOR_FOLDER)
     archives = Path(args.archives) if args.archives else None
     offline = args.offline or args.frozen
     if args.locked or args.frozen:
@@ -1582,7 +1664,7 @@ def cmd_vendor(args):
         for name, entry in todo:
             if any(p[0] == name for p in problems):
                 continue
-            body, why = _vendor_fetch(name, entry, archives, offline, tmp)
+            body, why = _vendor_fetch(name, entry, archives, offline)
             if body is not None:
                 stage = Path(tmp) / "stage" / name
                 stage.mkdir(parents=True)
@@ -2191,16 +2273,52 @@ def central_names(data):
     return names
 
 
+# What Python's zip reader raises for an archive that is damaged, or packed in a way it does not know.
+_ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, struct.error, EOFError, ValueError, RuntimeError)
+
+
+def _has_unicode_path(extra):
+    """Whether an entry's extra field has a Unicode path (0x7075), a second name that some readers
+    take in place of the first (Python does, from 3.13 on). The index refuses it as well."""
+    at = 0
+    while at + 4 <= len(extra):
+        ident, length = struct.unpack_from("<HH", extra, at)
+        if ident == 0x7075:
+            return True
+        at += 4 + length
+    return False
+
+
+def entry_bytes(z, info):
+    """The bytes of one entry, read up to the size that the directory gives and one more: a deflate
+    stream can hold a thousand times what its entry says, and `ZipFile.read` would make all of it."""
+    with z.open(info) as f:
+        data = f.read(info.file_size + 1)
+    if len(data) != info.file_size:
+        raise zipfile.BadZipFile("the entry %s has another size than the archive says" % q(info.filename))
+    return data
+
+
 def read_archive_manifest(data):
-    """The manifest of an archive's bytes: the file `NAME-VERSION/Rattle.json` of its
-    one top folder. The names in the archive are checked too."""
+    """The manifest of an archive's bytes (see `read_archive`)."""
+    return read_archive(data)[0]
+
+
+def read_archive(data):
+    """(manifest, files) of an archive's bytes: the manifest is `NAME-VERSION/Rattle.json` of its one top
+    folder, and `files` has every file by its path below that folder, as (path, entry). These are the
+    names that were checked. Whoever writes or compares files takes them from here, and never from
+    `infolist()`, which can give an entry another name than the one that was checked."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             infos = z.infolist()
             names = central_names(data)
-            if names is not None and len(names) == len(infos):
-                for info, name in zip(infos, names):
-                    info.filename = name
+            if names is None or len(names) != len(infos):
+                raise Refusal("zip-structure", "the names in the archive's directory cannot be read "
+                              "in one way only")
+            read_as = [info.filename for info in infos]
+            for info, name in zip(infos, names):
+                info.filename = name
             inner = [i for i in infos if i.filename.count("/") == 1
                      and i.filename.endswith("/" + MANIFEST)]
             if len(inner) != 1:
@@ -2211,9 +2329,13 @@ def read_archive_manifest(data):
             if info.file_size > MOST_MANIFEST:
                 raise Refusal("manifest-form", "the manifest has more than %d bytes"
                               % MOST_MANIFEST)
-            raw = z.read(info)
-    except zipfile.BadZipFile:
-        raise Refusal("zip-bad", "the file is not a zip archive") from None
+            for it in infos:
+                if it.flag_bits & 0x41 or it.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise Refusal("zip-feature", "the entry %s is encrypted, or packed in another way than "
+                                  "stored or deflate" % q(it.filename))
+            raw = entry_bytes(z, info)
+    except _ZIP_ERRORS:
+        raise Refusal("zip-bad", "the file is not a zip archive that can be read") from None
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -2224,7 +2346,12 @@ def read_archive_manifest(data):
         raise Refusal("manifest-identity", "the folder is %s, and the manifest is for %s "
                       "%s" % (q(top), q(name), q(vers)))
     check_archive_names(infos, name, vers)
-    return manifest
+    for info, other in zip(infos, read_as):
+        if _has_unicode_path(info.extra) or other.replace("\\", "/") != info.filename:
+            raise Refusal("zip-feature", "the entry %s has a second name, %s: readers differ on which "
+                          "one they take" % (q(info.filename), q(other)))
+    return manifest, [(info.filename[len(top) + 1:], info) for info in infos
+                      if not info.filename.endswith("/")]
 
 
 # --- Reading the index, and the network.
@@ -2404,11 +2531,34 @@ def _home():
         return None
 
 
+class ProjectAlias(list):
+    """The words of an alias from a settings file that is not in the home folder: it may have come
+    with a project, so `check_alias` limits what it can stand for."""
+    path = None
+
+
+def check_alias(name, words):
+    """Die when an alias of a project leaves the project, chooses the compiler that runs, sends
+    something in the user's name, or changes what is installed. What the user types is theirs."""
+    bad = words[0] if words[0] in ("install", "uninstall", "toolchain") else None
+    for word in words:
+        option, _, value = word.partition("=")
+        place = PureWindowsPath(value if word.startswith("-") else word)  # reads both kinds of path
+        if place.drive or place.root or ".." in place.parts or str(place).startswith("~") or \
+                len(option) > 2 and any(o.startswith(option) for o in ("--compiler", "--submit")):
+            bad = bad or word
+    if bad is not None:
+        die("the alias `%s` of %s has %s: an alias that can come with a project may not name a place "
+            "outside it, a compiler, --submit, or a command that installs. Type the whole command, "
+            "or put the alias into .rattle/config.toml of your home folder" % (name, words.path, q(bad)))
+
+
 def read_config(folder, home):
     """{"alias": {NAME: [ARG...]}, "registries": {NAME: INDEX}, "default": NAME or None}
     from the settings files of FOLDER, or die with the file and the key that is wrong. An
     unknown key gets a warning, as in Cargo."""
     config = {"alias": {}, "registries": {}, "default": None}
+    own = None if home is None else Path(home).resolve().joinpath(*CONFIG_FILE)
     for path in config_files(folder, home):
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -2428,7 +2578,10 @@ def read_config(folder, home):
             if type(words) is not list or not words or any(type(w) is not str for w in words):
                 die("`alias.%s` of %s has to be a text or a list of texts, and not empty"
                     % (name, path))
-            config["alias"].setdefault(name, words)
+            if name not in config["alias"]:
+                config["alias"][name] = words if path == own else ProjectAlias(words)
+                if path != own:
+                    config["alias"][name].path = path
         for name, value in data["registries"].items():
             index = value.get("index") if type(value) is dict else None
             if type(index) is not str or not index:
@@ -2479,6 +2632,8 @@ def expand_alias(argv, commands, aliases):
             die("the alias `%s` never ends in a command: %s"
                 % (seen[0], " -> ".join(seen + [argv[0]])))
         seen.append(argv[0])
+        if isinstance(aliases[argv[0]], ProjectAlias):
+            check_alias(argv[0], aliases[argv[0]])
         argv = aliases[argv[0]] + argv[1:]
     return argv
 
@@ -2488,12 +2643,13 @@ def expand_alias(argv, commands, aliases):
 def run_gh(args, stdin=None):
     """Run `gh` (the user's own login) and return its output. Only `--submit` and
     the question who you are call it."""
-    try:
-        done = subprocess.run(["gh"] + list(args), input=stdin, capture_output=True,
-                              text=True, encoding="utf-8", timeout=120)
-    except FileNotFoundError:
+    program = program_on_path("gh")
+    if program is None:
         raise Refusal("gh-missing", "the GitHub command line, `gh`, is not on PATH; "
-                      "install it and sign in with `gh auth login`") from None
+                      "install it and sign in with `gh auth login`")
+    try:
+        done = subprocess.run([program] + list(args), input=stdin, capture_output=True,
+                              text=True, encoding="utf-8", timeout=120)
     except subprocess.TimeoutExpired:
         raise Refusal("gh-failed", "`gh %s` took more than two minutes"
                       % " ".join(args[:2])) from None
@@ -2914,14 +3070,20 @@ def run_bazel(args, cwd, capture=False):
 
     Output goes to the terminal unless `capture` is set. Bazelisk installed as `bazel` is the
     way that rattle/README.md asks for."""
-    program = os.environ.get("BAZEL", "bazel")
+    named = os.environ.get("BAZEL") or "bazel"
+    if os.path.dirname(named):
+        program = os.path.abspath(named)  # from this folder, as a shell takes it, not from `cwd`
+    else:
+        program = program_on_path(named)
     try:
+        if program is None:
+            raise FileNotFoundError(named)
         done = subprocess.run([program] + list(args), cwd=str(cwd), check=False,
                               stdout=subprocess.PIPE if capture else None,
                               stderr=subprocess.PIPE if capture else None,
                               text=True, encoding="utf-8", errors="replace")
     except FileNotFoundError:
-        die("%s is not installed; `cargo rattle test` runs Bazel (see rattle/README.md)" % program)
+        die("%s is not installed; `cargo rattle test` runs Bazel (see rattle/README.md)" % named)
     if capture and done.returncode != 0:
         sys.stderr.write(done.stderr or "")
     return done.returncode, done.stdout or ""
@@ -2995,11 +3157,124 @@ def _test_scope(args, root):
     return tuple(scope)
 
 
+_TEST_RUN_SECONDS = 600
+_TEST_ATTRIBUTE = re.compile(r"\s*#\[\s*test\s*\]")
+
+
+def _test_packages(args):
+    """The folders of the packages whose `tests/` to run: the selected members of a workspace, or
+    the package that you are in. A program's list of packages has no crates, and no tests here."""
+    here = Path.cwd().resolve()
+    found = locate(here)
+    if found is not None:
+        folders = [m.folder for m in select_members(found[0], found[1], args)]
+    else:
+        package = package_root(here)
+        folders = [package] if package else []
+    kept = []
+    for folder in folders:
+        manifest = read_json(folder / MANIFEST)
+        if type(manifest) is dict and "crates" in manifest and (folder / "tests").is_dir():
+            kept.append(folder)
+    return kept
+
+
+def _attribute_line(text):
+    """The number of the first line with a `#[test]` outside of comments and strings, or None."""
+    in_block = False
+    for number, line in enumerate(text.splitlines(), 1):
+        code, in_block = _code_without_strings(line, in_block)
+        if _TEST_ATTRIBUTE.match(code):
+            return number
+    return None
+
+
+def integration_jobs(args):
+    """[(Build, [the crates of `tests/` to run])] for each package that has some. Nothing is built."""
+    jobs, found = [], []
+    for folder in _test_packages(args):
+        options = argparse.Namespace(manifest_path=str(folder / MANIFEST), compiler=args.compiler,
+                                     offline=False)
+        tests = sorted((c for c in load_project(options).crates.values() if c.group == "test"),
+                       key=lambda c: c.shown)
+        found += [t.shown for t in tests]
+        chosen = [t for t in tests if (not args.test or t.shown in args.test)
+                  and (not args.filter or args.filter in t.shown)]
+        for test in chosen:  # they would be built and never run, which looks like a pass
+            for file, _, text in module_files(test.root):
+                line = _attribute_line(text)
+                if line is not None:
+                    die("%s:%d has a `#[test]` function, and a file of `tests/` is run as a whole "
+                        "program: call the checks from its `main`, which panics when one fails "
+                        "(only Bazel's `rattle_test` runs `#[test]` functions)" % (file, line))
+        if chosen:
+            jobs.append((Build(options, "test"), chosen))
+    for wanted in args.test:
+        if wanted not in found:
+            die("no test named `%s` in tests/ (found: %s)" % (wanted, ", ".join(found) or "none"))
+    return jobs
+
+
+def run_integration_tests(jobs, args):
+    """Build every program of `tests/` that was chosen, then run each in its package's folder. It
+    passes when it ends with status 0. Exit 101 when one does not build, or fails."""
+    _safe_streams()
+    built = []
+    for job, tests in jobs:
+        for program in build_crates(job, [t.name for t in tests]):
+            built.append((job, program))
+        job.finish()
+    shown = [t.root.relative_to(t.package.folder).as_posix() for _, tests in jobs for t in tests]
+    if args.no_run:
+        for name, (_, program) in zip(shown, built):
+            print("  Executable %s (%s)" % (name, program))
+        return
+    print("\nrunning %d integration test%s" % (len(built), "" if len(built) == 1 else "s"))
+    failures = []
+    for name, (job, program) in zip(shown, built):
+        problem = _run_integration_test(program, job.project.folder)
+        print("test %s ... %s" % (name, "ok" if problem is None else "FAILED"))
+        if problem is not None:
+            failures.append((name, problem))
+    for name, problem in failures:
+        print("\n---- %s ----\n%s" % (name, problem.rstrip()))
+    print("\ntest result: %s. %d passed; %d failed" % ("FAILED" if failures else "ok",
+                                                      len(built) - len(failures), len(failures)))
+    if failures:
+        sys.exit(FAILED)
+
+
+def _run_integration_test(program, folder):
+    """None when the program ends with status 0, else what it did and what it printed."""
+    try:
+        ran = subprocess.run([str(program)], cwd=folder, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace", timeout=_TEST_RUN_SECONDS,
+                             check=False)
+    except subprocess.TimeoutExpired:
+        return "the test ran for more than %d seconds" % _TEST_RUN_SECONDS
+    except OSError as e:
+        return "the test could not be started: %s" % e
+    if ran.returncode == 0:
+        return None
+    return "the test %s (%s)\n%s" % ("panicked" if ran.returncode in _PANICKED else "ended",
+                                     exit_text(ran.returncode), _output_of(ran))
+
+
 def cmd_test(args):
-    """`cargo rattle test [FILTER] [--target LABEL] [--no-run] [--doc] [-- BAZEL-ARGS]`."""
+    """`cargo rattle test [FILTER] [--target LABEL] [--test NAME] [--no-run] [--doc]
+    [-- BAZEL-ARGS]`."""
     if args.doc:
         return run_doc_command(args)
-    root = bazel_module_root(Path.cwd().resolve())
+    jobs = [] if args.target else integration_jobs(args)  # refuse before anything runs
+    root = None if args.test else bazel_module_root(Path.cwd().resolve())
+    if root is None and jobs:
+        run_integration_tests(jobs, args)
+        if not args.test and not args.no_doc and not args.no_run:
+            run_doc_command(args, only_if_package=True)
+        return
+    if root is None and args.test:
+        die("no test in tests/ matches %r" % args.filter)
     if root is None:
         die("no MODULE.bazel in %s or above it: run this inside a Bazel module with Rattle "
             "crates (the stack/ crates run with stack/rattle.sh instead)" % Path.cwd())
@@ -3009,6 +3284,11 @@ def cmd_test(args):
         if scope is None or label.startswith(scope)]
     if args.filter:
         targets = [label for label in targets if args.filter in label]
+    if not targets and jobs:
+        run_integration_tests(jobs, args)
+        if not args.no_doc and not args.no_run:
+            run_doc_command(args, only_if_package=True)
+        return
     if not targets:
         die("no test target%s in %s; a crate has one when its BUILD.bazel calls `rattle_test`"
             % (" matches %r" % args.filter if args.filter else "", root))
@@ -3021,6 +3301,8 @@ def cmd_test(args):
             sys.exit(FAILED)
         print("cargo rattle: built %d test target%s"
               % (len(targets), "" if len(targets) == 1 else "s"))
+        if jobs:
+            run_integration_tests(jobs, args)
         return
     print("cargo rattle: running %d test target%s: %s"
           % (len(targets), "" if len(targets) == 1 else "s", " ".join(targets)))
@@ -3050,6 +3332,8 @@ def cmd_test(args):
             print("cargo rattle: bazel exited with status %d before the tests finished" % status,
                   file=sys.stderr)
         sys.exit(FAILED)
+    if jobs:
+        run_integration_tests(jobs, args)
     if not args.target and not args.no_doc:
         run_doc_command(args, only_if_package=True)
 
@@ -3297,8 +3581,8 @@ def module_files(root):
         except OSError:
             continue
         out.append((file, prefix, text))
-        # a module of lib.rt, main.rt or mod.rt has its children beside it, and one of foo.rt in foo/
-        folder = file.parent if file.stem in ("lib", "main", "mod") else file.parent / file.stem
+        # the crate's root and a mod.rt have their children beside them, and foo.rt has them in foo/
+        folder = file.parent if not prefix or file.stem == "mod" else file.parent / file.stem
         for inside, name in scan_doc_comments(text)[1]:
             where = folder.joinpath(*inside)
             for candidate in (where / (name + ".rt"), where / (name + ".rs"),
@@ -3326,7 +3610,9 @@ def doc_crates(package):
     found = []
     for name in sorted(crates):
         entry = crates[name] if type(crates[name]) is dict else {}
-        folder = package / str(entry.get("path", "."))
+        folder = _crate_path(package, entry.get("path", "."), "the crate `%s` of %s"
+                             % (name, package / MANIFEST))
+        source_files(folder / "src", package)  # dies on a link or a pipe
         root = next((folder / "src" / ("lib" + ext) for ext in (".rt", ".rs")
                      if (folder / "src" / ("lib" + ext)).is_file()), None)
         if root is not None:
@@ -3544,7 +3830,7 @@ def bench_targets(package):
     """[(name, file)] of the benchmark programs of a package, by name: `benches/NAME.rt` and
     `benches/NAME/main.rt` (and `.rs`), as Cargo finds its bench targets."""
     folder = package / "benches"
-    if not folder.is_dir():
+    if not source_files(folder, package):
         return []
     found = {}
     for entry in sorted(folder.iterdir()):
@@ -3722,10 +4008,9 @@ def read_saved_samples(path):
 
 
 def write_saved_samples(path, name, samples):
-    path.parent.mkdir(parents=True, exist_ok=True)
     record = {"format": _BENCH_FORMAT, "bench": name, "unit": "ns",
               "samples_ns": [max(1, round(x)) for x in samples]}
-    path.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8", newline="\n")
+    write_own(path, path.parent, json.dumps(record, indent=1) + "\n")
 
 
 def _run_once(program, folder):
@@ -3810,7 +4095,10 @@ def cmd_bench(args):
     if unknown:
         die("the package depends on %s, which is not a crate of this package or of the compiler's "
             "std, so its benchmarks cannot be built here" % ", ".join(unknown))
-    folder = package.joinpath(*_BENCH_FOLDER)
+    folder = own_path(package.joinpath(*_BENCH_FOLDER), package)
+    for name, _file in chosen:
+        own_file(folder / (name + ".bin"), package)
+        own_file(_saved_path(package, name), package)
     folder.mkdir(parents=True, exist_ok=True)
     encoding = getattr(sys.stdout, "encoding", None)
     micro = "\u00b5" if _printable("\u00b5", encoding) == "\u00b5" else "u"
@@ -3872,7 +4160,7 @@ _FUZZ_WINDOWS_EXCEPTION = 0xC0000000  # an NTSTATUS error code: the process died
 def fuzz_targets(package):
     """[(name, file)] of `fuzz/fuzz_targets/NAME.rt` (and `.rs`), by name."""
     folder = package.joinpath(*_FUZZ_TARGETS)
-    if not folder.is_dir():
+    if not source_files(folder, package):
         return []
     found = {}
     for entry in sorted(folder.iterdir()):
@@ -3913,7 +4201,7 @@ def fuzz_run_input(program, folder, data, seconds):
     """Run `program` on `data` (written to a file that is its first argument).
     Returns (kind, status, digest of stdout, tail of stderr); kind is "timeout" over `seconds`."""
     path = folder / "input"
-    path.write_bytes(data)
+    write_own(path, folder, data)
     try:
         done = subprocess.run([str(program), str(path)], cwd=folder, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=seconds,
@@ -4114,9 +4402,11 @@ def _fuzz_build(package, name, file, args):
     if unknown:
         die("the package depends on %s, which is not a crate of this package or of the compiler's "
             "std, so its fuzz targets cannot be built here" % ", ".join(unknown))
+    for place in (("fuzz", "corpus", name), ("fuzz", "artifacts", name)):
+        own_path(package.joinpath(*place), package)  # said now, and not after a long run
     work = package.joinpath(*_FUZZ_WORK, name)
+    program = own_file(work / "target.bin", package)
     work.mkdir(parents=True, exist_ok=True)
-    program = work / "target.bin"
     command = app_command(compiler, crates, sorted(crates), file, program)
     try:
         built = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -4136,10 +4426,10 @@ def _fuzz_read_dir(folder, max_len):
     return [f.read_bytes()[:max_len] for f in sorted(folder.iterdir()) if f.is_file()]
 
 
-def _fuzz_save(folder, prefix, data):
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / (prefix + hashlib.sha1(data).hexdigest())
-    path.write_bytes(data)
+def _fuzz_save(package, kind, name, prefix, data):
+    """Write `data` to a file of its own in fuzz/KIND/NAME (KIND: `corpus` or `artifacts`)."""
+    path = package / "fuzz" / kind / name / (prefix + hashlib.sha1(data).hexdigest())
+    write_own(path, package, data)
     return path
 
 
@@ -4182,7 +4472,6 @@ def cmd_fuzz_run(args):
     folders = [Path(p) for p in args.path if not Path(p).is_file()]
     for missing in [p for p in folders if not p.is_dir()]:
         die("%s is neither a file nor a folder" % missing)
-    artifacts = package / "fuzz" / "artifacts" / args.target
     if files:  # replay: no mutation, no new corpus
         for one in files:
             data = one.read_bytes()
@@ -4190,7 +4479,8 @@ def cmd_fuzz_run(args):
             print("Running: %s (%d bytes): %s" % (one, len(data), kind))
             if fuzz_crash_key(kind, status):
                 _fuzz_report(package, args.target, _fuzz_save(
-                    artifacts, "timeout-" if kind == "timeout" else "crash-", data),
+                    package, "artifacts", args.target,
+                    "timeout-" if kind == "timeout" else "crash-", data),
                     kind, status, text)
                 sys.exit(FAILED)
         return
@@ -4208,7 +4498,7 @@ def cmd_fuzz_run(args):
     def keep(data):
         if hashlib.sha1(data).hexdigest() not in known:
             known.add(hashlib.sha1(data).hexdigest())
-            _fuzz_save(corpus_folder, "", data)
+            _fuzz_save(package, "corpus", args.target, "", data)
 
     until = began + args.max_total_time if args.max_total_time is not None else None
     try:
@@ -4220,7 +4510,8 @@ def cmd_fuzz_run(args):
     if found:
         data, kind, status, text = found
         _fuzz_report(package, args.target, _fuzz_save(
-            artifacts, "timeout-" if kind == "timeout" else "crash-", data), kind, status, text)
+            package, "artifacts", args.target, "timeout-" if kind == "timeout" else "crash-", data),
+            kind, status, text)
         sys.exit(FAILED)
     print("Done %d runs in %d second(s)" % (count, round(time.monotonic() - began)))
 
@@ -4248,10 +4539,9 @@ def cmd_fuzz_tmin(args):
     if wanted is None:
         die("%s does not crash the target (it ran and ended normally)" % start)
     small = fuzz_shrink(data, lambda c: outcome(c) == wanted, args.runs)
-    folder = package / "fuzz" / "artifacts" / args.target
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / ("minimized-from-" + hashlib.sha1(data).hexdigest())
-    path.write_bytes(small)
+    path = package / "fuzz" / "artifacts" / args.target / (
+        "minimized-from-" + hashlib.sha1(data).hexdigest())
+    write_own(path, package, small)
     shown = path.relative_to(package).as_posix()
     print("Minimized from %d to %d bytes (%s):\n\n\t%s\n" % (len(data), len(small), wanted, shown))
     print("Reproduce with:\n\n\tcargo rattle fuzz run %s %s\n" % (args.target, shown))
@@ -4641,7 +4931,7 @@ def cmd_update(args):
     manifest_file = Path(args.manifest_path or MANIFEST)
     if manifest_file.name != MANIFEST or not manifest_file.is_file():
         die(no_program_manifest(args.manifest_path, manifest_file))
-    folder = manifest_file.resolve().parent
+    folder = manifest_file.parent.resolve()  # its own folder, also when the manifest is a link
     names = list(dict.fromkeys(args.package + args.spec))
     if args.precise is not None and (len(names) != 1 or args.recursive):
         die("--precise needs exactly one NAME, and cannot be used with --recursive")
@@ -4655,15 +4945,17 @@ def cmd_update(args):
         print("cargo rattle: warning: not writing %s or %s, because of --dry-run"
               % (MANIFEST, LOCK_FILE))
         return
-    for file, data in writes:
-        file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
-        print("cargo rattle: wrote %s" % file.relative_to(lock_folder(folder)).as_posix())
     path = lock_folder(folder) / LOCK_FILE
+    for file in [file for file, _data in writes] + [path]:  # all, before the first is changed
+        own_file(file, path.parent)
+    for file, data in writes:
+        write_own(file, path.parent, json.dumps(data, indent=2) + "\n")
+        print("cargo rattle: wrote %s" % file.relative_to(path.parent).as_posix())
     text = _lock_text(lock)
     if path.is_file() and path.read_text(encoding="utf-8") == text:
         print("cargo rattle: %s is unchanged (%d package(s))" % (LOCK_FILE, len(lock["packages"])))
     else:
-        path.write_text(text, encoding="utf-8", newline="\n")
+        write_own(path, path.parent, text)
         print("cargo rattle: wrote %s (%d package(s))" % (LOCK_FILE, len(lock["packages"])))
 
 
@@ -5044,7 +5336,7 @@ NOT_CHECKED = "note: nothing was proved: this read the code and checked its type
 _COMPILER_NOTE = re.compile(r"^note: this build checks no proof\b")
 _STD_NEEDED = ("core", "alloc", "std")  # the standard library crates that a library crate sees
 _STD_PROGRAM = ("core", "std")  # and a program
-_CRATE_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+_CRATE_NAME = re.compile(r"^[a-z][a-z0-9_]*\Z")
 _BUILD_SECONDS = 3600  # a build that takes longer is a hang
 # What the compiler says of a program that calls the C library (rattle/compiler/cli/src/messages.rt,
 # `needs_image`; an -O3 build says the second one, from its whole-program step): such a program is
@@ -5143,26 +5435,36 @@ def compiler_nearby():
     return None
 
 
-def which_on_path(name):
+def which_on_path(name, runnable=False):
     """`name` in a folder of PATH, as an absolute path. `shutil.which` also looks in the current
     folder on Windows, and in a relative or empty entry of PATH on every system: a project
-    could then supply the program. Only an absolute entry counts here."""
+    could then supply the program. Only an absolute entry counts here. With `runnable`, a file
+    that this user may not start is passed over."""
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         entry = entry.strip('"')
         if not entry or not os.path.isabs(entry):
             continue
         candidate = Path(entry) / name
-        if candidate.is_file():
+        if candidate.is_file() and (not runnable or os.access(candidate, os.X_OK)):
             return candidate
     return None
+
+
+def program_on_path(name):
+    """The program `name` (`gh`, `bazel`) by `which_on_path`, as text, or None. A bare name
+    is never given to the system to look up."""
+    if IS_WINDOWS and not name.lower().endswith(".exe"):
+        name += ".exe"
+    found = which_on_path(name, runnable=True)
+    return None if found is None else str(found)
 
 
 def find_c_compiler():
     """The C compiler that links a program with libc: `cc`, `gcc` or `clang` in an absolute folder of
     PATH (the same search as the Rattle compiler's, so that a project cannot supply it), or None."""
     for name in _C_COMPILERS:
-        found = which_on_path(name)
-        if found is not None and os.access(found, os.X_OK):
+        found = which_on_path(name, runnable=True)
+        if found is not None:
             return found
     return None
 
@@ -5216,11 +5518,26 @@ def compiler_or_die(option):
 # --- the project -----------------------------------------------------------
 
 class Crate:
-    """One crate: its root file, its folder, `bin` or `lib`, and the crates it needs."""
+    """One crate: its root file, its folder, `bin` or `lib`, and the crates it needs. A program
+    that a folder of the package holds (`Extra`) has the same parts."""
 
     def __init__(self, name, folder, root, kind, deps, package):
         self.name, self.folder, self.root, self.kind = name, folder, root, kind
         self.deps, self.package = deps, package
+        self.test_deps = []  # what only the package's own tests and examples may use besides
+        self.group, self.shown = "bin", name  # what `--bin` picks, and the name that a user sees
+        self.sources = folder / "src"  # every file below it counts for a build being fresh
+        self.output = (name,)  # the program's place in the profile's folder
+
+
+class Extra(Crate):
+    """A program of `src/bin/`, `examples/` or `tests/`: it is a crate of its own that sees the
+    package's libraries from outside, so only what they make `pub`."""
+
+    def __init__(self, name, shown, group, sources, root, deps, package):
+        super().__init__(name, package.folder, root, "bin", deps, package)
+        self.group, self.shown, self.sources = group, shown, sources
+        self.output = (shown,) if group == "bin" else (group + "s", shown)
 
 
 class Package:
@@ -5253,9 +5570,11 @@ def _read_crates(project, package, manifest, manifest_file):
         if type(entry) is not dict or not _CRATE_NAME.match(name):
             die("%s has to be an object, named with lowercase letters, digits and `_`" % where)
         folder = _crate_path(package.folder, entry.get("path", "."), where)
-        deps = entry.get("deps", [])
-        if type(deps) is not list or any(type(d) is not str for d in deps):
-            die("`deps` of %s has to be a list of crate names" % where)
+        deps, test_deps = entry.get("deps", []), entry.get("test_deps", [])
+        for key, names in (("deps", deps), ("test_deps", test_deps)):
+            if type(names) is not list or any(type(d) is not str for d in names):
+                die("`%s` of %s has to be a list of crate names" % (key, where))
+        source_files(folder / "src", package.folder)  # dies on a link or a pipe, before anything runs
         found = [(kind, folder / "src" / (kind_file + ext))
                  for kind, kind_file in (("bin", "main"), ("lib", "lib")) for ext in (".rt", ".rs")
                  if (folder / "src" / (kind_file + ext)).is_file()]
@@ -5268,19 +5587,86 @@ def _read_crates(project, package, manifest, manifest_file):
                 % (name, project.crates[name].package.name, package.name))
         kind, root = found[0]
         project.crates[name] = Crate(name, folder, root, kind, deps, package)
+        project.crates[name].test_deps = test_deps
+
+
+_PROGRAM_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
+
+
+def program_files(folder, package):
+    """[(name, file)] of the programs in a folder of a package, by name, as Cargo finds them:
+    `NAME.rt` and `NAME/main.rt` (and `.rs`). Another folder holds modules that they share."""
+    if not source_files(folder, package):  # dies on a link or a pipe
+        return []
+    found = {}
+    for entry in sorted(folder.iterdir()):
+        if entry.is_file() and entry.suffix in (".rt", ".rs"):
+            name, files = entry.stem, [entry]
+        elif entry.is_dir():
+            name = entry.name
+            files = [entry / ("main" + ext) for ext in (".rt", ".rs")
+                     if (entry / ("main" + ext)).is_file()]
+        else:
+            continue
+        for file in files:
+            if not _PROGRAM_NAME.match(name):
+                die("%s: a program is named with letters, digits, `_` and `-`, and starts with "
+                    "a letter" % file)
+            if name.lower() in found:  # one file on a disk that ignores case
+                die("two programs are named `%s`: %s and %s" % (name, found[name.lower()][1], file))
+            found[name.lower()] = (name, file)
+    return sorted(found.values())
+
+
+def _add_extras(project):
+    """Add the programs of `src/bin/`, `examples/` and `tests/` of the project's own package. Each
+    may use every library of the package, and what the package's crates name in their `deps`; a
+    test or an example also what they name in `test_deps`, which no other crate sees."""
+    package = project.package
+    own = [c for c in project.crates.values() if c.package is package]
+    libraries = sorted(c.name for c in own if c.kind == "lib")
+    others = {d for c in own for d in c.deps} - {c.name for c in own}
+    deps = libraries + sorted(others)
+    for_tests = deps + sorted({d for c in own for d in c.test_deps} - set(deps))
+    folders = []
+    for source in sorted({c.folder / "src" for c in own}):
+        # a crate's own module `bin` is not a folder of programs
+        if not any((source / file).is_file() for ext in (".rt", ".rs")
+                   for file in ("bin" + ext, "bin/mod" + ext)):
+            folders.append(("bin", source / "bin"))
+    folders.append(("example", package.folder / "examples"))
+    # with a build file, `tests/` is a Bazel package, whose `rattle_test` targets Bazel runs
+    if not any((package.folder / "tests" / file).exists() for file in ("BUILD.bazel", "BUILD")):
+        folders.append(("test", package.folder / "tests"))
+    programs = {c.name.lower(): c.root for c in own if c.kind == "bin"}
+    for group, folder in folders:
+        for shown, root in program_files(folder, package.folder):
+            if group == "bin":
+                if shown.lower() in programs:
+                    die("two programs are named `%s`: %s and %s"
+                        % (shown, programs[shown.lower()], root))
+                if shown.lower() in ("examples", "tests"):
+                    die("%s: `%s` is the name of a folder of the output" % (root, shown))
+                programs[shown.lower()] = root
+            # the compiler knows a crate by its name alone, and `examples/app.rt` may stand beside `app`
+            name = "%s_%s" % (group, shown.lower().replace("-", "_"))
+            while name in project.crates:
+                name += "_"
+            project.crates[name] = Extra(name, shown, group, folder, root,
+                                         deps if group == "bin" else for_tests, package)
 
 
 def _holds_archive(folder, data):
     """Whether `folder` holds the files of the archive `data` and nothing else, none of them by a link."""
     try:
+        files = read_archive(data)[1]
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            want = {i.filename.partition("/")[2]: z.read(i) for i in z.infolist()
-                    if not i.filename.endswith("/")}
+            want = {rel: entry_bytes(z, info) for rel, info in files}
         have = {p.relative_to(folder).as_posix(): p for p in folder.rglob("*")
                 if p.is_symlink() or not p.is_dir()}
         return not folder.is_symlink() and have.keys() == want.keys() \
             and all(not p.is_symlink() and p.read_bytes() == want[k] for k, p in have.items())
-    except (OSError, ValueError, zipfile.BadZipFile):
+    except (OSError, Refusal, *_ZIP_ERRORS):
         return False
 
 
@@ -5308,7 +5694,7 @@ def _unpacked_package(name, entry, folder, args):
         return
     with tempfile.TemporaryDirectory(prefix="cargo-rattle-") as tmp:
         if fresh:
-            data, why = _vendor_fetch(name, entry, None, getattr(args, "offline", False), tmp)
+            data, why = _vendor_fetch(name, entry, None, getattr(args, "offline", False))
             if data is None:
                 die("the package `%s`: %s" % (name, why))
             say("Downloading", "%s v%s" % (name, entry["version"]), getattr(args, "quiet", False))
@@ -5332,10 +5718,11 @@ def _package_entry(project, name, entry, args):
         source = "path"
     elif type(entry.get("url")) is str and type(entry.get("sha256")) is str:
         # Both go into a path.
-        if not _NAME_OK.fullmatch(name) or not _VERS.fullmatch(entry["version"]):
-            die("the entry for %r in `packages`: a name has only lowercase letters and digits, and a "
-                "version three numbers, as in 1.2.3, not %r" % (name, entry["version"]))
-        folder = target_dir(project, args) / "packages" / ("%s-%s" % (name, entry["version"]))
+        why = _entry_problem(name, entry["version"])
+        if why:
+            die("the entry for %r in `packages`: %s" % (name, why))
+        root, target = target_root(project, args)
+        folder = own_path(target / "packages", root) / ("%s-%s" % (name, entry["version"]))
         source = entry["url"]
         _unpacked_package(name, entry, folder, args)
     else:
@@ -5356,10 +5743,10 @@ def _package_entry(project, name, entry, args):
 
 def find_manifest(manifest_path):
     if manifest_path:
-        file = Path(manifest_path).resolve()
+        file = Path(manifest_path)
         if file.name != MANIFEST or not file.is_file():
             die("--manifest-path has to be a %s that exists, not %s" % (MANIFEST, manifest_path))
-        return file
+        return file.parent.resolve() / MANIFEST  # its own folder, also when the manifest is a link
     folder = package_root(Path.cwd().resolve())
     if folder is None:
         die("could not find `%s` in %s or any parent folder: `cargo rattle new NAME` starts a "
@@ -5367,9 +5754,13 @@ def find_manifest(manifest_path):
     return folder / MANIFEST
 
 
-def target_dir(project, args):
-    return Path(args.target_dir).resolve() if getattr(args, "target_dir", None) \
-        else project.folder / "target"
+def target_root(project, args):
+    """(root, folder of the output): below `root` no link is followed. The folder that
+    --target-dir names is the user's choice and may be a link; the project's `target` may not."""
+    if getattr(args, "target_dir", None):
+        folder = named_folder(args.target_dir)
+        return folder, folder
+    return project.folder, project.folder / "target"
 
 
 def load_project(args):
@@ -5396,7 +5787,8 @@ def load_project(args):
         _package_entry(project, dep, packages[dep], args)
     _read_crates(project, project.package, manifest, file)
     for crate in project.crates.values():
-        for dep in crate.deps:
+        # the tests of another package do not run here, so what they need may be missing
+        for dep in crate.deps + (crate.test_deps if crate.package is project.package else []):
             if dep in project.crates:
                 if project.crates[dep].kind != "lib":
                     die("the crate `%s` needs `%s`, which is a program, not a library"
@@ -5404,6 +5796,7 @@ def load_project(args):
             elif dep not in _DOC_LIBRARIES:
                 die("the crate `%s` needs `%s`, which is neither a crate of this project nor of the "
                     "standard library (%s)" % (crate.name, dep, ", ".join(_DOC_LIBRARIES)))
+    _add_extras(project)
     return project
 
 
@@ -5429,15 +5822,36 @@ def crate_order(project, wanted):
     return order
 
 
+def source_files(folder, root):
+    """{path below `folder`: file} for every file there, or die on a link and on what is neither a
+    file nor a folder: through a link a file from another place gets into a build, and a pipe never
+    ends. Nothing is opened here. `root`: the package, down from which no link is followed."""
+    own_path(folder, root, _IN_SOURCES)
+    found, todo = {}, [folder] if folder.is_dir() else []
+    while todo:
+        for path in todo.pop().iterdir():
+            if path.name.startswith(".#") and is_link(path) and not path.exists():
+                continue  # Emacs's mark for a file that is being changed: it leads to no file
+            own_path(path, folder, _IN_SOURCES)
+            mode = os.lstat(path).st_mode
+            if stat.S_ISDIR(mode):
+                todo.append(path)
+            elif stat.S_ISREG(mode):
+                found[path.relative_to(folder).as_posix()] = path
+            else:
+                die("%s is neither a file nor a folder, so it cannot be a source" % path)
+    return found
+
+
 def source_digest(project, order):
-    """One hash of the sources of these crates: every file below each crate's `src/`."""
+    """One hash of the sources of these crates: every file below each crate's `src/` (for a program
+    of `examples/` or `tests/`, below that folder)."""
     h = hashlib.sha256()
     for name in order:
         crate = project.crates[name]
         h.update(("crate %s %s\n" % (name, crate.kind)).encode("utf-8"))
-        src = crate.folder / "src"
-        for path in sorted(p for p in src.rglob("*") if p.is_file()):
-            h.update(path.relative_to(src).as_posix().encode("utf-8") + b"\0")
+        for name, path in sorted(source_files(crate.sources, crate.package.folder).items()):
+            h.update(name.encode("utf-8") + b"\0")
             h.update(sha256_file(path).encode("ascii"))
     return h.hexdigest()
 
@@ -5489,6 +5903,27 @@ def _rel(path, base):
         return str(path)
 
 
+def _build_secret():
+    """32 random bytes in ~/.rattle/build-key, made by the first build, or None if they cannot be
+    kept. `target` can come with a project; a record in it counts only with this key in it."""
+    try:
+        file = Path.home() / ".rattle" / "build-key"
+        if not file.is_file() or file.stat().st_size != 32:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            handle, temp = tempfile.mkstemp(dir=str(file.parent), prefix=".build-key.", suffix=".tmp")
+            try:  # mkstemp makes a file that only its owner reads
+                with os.fdopen(handle, "wb") as f:
+                    f.write(os.urandom(32))
+                os.replace(temp, file)
+            except BaseException:
+                os.unlink(temp)
+                raise
+        secret = file.read_bytes()
+    except (OSError, RuntimeError):
+        return None
+    return secret if len(secret) == 32 else None
+
+
 class Build:
     """What one `build`, `run` or `check` knows: the project, the compiler and the options."""
 
@@ -5503,10 +5938,11 @@ class Build:
             die("--release is not available for Windows yet: the Windows compiler has only its "
                 "baseline code generator, and refuses -O3")
         self.profile = "release" if self.release else "debug"
-        self.target = target_dir(self.project, args)
-        self.out = self.target / ("check" if mode == "check" else self.profile)
+        self.root, self.target = target_root(self.project, args)
+        self.out = own_path(self.target / ("check" if mode == "check" else self.profile), self.root)
         self.started = time.monotonic()
         self.announced = []
+        self.secret = _build_secret()
 
     # the options that every step of one build shares
     def libraries(self):
@@ -5551,20 +5987,37 @@ class Build:
     def path(self, path):
         return _rel(path, self.project.folder)
 
+    def made(self, *names):
+        """The path of a file that a build writes below `out`: never through a link."""
+        return own_file(self.out.joinpath(*names), self.root)
+
     def key_file(self, name):
-        return self.out / ".fingerprint" / name
+        return self.made(".fingerprint", name)
+
+    def seal(self, *parts):
+        """What only a build of this user can write for these texts, or None without a key."""
+        if self.secret is None:
+            return None
+        return hmac.new(self.secret, json.dumps(parts).encode("utf-8"), "sha256").hexdigest()
+
+    def record(self, name, key, outputs):
+        """The record of a finished step: its key and the bytes of all that it wrote."""
+        return self.seal("made", name, key, [[p.name, sha256_file(p)] for p in outputs])
 
     def is_fresh(self, name, key, outputs):
+        """Whether an earlier build of this user made `outputs` from the same key, and they are
+        unchanged. A `target` that someone else filled passes for nothing."""
         try:
-            return self.key_file(name).read_text(encoding="utf-8") == key and \
-                all(p.is_file() for p in outputs)
+            kept = self.key_file(name).read_bytes()
+            made = self.record(name, key, outputs)
         except OSError:
             return False
+        return made is not None and hmac.compare_digest(kept, made.encode("ascii"))
 
-    def remember(self, name, key):
-        file = self.key_file(name)
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(key, encoding="utf-8", newline="\n")
+    def remember(self, name, key, outputs):
+        made = self.record(name, key, outputs)
+        if made is not None:
+            write_own(self.key_file(name), self.root, made)
 
     def key(self, order, extra):
         h = hashlib.sha256()
@@ -5580,12 +6033,12 @@ class Build:
         leaves no half of a file. Returns the program's path, or None for a failure."""
         order = crate_order(self.project, [crate.name])
         suffix = ".exe" if self.compiler.windows else ""
-        final = self.out / (crate.name + suffix)
-        key = self.key(order, ["program", crate.name])
+        final = self.made(*crate.output[:-1], crate.output[-1] + suffix)
+        part = self.made(".%s.part%s" % (crate.name, suffix))
+        key = self.key(order, ["program", crate.name, self.path(crate.root)])
         if self.is_fresh(crate.name, key, [final]):
             return final
-        self.out.mkdir(parents=True, exist_ok=True)
-        part = self.out / (".%s.part%s" % (crate.name, suffix))
+        final.parent.mkdir(parents=True, exist_ok=True)
         libraries = self.libraries()
         command = [str(self.compiler.exe), "build", "--unproved"]
         if self.compiler.windows:
@@ -5630,26 +6083,28 @@ class Build:
         finally:
             if part.exists():
                 part.unlink()  # a stopped or failed build leaves no half of a program
-        self.remember(crate.name, key)
+        self.remember(crate.name, key, [final])
         return final
 
     # a program that calls the C library
     def foreign_marker(self, crate):
-        return self.out / ".fingerprint" / (crate.name + ".foreign")
+        return self.made(".fingerprint", crate.name + ".foreign")
 
     def known_foreign(self, crate, key):
         """The function through which an earlier build of this very source called foreign code, so
         that this build goes to the image route at once, or None."""
         try:
             first, _, function = self.foreign_marker(crate).read_text(encoding="utf-8").partition("\n")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             return None
-        return function if first == key else None
+        sealed = self.seal("foreign", crate.name, key, function)
+        return function if sealed is not None and hmac.compare_digest(
+            first.encode("utf-8"), sealed.encode("ascii")) else None
 
     def mark_foreign(self, crate, key, function):
-        file = self.foreign_marker(crate)
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(key + "\n" + function, encoding="utf-8", newline="\n")
+        sealed = self.seal("foreign", crate.name, key, function)
+        if sealed is not None:
+            write_own(self.foreign_marker(crate), self.root, sealed + "\n" + function)
 
     def build_with_image(self, crate, order, part, function):
         """Link a program that calls foreign code, as the Bazel rules do: every crate's object (at -O3
@@ -5668,7 +6123,7 @@ class Build:
                   "`dnf install gcc`; Alpine: `apk add gcc musl-dev`) and build again"
                   % asked, file=sys.stderr)
             return False
-        say("Linking", "`%s` with libc through %s (%s)" % (crate.name, cc.name, asked), self.quiet)
+        say("Linking", "`%s` with libc through %s (%s)" % (crate.shown, cc.name, asked), self.quiet)
         if not self.steps(order, "object"):
             return False
         libs, std, name = self.libraries(), self.compiler.std, crate.name
@@ -5682,8 +6137,8 @@ class Build:
         common = ["--library-crates", ",".join(libs), "--crate-name", name]
         if getattr(self.args, "jobs", None):
             common += ["--threads", str(self.args.jobs)]
-        imports = self.out / (".%s.imports.o" % name)
-        image = self.out / (".%s.image" % name)
+        imports = self.made(".%s.imports.o" % name)
+        image = self.made(".%s.image" % name)
         try:
             ok = self.compile([exe, "imports"] + common + ["--output", str(imports)] + objects)
             if ok:
@@ -5714,9 +6169,9 @@ class Build:
         for name in order:
             crate = self.project.crates[name]
             below = [n for n in crate_order(self.project, [name]) if n != name]
-            outs = {ext: self.out / (name + ext) for ext in (".rti", ".rtc", ".rtb", ".rtg", ".rto")}
+            outs = {ext: self.made(name + ext) for ext in (".rti", ".rtc", ".rtb", ".rtg", ".rto")}
             key = self.key(below + [name], [upto, "steps"])
-            wanted = [outs[".rti"], outs[".rtg"]] + ([outs[".rto"]] if upto == "object" else [])
+            wanted = [p for ext, p in outs.items() if ext != ".rto" or upto == "object"]
             if self.is_fresh(name, key, wanted):
                 continue
             self.announce([name])
@@ -5750,7 +6205,7 @@ class Build:
                 if not self.compile(command):
                     self.fail(crate)
                     return False
-            self.remember(name, key)
+            self.remember(name, key, wanted)
         return True
 
     def announce(self, names):
@@ -5765,7 +6220,8 @@ class Build:
                     "%s v%s (%s)" % (package.name, package.version, shown), self.quiet)
 
     def fail(self, crate):
-        print("error: could not compile `%s`" % crate.name, file=sys.stderr)
+        group = " (%s)" % crate.group if crate.group != "bin" else ""
+        print("error: could not compile `%s`%s" % (crate.shown, group), file=sys.stderr)
 
     def finish(self):
         profile = "`release` profile [optimized]" if self.release else "`dev` profile"
@@ -5777,15 +6233,28 @@ class Build:
 
 
 def pick_targets(project, args, mode):
-    """The crates to build: --bin NAME, --lib, or every crate of the project's own package."""
+    """The crates to build: --bin NAME, --example NAME, --examples, --lib, or every library and
+    program of the project's own package but its examples and tests."""
     own = [c for c in project.crates.values() if c.package is project.package]
-    bins = sorted(c.name for c in own if c.kind == "bin")
+    programs = {c.shown: c.name for c in own if c.kind == "bin" and c.group == "bin"}
+    examples = {c.shown: c.name for c in own if c.group == "example"}
+    bins = sorted(programs)
     libs = sorted(c.name for c in own if c.kind == "lib")
     if getattr(args, "bin", None):
-        if args.bin not in bins:
+        if args.bin not in programs:
             die("no program named `%s`%s" % (args.bin, "; the programs are: " + ", ".join(bins)
                                              if bins else " (this package has none)"))
-        return [args.bin]
+        return [programs[args.bin]]
+    if getattr(args, "example", None):
+        if args.example not in examples:
+            die("no example named `%s`%s" % (args.example, "; the examples are: "
+                                             + ", ".join(sorted(examples)) if examples
+                                             else " (this package has no examples/NAME.rt)"))
+        return [examples[args.example]]
+    if getattr(args, "examples", False):
+        if not examples:
+            die("this package has no examples (examples/NAME.rt)")
+        return [examples[e] for e in sorted(examples)]
     if getattr(args, "lib", False):
         if mode == "run":
             die("--lib has no program to run")
@@ -5794,21 +6263,29 @@ def pick_targets(project, args, mode):
         return libs
     if mode == "run":
         if not bins:
-            die("a package with no program cannot run: a crate with src/main.rt is a program")
+            die("a package with no program cannot run: a crate with src/main.rt is a program, and so "
+                "is src/bin/NAME.rt; an example runs with --example NAME")
         if len(bins) > 1:
             die("`cargo rattle run` could not determine which program to run: use --bin NAME; "
                 "the programs are: %s" % ", ".join(bins))
-        return bins
-    return bins + libs
+    names = [programs[b] for b in bins]
+    return names if mode == "run" else names + libs
 
 
 def run_build(args, mode):
     """The part of build, run and check that they share. Returns (Build, programs built)."""
     _safe_streams()
     job = Build(args, mode)
-    wanted = pick_targets(job.project, args, mode)
+    programs = build_crates(job, pick_targets(job.project, args, mode))
+    job.finish()
+    return job, programs
+
+
+def build_crates(job, wanted):
+    """Build (or check) the crates that `wanted` names, and return the programs among them. A
+    failure ends the command."""
     try:
-        if mode == "check":
+        if job.mode == "check":
             order = crate_order(job.project, wanted)
             ok = job.steps(order, "bodies")
             programs = []
@@ -5829,8 +6306,7 @@ def run_build(args, mode):
         sys.exit(_BUILD_INTERRUPTED)
     if not ok:
         sys.exit(FAILED)
-    job.finish()
-    return job, programs
+    return programs
 
 
 def cmd_build(args):
@@ -5881,9 +6357,9 @@ def _same_drive(path):
 
 def cmd_clean(args):
     project = load_project_for_clean(args)
-    target = target_dir(project, args)
+    root, target = target_root(project, args)
     if args.release:
-        target = target / "release"
+        target = own_path(target, root) / "release"
     if not target.exists() and not target.is_symlink():
         say("Removed", "0 files", False)
         return
@@ -5976,7 +6452,6 @@ def _write_new(folder, name, library):
             die("%s is there already, so this cannot be a %s" % (file, "library" if library else "program"))
     text = json.dumps({"name": name, "version": "0.1.0",
                        "crates": {name: {"path": ".", "deps": ["std"]}}}, indent=2) + "\n"
-    (folder / "src").mkdir(parents=True, exist_ok=True)
     files = [(manifest, text)]
     if not source.exists() and not source.with_suffix(".rs").exists():
         files.append((source, LIB_RT if library else MAIN_RT))
@@ -5986,8 +6461,11 @@ def _write_new(folder, name, library):
     elif GITIGNORE.strip() not in ignore.read_text(encoding="utf-8").split():
         old = ignore.read_text(encoding="utf-8")
         files.append((ignore, old + ("" if old.endswith("\n") or not old else "\n") + GITIGNORE))
+    for file, _content in files + [(source, "")]:  # all, before the first is written
+        own_file(file, folder)
+    (folder / "src").mkdir(parents=True, exist_ok=True)
     for file, content in files:  # LF on every system: the same bytes everywhere
-        file.write_bytes(content.encode("utf-8"))
+        write_own(file, folder, content)
     say("Created", "%s `%s` package" % ("library" if library else "binary (application)", name), False)
 
 
@@ -6005,7 +6483,7 @@ def cmd_new(args):
 
 
 def cmd_init(args):
-    folder = Path(args.path or ".").resolve()
+    folder = named_folder(args.path or ".")
     if not folder.is_dir():
         die("%s is not a folder" % folder)
     name = args.name or folder.name
@@ -6548,14 +7026,17 @@ def main():
         p.set_defaults(fn=lambda a: run_refusals(cmd_yank, a))
 
     p = sub.add_parser(
-        "test", help="run the tests of the crates in this Bazel module",
+        "test", help="run the tests of this package and of its Bazel module",
         description="Run the `rattle_test` targets of the Bazel module that you are in, with "
-                    "`bazel test`. Arguments after `--` go to Bazel. Unlike `cargo test`, FILTER "
+                    "`bazel test`, then each program of the package's `tests/` folder, which passes "
+                    "when it ends with status 0, then the doc tests. Arguments after `--` go to Bazel. Unlike `cargo test`, FILTER "
                     "picks test targets (a substring of the label), not single tests: Rattle's "
                     "harness cannot run one test alone.")
     p.add_argument("filter", nargs="?", help="only the test targets whose label has this text")
     p.add_argument("--target", action="append", default=[], metavar="LABEL",
                    help="run this test target (repeatable) instead of looking for them")
+    p.add_argument("--test", action="append", default=[], metavar="NAME",
+                   help="run only the program tests/NAME.rt (repeatable; no Bazel)")
     p.add_argument("--no-run", action="store_true",
                    help="build the tests (which proves them if the crate is proved), do not run")
     _select_flags(p)
@@ -6722,8 +7203,13 @@ def main():
         p.add_argument("-r", "--release", action="store_true",
                        help="build with every optimization pass (-O3); not for Windows yet")
         if programs:
-            p.add_argument("--bin", metavar="NAME", help="only this program")
-            p.add_argument("--lib", action="store_true", help="only the libraries")
+            one = p.add_mutually_exclusive_group()
+            one.add_argument("--bin", metavar="NAME", help="only this program: a crate with "
+                             "src/main.rt, or src/bin/NAME.rt")
+            one.add_argument("--example", metavar="NAME", help="only examples/NAME.rt")
+            if programs != "run":
+                one.add_argument("--examples", action="store_true", help="only the examples")
+            one.add_argument("--lib", action="store_true", help="only the libraries")
         p.add_argument("--manifest-path", metavar="FILE", help="the Rattle.json to read "
                        "(default: the nearest one, here or above)")
         p.add_argument("--target-dir", metavar="DIR", help="where the output goes "
@@ -6752,7 +7238,7 @@ def main():
         "run", help="build a program and run it",
         description="Build the package's program, as `build` does, and run it. Arguments after "
                     "`--` go to the program, whose exit status is this command's.")
-    build_flags(p)
+    build_flags(p, "run")
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser(

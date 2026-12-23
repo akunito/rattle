@@ -115,12 +115,14 @@ Without a `Rattle.json`, `pack` makes one from a `rattle.toml` and a `BUILD.baze
 `test` and `bench` need a toolchain that this guide cannot give you in one line. Build the compiler first ([Rattle's README](../../rattle/README.md#building-from-source)).
 
 ```console
-$ cargo rattle test                         # the rattle_test targets of a Bazel module
+$ cargo rattle test                         # the rattle_test targets of a Bazel module, then tests/, then the doc tests
+$ cargo rattle test --test api              # only the program tests/api.rt
+$ cargo rattle run --example hello          # examples/hello.rt; --bin NAME runs src/bin/NAME.rt
 $ cargo rattle test --doc --compiler DIR    # only the examples in /// comments
 $ cargo rattle bench --compiler DIR         # the programs in benches/
 ```
 
-- `test` looks for a `MODULE.bazel` above the current folder, finds the `rattle_test` targets and runs `bazel test`. Without a module it stops:
+- `test` looks for a `MODULE.bazel` above the current folder, finds the `rattle_test` targets and runs `bazel test`. A package with programs in `tests/` needs no module: each is built, run, and passes when it ends with status 0 ([the README](README.md#running-tests)). With neither it stops:
 
       cargo rattle: no MODULE.bazel in ... or above it: run this inside a Bazel module with Rattle crates (the stack/ crates run with stack/rattle.sh instead)
 

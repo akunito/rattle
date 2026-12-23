@@ -53,7 +53,7 @@ enforce_after_minutes: 10
 
 # The alarm: an issue opens when nothing has merged for this long while a
 # pull request has been green for as long.
-stall_hours: 6
+stall_hours: 2
 # How many runs the daily usage report reads the jobs of.
 report_job_reads: 300
 # The report opens an issue for a workflow that failed this many times in a
@@ -74,6 +74,8 @@ workflows:
   landing.yml: long
   slow-kernel.yml: paths
   codegen-bench.yml: paths
+  crypto-proofs.yml: paths
+  rattle-programs.yml: paths
   platforms.yml: gated
   macos.yml: gated
   windows-tests.yml: own-file
@@ -83,6 +85,7 @@ workflows:
   pr-closed.yml: light
   automerge.yml: no-pr
   bootstrap.yml: no-pr
+  check-branch.yml: no-pr
   ci-report.yml: no-pr
   ci-sweep.yml: no-pr
   claim.yml: no-pr
