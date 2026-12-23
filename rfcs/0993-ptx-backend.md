@@ -1,10 +1,10 @@
 - Start date: 2026-12-21
-- RFC PR: (fill in after opening)
+- RFC PR: #993
 - Tracking issue: #22, #297
 
 # Summary
 
-This RFC specifies **step 3** of the GPU compute plan introduced in [RFC #74 (`0000-gpu-compute.md`)](0000-gpu-compute.md): compiling `#[kernel]` Rattle functions from MIR to **CUDA-compatible PTX** (not a CUDA clone), defining the language/stdlib surface, lowering rules, host-side runtime path, trusted-base additions, and the exact checklist criteria to flip `compute-nvidia` to `"Yes"` in [`FUNCTIONALITY-CHECKLIST.yaml`](../FUNCTIONALITY-CHECKLIST.yaml).
+This RFC specifies **step 3** of the GPU compute plan introduced in [RFC #74 (`0074-gpu-compute.md`)](0074-gpu-compute.md): compiling `#[kernel]` Rattle functions from MIR to **CUDA-compatible PTX** (not a CUDA clone), defining the language/stdlib surface, lowering rules, host-side runtime path, trusted-base additions, and the exact checklist criteria to flip `compute-nvidia` to `"Yes"` in [`FUNCTIONALITY-CHECKLIST.yaml`](../FUNCTIONALITY-CHECKLIST.yaml).
 
 GPU compute is the **most research-heavy row** of [`ROADMAP.yaml`](../ROADMAP.yaml) (`#22`, `#297`). This design stays at assurance level **A1**: kernel MIR is verified against Rattle's logic (and, in phase 2, a scoped PTX memory/synchronization extension), while the PTX backend emitter, NVIDIA's PTX-to-SASS compiler (`ptxas` or driver JIT), the CUDA driver, GPU firmware, GPU hardware, and every host-side driver or library FFI contract are **trusted**. Rattle emits PTX that NVIDIA's own driver loads, accepts CUDA device allocations and streams, and interoperates with NVIDIA libraries (cuBLAS, cuDNN, NCCL) and PyTorch on CUDA (`#26`) through FFI contracts; it does not reimplement the CUDA runtime, driver, or libraries, and it does not target non-NVIDIA silicon with CUDA binaries.
 
@@ -22,7 +22,7 @@ This RFC does not ship compiler code. It builds directly on RFC #74 without cont
 
 Today, Rattle's compiler (`rattle/compiler/backend/`) compiles only to x86-64 under [`IsBuiltFrom`](../rattle/compiler/backend/codegen/specs/Program.antt) and [`IsCompiledFrom`](../rattle/compiler/backend/refinement/README.md). There is no `#[kernel]` attribute, no device pointer or slice type, no PTX emitter inside `rattle/compiler/`, and no host CUDA crate in [`stack/`](../stack/README.md). The proof-of-concept host runner in `rattle/examples/ptx-host/` (PR `#987`) validates PTX emission, ABI layout, launch geometry, and live RTX 5070 execution, but it emits hand-coded PTX strings from Rust rather than compiling Rattle MIR.
 
-To reach `compute-nvidia: "Yes"` honestly — and to unblock PyTorch custom CUDA operators (`#26`, [`0000-python-interop.md`](0000-python-interop.md)) — implementers need one concrete contract covering:
+To reach `compute-nvidia: "Yes"` honestly — and to unblock PyTorch custom CUDA operators (`#26`, [`0075-python-interop.md`](0075-python-interop.md)) — implementers need one concrete contract covering:
 
 1. **What users write** (surface syntax, kernel subset rules, device memory types, and intrinsics).
 2. **What the compiler emits** (exact mapping from Rattle's existing MIR types in [`rattle/compiler/mir/src/`](../rattle/compiler/mir/src) to PTX 8.0 / `sm_70` and PTX 9.0 / `sm_120`).
@@ -78,7 +78,7 @@ pub fn run_add(
 Compiling a crate containing `#[kernel]` functions with the proposed `--target nvptx64-rattle-ptx` (or `--ptx-target sm_70` / `sm_120`, exact CLI flag settled during implementation) produces:
 
 - A `.ptx` text module (default: `.version 8.0`, `.target sm_70`, `.address_size 64`), emitted by the new `rattle/compiler/backend/ptx/` backend.
-- An explicit compiler banner and metadata marking the output as **A1 / unproved emission** (matching the unproved-backend hygiene in [`0000-llvm-backend.md`](0000-llvm-backend.md)).
+- An explicit compiler banner and metadata marking the output as **A1 / unproved emission** (matching the unproved-backend hygiene in [`0787-llvm-backend.md`](0787-llvm-backend.md)).
 - Optional host-side linkage through `stack/gpu`, which loads PTX dynamically via `cuModuleLoadData` from `libcuda.so.1` (Linux) or `nvcuda.dll` (Windows) with zero link-time dependency on the CUDA toolkit.
 
 Phase 2 extends kernels with CTA-local shared memory, barriers, warp shuffles, and scoped atomics:
@@ -107,7 +107,7 @@ Passing a host `&[f32]`, `&mut [f32]`, `*const f32`, or `*mut f32` to a `#[kerne
 
 ## 1. Relationship to RFC #74 and existing compiler architecture
 
-RFC #74 ([`0000-gpu-compute.md`](0000-gpu-compute.md)) established five settled choices that this RFC keeps intact:
+RFC #74 ([`0074-gpu-compute.md`](0074-gpu-compute.md)) established five settled choices that this RFC keeps intact:
 
 1. PTX comes before SPIR-V because CUDA is where users are and PTX has a published formal memory model (Lustig et al., ASPLOS 2019).
 2. A kernel is an ordinary function marked so the backend emits the device kernel ABI; kernels are total by construction (no unwinding panics, no heap, no OS I/O).
@@ -316,7 +316,7 @@ To promote it into `stack/gpu` (following [`stack/README.md`](../stack/README.md
    - **Async copies**: `copy_from_pinned_async` (`cuMemcpyHtoDAsync_v2`) and `copy_to_pinned_async` (`cuMemcpyDtoHAsync_v2`) tied to a `CudaStream` and tracking lifetime so the host buffer cannot be dropped or mutated until the stream/event synchronizes.
 3. **FFI contracts for NVIDIA libraries and PyTorch (`#26`) — no CUDA clone**:
    - **cuBLAS / cuDNN / NCCL**: Optional dynamically loaded wrappers (`libcublas.so`, `libcudnn.so`, `libnccl.so`) living in separate opt-in modules so users who only need PTX kernels do not expand their axiom set. Each call is a thin `unsafe extern` binding taking raw `CUdeviceptr`, element counts, dtype, and `CUstream`; its contract is printed in `NAME.verdict.axioms` (per [`rattle/docs/THREAT_MODEL.md`](../rattle/docs/THREAT_MODEL.md) and [`rattle/compiler/backend/abi/ffi/README.md`](../rattle/compiler/backend/abi/ffi/README.md)). Rattle does not reimplement GEMM, convolution, or collective communication libraries.
-   - **PyTorch custom operators (`#26`, [`0000-python-interop.md`](0000-python-interop.md))**: Step 3 of `#26` exchanges CUDA tensors via **DLPack** (`kDLCUDA`, pointer, shape, stride, dtype, device ordinal, stream). `stack/gpu` exposes an unchecked-boundary constructor `DeviceSlice::from_dlpack` (requiring caller/binding verification of contiguity, alignment, device match, non-aliasing, and lifetime during the stream op) so Rattle `#[kernel]` functions run directly on PyTorch-allocated CUDA buffers without copying.
+   - **PyTorch custom operators (`#26`, [`0075-python-interop.md`](0075-python-interop.md))**: Step 3 of `#26` exchanges CUDA tensors via **DLPack** (`kDLCUDA`, pointer, shape, stride, dtype, device ordinal, stream). `stack/gpu` exposes an unchecked-boundary constructor `DeviceSlice::from_dlpack` (requiring caller/binding verification of contiguity, alignment, device match, non-aliasing, and lifetime during the stream op) so Rattle `#[kernel]` functions run directly on PyTorch-allocated CUDA buffers without copying.
 
 ## 5. Staged delivery plan and `compute-nvidia` flip criteria
 
@@ -391,7 +391,7 @@ Nothing is removed from the existing trusted base.
 
 # Alternatives
 
-1. **Emit LLVM IR and reuse LLVM's NVPTX backend** (like `rustc` and [`0000-llvm-backend.md`](0000-llvm-backend.md)):
+1. **Emit LLVM IR and reuse LLVM's NVPTX backend** (like `rustc` and [`0787-llvm-backend.md`](0787-llvm-backend.md)):
    - *Pros*: Mature instruction selection, register allocation, and optimization; reuses potential future LLVM backend work.
    - *Cons*: Adds all of LLVM + NVVM/NVPTX (~millions of lines) to the trusted base instead of a small, auditable direct PTX emitter (a few thousand lines, mirroring the 259-line prototype in `ptx.rs` (PR `#987`)), ties Rattle to LLVM release churn, and still requires NVIDIA's `ptxas`/driver JIT downstream. For A1 kernels targeting a virtual ISA that already performs physical register allocation and optimization in `ptxas`, direct PTX emission is smaller and cleaner. Not permanently ruled out if complex tensor-core/vector codegen later demands LLVM's optimizer.
 2. **SPIR-V first instead of PTX**:

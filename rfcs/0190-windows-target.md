@@ -96,7 +96,7 @@ Where it lands:
 - The three generators share one ABI today: "All three have one ABI, one linker and one theorem, so their code can be mixed" (`backend/README.md`). A Windows target is a second ABI; the dev-style generator (`codegen/quick/`) comes first, as for any new target.
 - The FFI layer already writes "an adapter... between the two calling conventions" for each foreign function (`abi/ffi/README.md`); the same adapter machinery is the natural home for calls between the two conventions, and for Windows API imports.
 
-The codegen work is against a fixed assumption, x86-64 instructions with the Microsoft x64 convention, the way the wasm generator can be built against a fixed wasm32 assumption (`rfcs/0000-wasm-target.md`).
+The codegen work is against a fixed assumption, x86-64 instructions with the Microsoft x64 convention, the way the wasm generator can be built against a fixed wasm32 assumption (`rfcs/0076-wasm-target.md`).
 
 ## PE/COFF output
 

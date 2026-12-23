@@ -1,5 +1,5 @@
 - Start date: 2026-12-22
-- RFC PR: (fill in after opening)
+- RFC PR: #1245
 - Tracking issue: #1152
 - Status: the design is accepted. Of the two designs in the [amendment](#amendment-what-has-to-change-below-std), design B is decided. Nothing is built yet
 

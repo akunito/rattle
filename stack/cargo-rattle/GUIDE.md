@@ -224,7 +224,7 @@ It copies each package into `vendor/`, after checking its hash and the index's r
 
 ## Publish a package
 
-The index is a Git repository, `openrattleorg/crates-index`, with one JSON Lines file for each package. Publishing is adding one line to one file, by pull request. A bot validates it and merges. Read [the RFC](../../rfcs/0000-package-index.md) for every rule. `cargo rattle` checks the same rules on your machine first, so that a refusal comes before the pull request.
+The index is a Git repository, `openrattleorg/crates-index`, with one JSON Lines file for each package. Publishing is adding one line to one file, by pull request. A bot validates it and merges. Read [the RFC](../../rfcs/0554-package-index.md) for every rule. `cargo rattle` checks the same rules on your machine first, so that a refusal comes before the pull request.
 
 1. **Upload the archive** that `pack` made, as an asset of a release of your repository. GitHub's own archive of a tag is not the same bytes and is refused. The URL looks like `https://github.com/you/tiny/releases/download/v0.1.0/tiny-0.1.0.zip`. The index takes archives only from the hosts in its `hosts.txt`: `github.com` to begin with.
 
@@ -308,7 +308,7 @@ $ python3 -m unittest discover -s tests -v
 ## Where to read more
 
 - [README.md](README.md): every option and every rule, command by command.
-- [`rfcs/0000-packages.md`](../../rfcs/0000-packages.md): the design, and the order of its steps.
-- [`rfcs/0000-package-index.md`](../../rfcs/0000-package-index.md): the index, its validator and its bot.
+- [`rfcs/0157-packages.md`](../../rfcs/0157-packages.md): the design, and the order of its steps.
+- [`rfcs/0554-package-index.md`](../../rfcs/0554-package-index.md): the index, its validator and its bot.
 - [`stack/README.md`](../README.md#packing-and-publishing-a-crate): which crates of `stack/` are packages.
 - [`rattle/bazel/crates.bzl`](../../rattle/bazel/crates.bzl): the build side, which reads `Rattle.json`.

@@ -56,7 +56,7 @@
 /x86-model/lakefile.lean       @noler-projects @openrattleorg/core-maintainers
 **/lean-toolchain              @noler-projects @openrattleorg/core-maintainers
 **/third_party/                @noler-projects @openrattleorg/core-maintainers
-# Cryptography: a wrong cipher can pass its tests (rfcs/0000-https.md, step 0).
+# Cryptography: a wrong cipher can pass its tests (rfcs/0398-https.md, step 0).
 /stack/crypto/                 @noler-projects @openrattleorg/core-maintainers
 /stack/tls/                    @noler-projects @openrattleorg/core-maintainers
 /stack/controls.py             @noler-projects @openrattleorg/core-maintainers
