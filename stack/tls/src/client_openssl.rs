@@ -25,6 +25,7 @@ use crate::suite::Suite;
 const LIMIT: Duration = Duration::from_secs(30);
 const CHACHA20: &str = "TLS_CHACHA20_POLY1305_SHA256";
 const AES_128: &str = "TLS_AES_128_GCM_SHA256";
+const AES_256: &str = "TLS_AES_256_GCM_SHA384";
 
 fn openssl(args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("openssl").args(args).output().ok()?;
@@ -125,6 +126,18 @@ fn the_client_finishes_with_an_openssl_s_server_that_has_only_aes_128_gcm() {
 #[test]
 fn the_client_answers_the_retry_request_of_an_openssl_s_server_that_has_only_aes_128_gcm() {
     live(AES_128, true, Some("P-256"));
+}
+
+/// The only suite with SHA-384: OpenSSL has to come to the same transcript hashes, secrets and `Finished` as we do.
+#[test]
+fn the_client_finishes_with_an_openssl_s_server_that_has_only_aes_256_gcm() {
+    live(AES_256, false, None);
+}
+
+/// And through a HelloRetryRequest, whose `message_hash` is 48 bytes long.
+#[test]
+fn the_client_answers_the_retry_request_of_an_openssl_s_server_that_has_only_aes_256_gcm() {
+    live(AES_256, true, Some("P-256"));
 }
 
 /// A server that prefers AES and lets its own order decide takes AES, though the client's list has ChaCha20 first.
@@ -234,7 +247,11 @@ fn live(suites: &str, ask_for_retry: bool, groups: Option<&str>) {
     let mut conn = ClientConnection::new(Arc::new(config), Box::new(Scripted::new(77))).unwrap();
     pump(&mut stream, &mut conn, |c| matches!(c.status(), Status::Connected { .. }));
     assert_eq!(conn.status(), Status::Connected { alpn: Some(b"h2".to_vec()) });
-    let suite = if suites.starts_with(AES_128) { Suite::Aes128Gcm } else { Suite::ChaCha20Poly1305 };
+    let suite = match suites.split(':').next() {
+        Some(AES_128) => Suite::Aes128Gcm,
+        Some(AES_256) => Suite::Aes256Gcm,
+        _ => Suite::ChaCha20Poly1305,
+    };
     assert_eq!(conn.cipher_suite(), Some(suite));
     let expected = if ask_for_retry { "" } else { "not " };
     assert_eq!(harness::retried(&conn), ask_for_retry, "a HelloRetryRequest was {expected}expected");
