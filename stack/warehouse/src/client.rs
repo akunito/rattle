@@ -34,21 +34,14 @@ impl Warehouse {
     /// The same at another address: an emulator on this machine, or a private endpoint over `https`. A plain `http`
     /// address of another machine is refused, since the token would cross the network for all to read.
     pub fn at(address: &str, project: &str, tokens: Arc<Tokens>, options: Options) -> Result<Warehouse, Error> {
-        let url = Url::parse(address).map_err(|_| Error::BadName("the address is not a URL"))?;
-        let here = url.host == "localhost" || url.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
-        if !url.secure && !here {
-            return Err(Error::BadName("a token goes out over https only"));
-        }
-        if url.target != "/" {
-            return Err(Error::BadName("the address has a path"));
-        }
+        let address = safe_address(address)?;
         // `example.org:name` is the older form.
         let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.:".contains(&b);
         if project.len() > 128 || !project.starts_with(|c: char| c.is_ascii_lowercase()) || !project.bytes().all(known) {
             return Err(Error::BadName("not the name of a project"));
         }
         Ok(Warehouse {
-            address: address.trim_end_matches('/').to_string(),
+            address,
             project: project.to_string(),
             location: None,
             tokens,
@@ -108,6 +101,19 @@ impl Warehouse {
     }
 }
 
+/// The address without a `/` at its end, if a token may go there and nowhere else.
+pub(crate) fn safe_address(address: &str) -> Result<String, Error> {
+    let url = Url::parse(address).map_err(|_| Error::BadName("the address is not a URL"))?;
+    let here = url.host == "localhost" || url.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    if !url.secure && !here {
+        return Err(Error::BadName("a token goes out over https only"));
+    }
+    if url.target != "/" {
+        return Err(Error::BadName("the address has a path"));
+    }
+    Ok(address.trim_end_matches('/').to_string())
+}
+
 pub(crate) fn is_location(text: &str) -> bool {
     (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
@@ -118,7 +124,7 @@ pub(crate) fn word(text: Option<&Json>) -> String {
     if text.len() <= 64 && text.bytes().all(|b| b.is_ascii_alphanumeric()) { text.to_string() } else { String::new() }
 }
 
-fn decoded(body: &[u8]) -> Option<Json> {
+pub(crate) fn decoded(body: &[u8]) -> Option<Json> {
     json::decode(std::str::from_utf8(body).ok()?).ok()
 }
 

@@ -287,13 +287,17 @@ pub(crate) fn string(text: &str) -> Json {
 
 /// RFC 3339 in UTC, for the years that the warehouse has.
 fn timestamp(micros: i64) -> Option<String> {
-    let nanos = u32::try_from(micros.rem_euclid(1_000_000)).ok()? * 1000;
-    let time = DateTime::from_unix(micros.div_euclid(1_000_000), nanos, Offset::east(0)?)?;
+    utc(micros.div_euclid(1_000_000), u32::try_from(micros.rem_euclid(1_000_000)).ok()? * 1000)
+}
+
+/// The same for whole seconds since 1970 and the nanoseconds after those.
+pub(crate) fn utc(seconds: i64, nanos: u32) -> Option<String> {
+    let time = DateTime::from_unix(seconds, nanos, Offset::east(0)?)?;
     (1..=9999).contains(&time.date().year()).then(|| time.rfc3339())
 }
 
 /// The base64 with `+`, `/` and padding, which the service uses.
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     let mut text = base64url::encode(bytes).replace('-', "+").replace('_', "/");
     while !text.len().is_multiple_of(4) {
         text.push('=');

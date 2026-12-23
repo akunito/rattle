@@ -438,12 +438,12 @@ fn parameter(name: &str, text: String) -> Json {
     object(vec![("name", string(name)), ("value", Json::String(text))])
 }
 
-fn refusal(row: usize, reason: &str) -> Refused {
+pub(crate) fn refusal(row: usize, reason: &str) -> Refused {
     Refused { row, problems: vec![Problem { column: String::new(), reason: reason.to_string() }] }
 }
 
 /// Goes into JSON, so that only what no name has is kept out.
-fn is_plain(text: &str, most: usize) -> bool {
+pub(crate) fn is_plain(text: &str, most: usize) -> bool {
     (1..=most).contains(&text.len()) && !text.contains(char::is_control)
 }
 
@@ -460,7 +460,7 @@ fn failed(state: &Json, id: &str) -> Option<usize> {
 }
 
 /// A whole number of the answer. The service says -1 for one that it does not know.
-fn number(answer: &Json, name: &str) -> Result<Option<u64>, Error> {
+pub(crate) fn number(answer: &Json, name: &str) -> Result<Option<u64>, Error> {
     match answer.get(name) {
         Some(Json::Null) | None => Ok(None),
         Some(number) => match number.as_f64().and_then(whole) {

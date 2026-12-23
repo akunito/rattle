@@ -16,6 +16,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 mod redshift;
+mod snowflake;
 
 const SECRET: &str = "ya29.a-secret_token/1";
 
@@ -27,6 +28,8 @@ struct Request {
     /// What a service of AWS is asked for.
     action: String,
     body: String,
+    /// All of its lines before the body.
+    head: String,
 }
 
 impl Request {
@@ -42,7 +45,7 @@ struct Fake {
 }
 
 impl Fake {
-    fn new(answers: Vec<String>) -> Fake {
+    fn new<A: Into<Vec<u8>> + Send + 'static>(answers: Vec<A>) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let thread = std::thread::spawn(move || {
@@ -62,9 +65,9 @@ impl Fake {
                 };
                 let mut body = vec![0; field("content-length").parse().unwrap_or(0)];
                 stream.read_exact(&mut body).unwrap();
-                stream.write_all(answer.as_bytes()).unwrap();
+                stream.write_all(&answer.into()).unwrap();
                 let line = head.lines().next().unwrap().to_string();
-                Some(Request { line, token: field("authorization"), action: field("x-amz-target"), body: String::from_utf8(body).unwrap() })
+                Some(Request { line, token: field("authorization"), action: field("x-amz-target"), body: String::from_utf8(body).unwrap(), head })
             }).collect()
         });
         Fake { address, thread }
@@ -669,6 +672,7 @@ fn no_part_of_the_code_can_panic_by_construction() {
         ("load.rs", include_str!("load.rs")),
         ("query.rs", include_str!("query.rs")),
         ("redshift.rs", include_str!("redshift.rs")),
+        ("snowflake.rs", include_str!("snowflake.rs")),
         ("value.rs", include_str!("value.rs")),
     ] {
         let found = no_panic::sites(source);
