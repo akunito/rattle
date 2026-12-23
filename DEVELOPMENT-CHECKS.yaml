@@ -10,7 +10,7 @@ scripts:
   automerge_gate.py: Decides whether a pull request may merge with no maintainer.
   bootstrap_half.py: Runs half of rattle/bootstrap.sh for the weekly build from source, and says at which stage it stopped.
   build_site.sh: Builds site/ for Cloudflare Pages (sitemap dates, fork table).
-  ci_controls.py: Negative controls for the CI scripts.
+  ci_controls.py: Negative controls for the CI scripts and cargo rattle.
   ci_queue.py: The collector GC.yaml describes; cancels workflow runs nobody waits for and deletes closed pull requests' caches.
   ci_slots.py: Shares the CI machines; admits, defers and restarts pull request runs by pusher, starts long jobs, raises the stalled-merging alarm, writes the usage report and names a workflow that fails every time it runs (.github/ci-budget.yaml).
   codeowners.py: Checks CODEOWNERS owners against MAINTAINERS.

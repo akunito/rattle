@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Negative controls for the CI automation: plant a bug, require its one test to fail.
+"""Negative controls for the CI automation and cargo rattle: plant a bug, require its one test to fail.
 
-    python3 -B .github/scripts/ci_controls.py           # run every control
-    python3 -B .github/scripts/ci_controls.py --list    # name them
+    python3 -B .github/scripts/ci_controls.py                              # run every control
+    python3 -B .github/scripts/ci_controls.py --only stack/cargo-rattle/   # those on files whose name starts so
+    python3 -B .github/scripts/ci_controls.py --list                       # name them
 
-Each control is (file under .github/, exact text, replacement, test module,
+Each control is (file under .github/ or stack/cargo-rattle/, exact text, replacement, test module,
 the one test that must fail, or a tuple of the tests that must all fail when
 one bug breaks a rule several tests guard). The text must occur exactly once, so a control
 whose context moved is an error, never a silent pass. The bug is planted in a
-copy of .github/ in a temporary folder; the test module runs there, and the
-control is caught only when exactly the named tests fail and nothing errors.
-Any other result (no failure, another test failing, an import error, a crash)
-fails this script. Each bug is a plausible regression, never a raise or a
+copy of .github/ (or of stack/cargo-rattle/, for a file there) in a temporary
+folder; the test module runs there, and the control is caught only when exactly
+the named tests fail and nothing errors. Any other result (no failure, another
+test failing, an import error, a crash) fails this script. Each bug is a plausible regression, never a raise or a
 deleted body.
 
 This is the negative-control harness of the REDTEST-CHECKLIST.yaml check
@@ -33,6 +34,8 @@ ANTT = "workflows/antt.yml"
 CLOSED = "workflows/pr-closed.yml"
 SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
+TOOL = "stack/cargo-rattle/"  # a file named from here is outside .github/, and its tests are in tests/
+R = TOOL + "cargo-rattle"
 
 CONTROLS = [
     # A folder that moved goes unseen in each mount of it.
@@ -289,15 +292,112 @@ CONTROLS = [
     # ci-ok stops reporting on a cancelled or failed run.
     (ANTT, "    name: ci-ok\n    if: always()\n", "    name: ci-ok\n",
      "test_ci_queue", "test_the_required_checks_always_report"),
+    # The last branch of a tree is drawn like one with more below it.
+    (R, "(chars[\"last\"] if last else chars[\"mid\"]) + text",
+     "chars[\"mid\"] + text",
+     "test_tree", ("test_a_cycle_ends_at_the_mark",
+                   "test_a_dependency_without_its_manifest_is_a_leaf_and_says_so",
+                   "test_a_package_shown_before_is_marked_and_not_opened_again",
+                   "test_a_path_dependency_shows_its_folder",
+                   "test_a_requirement_that_no_package_meets_is_shown",
+                   "test_ascii_charset",
+                   "test_the_reason_is_named_for_a_wrong_hash",
+                   "test_the_tree_is_drawn_like_cargo_tree")),
+    # A package that is not opened again is not marked, so its tree looks like all it has.
+    (R, "                    text += \" (*)\"\n",
+     "                    pass\n",
+     "test_tree", ("test_a_cycle_ends_at_the_mark",
+                   "test_a_package_shown_before_is_marked_and_not_opened_again")),
+    # A listed version that is too old for what needs it is drawn like any other.
+    (R, "edge[\"found\"] and edge[\"compatible\"] is False",
+     "False",
+     "test_tree", "test_a_requirement_that_no_package_meets_is_shown"),
+    # A package whose manifest is not here looks like one that needs nothing.
+    (R, "        if node[\"dependencies\"] is None:\n            text +=",
+     "        if False:\n            text +=",
+     "test_tree", ("test_a_dependency_without_its_manifest_is_a_leaf_and_says_so",
+                   "test_the_reason_is_named_for_a_wrong_hash")),
+    # An archive with another hash is read as if it were the one that the entry names.
+    (R, "        if sha256_file(path) != sha256:\n            return None, \"sha256-mismatch\"",
+     "        if False:\n            return None, \"sha256-mismatch\"",
+     "test_metadata", "test_an_archive_with_another_hash_is_not_trusted"),
+    # metadata prints many lines, so a program that reads one line gets a brace.
+    (R, "    if args.pretty:\n        print(json.dumps(graph, indent=2))",
+     "    if True:\n        print(json.dumps(graph, indent=2))",
+     "test_metadata", "test_format_version_and_one_line"),
+    # 0.1 and 0.2 count as compatible, as 1.1 and 1.2 are.
+    (R, "return h[:1] == w[:1] if w[0] > 0 else h[:2] == w[:2]",
+     "return h[:1] == w[:1]",
+     "test_metadata", "test_version_satisfies_follows_the_rfc"),
+    # vendor unpacks an archive with another hash.
+    (R, "    if digest != entry[\"sha256\"]:\n        return None, (\"the archive has",
+     "    if False:\n        return None, (\"the archive has",
+     "test_vendor", ("test_a_sha256_that_does_not_match_is_refused_and_writes_nothing",
+                     "test_a_wrong_archive_in_the_archives_folder_is_not_replaced_by_a_download")),
+    # vendor deletes with --no-delete too.
+    (R, "if not args.no_delete:\n        keep",
+     "if True:\n        keep",
+     "test_vendor", "test_no_delete_keeps_the_package_that_no_entry_names"),
+    # vendor deletes a folder that it did not write.
+    (R, "child.is_dir() and not child.is_symlink() \\\n                    and (child / CHECKSUM_FILE).is_file()",
+     "child.is_dir() and not child.is_symlink() \\\n                    and True",
+     "test_vendor", ("test_a_folder_without_the_checksum_file_is_never_removed_or_replaced",
+                     "test_a_package_that_no_entry_names_is_removed_and_other_files_stay")),
+    # vendor opens a connection with --offline.
+    (R, "    elif offline:\n        return None, \"its archive is not here",
+     "    elif False:\n        return None, \"its archive is not here",
+     "test_vendor", ("test_every_problem_is_listed_at_once",
+                     "test_offline_without_the_archive_is_refused_and_writes_nothing")),
+    # update moves to a version that was yanked.
+    (R, " and vers not in file.yanked\n\n\nclass _Resolver",
+     "\n\n\nclass _Resolver",
+     "test_update", "test_a_yanked_version_is_not_chosen"),
+    # update writes with --dry-run.
+    (R, "    if args.dry_run:\n        print(\"cargo rattle: warning: not writing %s or %s,",
+     "    if False:\n        print(\"cargo rattle: warning: not writing %s or %s,",
+     "test_update", "test_dry_run_says_what_would_change_and_writes_nothing"),
+    # --precise crosses to a version that is not compatible.
+    (R, "if not _same_line(precise, movable[name]):",
+     "if False:",
+     "test_update", "test_precise_refuses_another_first_number"),
+    # install replaces a program that it did not put there.
+    (R, "if dest.exists() or dest.is_symlink():\n            die(\"%s exists and was not",
+     "if False:\n            die(\"%s exists and was not",
+     "test_install", "test_a_file_that_install_did_not_write_is_not_replaced_without_force"),
+    # The installed program cannot be started.
+    (R, "os.chmod(temp, 0o755)\n        os.replace(temp, dest)",
+     "os.replace(temp, dest)",
+     "test_install", "test_the_copy_can_run_and_is_not_read_only"),
+    # A failed build is taken for a good one, and what was built before is installed.
+    (R, "    if status != 0:\n        die(\"bazel build %s failed",
+     "    if False:\n        die(\"bazel build %s failed",
+     "test_install", "test_a_failed_build_installs_nothing_and_keeps_the_old_program"),
 ]
 
 
 def apply(base, rel, old, new):
-    path = base / ".github" / rel
-    text = path.read_text()
+    path = base / rel if rel.startswith(TOOL) else base / ".github" / rel
+    text = path.read_text(encoding="utf-8")
     if text.count(old) != 1:
         raise SystemExit(f"ci-controls: the text of a control on {rel} occurs {text.count(old)} times, not once; repair the control")
-    path.write_text(text.replace(old, new, 1))
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def copy_ci(base):
+    shutil.copytree(ROOT / ".github", base / ".github",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(ROOT / "GC.yaml", base / "GC.yaml")  # ci_queue.py reads its limits there
+    shutil.copy2(ROOT / "MAINTAINERS", base / "MAINTAINERS")  # pr_box.py asks who is a core maintainer
+    shutil.copy2(ROOT / "MISTAKES.yaml", base / "MISTAKES.yaml")  # test_mistakes.py reads the real file
+    (base / "stack").mkdir()
+    for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
+        shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
+    return base / ".github" / "scripts"
+
+
+def copy_tool(base):
+    shutil.copytree(ROOT / TOOL, base / TOOL, ignore=shutil.ignore_patterns("__pycache__"))
+    return base / TOOL / "tests"
 
 
 RESULT = re.compile(r"^(FAIL|ERROR): (\w+) \(", re.M)
@@ -307,18 +407,11 @@ def run(control):
     rel, old, new, module, test = control
     with tempfile.TemporaryDirectory(prefix="ci-controls-") as tmp:
         base = pathlib.Path(tmp)
-        shutil.copytree(ROOT / ".github", base / ".github",
-                        ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copy2(ROOT / "GC.yaml", base / "GC.yaml")  # ci_queue.py reads its limits there
-        shutil.copy2(ROOT / "MAINTAINERS", base / "MAINTAINERS")  # pr_box.py asks who is a core maintainer
-        shutil.copy2(ROOT / "MISTAKES.yaml", base / "MISTAKES.yaml")  # test_mistakes.py reads the real file
-        (base / "stack").mkdir()
-        for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
-            shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
+        tests = copy_tool(base) if rel.startswith(TOOL) else copy_ci(base)
         apply(base, rel, old, new)
         out = subprocess.run(
             [sys.executable, "-B", "-m", "unittest", module],
-            cwd=base / ".github" / "scripts", capture_output=True, text=True, timeout=600,
+            cwd=tests, capture_output=True, text=True, timeout=600,
         )
     found = RESULT.findall(out.stderr)
     fails = {name for what, name in found if what == "FAIL"}
@@ -333,12 +426,18 @@ def names(test):
 
 
 def main(argv):
+    controls = CONTROLS
+    if "--only" in argv:
+        start = "".join(argv[argv.index("--only") + 1:][:1])
+        controls = [c for c in CONTROLS if start and c[0].startswith(start)]
+        if not controls:
+            raise SystemExit(f"ci-controls: no control is on a file whose name starts with {start!r}")
     if "--list" in argv:
-        for rel, _, _, module, test in CONTROLS:
+        for rel, _, _, module, test in controls:
             print(f"{rel}: {module}.{names(test)}")
         return 0
     bad = 0
-    for control in CONTROLS:
+    for control in controls:
         rel, _, _, module, test = control
         fails, errors = run(control)
         want = set(test) if isinstance(test, tuple) else {test}
@@ -349,7 +448,7 @@ def main(argv):
         why = "no test failed" if not fails and not errors else \
             f"failed {sorted(fails)}, errored {sorted(errors)}"
         print(f"MISSED  {module}.{names(test)} ({rel}): {why}")
-    print(f"ci-controls: {len(CONTROLS) - bad} of {len(CONTROLS)} caught")
+    print(f"ci-controls: {len(controls) - bad} of {len(controls)} caught")
     return 1 if bad else 0
 
 

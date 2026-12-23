@@ -91,8 +91,15 @@ def repo_steps(base, upstream):
     ]
 
 
+TOOL = "stack/cargo-rattle/"
+
+
 def controls_step():
     return Step("planted CI bugs are caught", script("ci_controls.py"))
+
+
+def tool_controls_step():
+    return Step("planted cargo rattle bugs are caught", script("ci_controls.py", "--only", TOOL))
 
 
 def antt_crates(files):
@@ -162,7 +169,9 @@ def steps_for(files, base, upstream, quick=False):
     """What a pull request changing `files` must pass."""
     steps = repo_steps(base, upstream)
     if any(f.startswith(".github/") for f in files):
-        steps.append(controls_step())
+        steps.append(controls_step())  # those of cargo rattle too
+    elif any(f.startswith(TOOL) for f in files):
+        steps.append(tool_controls_step())
     if quick:
         return steps
     ci = ".github/workflows/antt.yml" in files
