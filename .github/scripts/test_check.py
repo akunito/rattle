@@ -78,6 +78,24 @@ class Report(unittest.TestCase):
         self.assertEqual(got, (["a", "d"], ["c"]))
         self.assertTrue(any("NOT RUN  c" in line for line in said))
 
+    def test_a_failure_is_named_however_much_is_printed_after_it(self):
+        rest = [f"line {n}" for n in range(500)]
+        for name in ("FAIL: test_x (test_y.Z.test_x)", "ERROR: test_x (test_y.Z.test_x)", "test tests::a ... FAILED",
+                     "error[E0308]: mismatched types", "error: could not compile", "FAIL log/src/lib.rs: 'a' -> 'b'",
+                     "MISSED  test_check.test_x (tools/check.py): no test failed"):
+            said = []
+            C.report([C.Step("a", ["a"])], lambda s: (1, "\n".join(["before", name, *rest]), 0), said.append)
+            lines = [line.strip() for line in "\n".join(said).splitlines()]
+            self.assertIn(name, lines)
+            self.assertEqual(lines[2:-1], ["(the last 40 of 502 lines)", *rest[-40:]])
+
+    def test_a_short_output_is_shown_whole_and_a_long_list_of_failures_is_cut(self):
+        self.assertEqual(C.shown("FAIL: a\nb\n"), ["FAIL: a", "b"])
+        self.assertEqual(C.shown("\n".join(map(str, range(40)))), [str(n) for n in range(40)])
+        many = C.shown("\n".join([f"FAIL: {n}" for n in range(90)] + ["end"] * 40))
+        self.assertEqual(many[:32], [*(f"FAIL: {n}" for n in range(30)), "(60 more lines like these)", "(the last 40 of 130 lines)"])
+        self.assertEqual(many[32:], ["end"] * 40)
+
     def run_main(self, codes, *argv):
         said = []
         answers = {"status": "", "merge-base": "b" * 40, "merge-tree": "t" * 40, "diff": "docs/a.md\n",
