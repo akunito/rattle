@@ -80,6 +80,7 @@ CRATES=(
   "migrate:migrate:crypto,postgres,db"
   "auth:auth:http,json,crypto,session,no_panic"
   "openid:openid:json,http,crypto,x509,server,https,client,session,auth"
+  "passkeys:passkeys:json,http,crypto,db,session,auth,no_panic"
   "notes:notes:ui,http,json,server,crypto,session,db,auth,middleware,https,no_panic"
   "rpc:rpc:http,json,ws,server,client,session"
   "ui-server:ui_server:ui,ui_state,http,server,client,no_panic"

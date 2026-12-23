@@ -65,6 +65,7 @@ words:
   - {"word": "object", "meaning": "An object in object storage, a named piece of data"}
   - {"word": "store", "meaning": "A place that keeps data, as in Rust's object_store crate"}
   - {"word": "openid", "meaning": "OpenID Connect, the standard for signing in through another provider"}
+  - {"word": "passkeys", "meaning": "Passkeys, the keys that WebAuthn signs in with instead of a password"}
   - {"word": "postgres", "meaning": "PostgreSQL"}
   - {"word": "primitives", "meaning": "Basic building blocks"}
   - {"word": "proofs", "meaning": "Proofs"}

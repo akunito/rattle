@@ -282,6 +282,25 @@ touched the page) or `Unsupported`. A computer with no motor may well say
 [The share example](examples/share.rs) does both; `test_share.py` tries each
 answer in Chrome or Chromium.
 
+## Passkeys
+
+```rust
+use ui_web::passkey;
+
+passkey::register("passkey", "/passkey/start", "/passkey/finish")?; // for the account that is signed in
+passkey::sign_in("passkey", "/sign-in/start", "/sign-in/finish")?;  // asks for no name
+```
+
+Each asks your server for a challenge, hands it to the browser, and sends the
+browser's answer back; the server's side is
+[`passkeys`](../passkeys/README.md). Call them from a click.
+`passkey::Outcome::read` says what became of it: `Done` with the text the
+server answered, `Dismissed` (closed, too slow, or no passkey here: browsers
+do not say which), `Exists` when this device has one for the account already,
+`Refused` with the server's status, `Unsupported`, or `Failed` with a reason.
+Offering passkeys in a name field as the person types is not there yet.
+`stack/passkeys/test.py` tries it in Chrome or Chromium.
+
 ## Heavy work in a browser worker
 
 A handler that computes for a second holds up typing, scrolling and
