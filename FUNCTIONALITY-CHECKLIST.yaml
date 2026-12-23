@@ -1455,7 +1455,7 @@ rows:
     issue: 151
     origin: fork
     evidence: [stack/http/src/head.rt, stack/http/README.md, rattle/examples/http/README.md]
-    test_file: stack/http/src/head.rs
+    test_file: stack/http/src/read_head.rs
     test_name: text_is_that_of_head_rt
     reason: "stack/http/src/head.rt is proved against the grammar with Bazel; the test fails when the text that the server runs differs from the proved one. No CI job runs the proof yet (#640). It covers request heads, not bodies."
     achieved_at: 2026-12-22
