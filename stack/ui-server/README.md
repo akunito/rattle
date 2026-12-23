@@ -18,6 +18,20 @@ let router = Router::new()
 
 Each page is a whole document, as `text/html; charset=utf-8`, made by [`ui::head::render_document`](../ui/README.md#the-document-head): the title, meta entries, links and scripts the page's components set go into `<head>`, and the rest is the body. Text in the page is escaped by `ui`.
 
+## Pages in the reader's language
+
+`translated_pages` answers each request in the first of its languages that the app has, or else in the catalog's fallback locale ([#882](https://github.com/openrattleorg/rattle/issues/882)):
+
+```rust
+let site = ui_server::translated_pages::<Page, _>(catalog(), |location, messages| match location {
+    Location::Page(page) => (200, page.draw(messages)),
+    Location::NotFound(path) => (404, not_found(path, messages)),
+});
+let router = Router::new().route("GET", "/api/status", status).fallback(site);
+```
+
+The closure takes the place of `Route::render`, `Route::layouts` and `Route::not_found`, which know no language: it gives the status and the page, with its texts from [`Translations`](../ui-state/README.md#translations). Redirects and methods are answered as `pages` does. The document's `lang` is the locale chosen, and `Vary: Accept-Language` tells caches that the page depends on it. `ui_server::languages(request)` is the list by itself, from `Accept-Language` with the best first, for a handler of your own. A static site (below) has no request and stays in one language.
+
 ## A static site
 
 `ui_server::site` writes the same pages to files for any static host ([#333](https://github.com/openrattleorg/rattle/issues/333)):
@@ -39,6 +53,6 @@ From the repository root:
 stack/test.sh ui-server
 ```
 
-The test suite starts a server on a loopback port and asks it for pages with `client`: an unknown path, a failed page, a mistaken success status, the program's own route, a POST, two pages with their own titles and descriptions, a moved route and a redirect loop. `a_three_page_site_builds_to_files_and_one_page_regenerates_alone` builds a site to a temporary folder, regenerates one page and checks that only its file changed, and that pages with no static answer are refused. Seven controls in `controls.py` check that the tests catch a wrong status, a dropped query, a page answered to POST, a description that stays the layout's and a redirect to the old path; five more catch a page rewritten when only its length matches, a schedule off by one, an error page written, a `..` folder and a page's time not updated.
+The test suite starts a server on a loopback port and asks it for pages with `client`: an unknown path, a failed page, a mistaken success status, the program's own route, a POST, two pages with their own titles and descriptions, a moved route and a redirect loop. `a_three_page_site_builds_to_files_and_one_page_regenerates_alone` builds a site to a temporary folder, regenerates one page and checks that only its file changed, and that pages with no static answer are refused. Seven controls in `controls.py` check that the tests catch a wrong status, a dropped query, a page answered to POST, a description that stays the layout's and a redirect to the old path; eight catch a request's languages read wrongly and a page in another language than the one chosen, or without its `Vary`; five more catch a page rewritten when only its length matches, a schedule off by one, an error page written, a `..` folder and a page's time not updated.
 
 A page answer returns a 500 and never panics, even when a route hands it a header value that is refused: a program built with Rattle aborts on a panic, so one such request would end the whole server. `no_page_answer_can_panic_by_construction` scans `src/` with [`no-panic`](../no-panic/README.md).

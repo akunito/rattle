@@ -2713,9 +2713,11 @@ rows:
     rust: "Rust UI libraries: i18n helpers"
     openrattle: "Yes"
     origin: fork
-    evidence: [stack/ui/src/i18n.rs, stack/ui/src/i18n/plural.rs, stack/ui-state/src/i18n.rs]
+    evidence: [stack/ui/src/i18n.rs, stack/ui/src/i18n/file.rs, stack/ui/src/i18n/missing.rs, stack/ui/src/i18n/plural.rs, stack/ui-state/src/i18n.rs, stack/ui-server/src/translated.rs, stack/ui-web/examples/languages.rs]
     test_file: stack/ui-state/src/tests/i18n.rs
-    test_name: filled_messages_follow_the_locale_and_wake_their_readers
+    test_name: a_change_of_language_keeps_the_apps_state_and_its_elements
+    web_test: stack/ui-web/tests.js::the_app_speaks_the_browsers_languages
+    reason: "A file for each language, a check that names the keys a language lacks, plural forms, and the language taken from the browser or the request; stack/ui-web/test.py changes it in Chrome while a name is typed. The check does not compare placeholders."
     achieved_at: 2026-12-23
   - id: lang-inline-format-args
     area: language

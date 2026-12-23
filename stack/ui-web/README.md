@@ -165,7 +165,8 @@ messages.choose_locale(languages().iter().map(String::as_str));
 
 When the user changes the list while the app runs, its root element gets a
 `languagechange` event: listen with `data-on-languagechange` and choose again.
-[The languages example](examples/languages.rs) does both. A page that starts
+[The languages example](examples/languages.rs) does both, with a file for each
+language; a name typed before the change is still in its field after it. A page that starts
 from server HTML should keep the locale the server chose, in its snapshot,
 so that both render the same text. The list is empty outside a browser.
 

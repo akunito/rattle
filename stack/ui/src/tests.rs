@@ -2,6 +2,7 @@
 //! make, checked here until they are contracts.
 
 mod a11y;
+mod catalog_files;
 mod css_module;
 mod direction;
 mod editor;

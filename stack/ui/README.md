@@ -14,6 +14,8 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | `src/i18n.rs` | Pure translation catalogs: locale selection, fallback, message-key fallback and value interpolation |
 | `src/i18n/plural.rs` | Plural forms: which of a language's forms goes with a number, and the message for it |
 | `src/i18n/choose.rs` | The catalog's locale for a user's list of languages |
+| `src/i18n/file.rs` | A language's messages from its file |
+| `src/i18n/missing.rs` | The keys that one language has and another lacks |
 | `src/i18n/direction.rs` | `TextDirection`: whether a locale is written from left to right or from right to left |
 | `src/format.rs` | Formatter: lays out every `markup!` in a Rust file, leaving what it cannot read as written |
 | `src/lint.rs` | Hook rules and server-only references: reports unsafe hook calls and calls to server-marked functions from unmarked callers |
@@ -48,6 +50,8 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | A count's message has the form of its language, or else that language's `other`, before the fallback locale is asked | `plural::a_catalog_finds_the_form_that_the_language_uses` |
 | A plural form has its placeholders filled, with the number as given or as the values show it | `plural::a_plural_form_has_its_placeholders_filled` |
 | A user gets the first of their languages that the catalog has | `plural::a_user_gets_the_first_of_their_languages_that_the_catalog_has` |
+| A language's messages come from its file, and a line that cannot be read is named and none of the file is added | `catalog_files::a_language_is_read_from_its_file`, `catalog_files::a_bad_line_is_named_and_none_of_its_file_is_added` |
+| Every key that a language lacks is named once, plural forms by the language's own rules | `catalog_files::every_key_that_a_language_lacks_is_named`, `catalog_files::a_regional_locale_may_leave_a_key_to_its_language`, `catalog_files::each_language_needs_its_own_plural_forms`, `catalog_files::a_language_needs_the_forms_of_its_whole_numbers` |
 | A locale's direction comes from its script, or else its language, and never from its settings | `direction::a_locale_runs_by_its_script_and_else_by_its_language`, `direction::settings_in_a_locale_are_no_script` |
 | Unknown tags, bad or repeated attributes, unknown entities, stray and unclosed tags are flagged; the rest is kept | `html::unsupported_parts_are_flagged_and_the_rest_is_kept` |
 | A messy file formats to the frozen expected layout | `format::golden_files_format_to_their_expected_layout` |
@@ -397,6 +401,47 @@ subscribe to signals or rerender components. The low-level `Translations`
 signal API and the untested `Scope::reader` → `take_woken` → `Tree::wake`
 integration are described in [ui-state's Translations section](../ui-state/README.md#translations).
 
+### A file for each language
+
+Keep each language's messages in a file of its own, with a `key = message` on
+each line, and let `load` read it:
+
+```text
+# shop/de.txt
+title = Willkommen
+files.one = {number} Datei
+files.other = {number} Dateien
+```
+
+```rust
+pub fn catalog() -> Catalog {
+    let mut catalog = Catalog::new("en");
+    for (locale, file) in [("en", include_str!("shop/en.txt")), ("de", include_str!("shop/de.txt"))] {
+        catalog.load(locale, file).unwrap_or_else(|error| panic!("{locale}.txt, {error}"));
+    }
+    catalog
+}
+
+#[test]
+fn every_language_has_every_message() {
+    assert_eq!(catalog().missing(), []);
+}
+```
+
+The first `=` ends the key, so a key cannot hold one, and spaces around the
+key and the message do not count. A line that starts with `#` is a comment. In
+a message, `\n` is a new line and `\\` a backslash. A line that cannot be read
+and a key that the file has twice are errors with the line's number.
+
+`missing` gives each key that one language has and another lacks, such as
+`de has no title`, so the test above fails and names it. The fallback locale is
+checked too, which finds a misspelled key in a translation. `fr-CA` may leave a
+message to `fr`. Of a plural message, one with an `other` form in some language,
+each language needs the forms that its whole numbers take: `one`, `few` and
+`many` in Polish, only `other` in Japanese. A form for decimals (`other` in
+Polish) or for millions (`many` in French) is not asked for, so add it where
+the app shows such numbers. The check does not compare placeholders.
+
 ### Plural forms and the user's languages
 
 Give each form of a counted message its own key, ending in the form's name:
@@ -437,7 +482,9 @@ A number is read as it is written, so pass `"1.0"` as text if that is what
 the page shows. The forms are for counts, not for "1st, 2nd". `choose` takes
 the user's languages with the best first, as a browser's
 `navigator.languages` has them. In a browser,
-[`ui_web::languages()`](../ui-web/README.md#the-users-languages) gives that list.
+[`ui_web::languages()`](../ui-web/README.md#the-users-languages) gives that list,
+and on a server [`ui_server::languages`](../ui-server/README.md#pages-in-the-readers-language)
+gives a request's.
 
 ### Right to left
 
