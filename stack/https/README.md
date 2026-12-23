@@ -13,6 +13,14 @@ server.serve(router)?;               // or: https::serve(listener, router, tls)?
 
 `notes` shows it: `notes 0.0.0.0:8443 --tls fullchain.pem privkey.pem`.
 
+HTTP/3 is a second server for the same routes, on a UDP socket ([below](#http3)):
+
+```rust
+let running = https::h3::Server::new(UdpSocket::bind("0.0.0.0:8443")?, &tls)?;
+let stopper = running.stopper();
+running.serve(router)?;              // in a thread of its own, beside the one above
+```
+
 ## Read this first
 
 `tls` is plain Rust, **tested and not proved**, and has had **no outside review** ([its README](../tls/README.md#read-this-first)). This crate is the glue and the same is true of it. Until the interoperability runs of the plan are done, put a reverse proxy in front of a public server (see "HTTPS" in the [`server` README](../server/README.md#https)), and read "What this does not do" below.
@@ -39,6 +47,19 @@ How the stream behaves, each line tested:
 - **RFC 9113 section 9.2** (TLS features of HTTP/2), as far as the code can see. TLS 1.2 or later: `tls` takes TLS 1.3 only, and a client that offers 1.2 at most is refused with `protocol_version`, with `h2` or without. So the rules for TLS 1.2 have nothing to apply to: no renegotiation (9.2.1: TLS 1.3 has none) and the cipher suite blocklist (9.2.2: `TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256` are TLS 1.3 suites, which the blocklist does not cover). TLS compression, which section 10.6 forbids, does not exist in TLS 1.3, and `tls` takes only the null method in a hello. 9.2.3: the server never sends a post-handshake `CertificateRequest`, since it asks for no client certificate at all.
 - **Limits** are `server`'s: 256 connections, 64 of them in a handshake at once (a 65th is closed at once, with no bytes), requests, bodies and timeouts as for plain HTTP. A handshake message may be 16 KiB.
 
+## HTTP/3
+
+`https::h3` puts [`http3`](../http3/README.md) (QUIC and HTTP/3 as bytes in and bytes out) on a UDP socket. A browser first comes over TCP and learns of it from a field that your program adds to its answers: `Alt-Svc: h3=":8443"` (RFC 7838). So serve both, on the same port number.
+
+- **The same routes.** A request goes through the checks of HTTP/2 (`server::request_of`) and to the same handlers, and a streamed answer is sent piece by piece. A handler can't tell the versions apart. A scheme other than `https` is 421.
+- **Threads.** One reads the socket and never waits: a connection that doesn't keep up loses datagrams, and QUIC sends them again. Each connection has one thread for its state and, from its first request on, one for its handlers. It answers one request at a time.
+- **Limits.** As over TCP: 256 connections, 64 clients that haven't shown their address yet (the next one gets a Retry packet and has to first), 10 s for a handshake, 100 requests at a time, bodies of 1 MiB (413) and fields of `http::request::MAX_HEAD` (431). A request that isn't whole in time and an answer that nobody reads are given up. A connection keeps its place until its handler has returned.
+- **A cut answer never looks whole.** A piece that fails, a body that isn't as long as promised and a panic after the first piece reset the stream.
+- **A client may move.** A phone that leaves the Wi-Fi goes on with its connection from its new address (RFC 9000 section 9). `Call::peer` is the last address that the client has shown to be at.
+- **Stopping.** `Stopper::stop(deadline)` sends GOAWAY, answers what was taken, waits until the clients have it, and closes. What is still open at the deadline is cut and counted.
+
+Not there: 0-RTT, server push, WebSockets over HTTP/3 (RFC 9220), `100 Continue`, and finding out whether a path takes datagrams of over 1232 bytes. On a socket bound to all addresses the system picks the address that an answer comes from, so a machine with several needs a socket for each.
+
 ## What this does not do
 
 - The client side of `wss://` (`client` has no TLS client yet). A `101` works: a WebSocket route is served over TLS as over plain HTTP, and the stream the route is given is the `TlsStream`.
@@ -61,5 +82,7 @@ How the stream behaves, each line tested:
 - A relay cuts each record of the request in two with 120 ms between the parts; the server's reads time out in the middle of a record (counted) and the 70 KB body arrives whole.
 - The wrong key, an encrypted key, an Ed25519 key, no key, no certificate, the chain in the wrong order, a chain that is too long, a file that is missing, too large (exactly 1 MiB is read) or not text, each with its error.
 - Plain HTTP sent to the TLS port is closed and counted; the failed handshake says why (`InvalidData`) and the client is sent `unexpected_message`; a plain alert from the client is `ConnectionAborted` and is not answered; a client that goes without a word is `UnexpectedEof`.
+
+For HTTP/3, a `curl` that has it (its QUIC is ngtcp2) gets the same routes: shared connections, 40 requests at a time, 3,000,000 bytes down, 1 MiB up and back. **Without such a `curl` this test is skipped.** The others need only `openssl`, for the certificate: a client made of this repository's own `http3` loses one datagram in seven, stops reading, never ends its handshake, breaks the protocol, gives requests up and sends noise, and each stop is tried with answers on their way.
 
 `stack/controls.py https` plants a bug for each guard and requires that exactly the named test fails.
