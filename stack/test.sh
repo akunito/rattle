@@ -113,6 +113,8 @@ fi
 # Only in a whole run: the controls, which name crates, never change it.
 if [ $# -eq 0 ] && [ -z "${STACK_BUILD_ONLY:-}" ] && [ -f app/release_test.py ] && command -v python3 > /dev/null; then
   python3 -B app/release_test.py
+  # And those that deploy do what cloud/README.md says.
+  python3 -B cloud/deploy_test.py
 fi
 
 out=${STACK_OUT:-$(mktemp -d)}
