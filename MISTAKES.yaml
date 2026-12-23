@@ -81,6 +81,11 @@ enforcement:
   - workflow:.github/workflows/antt.yml
   executable-edit-read-as-mode-change:
   - test:.github/scripts/test_automerge_gate.py::test_editing_an_executable_that_stays_executable_merges
+  finished-work-waits-for-one-machine:
+  - workflow:.github/workflows/check-branch.yml
+  - test:.github/scripts/test_check_branch.py::test_a_branch_gets_the_whole_check_on_a_runner
+  - test:.github/scripts/test_check_branch.py::test_a_stall_is_told_within_two_hours
+  - test:.github/scripts/test_check_branch.py::test_the_rules_for_maintainers_say_where_to_check
   fmt-checked-one-crate:
   - gate:tools/hooks/pre-push
   - workflow:.github/workflows/antt.yml
@@ -386,6 +391,10 @@ lessons:
     cause: 'automerge_gate.py held any file whose mode was not 100644, so a plain edit to an executable script that stayed executable (stack/controls.py in #223) was held as a mode change'
     prevention: Hold a mode only when it is added, removed or changed, and test an edit that keeps the executable bit beside the cases that change it
     guards: [.github/scripts/test_automerge_gate.py executable tests in the repo checks job]
+  finished-work-waits-for-one-machine:
+    cause: Every finished branch of ours ran the whole tools/check.py on one computer before it was pushed, most of an hour each and one at a time, so more than ten waited there while the CI machines stood idle and nothing merged for three hours (23 Dec 2026); the alarm looks only at open pull requests, and only after six hours
+    prevention: check-branch.yml runs the same command for any branch on a runner, many at once; AGENTS.md tells maintainers and their agents to use it; the stalled-merging alarm answers after two hours
+    guards: [.github/workflows/check-branch.yml, .github/scripts/test_check_branch.py, stall_hours in .github/ci-budget.yaml]
   fmt-checked-one-crate:
     cause: 'PR #197 edited antt/crates/antt/tests/cli_flags.rs but cargo fmt --check ran only on antt-cli; it landed without waiting for CI, and devloop''s fmt step kept main red until it was noticed'
     prevention: Check the whole workspace (cargo fmt --all --check) before pushing any antt/ Rust change
