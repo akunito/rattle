@@ -102,7 +102,7 @@ private def checkAll (text : String) : Check Unit := do
     if id.isEmpty || ids.contains id then throw s!"empty or duplicate case ID '{id}'"
     ids := id :: ids
     if let .error msg := replay line then throw s!"{id} {msg}"
-  unless ids.length == 35 do throw s!"expected 35 hardware cases, got {ids.length}"
+  unless ids.length == 37 do throw s!"expected 37 hardware cases, got {ids.length}"
 
 #eval show IO Unit from do
   if let .error msg := checkAll (include_str "../hardware/cases.tsv") then

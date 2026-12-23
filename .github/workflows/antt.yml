@@ -178,9 +178,10 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
     runs-on: ubuntu-latest
     # The first part builds and tests every crate; each part runs its share of
-    # the controls: 9 to 14 minutes in December 2026, so 15 cut off parts whose every
-    # control passed. More time costs no extra runner, unlike more parts.
-    timeout-minutes: 25
+    # the controls: 9 to 17 minutes in December 2026, and a limit of 15 cut off parts
+    # whose every control passed. More time costs no extra runner, unlike more parts.
+    # The daily report names a job over half its limit (ci_slots.py report).
+    timeout-minutes: 35
     # The negative controls are split over this many runners; each takes every
     # PARTS-th control (stack/controls.py --shard). The one key `part` only
     # makes the jobs: which part a job runs comes from strategy.job-index, so

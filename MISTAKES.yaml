@@ -87,6 +87,7 @@ enforcement:
   design-note-keeps-0000:
   - test:.github/scripts/test_naming.py::test_a_second_design_note_without_its_number_is_refused
   - test:.github/scripts/test_naming.py::test_a_design_note_missing_from_the_index_is_refused
+  - test:.github/scripts/test_naming.py::test_a_design_note_named_outside_a_row_a_reader_sees_is_refused
   - lint:.github/scripts/naming.py
   edits-split-into-wrong-pr:
   - workflow:.github/workflows/antt.yml::Build
@@ -150,6 +151,9 @@ enforcement:
   lesson-without-guard:
   - gate:.github/scripts/mistakes.py
   - test:.github/scripts/test_mistakes.py::test_a_guard_that_does_not_exist_fails
+  list-says-every-and-nothing-checks:
+  - test:.github/scripts/test_floor_docs.py::test_a_root_document_missing_from_the_list_is_refused
+  - test:.github/scripts/test_md_links.py::test_an_anchor_that_is_no_heading_is_broken
   live-test-that-cannot-fail:
   - test:stack/tls/src/connection_openssl.rs::a_live_test_that_cannot_run_is_skipped_at_home_and_fails_in_ci
   - gate:stack/controls.py
@@ -319,6 +323,11 @@ enforcement:
   three-dot-diff-hides-merge-result:
   - test:.github/scripts/test_automerge_gate.py::test_a_revert_hidden_by_two_merge_bases_is_seen
   - test:.github/scripts/test_trusted_base.py::test_a_revert_hidden_by_two_merge_bases_is_seen
+  time-limit-at-observed-time:
+  - test:.github/scripts/test_ci_slots.py::test_a_required_job_over_half_its_limit_is_named
+  - test:.github/scripts/test_ci_slots.py::test_the_report_opens_one_issue_for_it
+  - gate:.github/scripts/ci_controls.py
+  - workflow:.github/workflows/ci-report.yml::Report
   vague-model-declaration:
   - gate:.github/scripts/model_declaration.py
   - test:.github/scripts/test_model_declaration.py::test_a_bare_tool_or_a_bare_model_fails
@@ -513,6 +522,10 @@ lessons:
     cause: MISTAKES.yaml rows were written by hand with nothing checking that a lesson had a guard, or that its guard still existed after a rename
     prevention: Every lesson names at least one enforcement ref that resolves; a Mistake KEY trailer without a lesson gets a TODO stub that fails until filled
     guards: [.github/scripts/mistakes.py in the repo checks job and tools/hooks/pre-push]
+  list-says-every-and-nothing-checks:
+    cause: DOCUMENTATION.yaml said it listed every root document while five were missing and one was there twice, and a rule said every anchor resolves while the check never read one; nothing compared the words with the tree
+    prevention: A document that says every is compared with the tree by a check, and a rule names the check that does all of what it says
+    guards: [test_floor_docs.py and its planted bugs in ci_controls.py, test_md_links.py]
   live-test-that-cannot-fail:
     cause: stack/tls's live OpenSSL tests printed "skipped" and passed when openssl was missing or not version 3, waited a fixed 300 ms for a KeyUpdate, and looked only at the end of what came, so a server that sent the letter K as data instead of a KeyUpdate passed; stack/controls.py did not see their results at all, so nothing showed that they could fail (22 Dec 2026)
     prevention: A live test that cannot run fails under CI; it waits for the event itself, not for a time, and compares all that was received; a negative control breaks the key update and names the live tests
@@ -665,6 +678,10 @@ lessons:
     cause: The auto-merge gate, trusted-base and the antt path filter judged a PR by a three-dot diff, which reads from one merge base; with two (a criss-cross history) a merge commit could revert a trusted file that the real merge changes yet the diff never shows
     prevention: Judge what the merge itself makes (git merge-tree --write-tree, then a two-dot diff from the base to that tree) and treat a conflict as unreadable, never a three-dot diff
     guards: [.github/scripts/test_automerge_gate.py and test_trusted_base.py criss-cross tests in the repo checks job]
+  time-limit-at-observed-time:
+    cause: The time limit of the stack tests stood at their usual run time, 15 minutes, so a slow machine cut off parts whose every control had passed and the required check went red with nothing wrong; raised to 25, it was too close again within days (21 to 23 Dec 2026)
+    prevention: A required job gets at least twice the time of its slowest run; the daily report reads a day of runs and opens one issue naming each required job over half its limit
+    guards: [.github/scripts/test_ci_slots.py NearLimit tests and their planted bugs in ci_controls.py, .github/workflows/ci-report.yml daily]
   vague-model-declaration:
     cause: Contributors disclosed AI help as a bare tool name such as Antigravity or Cursor, which runs many models, or a model with no version, so no one could tell which model wrote a change (21 Dec 2026)
     prevention: Every disclosure is Harness (exact model), such as Claude Code (claude-opus-5-5) or Antigravity (gemini-4-neon), in the PR's LLM box and in an Assisted-by trailer on each commit, and an AI Co-authored-by needs one too

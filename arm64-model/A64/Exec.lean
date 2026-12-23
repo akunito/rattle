@@ -15,7 +15,9 @@ namespace A64
 Choices of this cut, all deliberate: an LDR from an unmapped address reads
 as zero, and a STR always writes its map, because no faults are modelled
 yet; `step` yields `none` when the fetch misses or the word does not
-decode. Register 31 is XZR or SP by field (see `State`): SP is the base of
+decode. RET drops the tag byte of its target the way Linux user mode does
+(`registerTarget`); loads and stores use all 64 bits of an address, tag
+included. Register 31 is XZR or SP by field (see `State`): SP is the base of
 LDR, STR, LDP and STP, `rd` of AND, ORR and EOR immediate, `rd` and `rn` of ADD and
 SUB immediate and extended register,
 and `rn` of ADDS and SUBS immediate and extended register, whose
@@ -31,6 +33,14 @@ def branchTarget (pc : Word) (imm26 : Nat) : Word :=
     if imm26 < (1 <<< 25) then BitVec.ofNat 64 imm26
     else -BitVec.ofNat 64 ((1 <<< 26) - imm26)
   pc + off * BitVec.ofNat 64 4
+
+/-- The PC after a branch to an address held in a register, as Linux sets
+up user mode: the top byte of a user address is a tag the processor drops,
+so with bit 55 clear bits 63 to 56 of the target become zero. With bit 55
+set the address is not a user address and stays as it is; nothing is mapped
+there, so on hardware the next fetch faults. -/
+def registerTarget (target : Word) : Word :=
+  if target.getLsbD 55 then target else target &&& 0x00FFFFFFFFFFFFFF
 
 /-- Branch target for the 19-bit forms (`B.cond`, `CBZ`, `CBNZ`): PC plus
 a sign-extended imm19, in units of 4 bytes. -/
@@ -99,7 +109,7 @@ def exec (s : State) (i : Instr) : State :=
   match i with
   | .b imm => { s with pc := branchTarget s.pc imm }
   | .bl imm => writeReg { s with pc := branchTarget s.pc imm } 30 (s.pc + 4)
-  | .ret rn => { s with pc := readReg s rn }
+  | .ret rn => { s with pc := registerTarget (readReg s rn) }
   | .addImm rd rn imm => writeRegSP (nextPc s) rd (readRegSP s rn + BitVec.ofNat 64 imm)
   | .subImm rd rn imm => writeRegSP (nextPc s) rd (readRegSP s rn - BitVec.ofNat 64 imm)
   | .addReg rd rn rm amt =>
