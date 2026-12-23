@@ -9097,9 +9097,10 @@ CONTROLS = [
     ("bindgen", "bindgen/src/write.rs",
      "Some(_) => true,\n                None => false,", "Some(_) => false,\n                None => false,",
      "structs_without_a_name_are_named_after_what_holds_them"),
+    # (the "?": GCC on 64-bit ARM Linux has nothing in the sample's system headers that would be left out)
     ("bindgen", "bindgen/src/write.rs",
      "if !files.contains(file) {", "if false && !files.contains(file) {",
-     ("only_the_headers_own_declarations_are_written_and_the_types_they_need", "the_c_compiler_agrees_with_every_layout_and_constant")),
+     ("only_the_headers_own_declarations_are_written_and_the_types_they_need", "?the_c_compiler_agrees_with_every_layout_and_constant")),
     ("bindgen", "bindgen/src/write.rs",
      "if symbol != written {", "if symbol != written && symbol != name {",
      "names_that_rattle_keeps_get_an_underscore_and_their_symbol"),
