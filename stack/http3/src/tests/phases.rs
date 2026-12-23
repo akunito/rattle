@@ -2,10 +2,11 @@ use crate::quic::error::{Discard, ErrorCode};
 use crate::quic::header::{self, Header, Packet};
 use crate::quic::phases::Phases;
 use crate::quic::protect::{Keys, OpenError, Suite};
+use tls::quic::Secret;
 
 /// Two sides whose keys fit each other.
 fn sides() -> (Phases, Phases) {
-    let key = |byte| Keys::new(Suite::ChaCha20Poly1305, &[byte; 32]);
+    let key = |byte| Keys::new(&Secret::new(Suite::ChaCha20Poly1305, &[byte; 32]).unwrap());
     let (mut a, mut b) = (Phases::default(), Phases::default());
     a.set_writing(key(1));
     b.set_reading(key(1));
