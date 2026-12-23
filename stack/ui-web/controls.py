@@ -4,6 +4,12 @@
 
 # (file in this folder, exact text, replacement, the test that must fail or a tuple of them)
 CONTROLS = [
+    ("src/js.rs",
+     "let slot = waiting.get_mut(&id)?;", "let slot = waiting.range_mut(..=id).next_back()?.1;",
+     "js::an_awaited_call_goes_on_with_its_own_answer"),
+    ("src/js.rs",
+     "                CALLS.set(id.wrapping_add(1));\n", "",
+     "js::an_awaited_call_goes_on_with_its_own_answer"),
     ("src/lib.rs",
      "    devtools::attach(console::Console);\n", "",
      "what_a_component_logs_reaches_the_console_frame_once"),
@@ -153,6 +159,7 @@ CONTROLS = [
      "    if !PAGE_EVENT.get() {", "    if false {",
      ("a_script_needs_a_custom_channel_and_a_page_to_run_in",
       "js::a_call_outside_a_page_event_is_refused_like_a_script",
+      "js::an_awaited_call_with_no_page_or_a_bad_name_fails_at_once",
       "frames::frames_come_only_where_a_browser_runs_the_app", "print::only_a_browser_prints",
       "share::only_a_browser_shares", "vibrate::only_a_browser_vibrates",
       "workers::work_starts_only_where_a_browser_runs_the_app")),
