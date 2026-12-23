@@ -192,9 +192,10 @@ def ago(minutes):
     return (NOW - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def a_run(id, event="pull_request", branch="topic", sha="s1", minutes=60, status="queued", repo=REPO, workflow=1):
+def a_run(id, event="pull_request", branch="topic", sha="s1", minutes=60, status="queued", repo=REPO, workflow=1,
+          path=".github/workflows/antt.yml"):
     return {"id": id, "event": event, "head_branch": branch, "head_sha": sha, "created_at": ago(minutes),
-            "status": status, "workflow_id": workflow, "name": f"w{workflow}",
+            "status": status, "workflow_id": workflow, "name": f"w{workflow}", "path": path,
             "head_repository": {"full_name": repo}}
 
 
@@ -278,21 +279,32 @@ class Sweep(unittest.TestCase):
         runs = [a_run(1, "workflow_dispatch", "land-7", minutes=31), a_run(2, "push", "land-7", minutes=31),
                 a_run(3, "workflow_dispatch", "land-7", minutes=29),      # the PR may be opened next
                 a_run(4, "workflow_dispatch", "upstream-sync", minutes=90),
-                a_run(5, "workflow_dispatch", "land-7", minutes=90, repo="fork/r")]
+                a_run(5, "workflow_dispatch", "land-7", minutes=90, repo="fork/r"),
+                a_run(6, "workflow_dispatch", "land-7", minutes=31, path=".github/workflows/trusted-base.yml@refs/heads/land-7")]
         got = planned(runs, open_prs=[a_pr(3, ref="upstream-sync"), a_pr(4, ref="land-7", repo="fork/r")])
-        self.assertEqual(sorted(got), [1, 2])
+        self.assertEqual(sorted(got), [1, 2, 6])
 
-    def test_the_check_of_a_branch_without_a_pull_request_is_never_cancelled(self):
-        # It takes most of an hour, longer than the grace period.
-        runs = [a_run(i, "workflow_dispatch", "topic", minutes=200, status="in_progress") for i in (1, 2, 3)]
-        runs[0]["path"] = ".github/workflows/check-branch.yml"
-        runs[1]["path"] = ".github/workflows/check-branch.yml@refs/heads/topic"
-        runs[2]["path"] = ".github/workflows/antt.yml"
-        self.assertEqual(sorted(planned(runs)), [3])
-        # The name the sweep knows is the workflow's, and that one bounds itself.
-        text = workflow_texts()[Path(Q.CHECK_BRANCH).name]
-        self.assertEqual(concurrency(text), ("check-branch-${{ github.ref }}", "true"))
-        self.assertRegex(text, r"(?m)^    timeout-minutes: \d+$")
+    def test_a_run_started_by_hand_on_a_branch_is_never_cancelled(self):
+        # They take longer than the grace period: the check of a branch hours, the compiler's build most of a day.
+        gates = {Path(gate).name for gate in Q.BRANCH_GATES}
+        by_hand = {name: text for name, text in workflow_texts().items()
+                   if "workflow_dispatch" in triggers(text) and name not in gates}
+        self.assertLessEqual({"check-branch.yml", "bootstrap.yml", "crypto-proofs.yml"}, set(by_hand))
+        paths = [f".github/workflows/{name}{ref}" for name in by_hand for ref in ("", "@refs/heads/topic")]
+        self.assertEqual(planned([a_run(i, "workflow_dispatch", "topic", minutes=200, status="in_progress", path=path)
+                                  for i, path in enumerate(paths, 1)]), {})
+        # Since the sweep leaves them alone, each of their jobs has to end by itself.
+        for name, text in by_hand.items():
+            for job, body in jobs(text).items():
+                if not re.search(r"(?m)^    uses: ", body):
+                    self.assertRegex(body, r"(?m)^    timeout-minutes: \d+$", f"{name}: {job}")
+
+    def test_the_gates_that_the_sweep_knows_are_those_our_workflows_start_on_a_branch(self):
+        texts = [*workflow_texts().values(), (HERE / "automerge_bot.py").read_text(encoding="utf-8")]
+        started = {name for text in texts for name, ref in re.findall(
+            r'gh"?,? "?workflow"?,? "?run"?,? "?([\w-]+\.yml)"?,? "?--ref"?,? "?([\w.$-]+)', re.sub(r"(?m)^ *#.*$", "", text))
+            if ref != "main"}
+        self.assertEqual(started, {Path(gate).name for gate in Q.BRANCH_GATES})
 
     def test_the_sweep_never_cancels_itself_or_a_finished_run(self):
         runs = [a_run(1, sha="gone"), a_run(2, sha="gone", status="completed")]
