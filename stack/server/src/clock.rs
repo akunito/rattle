@@ -1,0 +1,53 @@
+//! The clock behind every deadline of this crate: `std`'s, except on wasm32-unknown-unknown. That target has none
+//! (`Instant::now` panics there), and no socket either: a host such as `worker` gives a request that is whole in
+//! memory, so there is nothing to wait for. Time stands still there and no deadline passes; the host has its own limits.
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub use std::time::Instant;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub use still::Instant;
+
+#[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
+mod still {
+    use std::ops::Add;
+    use std::time::Duration;
+
+    /// The part of `std::time::Instant` that this crate uses. `now` is always the same moment.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    pub struct Instant(Duration);
+
+    impl Instant {
+        pub fn now() -> Instant {
+            Instant(Duration::ZERO)
+        }
+
+        pub fn checked_add(self, time: Duration) -> Option<Instant> {
+            self.0.checked_add(time).map(Instant)
+        }
+
+        pub fn saturating_duration_since(self, earlier: Instant) -> Duration {
+            self.0.saturating_sub(earlier.0)
+        }
+
+        pub fn elapsed(self) -> Duration {
+            Instant::now().saturating_duration_since(self)
+        }
+    }
+
+    impl Add<Duration> for Instant {
+        type Output = Instant;
+
+        fn add(self, time: Duration) -> Instant {
+            Instant(self.0 + time)
+        }
+    }
+
+    #[test]
+    fn where_there_is_no_clock_no_deadline_passes() {
+        let deadline = Instant::now().checked_add(Duration::from_secs(10)).expect("no overflow");
+        assert_eq!(deadline.saturating_duration_since(Instant::now()), Duration::from_secs(10));
+        assert_eq!(Instant::now() + Duration::from_secs(10), deadline);
+        assert_eq!(Instant::now().saturating_duration_since(deadline), Duration::ZERO);
+        assert_eq!(Instant::now().elapsed(), Duration::ZERO);
+    }
+}

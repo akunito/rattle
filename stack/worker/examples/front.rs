@@ -1,0 +1,19 @@
+//! A Worker in front of a site and its cache: it asks for a cookie before `/members`, adds a header to what comes
+//! back, answers `/hello` itself and lets every other path go on.
+
+use http::response::Response;
+use http::router::Router;
+use server::Handler;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn worker_start() {
+    worker::start_in_front(
+        Router::<Handler>::new()
+            .route("GET", "/hello", Box::new(|_| Response::text(200, "from the Worker")))
+            .route("GET", "/members/:page", Box::new(|call| match call.request.header("Cookie") {
+                Some(_) => worker::pass().header("X-Frame-Options", "DENY").expect("a valid header").header("Set-Cookie", "seen=1").expect("a valid header"),
+                None => Response::text(401, "sign in first"),
+            }))
+            .route("POST", "/members/:page", Box::new(|call| if call.body.starts_with(b"spam") { Response::text(403, "no") } else { worker::pass() })),
+    );
+}

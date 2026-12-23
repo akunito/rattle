@@ -1,0 +1,130 @@
+//! What the module exports to `worker.js`, and the state behind it.
+//!
+//! A Worker runs one request's code at a time, so the state is one thread's.
+
+use crate::exchange::{head, refused, Answer, Piece};
+use http::router::Router;
+use server::{Handler, MAX_BODY};
+use std::cell::{OnceCell, RefCell};
+
+struct App {
+    router: Router<Handler>,
+    /// Requests for a path that no route has go on to what is behind the Worker.
+    in_front: bool,
+}
+
+struct State {
+    /// What the host wrote last, or what is there for it to read.
+    buffer: Vec<u8>,
+    /// The answers whose body the host has not read to its end, by number.
+    open: Vec<Option<Answer>>,
+}
+
+thread_local! {
+    static APP: OnceCell<App> = const { OnceCell::new() };
+    static STATE: RefCell<State> = const { RefCell::new(State { buffer: Vec::new(), open: Vec::new() }) };
+}
+
+fn set(router: Router<Handler>, in_front: bool) {
+    let fresh = APP.with(|app| app.set(App { router, in_front }).is_ok());
+    assert!(fresh, "the app was started before");
+}
+
+/// Serves `router` as the whole site: a path that no route has is a 404. Call it once, from `worker_start`.
+pub fn start(router: Router<Handler>) {
+    set(router, false);
+}
+
+/// Serves `router` in front of a site and its cache: a request for a path that no route has goes on to them, with a
+/// body of any length. A handler lets one go on with `pass`.
+pub fn start_in_front(router: Router<Handler>) {
+    set(router, true);
+}
+
+/// Makes the buffer `length` bytes long and says where it is. The address holds until the next call.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn worker_bytes(length: usize) -> *mut u8 {
+    STATE.with_borrow_mut(|state| {
+        state.buffer.clear();
+        state.buffer.resize(length, 0);
+        state.buffer.as_mut_ptr()
+    })
+}
+
+/// Where the bytes are that the last call left for the host.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn worker_output() -> *const u8 {
+    STATE.with_borrow(|state| state.buffer.as_ptr())
+}
+
+/// How many they are.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn worker_length() -> usize {
+    STATE.with_borrow(|state| state.buffer.len())
+}
+
+/// The longest body that the app takes. The host need not read more than one byte past it.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn worker_body_limit() -> usize {
+    MAX_BODY
+}
+
+fn take() -> Vec<u8> {
+    STATE.with_borrow_mut(|state| std::mem::take(&mut state.buffer))
+}
+
+/// 1 when the request whose head is in the buffer goes on, whatever its body is.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn worker_passes() -> u32 {
+    let text = take();
+    APP.with(|app| {
+        let app = app.get().expect("worker_start starts the app");
+        u32::from(app.in_front && head(&text).is_some_and(|head| head.is_unknown_to(&app.router)))
+    })
+}
+
+/// Answers the request in the buffer, whose first `length` bytes are its head. Leaves the answer's head in the buffer,
+/// and gives the number to ask for its body with.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn worker_fetch(length: usize) -> usize {
+    let text = take();
+    let (first, body) = text.split_at(length.min(text.len()));
+    // The state is not borrowed while the app runs.
+    let answer = APP.with(|app| {
+        let app = app.get().expect("worker_start starts the app");
+        head(first).map_or_else(refused, |head| head.answer(body, &app.router))
+    });
+    STATE.with_borrow_mut(|state| {
+        state.buffer = answer.head().into_bytes();
+        let free = state.open.iter().position(Option::is_none).unwrap_or(state.open.len());
+        if free == state.open.len() {
+            state.open.push(None);
+        }
+        state.open[free] = Some(answer);
+        free
+    })
+}
+
+/// The next piece of answer `number`: 1 when it is in the buffer, 0 at the end, 2 when the body is cut. After 0 and 2
+/// the answer is forgotten.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn worker_next(number: usize) -> u32 {
+    let Some(mut answer) = STATE.with_borrow_mut(|state| state.open.get_mut(number)?.take()) else { return 2 };
+    match answer.next() {
+        Piece::Bytes(bytes) => STATE.with_borrow_mut(|state| {
+            state.buffer = bytes;
+            state.open[number] = Some(answer);
+            1
+        }),
+        Piece::End => 0,
+        Piece::Cut => 2,
+    }
+}
+
+/// Forgets answer `number`: the client left.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn worker_cancel(number: usize) {
+    let left = STATE.with_borrow_mut(|state| state.open.get_mut(number)?.take());
+    // Dropped here, where the app's own code may run and the state is free again.
+    drop(left);
+}

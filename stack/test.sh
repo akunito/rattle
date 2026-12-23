@@ -85,6 +85,7 @@ CRATES=(
   "deploy:deploy:"
   "cbindgen:cbindgen:"
   "serverless:serverless:http,json,server,client"
+  "worker:worker:http,json,server"
   "gpu-core:gpu_core:"
   "gpu:gpu:gpu_core"
 )

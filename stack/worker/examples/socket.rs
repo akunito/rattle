@@ -1,0 +1,9 @@
+//! The app on a socket, whose answers `test.py` compares with those of the Worker. Prints its address.
+
+mod routes;
+
+fn main() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    println!("{}", listener.local_addr().expect("an address"));
+    server::serve(listener, routes::router()).expect("the listener works");
+}

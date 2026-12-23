@@ -1,0 +1,189 @@
+//! One request in, the answer out, both as the host's JSON.
+//!
+//! Owns: checking every field of the request before it becomes a line of
+//! HTTP/1.1, and the pieces of an answer.
+//! Never absorbs: routing and answering, which are `server::respond`'s.
+
+use crate::PASS;
+use http::response::{reason, Response};
+use http::router::{Found, Router};
+use json::Value;
+use server::Handler;
+
+/// A request head whose fields are all safe to write.
+pub struct Head {
+    method: String,
+    target: String,
+    fields: String,
+}
+
+/// Reads the head `{"method", "target", "headers": [[name, value], ...]}`. None when a field is missing or holds
+/// bytes that could end its line.
+pub fn head(text: &[u8]) -> Option<Head> {
+    let head = json::decode(std::str::from_utf8(text).ok()?).ok()?;
+    let method = head.get("method")?.as_str()?;
+    let target = head.get("target")?.as_str()?;
+    if method.is_empty() || !method.bytes().all(is_token) || !target.starts_with('/') || !target.bytes().all(|b| b.is_ascii_graphic()) {
+        return None;
+    }
+    let Value::Array(headers) = head.get("headers")? else { return None };
+    let mut fields = String::new();
+    let mut has_host = false;
+    for header in headers {
+        let Value::Array(pair) = header else { return None };
+        let [name, value] = pair.as_slice() else { return None };
+        let (name, value) = (name.as_str()?, value.as_str()?);
+        if name.is_empty() || !name.bytes().all(is_token) || !value.bytes().all(is_field_byte) {
+            return None;
+        }
+        // The body's own length and this one exchange's framing are ours to say, never the client's. The host has
+        // answered `Expect` already: it has the body.
+        match name.to_ascii_lowercase().as_str() {
+            "content-length" | "transfer-encoding" | "connection" | "keep-alive" | "te" | "upgrade" | "expect" => continue,
+            "host" => has_host = true,
+            _ => {}
+        }
+        fields.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if !has_host {
+        fields.push_str("Host: worker\r\n");
+    }
+    Some(Head { method: method.to_owned(), target: target.to_owned(), fields })
+}
+
+impl Head {
+    /// Whether no route of `router` has this path.
+    pub fn is_unknown_to(&self, router: &Router<Handler>) -> bool {
+        let path = self.target.split('?').next().unwrap_or_default();
+        matches!(router.find(&self.method, path), Found::NotFound)
+    }
+
+    /// The app's answer to this head with `body`.
+    pub fn answer(self, body: &[u8], router: &Router<Handler>) -> Answer {
+        let Head { method, target, fields } = self;
+        let mut request = format!("{method} {target} HTTP/1.1\r\n{fields}Content-Length: {}\r\n\r\n", body.len()).into_bytes();
+        request.extend_from_slice(body);
+        match server::respond(request, router) {
+            Ok((response, head)) => Answer::new(response, head),
+            Err(_) => Answer::new(Response::text(500, "internal server error"), false),
+        }
+    }
+}
+
+/// The answer to a request whose head was refused.
+pub fn refused() -> Answer {
+    Answer::new(Response::text(400, "bad request"), false)
+}
+
+/// What the next piece of a body is.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Piece {
+    Bytes(Vec<u8>),
+    End,
+    /// The body cannot be finished: the client must see that it is cut.
+    Cut,
+}
+
+/// An answer, of which the host takes the head first and then each piece of the body.
+pub struct Answer {
+    response: Response,
+    head_only: bool,
+    /// Read before the head was given, so that its failure is a clean 500.
+    first: Option<Piece>,
+    /// The bytes given so far.
+    sent: u64,
+}
+
+impl Answer {
+    fn new(response: Response, head_only: bool) -> Answer {
+        let mut answer = Answer { response, head_only, first: None, sent: 0 };
+        if answer.has_body() && answer.response.is_streamed() {
+            answer.first = match answer.pull() {
+                Some(Err(_)) => return Answer::new(Response::text(500, "internal server error"), head_only),
+                piece => Some(answer.checked(piece)),
+            };
+        }
+        answer
+    }
+
+    fn passes(&self) -> bool {
+        self.response.headers().iter().any(|(name, _)| name == PASS)
+    }
+
+    fn has_body(&self) -> bool {
+        !self.head_only && self.response.has_body()
+    }
+
+    /// The length of the body, where the answer says one. A `HEAD` has the length that a `GET` would.
+    fn length(&self) -> Option<u64> {
+        match self.response.is_streamed() {
+            // The one status with no body whose length is said (RFC 9110 section 15.3.6).
+            _ if self.response.status == 205 => Some(0),
+            _ if !self.response.has_body() => None,
+            true => self.response.promised_length(),
+            false => Some(self.response.body.len() as u64),
+        }
+    }
+
+    /// The head: `{"pass", "status", "reason", "headers", "body", "length"}`. `body` says whether there is one.
+    pub fn head(&self) -> String {
+        let text = |text: &str| Value::String(text.to_owned());
+        let headers = self.response.headers().iter().filter(|(name, _)| name != PASS);
+        json::encode(&Value::Object(vec![
+            ("pass".into(), Value::Bool(self.passes())),
+            ("status".into(), Value::Number(f64::from(self.response.status))),
+            ("reason".into(), text(reason(self.response.status))),
+            ("headers".into(), Value::Array(headers.map(|(name, value)| Value::Array(vec![text(name), text(value)])).collect())),
+            ("body".into(), Value::Bool(self.has_body())),
+            ("length".into(), self.length().map_or(Value::Null, |length| Value::Number(length as f64))),
+        ]))
+    }
+
+    /// The next piece of the body, never an empty one.
+    pub fn next(&mut self) -> Piece {
+        loop {
+            let piece = match self.first.take() {
+                Some(piece) => piece,
+                None if !self.has_body() => Piece::End,
+                None if self.response.is_streamed() => {
+                    let piece = self.pull();
+                    self.checked(piece)
+                }
+                None => match std::mem::take(&mut self.response.body) {
+                    body if body.is_empty() => Piece::End,
+                    body => Piece::Bytes(body),
+                },
+            };
+            if piece != Piece::Bytes(Vec::new()) {
+                return piece;
+            }
+        }
+    }
+
+    fn pull(&self) -> Option<std::io::Result<Vec<u8>>> {
+        self.response.next_piece()
+    }
+
+    /// `piece` held against the promised length: a body that would run past it, or ends short of it, is cut.
+    fn checked(&mut self, piece: Option<std::io::Result<Vec<u8>>>) -> Piece {
+        let promised = self.response.promised_length();
+        match piece {
+            Some(Ok(bytes)) => {
+                self.sent += bytes.len() as u64;
+                if promised.is_some_and(|promised| self.sent > promised) { Piece::Cut } else { Piece::Bytes(bytes) }
+            }
+            None if promised.is_none_or(|promised| self.sent == promised) => Piece::End,
+            _ => Piece::Cut,
+        }
+    }
+}
+
+/// A token (RFC 9110 section 5.6.2): a method or a field name.
+fn is_token(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+}
+
+/// A byte of a field value: anything but a control character other than tab.
+fn is_field_byte(b: u8) -> bool {
+    b == b'\t' || (b' '..=b'~').contains(&b) || b >= 0x80
+}

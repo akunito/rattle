@@ -26,7 +26,7 @@ Each event is written as an HTTP/1.1 request, answered by `server::handle` in me
 | A request id that could change the runtime URL gets nothing posted | The id is part of the path we post to |
 | A bad event is posted to the invocation's `error` path, and the loop goes on | One bad event never stops the function |
 
-Cloudflare Workers run wasm, not a native binary. A stack app can run there once the wasm build in [`ui-web`](../ui-web/README.md) can host it.
+Cloudflare Workers run wasm, not a native binary: [`worker`](../worker/README.md) runs a stack app there.
 
 ```sh
 stack/test.sh serverless

@@ -45,6 +45,7 @@
 //! reset with CANCEL, and a client that makes room for less than `PROGRESS`
 //! bytes of a waiting response in that time ends the connection.
 
+use crate::clock::Instant;
 use crate::{before_read, pull, put, Call, Handler, Life, IDLE_TICK, MAX_BODY};
 use http::request::{is_host_value, Request, MAX_HEADERS};
 use http::response::Response;
@@ -57,7 +58,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
-use std::time::Instant;
 
 /// How many streams a client may have open on one connection. Each may hold a
 /// body of up to `MAX_BODY`, so this bounds what one connection can make the

@@ -111,7 +111,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown as How, SocketAddr, TcpListe
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+mod clock;
+use clock::Instant;
 
 /// The largest body a request may carry.
 pub const MAX_BODY: usize = 1024 * 1024;
@@ -943,6 +946,19 @@ pub fn handle(stream: &mut (impl Read + Write), router: &Router<Handler>) -> io:
     let never = AtomicBool::new(false);
     let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: TIMEOUT, peer: None, can_switch: false, prior_knowledge: true, reserve: None };
     run(stream, router, &life).map(drop)
+}
+
+/// The answer to `request`, one whole HTTP/1.1 request, for a host that writes answers itself and gives the client
+/// each piece of a streamed one when it is ready (`worker`). Routing, 404 and 405, the body limit and a handler that
+/// panics are as behind a socket. True: the request was a `HEAD`, so the body of the answer is not to be sent.
+pub fn respond(mut request: Vec<u8>, router: &Router<Handler>) -> io::Result<(Response, bool)> {
+    let never = AtomicBool::new(false);
+    let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: TIMEOUT, peer: None, can_switch: false, prior_knowledge: false, reserve: None };
+    // What the request lacks is read from here, so a short one is a 400.
+    let Some(answer) = answer(&mut io::empty(), router, &mut request, &life)? else { return Err(ErrorKind::UnexpectedEof.into()) };
+    // As in `run`: nothing here can be handed over.
+    let response = if answer.response.is_switching() { Response::text(501, "this connection cannot switch protocols") } else { answer.response };
+    Ok((response, answer.head))
 }
 
 /// How a connection ended without an error.

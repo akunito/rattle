@@ -1,0 +1,48 @@
+//! The app of the tests: one router for a socket (`socket.rs`), for a Worker (`site.rs`) and for a Worker in front of a
+//! site (`front.rs`).
+
+use http::response::Response;
+use http::router::Router;
+use server::{fallible, Failure, Handler};
+use std::io;
+
+fn handler(answer: impl Fn(&server::Call) -> Response + Send + Sync + 'static) -> Handler {
+    Box::new(answer)
+}
+
+fn pieces(count: usize, fails: bool) -> impl Iterator<Item = io::Result<Vec<u8>>> + Send + 'static {
+    let end = fails.then(|| Err(io::Error::other("no more")));
+    (0..count).map(|n| Ok(format!("piece {n}\n").into_bytes())).chain(end)
+}
+
+pub fn router() -> Router<Handler> {
+    Router::new()
+        .route("GET", "/", handler(|_| Response::text(200, "hello")))
+        .route("GET", "/notes/:name", handler(|call| {
+            let query = call.request.query.as_deref().unwrap_or("none");
+            Response::text(200, &format!("{} with {query}", call.param("name").unwrap_or_default()))
+        }))
+        .route("POST", "/echo", handler(|call| {
+            let mut response = Response::new(201);
+            response.body = call.body.to_vec();
+            response.header("Content-Type", "application/octet-stream").expect("a valid header")
+        }))
+        .route("GET", "/says", handler(|call| Response::text(200, call.request.header("X-Say").unwrap_or("nothing"))))
+        .route("GET", "/cookies", handler(|_| {
+            Response::text(200, "two").header("Set-Cookie", "a=1; Expires=Wed, 23 Dec 2026 10:00:00 GMT").expect("a valid header")
+                .header("Set-Cookie", "b=2").expect("a valid header")
+        }))
+        .route("GET", "/empty", handler(|_| Response::new(204)))
+        .route("GET", "/reset", handler(|_| Response::new(205)))
+        .route("GET", "/same", handler(|_| Response::new(304).header("ETag", "\"1\"").expect("a valid header")))
+        .route("GET", "/moved", handler(|_| Response::new(302).header("Location", "/").expect("a valid header")))
+        .route("GET", "/stream", handler(|_| Response::streaming(200, pieces(3, false))))
+        .route("GET", "/sized", handler(|_| Response::streaming_sized(200, 24, pieces(3, false))))
+        .route("GET", "/fails-at-once", handler(|_| Response::streaming(200, pieces(0, true))))
+        .route("GET", "/cut", handler(|_| Response::streaming(200, pieces(2, true))))
+        .route("GET", "/short", handler(|_| Response::streaming_sized(200, 100, pieces(3, false))))
+        .route("GET", "/long", handler(|_| Response::streaming_sized(200, 20, pieces(3, false))))
+        .route("GET", "/fails", fallible(|_| Err(Failure("the database is away"))))
+        .route("GET", "/panics", handler(|_| panic!("a bug of the app")))
+        .route("GET", "/switch", handler(|_| Response::new(101).switching(|_, _| {})))
+}

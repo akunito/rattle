@@ -4554,9 +4554,12 @@ rows:
     area: cloud
     feature: "Cloudflare: serverless functions (Workers)"
     rust: "workers-rs"
-    openrattle: "No"
-    issue: 1419
-    reason: "Only the AWS Lambda loop exists (cloud-serverless); a Worker is a Wasm module."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/worker/src/abi.rs, stack/worker/src/exchange.rs, stack/worker/src/worker.js]
+    test_file: stack/worker/test.py
+    test_name: test_the_answers_are_those_of_a_socket
+    achieved_at: 2026-12-23
   - id: infra-edge-functions-google
     area: cloud
     feature: "Google Cloud: Service Extensions plugins beside the CDN"
@@ -4568,9 +4571,12 @@ rows:
     area: cloud
     feature: "Cloudflare: Workers in front of the CDN cache"
     rust: "workers-rs"
-    openrattle: "No"
-    issue: 1419
-    reason: "Needs infra-functions-cloudflare first."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/worker/src/abi.rs, stack/worker/src/worker.js]
+    test_file: stack/worker/test.py
+    test_name: test_a_worker_in_front_of_a_site
+    achieved_at: 2026-12-23
   - id: infra-cloudflare-d1
     area: cloud
     feature: "Cloudflare: D1, SQLite as a service"

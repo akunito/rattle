@@ -20,7 +20,7 @@
 //! and the loop goes on with the next one.
 //!
 //! Cloudflare Workers run wasm, not a native binary, so they are not this
-//! crate's: a stack app goes there once `ui-web`'s wasm build can host it.
+//! crate's: `worker` runs a stack app there.
 //!
 //! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
 //! them today; contracts come when a file is renamed to `.rt`.

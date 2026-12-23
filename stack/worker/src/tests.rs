@@ -1,0 +1,229 @@
+use crate::abi::{worker_bytes, worker_cancel, worker_fetch, worker_length, worker_next, worker_output, worker_passes};
+use http::chunked::{Decoder, Limits};
+use http::response::Response;
+use http::router::Router;
+use json::Value;
+use server::{Handler, MAX_BODY};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+
+#[path = "../examples/routes.rs"]
+mod routes;
+
+/// Writes `bytes` where the host would. The one place that needs `unsafe`: the host is outside of Rust.
+fn put(bytes: &[u8]) {
+    let at = worker_bytes(bytes.len());
+    // SAFETY: `worker_bytes` gives a buffer of that length, which nothing else uses until the next call.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at, bytes.len()) };
+}
+
+fn output() -> Vec<u8> {
+    // SAFETY: the two calls describe the buffer, which nothing changes before it is copied.
+    unsafe { std::slice::from_raw_parts(worker_output(), worker_length()) }.to_vec()
+}
+
+fn text(text: &str) -> Value {
+    Value::String(text.to_owned())
+}
+
+fn head(method: &str, target: &str, headers: &[(&str, &str)]) -> String {
+    let headers = headers.iter().map(|(name, value)| Value::Array(vec![text(name), text(value)])).collect();
+    json::encode(&Value::Object(vec![("method".into(), text(method)), ("target".into(), text(target)), ("headers".into(), Value::Array(headers))]))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Seen {
+    status: u16,
+    headers: Vec<(String, String)>,
+    length: Option<u64>,
+    body: Vec<u8>,
+    cut: bool,
+}
+
+/// The head of the answer, and the number that its body has.
+fn begin(head: &str, body: &[u8]) -> (Value, usize) {
+    put(&[head.as_bytes(), body].concat());
+    let number = worker_fetch(head.len());
+    (json::decode(&String::from_utf8(output()).unwrap()).unwrap(), number)
+}
+
+fn finish(said: &Value, number: usize) -> Seen {
+    let Some(Value::Array(headers)) = said.get("headers") else { panic!("no headers") };
+    let headers = headers.iter().map(|pair| match pair {
+        Value::Array(pair) => (pair[0].as_str().unwrap().to_owned(), pair[1].as_str().unwrap().to_owned()),
+        _ => panic!("not a pair"),
+    });
+    let (mut body, mut kind) = (Vec::new(), worker_next(number));
+    while kind == 1 {
+        let piece = output();
+        assert!(!piece.is_empty(), "an empty piece");
+        body.extend(piece);
+        kind = worker_next(number);
+    }
+    Seen {
+        status: said.get("status").and_then(Value::as_f64).unwrap() as u16,
+        headers: headers.collect(),
+        length: said.get("length").and_then(Value::as_f64).map(|length| length as u64),
+        body,
+        cut: kind == 2,
+    }
+}
+
+fn worker(head: &str, body: &[u8]) -> Seen {
+    let (said, number) = begin(head, body);
+    finish(&said, number)
+}
+
+fn socket(address: SocketAddr, method: &str, target: &str, headers: &[(&str, &str)], body: &[u8]) -> Seen {
+    let mut stream = TcpStream::connect(address).unwrap();
+    let mut request = format!("{method} {target} HTTP/1.1\r\nHost: x\r\n");
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()));
+    stream.write_all(request.as_bytes()).unwrap();
+    // A body that is refused may meet a closed connection.
+    let _ = stream.write_all(body);
+    let mut bytes = Vec::new();
+    let _ = stream.read_to_end(&mut bytes);
+    let end = bytes.windows(4).position(|end| end == b"\r\n\r\n").expect("a head") + 4;
+    let head = String::from_utf8(bytes[..end].to_vec()).unwrap();
+    let mut seen = Seen { status: head[9..12].parse().unwrap(), headers: Vec::new(), length: None, body: bytes[end..].to_vec(), cut: false };
+    for line in head.trim_end().lines().skip(1) {
+        let (name, value) = line.split_once(": ").unwrap();
+        match name {
+            "Connection" => {}
+            "Content-Length" => {
+                seen.length = Some(value.parse().unwrap());
+                seen.cut = method != "HEAD" && seen.length != Some(seen.body.len() as u64);
+            }
+            "Transfer-Encoding" if method == "HEAD" => {}
+            "Transfer-Encoding" => {
+                let mut decoder = Decoder::new(Limits::new(MAX_BODY));
+                let _ = decoder.feed(&seen.body);
+                seen.cut = !decoder.is_done();
+                seen.body = decoder.body().to_vec();
+            }
+            _ => seen.headers.push((name.to_owned(), value.to_owned())),
+        }
+    }
+    seen
+}
+
+#[test]
+fn the_answers_are_those_of_a_socket() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || server::serve(listener, routes::router()));
+    crate::start(routes::router());
+    let large = vec![b'x'; MAX_BODY + 1];
+    let long = "x".repeat(17 * 1024);
+    let say = [("X-Say", "gr\u{fc}n")];
+    let long = [("X-Say", long.as_str())];
+    let binary = [0u8, 255, 13, 10, 0];
+    let mut asked: Vec<(&str, &str, &[(&str, &str)], &[u8])> = vec![
+        ("GET", "/says", &say, b""),
+        ("GET", "/says", &long, b""),
+        ("POST", "/echo", &[], &binary),
+        ("POST", "/echo", &[], b""),
+        ("POST", "/echo", &[], &large[1..]),
+        ("POST", "/echo", &[], &large),
+        ("DELETE", "/echo", &[], b""),
+        ("PRI", "/", &[], b""),
+    ];
+    for target in [
+        "/", "/notes/a%20b?x=1&y=%C3%BC", "/notes/", "/notes/%ff", "/nothing", "/cookies", "/empty", "/reset", "/same", "/moved",
+        "/stream", "/sized", "/fails-at-once", "/cut", "/short", "/long", "/fails", "/panics",
+    ] {
+        asked.push(("GET", target, &[], b""));
+        asked.push(("HEAD", target, &[], b""));
+    }
+    for (method, target, headers, body) in asked {
+        let there = socket(address, method, target, headers, body);
+        assert_eq!(worker(&head(method, target, headers), body), there, "{method} {target}");
+    }
+    // Only a socket can be handed over.
+    assert_eq!(worker(&head("GET", "/switch", &[]), b"").status, 501);
+}
+
+#[test]
+fn a_head_that_could_smuggle_a_line_is_refused_before_the_app() {
+    crate::start(Router::new().fallback(Box::new(|call| {
+        let fields: Vec<String> = call.request.headers.iter().map(|(name, value)| format!("{name}={value}")).collect();
+        Response::text(200, &format!("{}|{}", call.body.len(), fields.join("|")))
+    })));
+    for (method, target, name, value) in [
+        ("GET /x HTTP/1.1\r\nA: b\r\n", "/", "A", "b"),
+        ("", "/", "A", "b"),
+        ("GET", "/ HTTP/1.1\r\nA: b", "A", "b"),
+        ("GET", "/a b", "A", "b"),
+        ("GET", "nothing", "A", "b"),
+        ("GET", "/", "A: b\r\nC", "d"),
+        ("GET", "/", "", "b"),
+        ("GET", "/", "A", "b\r\nX-Admin: 1"),
+        ("GET", "/", "A", "b\0"),
+    ] {
+        assert_eq!(worker(&head(method, target, &[(name, value)]), b"").status, 400, "{method:?} {target:?} {name:?} {value:?}");
+    }
+    for broken in ["", "{}", "[]", "{\"method\":\"GET\",\"target\":\"/\"}", "{\"method\":\"GET\",\"target\":\"/\",\"headers\":[[\"A\"]]}"] {
+        assert_eq!(worker(broken, b"").status, 400, "{broken:?}");
+    }
+    // The client's own words about the length and the connection are not the app's.
+    let theirs = [("content-length", "1"), ("transfer-encoding", "chunked"), ("connection", "close"), ("expect", "100-continue"), ("host", "a.example")];
+    let seen = worker(&head("POST", "/", &theirs), b"four");
+    assert_eq!(String::from_utf8(seen.body).unwrap(), "4|host=a.example|Content-Length=4");
+}
+
+#[test]
+fn several_answers_are_read_side_by_side_and_one_that_is_left_is_forgotten() {
+    crate::start(routes::router());
+    let (first, one) = begin(&head("GET", "/stream", &[]), b"");
+    let (second, two) = begin(&head("GET", "/sized", &[]), b"");
+    assert_ne!(one, two);
+    assert_eq!((worker_next(one), output()), (1, b"piece 0\n".to_vec()));
+    assert_eq!((worker_next(two), output()), (1, b"piece 0\n".to_vec()));
+    worker_cancel(one);
+    assert_eq!(worker_next(one), 2, "a forgotten answer has no more");
+    assert_eq!(finish(&second, two).body, b"piece 1\npiece 2\n");
+    let (_, again) = begin(&head("GET", "/", &[]), b"");
+    assert_eq!(again, 0, "its number is free again");
+    assert_eq!(first.get("body"), Some(&Value::Bool(true)));
+    assert_eq!(worker_next(99), 2);
+    worker_cancel(99);
+}
+
+fn members() -> Router<Handler> {
+    Router::new().route("GET", "/members/:page", Box::new(|call| match call.request.header("Cookie") {
+        Some(_) => crate::pass().header("X-Frame-Options", "DENY").unwrap(),
+        None => Response::text(401, "sign in first"),
+    }))
+}
+
+fn goes_on(method: &str, target: &str) -> bool {
+    put(head(method, target, &[]).as_bytes());
+    worker_passes() == 1
+}
+
+#[test]
+fn in_front_of_a_site_only_what_the_app_does_not_know_goes_on() {
+    crate::start_in_front(members());
+    assert!(goes_on("GET", "/style.css?v=1"));
+    assert!(goes_on("POST", "/upload"));
+    assert!(!goes_on("GET", "/members/list?page=2"));
+    assert!(!goes_on("HEAD", "/members/list"));
+    assert!(!goes_on("POST", "/members/list"), "another method is the app's 405");
+    assert!(!goes_on("GET", "/a b"), "a head that is refused is answered, not passed on");
+    let (said, _) = begin(&head("GET", "/members/list", &[]), b"");
+    assert_eq!((said.get("pass"), said.get("status")), (Some(&Value::Bool(false)), Some(&Value::Number(401.0))));
+    let (said, number) = begin(&head("GET", "/members/list", &[("Cookie", "id=1")]), b"");
+    assert_eq!(said.get("pass"), Some(&Value::Bool(true)));
+    // The mark of `pass` itself stays here.
+    assert_eq!(finish(&said, number).headers, [("X-Frame-Options".to_owned(), "DENY".to_owned())]);
+}
+
+#[test]
+fn a_whole_site_passes_nothing_on() {
+    crate::start(members());
+    assert!(!goes_on("GET", "/style.css"));
+    assert_eq!(worker(&head("GET", "/style.css", &[]), b"").status, 404);
+}
