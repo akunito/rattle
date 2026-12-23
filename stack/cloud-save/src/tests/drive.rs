@@ -11,7 +11,7 @@ use client::bearer::Bearer;
 use json::Value;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 struct Kept {
@@ -221,6 +221,17 @@ fn each_call_to_drive_is_the_documented_one() {
     assert_eq!(bytes(&ann.load("large").unwrap()), [large.as_slice()]);
 }
 
+/// Where nobody answers: one end of a connection that stays open, so no other test gets this port.
+fn nowhere() -> String {
+    static HELD: OnceLock<(TcpListener, TcpStream)> = OnceLock::new();
+    let (_, held) = HELD.get_or_init(|| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (listener, stream)
+    });
+    format!("http://{}", held.local_addr().unwrap())
+}
+
 #[test]
 fn a_save_whose_answer_was_lost_is_in_drive_once() {
     let google = Google::new();
@@ -232,11 +243,7 @@ fn a_save_whose_answer_was_lost_is_in_drive_once() {
     assert_eq!(bytes(&ann.load("main").unwrap()), [b"2"]);
     assert_eq!(google.model.lock().unwrap().files.len(), 1);
     // Offline altogether, and back.
-    let nowhere = {
-        let gone = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", gone.local_addr().unwrap())
-    };
-    let offline = Drive::at(&nowhere, Bearer::new(|| Ok(Some("good".into()))), client::Options::default());
+    let offline = Drive::at(&nowhere(), Bearer::new(|| Ok(Some("good".into()))), client::Options::default());
     assert!(matches!(offline.save("trip", b"3", &[]), Err(Error::Unavailable(_))));
     assert!(!ann.save("trip", b"3", &[]).unwrap().conflict());
     assert_eq!(google.model.lock().unwrap().files.len(), 2);
