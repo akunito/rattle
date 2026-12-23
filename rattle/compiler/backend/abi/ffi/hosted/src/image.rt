@@ -71,15 +71,15 @@ impl Image {
         })
     }
 
-    /// Returns an object with a jump into the image for each import, and one for the image to reach
-    /// each export by. `objects` have their adapters. The largest alignment of an item in them
-    /// fixes where [`Image::join`] puts the program.
+    /// Returns an object with a jump into the image for each import, a routine that gives the address of
+    /// each static, and a jump for the image to reach each export by. `objects` have their adapters. The
+    /// largest alignment of an item in them fixes where [`Image::join`] puts the program.
     pub fn stubs(&mut self, boundary: &Boundary, objects: &[Object]) -> Result<Object, Error> {
         self.check_imports(boundary)?;
         self.check_exports(boundary)?;
         self.align = largest_alignment(objects);
 
-        let mut definitions = self.all_stubs().ok_or(Error::Malformed)?;
+        let mut definitions = self.all_stubs(boundary).ok_or(Error::Malformed)?;
         for (name, entry) in &boundary.exports {
             definitions.push(routines::export(name.as_str(), *entry));
         }
@@ -126,13 +126,20 @@ impl Image {
         self.try_join(program).ok_or(Error::Malformed)
     }
 
-    fn all_stubs(&self) -> Option<Vec<Definition>> {
+    fn all_stubs(&self, boundary: &Boundary) -> Option<Vec<Definition>> {
         let to_program = self.distance_to_program()?;
+        let mut statics = BTreeSet::new();
+        for name in &boundary.statics {
+            statics.insert(name.as_str());
+        }
 
         let mut stubs = Vec::new();
         for entry in &self.entries {
             let distance = to_program.checked_sub(entry.start)?;
             stubs.push(routines::stub(entry.name.as_str(), distance));
+            if statics.contains(&entry.name.as_str()) {
+                stubs.push(routines::address(entry.name.as_str(), distance, entry.is_export));
+            }
         }
         Some(stubs)
     }

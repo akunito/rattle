@@ -389,7 +389,9 @@ an app into its own memory, moves over a button, clicks it, types in a field and
 [examples/server.rs](examples/server.rs) as a server and as an app, on this Mac and over plain `http://`: the server
 holds its first answer back until the page has called three more times, and then come an answer, the function's own error,
 a server that is not there, work that panics and a task that was dropped. CI does not run `test.py` yet; the unit tests
-of `task`, which it does run, stand in for the page but not for the wake-up of the main thread.
+of `task`, which it does run, stand in for the page but not for the wake-up of the main thread. No test looks at a real
+window in full screen, minimized, in front of others or with the keyboard: `test.py` keeps its windows off the screen, and
+the unit tests only check that the call is made.
 
 `native.py` packages [examples/native.rs](examples/native.rs) with `app package` and runs it off the screen: a component
 puts a label on the Dock icon and takes it away, and the camera is declared where the microphone is not. It never asks

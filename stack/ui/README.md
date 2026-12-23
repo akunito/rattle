@@ -39,6 +39,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | The check flags unnamed images, buttons, links and fields; Tab follows `tabindex`, then document order | `a11y::the_check_flags_unnamed_controls_and_tab_follows_document_order` |
 | `markup!` builds the same tree as the builder calls, with `if`, `for`, `match`, keys and escaped text | `markup::the_macro_builds_the_same_tree_as_the_builder_calls` |
 | A misspelled tag or attribute, or a value of the wrong type, is a compile error at the markup | `markup::a_misspelled_name_is_a_compile_error_at_the_markup` |
+| An island keeps its tag, carries its file and state, and is alone inside its tag | `island::an_island_keeps_its_tag_and_carries_its_file_and_state`, `island::a_tag_with_an_island_has_nothing_else_inside` |
 | Errors inside nested markup come back like those of a tree built by hand | `markup::errors_in_the_markup_come_back_like_hand_built_ones` |
 | Translated HTML compiles and renders back to the same page | `html::translated_html_compiles_and_renders_back_to_the_same_page` |
 | A catalog selects exact, language and fallback-locale messages | `i18n::catalog_selects_exact_language_and_fallback_locales` |
@@ -242,6 +243,10 @@ let list = markup!(ul { class: "todo",
   with rustc's "a constant with a similar name exists" suggestion. A value
   that is not an attribute value or a child fails there too.
 - Text is escaped when rendered, as all text is: no value becomes markup.
+- `island: value` makes the tag the host of an [island](src/island.rs), a
+  part of the page that a browser starts as an app of its own. The tag has
+  no other children. [`ui_web::islands`](../ui-web/README.md#islands) makes
+  the value from an app.
 
 ### From HTML
 

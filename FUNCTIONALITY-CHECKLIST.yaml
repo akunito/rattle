@@ -106,7 +106,7 @@ rows:
     rust: "async closures and AsyncFn (Rust 1.85)"
     openrattle: "No"
     issue: 225
-    reason: "REFERENCE.md: an async closure can't lend its captures yet, and there is no AsyncFn."
+    reason: "AsyncFn, AsyncFnMut and AsyncFnOnce bounds work (rattle/tests/dialect/async_bounds). REFERENCE.md: an async closure can't lend its captures to its future yet, so one that changes a capture is only AsyncFnOnce."
   - id: lang-macros-by-example
     area: language
     feature: "Macros by example (macro_rules!)"
@@ -153,14 +153,14 @@ rows:
     rust: "union"
     openrattle: "No"
     issue: 228
-    reason: "REFERENCE.md lists union as missing. Needed for some C interop."
+    reason: "A union is defined, made from one field, and read and written by field in unsafe code (tests/dialect/unions). It can't be matched, held by a constant or passed to C by value, and fields of different types must have sizes known where it is declared."
   - id: lang-repr-c
     area: language
     feature: "repr(C) and repr(packed) layouts"
     rust: "#[repr(C)], #[repr(packed)]"
     openrattle: "No"
     issue: 229
-    reason: "REFERENCE.md lists repr(C) and repr(packed) as missing; C and Python interop need repr(C)."
+    reason: "repr(C) works on structs and on enums, and repr(packed) and repr(packed(N)) on structs, tested in rattle/tests/dialect/c_layouts against rustc's sizes and offsets. Still refused: a packed struct with a field aligned to more than N, and a repr(C) enum where a variant's first field needs less alignment than another variant's fields. MIR has no layout rule for either."
   - id: lang-inline-asm
     area: language
     feature: "Inline assembly (asm!) and core::arch intrinsics"
@@ -228,7 +228,7 @@ rows:
     rust: "Reproducible rustc builds"
     openrattle: "No"
     issue: 233
-    reason: "Two machines got the same bytes from source at 163b03906 (rattle/docs/bootstrap-linux.md). It stays No: no test repeats the bootstrap and compares its hash."
+    reason: "Two machines got the same bytes from source at 163b03906 (rattle/docs/bootstrap-linux.md). The weekly bootstrap.yml now builds it twice and compares the bytes. It stays No until that has passed once."
   - id: compiler-llvm-backend
     area: compiler
     feature: "Cross-compile to every Rust target through an LLVM backend (unproved)"
@@ -1289,21 +1289,27 @@ rows:
     rust: "Rust UI libraries: desktop window APIs"
     openrattle: "No"
     issue: 347
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "macOS done: an app opens more windows, each with an app of its own, changes their size, place, title and zoom, and hears of their events; stack/ui-desktop/test.py does it with real windows. No test puts a real window in front, on top or in full screen, since those need one on the screen. On Windows the windows and their events are there, and the calls that change a window do nothing yet (stack/ui-desktop/README.md). Linux has no window."
+    done_steps: [several windows and their events in the shared code, macOS - several windows with their size and place and title and zoom, macOS - a test opens a second real window and closes it, Windows - several windows and their events]
+    open_steps: [macOS - a test of full screen and on top and focus with a real window, Windows - the calls that change a window, Windows - a test opens a second real window, Linux - several windows]
   - id: ui-desktop-tray-menu
     area: frontend
     feature: "Icon in the system tray or menu bar"
     rust: "Rust UI libraries: tray icons and native menus"
     openrattle: "No"
     issue: 348
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "macOS done: an app sets an icon in the menu bar with a menu of its own that follows its signals; stack/ui-desktop/test.py chooses an item of a real one. Windows and Linux have no tray icon yet."
+    done_steps: [the icon and its menu in the shared code, macOS - the icon and its menu, macOS - a test chooses an item of a real icon]
+    open_steps: [Windows - the icon and its menu, Linux - the icon and its menu]
   - id: ui-global-shortcuts
     area: frontend
     feature: "Global keyboard shortcuts, while another app is in front"
     rust: "Rust UI libraries: global shortcuts"
     openrattle: "No"
     issue: 349
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "macOS done: an app registers a shortcut for the whole system, hears when another program holds it, and gives it back; stack/ui-desktop/test.py does it with a second program that holds one. On Windows every shortcut is refused as failed, and Linux has none."
+    done_steps: [register and refuse and give back in the shared code, macOS - shortcuts for the whole system, macOS - a test with another program that holds one]
+    open_steps: [Windows - shortcuts for the whole system, Linux - shortcuts for the whole system]
   - id: ui-native-plugins
     area: frontend
     feature: "Call platform APIs from components (Kotlin/JNI, Swift/Objective-C)"
@@ -1592,11 +1598,14 @@ rows:
     area: backend
     feature: "HTTP/3 over QUIC"
     rust: "quinn, h3"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/http3/src/quic/connection.rs, stack/http3/src/quic/places.rs, stack/https/src/h3.rs]
+    test_file: stack/https/src/tests/h3.rs
+    test_name: a_client_gets_the_answers_that_it_would_get_over_http_2
     issue: 273
-    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), and has a connection's IDs, address validation, idle timeout and closing (sections 5.1, 8 and 10). Still missing: the TLS handshake, the connection that joins these parts, and the server's UDP socket."
-    done_steps: [packets and their protection, header compression, frames and requests, acknowledgements and lost packets, streams and their limits, connection IDs and closing]
-    open_steps: [the TLS handshake, the connection that joins the parts, the UDP socket of the server]
+    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), has a connection's IDs, address validation with Retry and tokens, idle timeout and closing (sections 5.1, 8 and 10), and joins these parts with the TLS handshake in one connection, and has the server's side of HTTP/3 on a connection's streams (RFC 9114), tested in memory. stack/https serves the routes of stack/server with it on a UDP socket, tested against curl. A client that moves to another address keeps its connection (RFC 9000 section 9). Not in it: 0-RTT, server push, WebSockets over HTTP/3, a client side, and a run against a browser."
+    achieved_at: 2026-12-22
   - id: server-websocket
     area: backend
     feature: "WebSockets"
@@ -2755,14 +2764,14 @@ rows:
     rust: "#[link(name = ..)], extern \"system\", extern { static X: T; }"
     openrattle: "No"
     issue: 886
-    reason: "REFERENCE.md lists all three as refused."
+    reason: "Statics in extern \"C\" blocks work on x86-64 Linux (tests/ffi/statics). REFERENCE.md lists #[link] and extern \"system\" as refused."
   - id: lang-volatile-global-alloc
     area: language
     feature: "Volatile memory access and a custom global allocator"
     rust: "ptr::read_volatile, #[global_allocator] with GlobalAlloc"
     openrattle: "No"
     issue: 886
-    reason: "REFERENCE.md: read_volatile and GlobalAlloc are refused."
+    reason: "Volatile reads and writes work (rattle/tests/dialect/volatile). GlobalAlloc is still refused."
   - id: lib-net-ipv6-dns
     area: library
     feature: "IPv6 addresses and DNS lookups"
@@ -3096,14 +3105,19 @@ rows:
     test_file: stack/ui-web/test_work.py
     test_name: run
     achieved_at: 2026-12-23
-    reason: "A function runs in a worker while the page draws a frame at least every 50 ms; stack/ui-web/test_work.py runs it in Chrome."
+    reason: "A function runs in a worker while the page draws a frame at least every 50 ms, and answers with an event or as a future; stack/ui-web/test_work.py runs it in Chrome."
   - id: ui-islands
     area: frontend
     feature: "Islands: only the interactive parts of a page are shipped and hydrated"
     rust: "Rust UI libraries: islands"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1368
-    reason: "A page hydrates as one tree."
+    origin: fork
+    evidence: [stack/ui-web/islands.js, stack/ui-web/src/islands.rs, stack/ui/src/island.rs, stack/ui-web/examples/islands.rs]
+    test_file: stack/ui-web/test_islands.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "A tag with `island` starts as an app of its own; the Wasm file holds the islands and none of the page around them, which stack/ui-web/test_islands.py checks in the file and in Chrome."
   - id: ui-query-cache
     area: frontend
     feature: "Cached server data with refetch and invalidation"
@@ -3699,9 +3713,14 @@ rows:
     area: frontend
     feature: "Rich text editor"
     rust: "Rust UI libraries: rich text editing"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1458
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/rich_text.rs, stack/ui-web/src/editable.rs]
+    test_file: stack/ui-primitives/test_rich_text.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "No phone's keyboard was tried, and no browser but Chrome."
   - id: ui-charts
     area: frontend
     feature: "Chart components"
@@ -3759,9 +3778,14 @@ rows:
     area: frontend
     feature: "Camera and microphone"
     rust: "Rust UI libraries: media device hooks"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1461
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-web/src/media.rs]
+    test_file: stack/ui-web/test_media.py
+    test_name: main
+    achieved_at: 2026-12-23
+    reason: "In a browser: shows the picture in an element, takes photos and recordings, and stops every device when the element leaves; stack/ui-web/test_media.py uses Chrome's own test devices."
   - id: ui-haptics
     area: frontend
     feature: "Vibration and haptics"
@@ -3804,16 +3828,26 @@ rows:
     area: frontend
     feature: "Safe areas and the on-screen keyboard"
     rust: "Rust UI libraries: safe area insets"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1460
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-web/src/safe_area.rs]
+    test_file: stack/ui-web/test_safe_area.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "In a browser: content keeps clear of what covers the screen's edges and of the on-screen keyboard; stack/ui-web/test_safe_area.py checks where it is in Chrome."
   - id: ui-deep-links
     area: frontend
     feature: "Links that open the app"
     rust: "Rust UI libraries: deep link plugins"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1460
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-state/src/app_links.rs, stack/ui-web/src/opened.rs]
+    test_file: stack/ui-web/test_opened.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "In a browser: a link goes to the right route, and another site's or an unknown one is refused; stack/ui-web/test_opened.py opens good and bad ones in Chrome."
   - id: ui-print
     area: frontend
     feature: "Print a page"
@@ -4142,7 +4176,9 @@ rows:
     rust: "Rust UI libraries: native menus"
     openrattle: "No"
     issue: 348
-    reason: "Not built yet: there is no way to give an app its own menus."
+    reason: "macOS done: an app sets its menus, with shortcuts, separators, menus inside menus, and items that are enabled or checked from its signals; stack/ui-desktop/test.py chooses items of the real menu bar. Windows and Linux have no menus yet."
+    done_steps: [the menus in the shared code, macOS - the menu bar, macOS - a test chooses items of the real menu bar]
+    open_steps: [Windows - the menu bar, Linux - the menu bar]
   - id: ui-trackpad-gestures
     area: frontend
     feature: "Trackpad gestures: pinch, rotate and swipe"
@@ -4168,9 +4204,14 @@ rows:
     area: cloud
     feature: "AI models hosted by a cloud, called from a server"
     rust: "the cloud SDKs"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ai-models/src/lib.rs, stack/ai-models/src/stream.rs, stack/ai-models/README.md]
+    test_file: stack/ai-models/src/tests.rs
+    test_name: a_recorded_answer_is_read_whole_and_streamed
     issue: 1431
-    reason: "No client yet."
+    reason: "The chat completions API, whole or streamed, tested against answers recorded from vLLM; no answer of a hosted service has been read yet."
+    achieved_at: 2026-12-23
   - id: infra-spanner
     area: cloud
     feature: "Google Cloud: Spanner database"
@@ -4596,9 +4637,14 @@ rows:
     area: cloud
     feature: "Sign in with a passkey (WebAuthn)"
     rust: "webauthn-rs"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1415
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/passkeys/src/lib.rs, stack/passkeys/src/waiting.rs, stack/ui-web/src/passkey.rs]
+    test_file: stack/passkeys/test.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "Two routes give a challenge and two take the answer, each once; stack/passkeys/test.py adds a passkey and signs in with it in Chrome, with its virtual authenticator. No real device has been tried."
   - id: cloud-save-google
     area: cloud
     feature: "Cloud save: Google Drive app folder and Play Games"

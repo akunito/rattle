@@ -154,6 +154,10 @@ at_macro_rules = at_word (codes "macro_rules") and second_is Bang
 abbrev pub at_asm : Test
 at_asm = at_word (codes "asm") and second_is Fn
 
+-- `union` is a name everywhere else.
+abbrev pub at_union : Test
+at_union = at_word (codes "union") and second_is Identifier
+
 abbrev pub at_item : Test
 at_item =
     at Pound
@@ -175,6 +179,7 @@ at_item =
     or at Extern
     or at_macro_rules
     or at_asm
+    or at_union
 
 -- Where a list goes on after an item that failed with this much text left.
 abbrev pub at_restart : (unread : ℕ) → Test
@@ -210,7 +215,8 @@ at_receiver = at Lifetime or at_pin or at SelfValue or at Mut and second_is Self
 
 abbrev pub at_macro_item : Test
 at_macro_item =
-    at_plain_path and non at_modifier_word and non at_macro_rules or at Pound and at_hinted_call
+    at_plain_path and non at_modifier_word and non at_macro_rules and non at_union
+    or at Pound and at_hinted_call
 
 abbrev pub at_ghost_use : Test
 at_ghost_use = at Ghost and second_is OpenBrace

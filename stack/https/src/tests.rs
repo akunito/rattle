@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
+mod h3;
 mod wss;
 
 const LIMIT: Duration = Duration::from_secs(60);
