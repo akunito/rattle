@@ -10,7 +10,7 @@
 
 use crate::signals::{Reader, Signal, Signals};
 use std::fmt::Display;
-use ui::i18n::{Catalog, normalize_locale};
+use ui::i18n::{Catalog, TextDirection, normalize_locale};
 
 /// The messages of an app and its current locale.
 pub struct Translations {
@@ -36,6 +36,12 @@ impl Translations {
         self.values
             .peek(self.locale)
             .expect("translations own their locale signal")
+    }
+
+    /// The way the current locale is written, for the page's `dir`, without
+    /// subscribing.
+    pub fn direction(&self) -> TextDirection {
+        TextDirection::of(self.locale())
     }
 
     /// The message for `key`, without subscribing. `None` means that neither

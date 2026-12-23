@@ -25,6 +25,7 @@ words:
   - {"word": "bindgen", "meaning": "Rust declarations from a C header, as Rust's bindgen makes"}
   - {"word": "cargo", "meaning": "Rust's package tool; ours is run through it"}
   - {"word": "cbindgen", "meaning": "A C header from a crate's exports, as Rust's cbindgen makes"}
+  - {"word": "charts", "meaning": "Charts: numbers drawn as lines, bars or slices"}
   - {"word": "checked", "meaning": "Checked by a proof or test"}
   - {"word": "choice", "meaning": "A choice between rules"}
   - {"word": "client", "meaning": "The side that sends requests"}
