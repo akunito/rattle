@@ -228,7 +228,7 @@ rows:
     rust: "Reproducible rustc builds"
     openrattle: "No"
     issue: 233
-    reason: "Two machines got the same bytes from source at 163b03906 (rattle/docs/bootstrap-linux.md). It stays No: no test repeats the bootstrap and compares its hash."
+    reason: "Two machines got the same bytes from source at 163b03906 (rattle/docs/bootstrap-linux.md). The weekly bootstrap.yml now builds it twice and compares the bytes. It stays No until that has passed once."
   - id: compiler-llvm-backend
     area: compiler
     feature: "Cross-compile to every Rust target through an LLVM backend (unproved)"
