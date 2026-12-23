@@ -941,6 +941,26 @@ files:
   - {"path": "rattle/tests/library/net/BUILD.bazel", "change": "edited", "why": "The test `unix_sockets`: listeners and datagrams named by paths (#1493)"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/lib.rt", "change": "edited", "why": "The tests of a derived impl's header, `derived_headers` (#113)"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "`expand` is shared with the tests of a derived impl's header (#113)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The help for `--edition` says what an older edition changes (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "Whether a crate's edition is older than a given one (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/collect/options.rt", "change": "edited", "why": "Gives a `.rs` file of an older edition that edition's captures, `into_iter`, prelude and type after a panic (#1500)"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Which rules an older file still gets from the newest edition (#1500)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "A table of what an older edition changes, with the test of each (#1500)"}
+  - {"path": "rattle/bazel/rules.bzl", "change": "edited", "why": "The text on `crate_edition` points to the list of what an older edition changes (#1500)"}
+  - {"path": "rattle/compiler/elaborate/src/walk/functions.rt", "change": "edited", "why": "Tells whether the file's closures capture whole variables (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/definitions/named_traits.rt", "change": "edited", "why": "A trait that joined the prelude later needs an import in an older file (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/names.rt", "change": "edited", "why": "Keeps the edition's age for each file of an older crate (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/names/lookup.rt", "change": "edited", "why": "An older file doesn't find the names that joined the prelude later (#1500)"}
+  - {"path": "rattle/compiler/typeck/src/checker/methods/search.rt", "change": "edited", "why": "`into_iter()` on an array or a boxed slice gives references in an older edition (#1500)"}
+  - {"path": "rattle/compiler/typeck/src/context/terms.rt", "change": "edited", "why": "A type that only a jump or a panic gives is `()` before 2024 (#1500)"}
+  - {"path": "rattle/compiler/types/src/settings.rt", "change": "edited", "why": "Four settings for the rules of older editions (#1500)"}
+  - {"path": "rattle/third_party/rust/compiler/elaborate/src/closures/captures.rt", "change": "edited", "why": "Before 2021 a closure captures all of each variable that it mentions (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/macros.rt", "change": "edited", "why": "Give the macros in a body the edition of their file (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/macros/bodies.rt", "change": "edited", "why": "Give the macros in a body the edition of their file (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/proofs/Answers/Matcher.antt", "change": "edited", "why": "Follow the matcher's new function name (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/src/matcher.rt", "change": "edited", "why": "An `$e:expr_2021` matches neither `_` nor a `const` block (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/src/token.rt", "change": "edited", "why": "Know the fragment `expr_2021` (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/tests/src/saved.rt", "change": "edited", "why": "Name the edition of the rules (#1500)"}
   - {"path": "antt/crates/antt-elab/src/tests/words.rs", "change": "edited", "why": "Exercise instance and instances after spaces, qualified names and similar suffixes"}
   - {"path": "antt/tools/words/words.json", "change": "edited", "why": "Record the lexer readings of those six instance examples"}
   - {"path": "antt/tools/antt_words.py", "change": "edited", "why": "Match a whole let or pub before an instance keyword even across extra spaces"}

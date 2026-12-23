@@ -585,13 +585,11 @@ fn access_denied_reads_the_xml_code() {
 
 #[test]
 fn connection_failure_is_a_client_error() {
-    // Connect to a port that is not listening.
-    let (listener, address) = bind();
-    drop(listener); // close it so nothing is listening
-    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
+    // Nobody listens at port 1, and the system hands it to no other test. (A URL cannot have port 0.)
+    let store = Store::plain_http(test_config("127.0.0.1:1".to_string()));
     let d = example_date();
     let result = store.get("key", &d);
-    assert!(matches!(result, Err(Error::Client(_))), "expected Client error, got {result:?}");
+    assert!(matches!(result, Err(Error::Client("could not connect"))), "expected a refused connection, got {result:?}");
 }
 
 #[test]
