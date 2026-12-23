@@ -4571,12 +4571,11 @@ rows:
     area: cloud
     feature: "Cloudflare: Workers in front of the CDN cache"
     rust: "workers-rs"
-    openrattle: "Yes"
-    origin: fork
-    evidence: [stack/worker/src/abi.rs, stack/worker/src/worker.js]
-    test_file: stack/worker/test.py
-    test_name: test_a_worker_in_front_of_a_site
-    achieved_at: 2026-12-23
+    openrattle: "No"
+    issue: 1419
+    reason: "A Worker in front of a site answers a request or passes it on, tested in a local workerd (stack/worker/test.py). It stays No: the site behind it was a plain local server, so no test has a real CDN cache there."
+    done_steps: [a Worker that answers or passes a request on]
+    open_steps: [a run with a real CDN cache behind the Worker]
   - id: infra-cloudflare-d1
     area: cloud
     feature: "Cloudflare: D1, SQLite as a service"

@@ -222,6 +222,37 @@ fn in_front_of_a_site_only_what_the_app_does_not_know_goes_on() {
 }
 
 #[test]
+fn another_spelling_of_a_guarded_path_does_not_go_on() {
+    crate::start_in_front(members());
+    let status = |target: &str| worker(&head("GET", target, &[]), b"").status;
+    for reaches in ["/members/a", "/members/a/", "/members/%61", "/members/a%2Fb", "/members/a;x"] {
+        assert!(!goes_on("GET", reaches), "{reaches}");
+        assert_eq!(status(reaches), 401, "{reaches}");
+    }
+    for refused in [
+        "//members/a", "/members//a", "/members/a//", "/%6dembers/a", "/%6Dembers/a?x=1", "/members%2Fa", "/%2Fmembers/a",
+        "/x/..%2Fmembers/a", "/%2e/members/a", "/members/%ff", "/members/%zz",
+    ] {
+        assert!(!goes_on("GET", refused), "{refused}");
+        assert!(!goes_on("POST", refused), "{refused}");
+        assert_eq!(status(refused), 404, "{refused}");
+    }
+    // What the README says is not guarded.
+    for unchecked in ["/Members/a", "/MEMBERS/a", "/members", "/members/", "/members/a/b", "/members;x/a", "/%256dembers/a"] {
+        assert!(goes_on("GET", unchecked), "{unchecked}");
+    }
+}
+
+#[test]
+fn a_fallback_lets_nothing_go_on_by_itself() {
+    crate::start_in_front(members().fallback(Box::new(|_| Response::text(403, "no"))));
+    for target in ["/Members/a", "/members", "/style.css"] {
+        assert!(!goes_on("GET", target), "{target}");
+        assert_eq!(worker(&head("GET", target, &[]), b"").status, 403, "{target}");
+    }
+}
+
+#[test]
 fn a_whole_site_passes_nothing_on() {
     crate::start(members());
     assert!(!goes_on("GET", "/style.css"));

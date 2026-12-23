@@ -37,6 +37,11 @@ pub fn start(router: Router<Handler>) {
 
 /// Serves `router` in front of a site and its cache: a request for a path that no route has goes on to them, with a
 /// body of any length. A handler lets one go on with `pass`.
+///
+/// A route guards only the paths it matches. `/members/:page` says nothing about `/members` or `/members/a/b`, and
+/// `/Members/a` goes on too, which is the same page on a site that ignores case. The same path with other percent
+/// encoding, more slashes or an encoded `..` (`/%6dembers/a`, `//members/a`) does not go on: it is a 404. The site may
+/// know still more spellings, so it should check what it must keep private itself.
 pub fn start_in_front(router: Router<Handler>) {
     set(router, true);
 }

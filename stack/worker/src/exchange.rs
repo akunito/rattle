@@ -52,10 +52,11 @@ pub fn head(text: &[u8]) -> Option<Head> {
 }
 
 impl Head {
-    /// Whether no route of `router` has this path.
+    /// Whether no route of `router` has this path, in this spelling or in one that the site may read as the same. The
+    /// app answers another spelling with its 404, so that it does not get past the route's check.
     pub fn is_unknown_to(&self, router: &Router<Handler>) -> bool {
         let path = self.target.split('?').next().unwrap_or_default();
-        matches!(router.find(&self.method, path), Found::NotFound)
+        matches!(router.find(&self.method, path), Found::NotFound) && !router.has_spelling(path)
     }
 
     /// The app's answer to this head with `body`.

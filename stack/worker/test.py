@@ -174,6 +174,12 @@ def test_a_worker_in_front_of_a_site(workerd, work):
             200, ["seen=1", "site=1", "DENY"], b"the site: GET /members/a?p=2 0", [("GET", "/members/a?p=2", 0)])
         assert seen("GET", "/style.css?v=1") == (
             200, ["site=1", "SAMEORIGIN"], b"the site: GET /style.css?v=1 0", [("GET", "/style.css?v=1", 0)])
+        # Another spelling of a guarded path never gets there, though the runtime has read the URL first. Another case does.
+        for spelling in ("//members/a", "/members//a", "/%6dembers/a", "/members%2Fa", "/x/..%2Fmembers/a", "/members/%ff"):
+            assert seen("GET", spelling)[::3] == (404, []), spelling
+        assert seen("GET", "/members/a/") == (401, [], b"sign in first", [])
+        assert seen("GET", "/x/%2e%2e/members/a") == (401, [], b"sign in first", [])
+        assert seen("GET", "/Members/a")[3] == [("GET", "/Members/a", 0)]
         # The app has read this body, and the site gets it whole. One that it refuses never gets there.
         assert seen("POST", "/members/a", {}, b"four")[2:] == (b"the site: POST /members/a 4", [("POST", "/members/a", 4)])
         assert seen("POST", "/members/a", {}, b"spam")[::3] == (403, [])

@@ -84,6 +84,54 @@ impl<H> Router<H> {
         }
         if allowed.is_empty() { Found::NotFound } else { Found::NotAllowed(allowed) }
     }
+
+    /// Whether some route has `path` in another spelling, whatever the
+    /// method: one that `find` does not match, but that other servers may
+    /// read as the same path. Percent encoding is undone everywhere, empty
+    /// segments are left out, and `.` and `..` are resolved. The case of
+    /// letters counts. For a guard in front of another server.
+    pub fn has_spelling(&self, path: &str) -> bool {
+        let segments = plain(path);
+        self.routes.iter().any(|route| {
+            let mut wanted: Vec<Option<Vec<u8>>> = Vec::new();
+            for segment in &route.pattern {
+                match segment {
+                    Segment::Literal(literal) => wanted.extend(plain(literal).into_iter().map(Some)),
+                    Segment::Param(_) => wanted.push(None),
+                }
+            }
+            wanted.len() == segments.len() && wanted.iter().zip(&segments).all(|(want, have)| want.as_ref().is_none_or(|want| want == have))
+        })
+    }
+}
+
+/// The segments of `path` once decoded, with no empty one, `.` or `..` left.
+fn plain(path: &str) -> Vec<Vec<u8>> {
+    let bytes = path.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let digit = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16));
+        match (bytes[i], digit(i + 1), digit(i + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                decoded.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (byte, ..) => {
+                decoded.push(byte);
+                i += 1;
+            }
+        }
+    }
+    let mut segments = Vec::new();
+    for segment in decoded.split(|b| *b == b'/') {
+        match segment {
+            b"" | b"." => {}
+            b".." => drop(segments.pop()),
+            segment => segments.push(segment.to_vec()),
+        }
+    }
+    segments
 }
 
 /// `/a/b/` and `/a/b` are the same path; `/` has no segments. An empty

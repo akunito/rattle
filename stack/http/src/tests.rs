@@ -150,6 +150,17 @@ fn a_fallback_gets_what_no_route_takes_and_never_what_a_route_takes() {
 }
 
 #[test]
+fn a_path_in_another_spelling_is_seen() {
+    let router = Router::new().route("GET", "/members/:page", 1).route("POST", "/caf%C3%A9", 2);
+    for path in ["/members/a", "//members//a/", "/%6Dembers/a", "/%6dembers%2fa", "/x/%2e./members/./a", "/../members/a", "/members/%ff", "/members/%", "/caf%c3%a9", "/%63af%C3%A9"] {
+        assert!(router.has_spelling(path), "{path}");
+    }
+    for path in ["/", "", "/members", "/members//", "/members/a/b", "/Members/a", "/members/a/..", "/member/a", "/%256dembers/a", "/cafe"] {
+        assert!(!router.has_spelling(path), "{path}");
+    }
+}
+
+#[test]
 fn percent_decoding_refuses_broken_escapes() {
     assert_eq!(percent_decode("a%2Fb%c3%A9").as_deref(), Some("a/bé"));
     for bad in ["%", "%4", "%g1", "%ff", "a%+1"] {

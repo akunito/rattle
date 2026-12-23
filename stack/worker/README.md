@@ -38,6 +38,17 @@ worker::start_in_front(Router::<Handler>::new().route("GET", "/members/:page", B
 })));
 ```
 
+**A route guards only the paths it matches.** Every other path goes on to the site, which may read it as the same page. With the route above:
+
+| The client asks for | What happens |
+|---|---|
+| `/members/a`, `/members/a/` | The route runs |
+| `/%6dembers/a`, `/members%2Fa`, `//members/a`, `/members//a`, `/x/..%2Fmembers/a`, `/members/%ff` | 404 from the Worker: the route's path in another spelling never goes on |
+| `/Members/a` | Goes on, unchecked: the same page on a site that ignores case |
+| `/members`, `/members/a/b`, `/members;x/a` | Goes on, unchecked: other paths, which need routes of their own |
+
+A site may know more spellings than these. Let it check for itself what must stay private, and use the Worker's check as a first one. A `fallback` on the router gets every path that no route has, so nothing goes on that a handler did not pass; the app's body limit then holds for all of them.
+
 ## What is different from a server
 
 - A panic loses what the app kept in memory, and cuts the answers it was still streaming. Return an error instead (`server::fallible`). The service may also end or start an instance at any time, so keep nothing there that must last.
