@@ -14,7 +14,7 @@ test can open the "closed" one. No comment excuses it.
 
 Keep the listener and pass it on, or let the server bind port 0 itself and
 read back the port it reports. A port that refuses, and that nobody else can be
-given, is the local port of a connection held open: `closed_port` in
+given, is the local port of an accepted connection held open: `closed_port` in
 stack/postgres/src/tests.rs.
 
 Usage: python3 -B .github/scripts/free_ports.py [FILE...]  (default: tracked *.rs)
