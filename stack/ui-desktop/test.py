@@ -3,7 +3,8 @@
 """Open a real window with examples/check.rs on macOS, off the screen, and let its page check itself. Then ask
 for files with examples/dialog.rs: a stand-in for the user answers and cancels, and real panels are made, never seen,
 and cancelled. Then take pictures with examples/picture.rs and read them with Python's zlib and macOS's own image
-reader. Then let the host program examples/offscreen.rs draw an app into its own memory, and click and type in it.
+reader. Then let the host program examples/offscreen.rs draw an app into its own memory, and click and type in it,
+and examples/engine.rs show one over the picture of a game, as the graphics card (Metal) draws it.
 Last, run examples/server.rs as a server and as an app that calls it.
 
     python3 -B stack/ui-desktop/test.py          # nothing appears
@@ -41,7 +42,7 @@ def build(directory):
             flags.extend(["--extern", f"{name}={target}"])
 
     crates(CRATES)
-    for example in ("counter", "check", "native", "dialog", "picture", "offscreen", "window"):
+    for example in ("counter", "check", "native", "dialog", "picture", "offscreen", "engine", "window"):
         subprocess.run([*flags, HERE / f"examples/{example}.rs", "-o", directory / example], check=True)
     crates(SERVER_CRATES)
     source = HERE / "examples/server.rs"
@@ -114,6 +115,13 @@ def offscreen(work, home):
     if done.returncode or done.stdout.splitlines() != wanted:
         raise SystemExit(f"offscreen: exit {done.returncode}\n{done.stdout}{done.stderr}")
     print("off-screen app: drawn into the host's memory, clicked and typed in")
+
+
+def engine(work, home):
+    done = subprocess.run([work / "engine"], capture_output=True, text=True, timeout=60, env=home)
+    if done.returncode or done.stdout.splitlines() != ["the panel is over the game", "clicked 2 times", "opaque"]:
+        raise SystemExit(f"engine: exit {done.returncode}\n{done.stdout}{done.stderr}")
+    print("off-screen app: a texture of the graphics card, see-through over the picture of a game")
 
 
 def calls(work, home):
@@ -204,6 +212,7 @@ def main():
             dialogs(Path(work), home)
             pictures(Path(work), home)
             offscreen(Path(work), home)
+            engine(Path(work), home)
             calls(Path(work), home)
         except subprocess.TimeoutExpired as late:
             raise SystemExit(f"no result within 60 seconds: {late.stdout} {late.stderr}")
