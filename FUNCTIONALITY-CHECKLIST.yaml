@@ -2671,9 +2671,9 @@ rows:
     rust: "-C instrument-coverage, cargo llvm-cov"
     openrattle: "No"
     issue: 880
-    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. It stays No: it covers no tests, it counts neither how often a line ran nor match arms without braces, and CI does not run a marked program from the real compiler."
-    done_steps: [a report of the lines that a program ran, an lcov file]
-    open_steps: [coverage of tests, how often a line ran, match arms and closures without braces, a CI test with the real compiler]
+    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. It stays No: it covers no tests, it does not count how often a line ran, and CI does not run a marked program from the real compiler."
+    done_steps: [a report of the lines that a program ran, an lcov file, match arms and closures without braces]
+    open_steps: [coverage of tests, how often a line ran, a CI test with the real compiler]
   - id: tool-fuzzing
     area: tooling
     feature: "Fuzz testing of a user's crate"

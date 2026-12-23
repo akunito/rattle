@@ -212,6 +212,13 @@ CONTROLS = [
     # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
     ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
      "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
+    # The merge bot merges unsafe Rust that a crate's own ban on it does not see.
+    (G, '    if path.endswith(".rs") and any(', '    if False and any(',
+     "test_automerge_gate", ("test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held",
+                             "test_a_crate_that_no_longer_forbids_unsafe_code_is_held")),
+    # It reads only the lines a pull request adds, so the ban itself can go.
+    (G, "for line in added_lines(f) + removed_lines(f))", "for line in added_lines(f))",
+     "test_automerge_gate", "test_a_crate_that_no_longer_forbids_unsafe_code_is_held"),
     # The author of a pull request that conflicts in code is told to wait for a maintainer.
     (G, "    if all(f in SELF_MERGING for f in files):\n", "    if files:\n",
      "test_automerge_gate", ("test_a_conflict_in_code_is_the_authors_move",

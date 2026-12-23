@@ -1032,18 +1032,18 @@ In a workspace it takes one member's program, picked as `run` picks it; the othe
 packages. An example or a program of `tests/` cannot be chosen.
 
 The compiler has no coverage counters. The tool copies the package's own crates into
-`target/coverage/marked`, puts a call before each statement of the copy, on the same line, and builds
-that. Your source is not touched. The copy is built without proofs, and nothing about it is proved. Each
+`target/coverage/marked`, puts a call before each statement and match arm of the copy, on the same line,
+and builds that. Your source is not touched. The copy is built without proofs, and nothing about it is proved. Each
 mark is written to a file when it first runs, so a panic or `std::process::exit` loses nothing.
 
-**What a line is.** A line counts if a statement starts on it, or the value at the end of a block. It
-ran if every such statement on it was reached. A statement over several lines counts once, at its first
-line. The report says whether a line ran, not how often (lcov's counts are 1 or 0).
+**What a line is.** A line counts if a statement starts on it, the value at the end of a block, or the
+value of a match arm or a closure without braces. It ran if all of those on it were reached, so
+`list.map(|x| x + 1)` on one line shows as missed when the closure is never called. A statement over
+several lines counts once, at its first line. The report says whether a line ran, not how often (lcov's counts are 1 or 0).
 
 **What is not counted:**
 
-- a match arm or a closure without braces (the statement around it is), `const fn`, `asm fn`, and what
-  stands inside a macro call. The number of such arms and of `const fn`s is printed.
+- `const fn` (their number is printed), `asm fn`, and what stands inside a macro call.
 - code under `#[test]` and `#[cfg(test)]`, which a program leaves out. Other `cfg` conditions are not
   evaluated: a function that one leaves out shows as missed, and a statement that one leaves out shows
   as run when the program gets there.
