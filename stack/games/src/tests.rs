@@ -10,6 +10,7 @@ mod google;
 mod identity;
 mod identity_vectors;
 mod outbox;
+mod xbox;
 
 use crate::google::PlayGames;
 use client::bearer::Bearer;

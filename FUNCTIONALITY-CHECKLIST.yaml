@@ -4669,7 +4669,9 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 1437
-    reason: "No client yet."
+    reason: "Achievements are changed and read and boards are read over the web calls that Microsoft's pages describe. No page describes a web call that sets a score. It has never run against the real Xbox since that needs a game registered in Partner Center and Microsoft may refuse changes from outside its own platforms."
+    done_steps: [achievements and boards over the web API tested against a stand-in written from the documentation, the sign-in with a Microsoft account tested against the same stand-in]
+    open_steps: [a run against the real Xbox with a registered game, posting a score]
   - id: games-steam
     area: cloud
     feature: "Scores and achievements: Steam"

@@ -1,6 +1,6 @@
 # games
 
-The scores and achievements of a player: one interface that a game is written against, and behind it Google Play Games over its web API and, for a Mac app, Game Center. Tracking: [#1435](https://github.com/openrattleorg/rattle/issues/1435), [#1436](https://github.com/openrattleorg/rattle/issues/1436).
+The scores and achievements of a player: one interface that a game is written against, and behind it Google Play Games and Xbox over their web APIs and, for a Mac app, Game Center. Tracking: [#1435](https://github.com/openrattleorg/rattle/issues/1435), [#1436](https://github.com/openrattleorg/rattle/issues/1436), [#1437](https://github.com/openrattleorg/rattle/issues/1437).
 
 ```rust
 // Where the access token comes from: asked at the start, and again when Google says that it has ended.
@@ -54,6 +54,28 @@ rustc --edition 2024 -L /tmp/stack --extern games=/tmp/stack/libgames.rlib --ext
 /tmp/stack/gamecenter me    # says that the entitlement is missing, until it is in an app that is signed with it
 ```
 
+## Xbox
+
+```rust
+let title = Title {
+    scid: "00000000-0000-0000-0000-0000694f5acb",   // both from Partner Center
+    id: 1766808267,
+    sandbox: RETAIL,                                // or the sandbox of a game that is not out yet
+    steps: &[("2", 10)],                            // achievement 2 takes 10 steps: Xbox only knows percent
+    lowest_first: &["BestLap"],
+};
+// An access token of the player's Microsoft account, asked for with the scope xbox::SCOPE.
+let games = Xbox::new(&title, move || Ok(Some(sign_in.access_token()?)), options)?;   // the same &dyn Games
+```
+
+- **It needs a registered game.** The SCID and the title id exist only for a game that is set up in Microsoft's Partner Center, with its achievements and boards. For the sign-in you register an app in Microsoft Entra ID, for personal Microsoft accounts.
+- **Microsoft may refuse the changes.** Its pages describe the call that changes an achievement and say in the same place "Only supported for the platform", and they call what a website may do "typically read-only". A refusal is `NotAllowed` or `Refused` with the status. Whether your game may write from the web is a question for Microsoft, and nobody has tried it with this crate.
+- **There is no call that posts a score.** Microsoft's pages give the web calls that read a board, but none that sets the number behind it: that goes through its own library or through events. So `post_score` is always `Refused`, and the outbox gives such a score back in `refused`.
+- **Boards are read, of all time only.** A board of a day or a week is `Refused`, since no page describes one. Everyone's board is asked for by the name of the board, the one of friends by the name of the number behind it: give both the same name. `Places::Around` gives a page that ends with the player on everyone's board, and one with the player in the middle among friends.
+- **The sign-in is that of a website.** The access token is changed into a user token and that into a token for Xbox, which is used until Xbox says that it has ended. The way for a game's server with a certificate of a business partner, where each call is signed too, is not there.
+- **A sign-in that fails loses nothing.** It is `NotSignedIn`, `NotAllowed` or `Unavailable`, so what waits in the outbox stays. When the player has to settle something with the account first, the text says so.
+- **The id is the player's XUID.** Microsoft's pages say not to store it in your databases without its consent. The outbox writes it to the player's own disk.
+
 ## Who a player is, for your server
 
 ```rust
@@ -75,5 +97,5 @@ The game sends the `Proof` over `https://`; the server believes nothing of it be
 - **Not the saves of a game.** Those are in [`cloud-save`](../cloud-save/README.md).
 - **One process for one outbox.** The locks are in memory.
 - **Game Center from a Mac only.** An iPhone app isn't covered.
-- **No other service yet.** Microsoft and Steam are tracked in [#1437](https://github.com/openrattleorg/rattle/issues/1437) and [#1438](https://github.com/openrattleorg/rattle/issues/1438).
-- **Tested, not proved, and with no outside review.** It has never run against the real Google or the real Game Center: `stack/test.sh games` uses stand-ins on this machine that were written from Google's and Apple's pages. `stack/controls.py games` plants a bug in each guard and requires that its test fails.
+- **No Steam yet.** It is tracked in [#1438](https://github.com/openrattleorg/rattle/issues/1438).
+- **Tested, not proved, and with no outside review.** It has never run against the real Google, the real Game Center or the real Xbox: `stack/test.sh games` uses stand-ins on this machine that were written from the pages of Google, Apple and Microsoft. `stack/controls.py games` plants a bug in each guard and requires that its test fails.

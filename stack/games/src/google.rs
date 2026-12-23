@@ -60,11 +60,11 @@ fn no_sense() -> Error {
     Error::Unavailable("an answer that Google does not document".into())
 }
 
-fn read(body: &[u8]) -> Option<Value> {
+pub(crate) fn read(body: &[u8]) -> Option<Value> {
     json::decode(std::str::from_utf8(body).ok()?).ok()
 }
 
-fn text<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
     value.get(name)?.as_str()
 }
 
@@ -77,7 +77,7 @@ fn items(value: &Value) -> Result<&[Value], Error> {
     }
 }
 
-fn is_word(id: &str) -> bool {
+pub(crate) fn is_word(id: &str) -> bool {
     (1..=256).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
 }
 
@@ -140,7 +140,7 @@ fn read_achievement(value: &Value) -> Option<Achievement> {
 }
 
 /// Every byte but letters and digits as `%XX`, for a query.
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 

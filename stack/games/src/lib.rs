@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `games`: the scores and achievements of a player, whatever service keeps
-//! them. See issues #1435 and #1436.
+//! them. See issues #1435, #1436 and #1437.
 //!
 //! Owns: `Games`, the interface that a game is written against; `google`,
-//! Google Play Games over its web API; `apple`, Game Center on a Mac; `identity`,
-//! with which a server checks who a player of Game Center is; `outbox`, which keeps what the player did
-//! while the service could not be reached, and sends it later.
-//! Never absorbs: the sign-in (the caller gives a `client::bearer::Bearer`; for
-//! Game Center it is the system's),
-//! how the scores are shown, and whether a score was honestly won: a service
+//! Google Play Games over its web API; `apple`, Game Center on a Mac; `xbox`,
+//! Xbox over its web API; `identity`, with which a server checks who a player
+//! of Game Center is; `outbox`, which keeps what the player did while the
+//! service could not be reached, and sends it later.
+//! Never absorbs: the sign-in (the caller gives access tokens; for Game Center
+//! it is the system's), how the scores are shown, and whether a score was honestly won: a service
 //! believes the game that posts it.
 //!
 //! **Everything that is written can be written twice.** A board keeps the better
@@ -31,6 +31,7 @@ pub mod apple;
 pub mod google;
 pub mod identity;
 pub mod outbox;
+pub mod xbox;
 
 /// The most entries that `scores` gives.
 pub const MAX_SCORES: usize = 25;
