@@ -61,7 +61,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | A report has one `path:line:column:` line per finding, with its fix | `lint::a_report_has_one_editor_line_per_finding` |
 | Server-only calls from an unmarked caller are reported; local shadows, qualified paths and server callers stay clean | `lint::server_only_calls_are_reported_at_the_call`, `lint::server_only_clean_code_is_not_reported` |
 | Turbofish, const expressions, simple associated items and expression-start parenthesized calls are handled; complex headers and argument positions stay silent | `lint::server_only_parser_regressions_are_reported`, `lint::server_only_parser_regressions_are_clean` |
-| A client build holds no code, name or string that is marked as the server's, and gets `None` for its value | `server_only::a_client_build_holds_no_marked_code`, `server_only::shared_code_gets_the_value_on_the_server_and_none_on_a_client` |
+| A client build holds no code, name or string that is marked as the server's, and gets `None` for its value | `server_only::marked_items_are_there_on_the_server_and_not_on_a_client`, `server_only::shared_code_gets_the_value_on_the_server_and_none_on_a_client` |
 | A server-only report has the rule and a fix | `lint::a_report_has_one_editor_line_per_finding` |
 
 These are tests today, not proofs. The files are in Rattle's Rust dialect (`.rs`), so the same source builds with Rattle and with rustc. Each property becomes a contract when its file is renamed to `.rt`, which needs a built Rattle compiler.

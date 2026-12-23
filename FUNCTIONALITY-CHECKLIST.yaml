@@ -3047,7 +3047,7 @@ rows:
     origin: fork
     evidence: [stack/ui/src/server_only.rs, stack/ui-web/examples/server_only.rs, stack/ui-web/test.py]
     test_file: stack/ui/src/tests/server_only.rs
-    test_name: a_client_build_holds_no_marked_code
+    test_name: marked_items_are_there_on_the_server_and_not_on_a_client
     achieved_at: 2026-12-23
     web_test: stack/ui-web/test.py::server_only
   - id: ui-component-registry

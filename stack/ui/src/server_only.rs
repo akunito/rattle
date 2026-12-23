@@ -25,11 +25,8 @@
 /// inside [`on_server!`](crate::on_server).
 #[macro_export]
 macro_rules! server_only {
-    ($($item:item)*) => {
-        $(
-            #[cfg(any(rpc_server, test))]
-            $item
-        )*
+    ($($code:tt)*) => {
+        $crate::items_if! { any(rpc_server, test); $($code)* }
     };
 }
 
@@ -44,10 +41,34 @@ macro_rules! server_only {
 /// before it keeps the compiler quiet.
 #[macro_export]
 macro_rules! on_server {
-    ($($code:tt)*) => {{
-        #[cfg(any(rpc_server, test))]
+    ($($code:tt)*) => {
+        $crate::value_if! { any(rpc_server, test); $($code)* }
+    };
+}
+
+/// The items after the `;` where the `cfg` condition before it holds, and
+/// nothing elsewhere. The condition is an argument so that one test build can
+/// look at both sides: `all()` always holds and `any()` never does.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! items_if {
+    ($when:meta; $($item:item)*) => {
+        $(
+            #[cfg($when)]
+            $item
+        )*
+    };
+}
+
+/// `Some` of the code's value where the condition holds, and `None`
+/// without the code elsewhere.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! value_if {
+    ($when:meta; $($code:tt)*) => {{
+        #[cfg($when)]
         { ::core::option::Option::Some({ $($code)* }) }
-        #[cfg(not(any(rpc_server, test)))]
+        #[cfg(not($when))]
         { ::core::option::Option::None }
     }};
 }
