@@ -2135,7 +2135,7 @@ CONTROLS = [
     ("lsp", "lsp/src/source.rs",
      "Some(\"for\") => (of, is_of_trait) = (None, true),",
      "Some(\"for\") => {\n                        is_of_trait = true;\n                        break;\n                    }",
-     "an_item_is_found_by_how_it_is_named"),
+     ("an_item_is_found_by_how_it_is_named", "a_method_is_the_one_of_the_type_that_is_written")),
     ("lsp", "lsp/src/source.rs",
      "while stop < end && !self.starts_field(stop + 1, end) {",
      "while false && !self.starts_field(stop + 1, end) {",
@@ -2273,7 +2273,7 @@ CONTROLS = [
     ("lsp", "lsp/src/workspace.rs",
      "        if !path.starts_with(&self.root) {\n            return path.to_owned();\n        }\n",
      "",
-     "nothing_outside_the_workspace_is_read_for_a_request"),
+     ("nothing_outside_the_workspace_is_read_for_a_request", "a_call_means_the_function_that_is_in_scope")),
     ("lsp", "lsp/src/workspace.rs",
      "root.join(inside) == real);",
      "root.join(inside) == real || true);",
@@ -2316,11 +2316,11 @@ CONTROLS = [
      "a_call_shows_its_parameters"),
     ("lsp", "lsp/src/signature.rs",
      "!matches!(named(&source, name), Some(Named::Other(_)))",
-     "named(&source, name).is_none()",
+     "!matches!(named(&source, name), Some(Named::Other(_) | _))",
      "a_call_shows_its_parameters"),
     ("lsp", "lsp/src/signature.rs",
      "        list.remove(0);\n",
-     "",
+     "        list.truncate(list.len());\n",
      "a_method_is_the_one_of_the_type_that_is_written"),
     ("lsp", "lsp/src/resolve.rs",
      "Some(open) if !is_module(source, open) => at = open,",
@@ -9724,7 +9724,7 @@ def main():
         finally:
             copies.put(work)
 
-    bad = 0
+    missed = []
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for job in range(jobs):
             work = os.path.join(tmp, str(job), "stack")
@@ -9739,14 +9739,17 @@ def main():
             print("controls.py: the clean code does not build\n" + (build.stdout + build.stderr)[-2000:], file=sys.stderr)
             return 1
         for control, problem in zip(controls, pool.map(in_a_copy, controls)):
-            print("%s %s: %s -> %s" % ("ok  " if problem is None else "FAIL", control[1],
-                                       control[3].strip() or "(deleted)", ", ".join(tests_of(control))), flush=True)
+            line = "%s: %s -> %s" % (control[1], control[3].strip() or "(deleted)", ", ".join(tests_of(control)))
+            print("%s %s" % ("ok  " if problem is None else "FAIL", line), flush=True)
             if problem:
-                bad += 1
+                missed.append((line, problem))
                 print("     " + problem)
-    print("controls: %d of %d caught%s" % (len(controls) - bad, len(controls),
+    # Once more at the end: tools/check.py shows only the last lines of a step that failed.
+    for line, problem in missed:
+        print("FAIL %s\n     %s" % (" ".join(line.split())[:300], problem.splitlines()[0][:300]))
+    print("controls: %d of %d caught%s" % (len(controls) - len(missed), len(controls),
                                            " (part %d of %d)" % (part, parts) if parts > 1 else ""))
-    return 1 if bad else 0
+    return 1 if missed else 0
 
 
 if __name__ == "__main__":
