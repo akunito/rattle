@@ -85,6 +85,11 @@ largest process had a resident set of 7.3 GiB in the first and 6.0 GiB
 in the second. So this commit does not need the 32 GiB that the
 [README](../README.md#building-from-source) asks for.
 
+Since then the weekly workflow
+[`bootstrap.yml`](../../.github/workflows/bootstrap.yml) builds each
+commit twice, on runners and in folders of their own. Its last job
+prints both SHA-256 sums and fails if they differ.
+
 ## Run two programs with proofs
 
 Bazelisk 1.31.0 ran Bazel 9.3.1 in batch mode. Both targets used their
