@@ -84,7 +84,7 @@ pub fn start<T: Send + 'static>(event: &str, work: impl FnOnce() -> T + Send + '
         let kept = Arc::downgrade(&answer);
         drop(answer);
         lock(&done).push((window, event, kept));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         foreign::webview::wake();
     };
     std::thread::Builder::new().spawn(run).map_err(|_| NotStarted::NoThread)?;

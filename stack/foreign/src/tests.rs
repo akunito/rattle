@@ -1,5 +1,6 @@
-//! Tests of `foreign`. Each module is for one system, so its tests run only there: `prng` on Windows
-//! (`stack\test.ps1 foreign`), `webview` on macOS. On any other system the crate is empty.
+//! Tests of `foreign`. Each module is for one system, so its tests run only there: `prng` and the second `webview` on
+//! Windows (`stack\test.ps1 foreign`), the first `webview` and `platform` on macOS. On any other system the crate is
+//! empty.
 
 #[cfg(target_os = "macos")]
 mod webview {
@@ -105,6 +106,108 @@ mod platform {
     #[test]
     fn the_dock_icon_is_left_alone_without_a_window() {
         assert_eq!(badge("3"), None);
+    }
+}
+
+/// These need WebView2, but no screen.
+#[cfg(windows)]
+mod webview {
+    use crate::webview::{Act, App, Error, Follow, Happened, Program, Request, Response, Window, hotkey, quit, run};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::mpsc::{Sender, channel};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::thread;
+
+    /// The tests share a process, in which one program runs at a time.
+    fn turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    const APP: App<'static> =
+        App { title: "none", visible: false, scheme: "app", url: "app://localhost/", follow: |_, _| Follow::Refuse };
+
+    /// Does what the closure says when it is asked what to do next, and sends the windows that it hears are closed.
+    struct Asked<F>(F, Option<Sender<u64>>);
+
+    impl<F: FnMut() -> Option<(u64, Act)>> Program for Asked<F> {
+        fn serve(&mut self, _: u64, _: &Request<'_>) -> Response {
+            Response { status: 200, content_type: String::new(), body: Vec::new() }
+        }
+
+        fn happened(&mut self, window: u64, what: Happened) {
+            if let (Happened::Closed, Some(closed)) = (what, &self.1) {
+                closed.send(window).expect("the test waits");
+            }
+        }
+
+        fn chosen(&mut self, _: u64) {}
+
+        fn pressed(&mut self, _: u64) {}
+
+        fn refused(&mut self, _: u64, _: hotkey::Refusal) {}
+
+        fn next(&mut self) -> Option<(u64, Act)> {
+            (self.0)()
+        }
+    }
+
+    /// Without a window, `run` ends by itself.
+    fn run_without_a_window() -> Result<(), Error> {
+        run(&APP, Box::new(Asked(|| None, None)))
+    }
+
+    fn unseen(parent: Option<u64>) -> Act {
+        let (title, size, min_size) = (String::new(), (200.0, 100.0), (1.0, 1.0));
+        Act::Open(Window { title, size, min_size, resizable: true, title_bar: true, visible: false, parent })
+    }
+
+    #[test]
+    fn one_program_runs_at_a_time_whatever_the_thread() {
+        let _turn = turn();
+        for _ in 0..2 {
+            let (answer, second) = channel();
+            let ask = move || {
+                let result = thread::spawn(run_without_a_window).join().expect("the second run panicked");
+                answer.send(result).expect("the test waits");
+                None
+            };
+            assert_eq!(run(&APP, Box::new(Asked(ask, None))), Ok(()));
+            assert_eq!(second.recv(), Ok(Err(Error::AlreadyRunning)));
+        }
+    }
+
+    /// Without `keep_classes`, WebView2 ends the process here.
+    #[test]
+    fn a_program_runs_after_the_thread_of_the_last_one_has_ended() {
+        let _turn = turn();
+        for _ in 0..3 {
+            assert_eq!(thread::spawn(run_without_a_window).join().expect("no panic"), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_program_that_panics_does_not_keep_the_next_one_from_running() {
+        let _turn = turn();
+        let mut to_do = vec![(1, unseen(None))];
+        let ask = move || Some(to_do.pop().expect("the test's own panic"));
+        assert!(catch_unwind(AssertUnwindSafe(|| run(&APP, Box::new(Asked(ask, None))))).is_err());
+        assert_eq!(run_without_a_window(), Ok(()));
+        assert_eq!(thread::spawn(run_without_a_window).join().expect("no panic is left"), Ok(()));
+    }
+
+    /// As on macOS. Windows itself closes a child with its parent.
+    #[test]
+    fn quit_closes_a_window_and_its_child_without_telling_the_program() {
+        let _turn = turn();
+        let (closed, heard) = channel();
+        let mut to_do = vec![(2, unseen(Some(1))), (1, unseen(None))];
+        let ask = move || to_do.pop().or_else(|| {
+            quit();
+            None
+        });
+        assert_eq!(run(&APP, Box::new(Asked(ask, Some(closed)))), Ok(()));
+        assert_eq!(heard.iter().collect::<Vec<_>>(), []);
     }
 }
 

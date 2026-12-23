@@ -262,6 +262,47 @@ fn a_display_name_is_encoded_but_the_address_stays_as_is() {
 }
 
 #[test]
+fn a_quoted_display_name_is_encoded_without_its_syntax() {
+    let cases = [
+        (
+            "\"M\u{fc}ller, J\u{f6}rg\" <j@example.com>",
+            "From: =?UTF-8?B?TcO8bGxlciwgSsO2cmc=?= <j@example.com>\r\n",
+        ),
+        (
+            "\"J\u{f6}rg \\\"The Boss\\\" \\\\ M\u{fc}ller\" <j@example.com>",
+            "From: =?UTF-8?B?SsO2cmcgIlRoZSBCb3NzIiBcIE3DvGxsZXI=?= <j@example.com>\r\n",
+        ),
+        (
+            "\"J\u{f6}rg\" M\u{fc}ller <j@example.com>",
+            "From: =?UTF-8?B?SsO2cmcgTcO8bGxlcg==?= <j@example.com>\r\n",
+        ),
+        (
+            "\"Alice\" <alice@example.com>",
+            "From: \"Alice\" <alice@example.com>\r\n",
+        ),
+        (
+            "AC\\DC \"J\u{f6}rg\" <j@example.com>",
+            "From: =?UTF-8?B?QUNcREMgSsO2cmc=?= <j@example.com>\r\n",
+        ),
+    ];
+    for (from, expected) in cases {
+        let mut msg = basic_message();
+        msg.from = from.to_string();
+        let text = String::from_utf8(msg.build().unwrap()).unwrap();
+        assert!(text.contains(expected), "got: {text}");
+    }
+
+    let mut msg = basic_message();
+    msg.to = vec![
+        "\"M\u{fc}ller, J\u{f6}rg\" <j@example.com>".to_string(),
+        "J\u{f6}rg <jorg@example.com>".to_string(),
+    ];
+    let text = String::from_utf8(msg.build().unwrap()).unwrap();
+    let expected = "To: =?UTF-8?B?TcO8bGxlciwgSsO2cmc=?= <j@example.com>, =?UTF-8?B?SsO2cmc=?= <jorg@example.com>\r\n";
+    assert!(text.contains(expected), "got: {text}");
+}
+
+#[test]
 fn a_non_ascii_addr_spec_is_refused_not_encoded() {
     // RFC 2047 section 5: an encoded-word MUST NOT appear in an
     // addr-spec. A non-ASCII address therefore cannot be written as
