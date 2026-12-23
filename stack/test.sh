@@ -91,7 +91,7 @@ CRATES=(
   "deploy:deploy:"
   "publish-site:publish_site:crypto,tls,x509,client,object_store,files,assets,datetime"
   "aws:aws:json,crypto,client,object_store,datetime"
-  "cloud-db:cloud_db:json,crypto,client,object_store,datetime,aws"
+  "cloud-db:cloud_db:json,crypto,client,object_store,datetime,aws,google_storage"
   "cloud-jobs:cloud_jobs:http,json,crypto,session,client,object_store,datetime,no_panic,auth,aws"
   "cbindgen:cbindgen:"
   "serverless:serverless:http,json,server,client"

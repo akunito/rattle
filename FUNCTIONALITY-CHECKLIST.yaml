@@ -4053,9 +4053,13 @@ rows:
     area: cloud
     feature: "Document and key-value databases of the clouds"
     rust: "the cloud SDKs"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1429
-    reason: "DynamoDB only (`stack/cloud-db`). Firestore and Cosmos DB are missing."
+    origin: fork
+    evidence: [stack/cloud-db/src/dynamodb.rs, stack/cloud-db/src/firestore.rs, stack/cloud-db/src/cosmos.rs]
+    test_file: stack/cloud-db/src/tests/firestore.rs
+    test_name: a_write_fails_when_the_document_changed_meanwhile
+    achieved_at: 2026-12-23
   - id: infra-warehouse
     area: cloud
     feature: "Data warehouses: load rows and run queries"
