@@ -47,6 +47,19 @@ class SameAsCi(unittest.TestCase):
             if not path.endswith("/"):
                 self.assertIn(path, here)
 
+    def test_the_browser_tests_of_ci_run_here(self):
+        self.assertIn("stack_browser.py $TESTS", self.jobs["stack"])
+        for files, wanted in ((["stack/test.sh"], ["app/test.py", "ui-web/test.py", "ui-web/test_lazy.py"]),
+                              (["stack/ui-pwa/src/lib.rs"], ["ui-pwa/test.py"]), (["stack/postgres/src/lib.rs"], [])):
+            steps = [s.cmd for s in C.stack_steps(files, "BASE") if s.name == "browser tests"]
+            self.assertEqual(len(steps), 1 if wanted else 0, files)
+            for test in wanted:
+                self.assertIn(test, steps[0])
+        # A changed runner is tried out before a pull request asks CI to use it.
+        for own in ("stack_scope.py", "stack_browser.py"):
+            names = [s.name for s in C.steps_for([".github/scripts/" + own], "BASE", "UP")]
+            self.assertIn("browser tests", names)
+
 
 class Scope(unittest.TestCase):
     def names(self, *files, **kw):
