@@ -370,11 +370,16 @@ fn malformed_snapshots_do_not_start_an_app() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod frames;
 mod geo;
 mod js;
 mod notify;
+mod print;
+mod share;
 mod stream;
 mod typed;
+mod vibrate;
+mod workers;
 
 struct Chatty;
 impl App for Chatty {
