@@ -270,9 +270,8 @@ fn an_error_does_not_show_the_address_with_the_secret() {
     let (provider, mut sign_in) = facebook();
     provider.set(|b| b.token = Some((500, "")));
     let mut errors = vec![no(signed_in(&provider, &sign_in))];
-    // Nobody listens there.
-    let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    sign_in.flow.document.token_endpoint = format!("https://{free}/token");
+    // Nobody listens there, and the system gives port 1 to no other test.
+    sign_in.flow.document.token_endpoint = "https://127.0.0.1:1/token".into();
     errors.push(no(signed_in(&provider, &sign_in)));
     assert!(matches!(errors[1], Error::Http(_)));
     for error in errors {
