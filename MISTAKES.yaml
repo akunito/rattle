@@ -37,9 +37,6 @@ enforcement:
   - test:.github/scripts/test_ci_queue.py::test_the_gates_that_the_sweep_knows_are_those_our_workflows_start_on_a_branch
   branch-switched-under-a-running-land:
   - gate:tools/maintainer/land-pr.sh
-  - test:.github/scripts/test_tracked_binaries.py::test_a_staged_build_output_fails_and_is_named
-  - test:.github/scripts/test_tracked_binaries.py::test_a_large_executable_is_refused
-  - gate:.github/scripts/tracked_binaries.py
   build-output-committed:
   - test:.github/scripts/test_tracked_binaries.py::test_a_staged_build_output_fails_and_is_named
   - test:.github/scripts/test_tracked_binaries.py::test_a_large_executable_is_refused
@@ -247,9 +244,6 @@ enforcement:
   - gate:.github/scripts/support_matrix.py
   - test:.github/scripts/test_support_matrix.py::test_the_site_has_text_and_the_readme_only_drawings
   - test:.github/scripts/test_support_matrix.py::test_a_drawing_shrinks_with_the_page_and_holds_its_words
-  - test:.github/scripts/test_reference_mounts.py::test_a_new_parser_case_without_its_copy_is_refused
-  - gate:rattle/reference/mounts/generate.sh
-  - workflow:.github/workflows/antt.yml
   reference-copy-stale:
   - test:.github/scripts/test_reference_mounts.py::test_a_new_parser_case_without_its_copy_is_refused
   - gate:rattle/reference/mounts/generate.sh
@@ -296,11 +290,6 @@ enforcement:
   - test:.github/scripts/test_support_matrix.py::test_the_site_table_stays_a_grid_on_a_phone
   socket-timeout-per-wait:
   - test:stack/postgres/src/tests.rs::a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline
-  - test:.github/scripts/test_stack_scope.py::test_a_crate_change_reaches_every_crate_built_on_it
-  - test:.github/scripts/test_stack_scope.py::test_every_real_control_is_in_scope_when_its_planted_file_changes
-  - test:.github/scripts/test_stack_scope.py::test_antt_yml_feeds_the_stack_job_from_the_scope
-  - test:.github/scripts/test_ci_queue.py::test_a_pull_request_runs_only_the_controls_its_crates_can_break
-  - gate:.github/scripts/stack_scope.py
   stack-controls-run-whole-on-every-pr:
   - test:.github/scripts/test_stack_scope.py::test_a_crate_change_reaches_every_crate_built_on_it
   - test:.github/scripts/test_stack_scope.py::test_every_real_control_is_in_scope_when_its_planted_file_changes
@@ -363,8 +352,6 @@ enforcement:
   workflow-group-not-stopped:
   - gate:tools/hooks/pre-push
   - test:.github/scripts/test_pr_closed.py::test_each_group_is_stopped
-  - workflow:.github/workflows/antt.yml
-  - gate:tools/hooks/pre-commit
   workflow-lint-only-in-ci:
   - workflow:.github/workflows/antt.yml::actionlint
   - gate:tools/hooks/pre-commit
