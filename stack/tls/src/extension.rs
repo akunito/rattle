@@ -48,6 +48,8 @@ pub mod types {
     pub const COOKIE: u16 = 44;
     pub const PSK_KEY_EXCHANGE_MODES: u16 = 45;
     pub const KEY_SHARE: u16 = 51;
+    /// RFC 9001 section 8.2.
+    pub const QUIC_TRANSPORT_PARAMETERS: u16 = 57;
 }
 
 /// One extension: its type and the bytes of its `extension_data`.
