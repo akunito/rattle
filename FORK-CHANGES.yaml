@@ -764,3 +764,6 @@ files:
   - {"path": "rattle/library/std/specs/Allows.antt", "change": "edited", "why": "The timed waits of the plain `Condvar` read the clock (#1356)"}
   - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Reject a leading plus in size arguments, as antt check does"}
   - {"path": "antt/crates/antt-core/tests/core/honest.rs", "change": "edited", "why": "Check that all three size options reject a leading plus with exit status 2"}
+  - {"path": "rattle/tests/language/long_tuples/src/main.rt", "change": "edited", "why": "The default of a tuple is that of one with twelve fields, the most that has `Default` (#1493)"}
+  - {"path": "rattle/tests/language/long_tuples/stdout", "change": "edited", "why": "The output of that line (#1493)"}
+  - {"path": "rattle/tests/library/net/BUILD.bazel", "change": "edited", "why": "The test `unix_sockets`: listeners and datagrams named by paths (#1493)"}

@@ -80,7 +80,7 @@ The SHA-256 of `crypto` is proved: Rattle proves it equal to FIPS 180-4, and `cd
 
 ## Packing and publishing a crate
 
-A stack crate that uses no other stack crate can be a package of [the package index](../rfcs/0000-package-index.md). Its folder holds two small files beside `src/`:
+A stack crate that uses no other stack crate can be a package of [the package index](../rfcs/0554-package-index.md). Its folder holds two small files beside `src/`:
 
 | File | What it says |
 |---|---|

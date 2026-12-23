@@ -186,7 +186,7 @@ rows:
     rust: "build.rs"
     openrattle: "No"
     issue: 232
-    reason: "REFERENCE.md lists build scripts as missing; tied to the package manager design (rfcs/0000-packages.md)."
+    reason: "REFERENCE.md lists build scripts as missing; tied to the package manager design (rfcs/0157-packages.md)."
   - id: lang-ffi-c
     area: language
     feature: "Call C functions, and be called from C"
@@ -235,7 +235,7 @@ rows:
     rust: "rustc_codegen_llvm; rustc --target <triple>"
     openrattle: "No"
     issue: 779
-    reason: "RFC rfcs/0000-llvm-backend.md; step L1 (integer subset on x86-64 Linux, checked against the proved backend) is next."
+    reason: "RFC rfcs/0787-llvm-backend.md; step L1 (integer subset on x86-64 Linux, checked against the proved backend) is next."
     done_steps: [the written design]
     open_steps: [L1 integers on x86-64 Linux, L2 memory and structs, L3 ARM64 and RISC-V Linux, L4 macOS, L5 iOS, L6 Android, L7 WebAssembly, L8 Windows, L9 the compiler itself on macOS and Windows]
   - id: compiler-prebuilt-release
@@ -308,12 +308,10 @@ rows:
     area: compiler
     feature: "Compile only the parts of a crate that changed"
     rust: "rustc's incremental compilation, codegen units"
-    openrattle: "No"
-    evidence: [rattle/compiler/backend/codegen/src/separate.rt]
-    issue: 1493
-    reason: "The code generator can compile part of a crate for an unproved build; no CI job tests that, and no theorem relies on it."
-    done_steps: [code generation for a part of a crate]
-    open_steps: [a CI job that tests it]
+    openrattle: "Yes"
+    origin: upstream
+    evidence: [rattle/compiler/backend/codegen/src/separate.rt, rattle/tests/unproved/run.sh, .github/workflows/rattle-programs.yml]
+    achieved_at: 2026-12-23
   - id: compiler-stack-overflow-message
     area: compiler
     feature: "A stack overflow prints a message instead of a bare trap"
@@ -797,9 +795,9 @@ rows:
     rust: "Rust UI libraries: desktop renderers"
     openrattle: "No"
     issue: 261
-    reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows and Linux are missing."
-    done_steps: [macOS - a native window, macOS - a test drives a real window]
-    open_steps: [Windows - a native window, Windows - a test drives a real window, Linux - a native window, Linux - a test drives a real window]
+    reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows has the window too, without menus, shortcuts, pictures and the calls that change a window (stack/ui-desktop/README.md), and stack/ui-desktop/click.py clicks in a real one. Linux is missing."
+    done_steps: [macOS - a native window, macOS - a test drives a real window, Windows - a native window, Windows - a test drives a real window]
+    open_steps: [Linux - a native window, Linux - a test drives a real window]
   - id: ui-mobile-renderer
     area: frontend
     feature: "A mobile renderer for iOS and Android"
@@ -1674,7 +1672,7 @@ rows:
     test_file: stack/auth/src/tests.rs
     test_name: the_hs256_example_of_rfc_7515_verifies
     issue: 278
-    reason: "Passwords use PBKDF2-HMAC-SHA-256 (RFC 8018), not Argon2; tokens are HS256 only until the signatures of rfcs/0000-https.md land."
+    reason: "Passwords use PBKDF2-HMAC-SHA-256 (RFC 8018), not Argon2; tokens are HS256 only until the signatures of rfcs/0398-https.md land."
     achieved_at: 2026-12-20
   - id: server-graceful-shutdown
     area: backend
@@ -2053,7 +2051,7 @@ rows:
     rust: "PyO3, maturin"
     openrattle: "No"
     issue: 302
-    reason: "Designed in rfcs/0000-python-interop.md; needs repr(C)."
+    reason: "Designed in rfcs/0075-python-interop.md; needs repr(C)."
     done_steps: [the written design]
     open_steps: [C layout for structs, an extension module, a wheel]
   - id: python-pytorch-ops
@@ -2085,10 +2083,10 @@ rows:
     rust: "edition in Cargo.toml, rustc --edition"
     openrattle: "No"
     evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel]
-    issue: 1493
-    reason: "An older edition changes only when temporaries are dropped (rattle/tests/dialect/README.md, Older editions); its paths, preludes and closures follow 2024, and no CI job runs the test."
-    done_steps: [the drop order of temporaries with a test program]
-    open_steps: [the other differences between editions, a CI job that runs the test]
+    issue: 1500
+    reason: "An older edition changes only when temporaries are dropped (rattle/tests/dialect/README.md, Older editions); its paths, preludes and closures follow 2024."
+    done_steps: [the drop order of temporaries with a test program that CI runs]
+    open_steps: [the other differences between editions]
   - id: lang-type-aliases
     area: language
     feature: "Type aliases"
@@ -2782,12 +2780,10 @@ rows:
     area: library
     feature: "Unix domain sockets: streams, listeners and datagrams"
     rust: "std::os::unix::net"
-    openrattle: "No"
-    evidence: [rattle/library/std/src/os/unix/net.rt, rattle/tests/library/net/sockets.rt]
-    issue: 1493
-    reason: "The types are there, but no CI job runs rattle/tests/library/net."
-    done_steps: [streams and listeners and datagrams in std, a test program that uses a stream pair]
-    open_steps: [a CI job that runs the test]
+    openrattle: "Yes"
+    origin: upstream
+    evidence: [rattle/library/std/src/os/unix/net.rt, rattle/tests/library/net/unix_sockets.rs, .github/workflows/rattle-programs.yml]
+    achieved_at: 2026-12-23
   - id: lib-fs-directories-metadata
     area: library
     feature: "Directories, metadata, permissions, symlinks and canonical paths"
@@ -4283,7 +4279,7 @@ rows:
     rust: "Rust GPU and Python crates"
     openrattle: "No"
     issue: 22
-    reason: "Planned as stack/gpu; see rfcs/0000-ptx-backend.md."
+    reason: "Planned as stack/gpu; see rfcs/0993-ptx-backend.md."
   - id: compute-profilers
     area: compute
     feature: "Rattle kernels show up in the chip maker's profiler"

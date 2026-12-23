@@ -1,6 +1,6 @@
 # rattle-tls
 
-TLS 1.3 ([RFC 9846](https://www.rfc-editor.org/rfc/rfc9846), which obsoletes RFC 8446) for the Rattle back end, as pure code with no input or output. Two halves: the formats (records, handshake messages, the `ClientHello` that a server reads, the messages that it writes, and alerts: bytes in, values out, and values in, bytes out), and the keys (the key schedule and the protection of records for `TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256`). Step 6 of [the HTTPS plan](../../rfcs/0000-https.md) and the first half of step 7 (key schedule and record protection), the tested half.
+TLS 1.3 ([RFC 9846](https://www.rfc-editor.org/rfc/rfc9846), which obsoletes RFC 8446) for the Rattle back end, as pure code with no input or output. Two halves: the formats (records, handshake messages, the `ClientHello` that a server reads, the messages that it writes, and alerts: bytes in, values out, and values in, bytes out), and the keys (the key schedule and the protection of records for `TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256`). Step 6 of [the HTTPS plan](../../rfcs/0398-https.md) and the first half of step 7 (key schedule and record protection), the tested half.
 
 ## Read this first
 
