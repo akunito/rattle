@@ -5,8 +5,8 @@
 //! Owns: the authorization URL with its percent-encoding, the PKCE
 //! verifier and its S256 challenge (the plain method is never offered),
 //! the state value, the OpenID Connect nonce, the check of the redirect back, the token request
-//! body for a code and for a refresh token, and the reading of the token
-//! and error responses.
+//! body for a code and for a refresh token, the request that gives a token back,
+//! and the reading of the token and error responses.
 //! Never absorbs: the check of an ID token, the network, the storage of the verifier and the state
 //! between the two requests, and the HTTP client.
 //!
@@ -50,6 +50,8 @@ pub enum Refused {
     Endpoint,
     /// A value is longer than its limit.
     TooLong,
+    /// An extra parameter that the request writes itself, or that is there twice.
+    Parameter,
 }
 
 /// Why the redirect back was refused.
@@ -184,13 +186,17 @@ pub struct AuthorizationRequest<'a> {
     pub scope: Option<&'a str>,
     /// The state value, checked when the person comes back.
     pub state: &'a State,
-    /// The PKCE verifier; its S256 challenge goes in the request.
-    pub verifier: &'a Verifier,
+    /// The PKCE verifier; its S256 challenge goes in the request. `None` only for a server that takes no PKCE from
+    /// this kind of app: a code that leaked is then as good in a thief's hands as in the person's.
+    pub verifier: Option<&'a Verifier>,
     /// The resource (audience) the token is for (RFC 8707).
     pub resource: Option<&'a str>,
     /// The nonce of an OpenID Connect sign-in, whose `scope` holds `openid`.
     /// `None` for plain OAuth.
     pub nonce: Option<&'a Nonce>,
+    /// More parameters, for what one server wants: `&[("response_mode", "form_post")]`. One of the names above
+    /// is refused, whether or not it is used.
+    pub extra: &'a [(&'a str, &'a str)],
 }
 
 /// `text` with every byte but a letter, a digit, `-`, `.`, `_` and `~`
@@ -330,15 +336,25 @@ pub fn authorization_url(endpoint: &str, request: &AuthorizationRequest) -> Resu
         params.push(("scope", percent_encode(scope)));
     }
     params.push(("state", percent_encode(request.state.as_str())));
-    params.push(("code_challenge", percent_encode(&request.verifier.challenge_s256())));
-    params.push(("code_challenge_method", "S256".to_string()));
+    if let Some(verifier) = request.verifier {
+        params.push(("code_challenge", percent_encode(&verifier.challenge_s256())));
+        params.push(("code_challenge_method", "S256".to_string()));
+    }
     if let Some(resource) = request.resource {
         params.push(("resource", percent_encode(resource)));
     }
     if let Some(nonce) = request.nonce {
         params.push(("nonce", percent_encode(nonce.as_str())));
     }
-    let query = params.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&");
+    for &(name, value) in request.extra {
+        check_value(name)?;
+        check_value(value)?;
+        if ["scope", "code_challenge", "code_challenge_method", "resource", "nonce"].contains(&name) || params.iter().any(|(taken, _)| *taken == name) {
+            return Err(Refused::Parameter);
+        }
+        params.push((name, percent_encode(value)));
+    }
+    let query = params.iter().map(|(k, v)| format!("{}={v}", percent_encode(k))).collect::<Vec<_>>().join("&");
     Ok(format!("{endpoint}?{query}"))
 }
 
@@ -402,15 +418,23 @@ pub fn check_redirect(
     }
 }
 
+/// Another parameter of the redirect back, such as Apple's `user`. Ask only
+/// after `check_redirect` took the same text. No signature covers it: whoever
+/// holds the browser can write anything there.
+pub fn redirect_parameter(query: &str, name: &str) -> Option<String> {
+    parse_query(query).ok()?.into_iter().find(|(key, _)| key == name).map(|(_, value)| value)
+}
+
 /// The body of the token request for a code (RFC 6749 section 4.1.3,
 /// RFC 7636 section 4.5), as `application/x-www-form-urlencoded`. The
 /// client secret goes in the body when there is one; the caller may
-/// prefer the `Authorization` header instead and pass `None`.
+/// prefer the `Authorization` header instead and pass `None`. The verifier is
+/// the one whose challenge went in the authorization request, if one did.
 pub fn code_request_body(
     code: &str,
     client_id: &str,
     redirect_uri: &str,
-    verifier: &Verifier,
+    verifier: Option<&Verifier>,
     client_secret: Option<&str>,
 ) -> Result<String, Refused> {
     check_value(code)?;
@@ -424,8 +448,10 @@ pub fn code_request_body(
         ("code", percent_encode(code)),
         ("redirect_uri", percent_encode(redirect_uri)),
         ("client_id", percent_encode(client_id)),
-        ("code_verifier", percent_encode(verifier.as_str())),
     ];
+    if let Some(verifier) = verifier {
+        params.push(("code_verifier", percent_encode(verifier.as_str())));
+    }
     if let Some(secret) = client_secret {
         params.push(("client_secret", percent_encode(secret)));
     }
@@ -453,6 +479,37 @@ pub fn refresh_request_body(
         params.push(("client_secret", percent_encode(secret)));
     }
     Ok(encode_form(&params))
+}
+
+/// The body of the request that gives a token back (RFC 7009 section 2.1), as
+/// `application/x-www-form-urlencoded`. It takes a refresh token or an access
+/// token and does not say which: that would be a hint, and the server has to
+/// find the token without one.
+pub fn revocation_request_body(token: &str, client_id: &str, client_secret: Option<&str>) -> Result<String, Refused> {
+    check_value(token)?;
+    check_value(client_id)?;
+    let mut params: Vec<(&str, String)> = vec![("token", percent_encode(token)), ("client_id", percent_encode(client_id))];
+    if let Some(secret) = client_secret {
+        check_value(secret)?;
+        params.push(("client_secret", percent_encode(secret)));
+    }
+    Ok(encode_form(&params))
+}
+
+/// The `Authorization` value of a client that names itself with HTTP Basic
+/// (RFC 6749 section 2.3.1): both parts are percent-encoded first, so a `:`
+/// in the id cannot move the border between the two. Pass `None` as the
+/// secret of the request body then.
+pub fn basic_authorization(client_id: &str, client_secret: &str) -> Result<String, Refused> {
+    check_value(client_id)?;
+    check_value(client_secret)?;
+    let pair = format!("{}:{}", percent_encode(client_id), percent_encode(client_secret));
+    // The same letters as base64url, but for two of them and the padding.
+    let mut text = base64url::encode(pair.as_bytes()).replace('-', "+").replace('_', "/");
+    while text.len() % 4 != 0 {
+        text.push('=');
+    }
+    Ok(format!("Basic {text}"))
 }
 
 fn encode_form(params: &[(&str, String)]) -> String {
@@ -532,6 +589,16 @@ fn optional_u64(value: &Value, name: &str) -> Result<Option<u64>, ReadRefused> {
 /// non-negative number, and `refresh_token`, `scope` and `id_token` strings
 /// when present. Anything missing or of the wrong type is refused.
 pub fn parse_token_response(body: &str) -> Result<Token, ReadRefused> {
+    read_token(body, None)
+}
+
+/// The same for a server whose own pages show an answer without `token_type`, which RFC 6749 requires: a missing one
+/// is `Bearer`. One that is there and no text is still refused.
+pub fn parse_bearer_response(body: &str) -> Result<Token, ReadRefused> {
+    read_token(body, Some("Bearer"))
+}
+
+fn read_token(body: &str, missing_type: Option<&str>) -> Result<Token, ReadRefused> {
     if body.len() > MAX_BODY {
         return Err(ReadRefused::TooLong);
     }
@@ -541,7 +608,10 @@ pub fn parse_token_response(body: &str) -> Result<Token, ReadRefused> {
     }
     Ok(Token {
         access_token: required_string(&value, "access_token")?,
-        token_type: required_string(&value, "token_type")?,
+        token_type: match (value.get("token_type"), missing_type) {
+            (None, Some(missing)) => missing.to_string(),
+            _ => required_string(&value, "token_type")?,
+        },
         expires_in: optional_u64(&value, "expires_in")?,
         refresh_token: optional_string(&value, "refresh_token")?,
         scope: optional_string(&value, "scope")?,

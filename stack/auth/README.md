@@ -10,12 +10,12 @@ Password hashes, bearer tokens, passkeys, one-time codes, recovery codes and the
 | `jwk` | `KeySet::from_json(text)` reads the public keys a sign-in provider publishes at its `jwks_uri` (RFC 7517) |
 | `id_token` | `verify(&keys, id_token, now, &Expected::new(issuer, client_id, nonce))` checks an OpenID Connect ID token signed with RS256 or ES256 and gives its `subject()` and claims |
 | `providers` | Addresses, scopes and quirks of Google, Apple, Microsoft, GitHub, Facebook, Amazon, X, Discord, LinkedIn and GitLab, each with a link to the provider's own page; `Profile::subject(body)`; `steam_id(claimed_id)` |
-| `discovery` | `url(issuer)` and `read(text, issuer)`: the same settings for any OpenID Connect provider, from its discovery document |
+| `discovery` | `url(issuer)` and `read(text, issuer)`: the same settings for any OpenID Connect provider, from its discovery document. [`openid`](../openid/README.md) makes the requests and joins these parts into a sign-in |
 | `passkey` | `register(client_data, attestation_object, &expected)` gives the `Credential` to store; `sign_in(&credential, client_data, authenticator_data, signature, &expected)` checks a sign-in with it (WebAuthn Level 3) |
 | `otp` | `Totp::default().verify(&secret, code, now, DEFAULT_WINDOW, last_step)` checks a TOTP code (RFC 6238); `hotp`, `hotp_verify` (RFC 4226); `generate_secret(len)`; `uri(issuer, account, &secret, &totp)` writes the `otpauth://totp/` link of a QR code |
 | `base32` | `encode(bytes)` and `decode(text)`: RFC 4648 without padding, the secret as an app shows it |
 | `recovery` | `generate(n)` makes `n` single-use codes (`CODE_CHARS` base32 characters spelling `CODE_BYTES` random bytes, 80 bits) from the OS random source and gives back the codes to show once and the `$recovery-sha256$` texts to store; `seal(code, &salt)` writes the stored text of a code; `verify(code, &stored)` checks a typed code against the stored texts and says which entry matched |
-| `oauth` | The client side of OAuth 2.0 authorization code with PKCE (RFC 6749 section 4.1, RFC 7636, RFC 8707, RFC 9207, and the nonce and ID token of OpenID Connect): `authorization_url` builds the URL with percent-encoding, `Verifier` and `State` are made from random bytes (only the S256 challenge, never plain), `check_redirect` compares the state in constant time, `code_request_body` and `refresh_request_body` build the token request, and `parse_token_response` and `parse_error_response` read the answers with `json` |
+| `oauth` | The client side of OAuth 2.0 authorization code with PKCE (RFC 6749 section 4.1, RFC 7636, RFC 8707, RFC 9207, and the nonce and ID token of OpenID Connect): `authorization_url` builds the URL with percent-encoding, `Verifier` and `State` are made from random bytes (only the S256 challenge, never plain), `check_redirect` compares the state in constant time, `code_request_body` and `refresh_request_body` build the token request, `revocation_request_body` the one that gives a token back (RFC 7009), and `parse_token_response` and `parse_error_response` read the answers with `json` |
 
 ```rust
 // sign up: a 16-byte salt from the OS
@@ -62,7 +62,7 @@ match id_token::verify(&keys, &id_token, now, &expected) {
 | Google | ID token | Two spellings of the issuer |
 | Apple | ID token | The answer comes as a cross-site POST; the secret is a JWT you sign; the name comes once |
 | Microsoft | ID token | One issuer for each organization (`Issuer::PerTenant`) |
-| LinkedIn | ID token | Guide and discovery document name different issuers |
+| LinkedIn | ID token, or its profile address (`LINKEDIN_PERSON`) | Guide and discovery document name different issuers. No nonce and no PKCE on its pages, and no `token_type` in the answer: `oauth::parse_bearer_response` |
 | GitLab | ID token | Your own server: `discovery` |
 | GitHub | profile | Ask for `Accept: application/json`; send a `User-Agent` |
 | Facebook | profile | The secret goes in the address of a GET; the addresses carry a version that expires |
@@ -191,9 +191,10 @@ let url = oauth::authorization_url("https://server.example.com/authorize", &oaut
     redirect_uri: "https://client.example.com/cb",
     scope: Some("read"),
     state: &state,
-    verifier: &verifier,
+    verifier: Some(&verifier),
     resource: None,                                   // RFC 8707 audience
     nonce: None,                                      // OpenID Connect
+    extra: &[],                                       // what one server wants
 })?;
 // send the person to `url`
 
@@ -201,7 +202,7 @@ let url = oauth::authorization_url("https://server.example.com/authorize", &oaut
 match oauth::check_redirect(&query_from_the_redirect, &state, Some("https://server.example.com/"))? {
     oauth::RedirectResult::Code(code) => {
         // 3. exchange the code at the token endpoint
-        let body = oauth::code_request_body(&code, "my-client", "https://client.example.com/cb", &verifier, None)?;
+        let body = oauth::code_request_body(&code, "my-client", "https://client.example.com/cb", Some(&verifier), None)?;
         // POST `body` to the token endpoint, then:
         let token = oauth::parse_token_response(&response_body)?;
         // use token.access_token; keep token.refresh_token for later

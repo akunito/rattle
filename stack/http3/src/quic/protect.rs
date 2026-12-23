@@ -5,16 +5,20 @@
 //! read between them. Never absorbs which keys to use, when to update them or
 //! how many packets one key may seal; that takes a connection.
 //!
-//! AES-128-GCM and ChaCha20-Poly1305 are here. AES-256-GCM isn't yet, since
-//! its keys come from HKDF with SHA-384, which `crypto` doesn't have.
+//! All three suites of `tls` are here: ChaCha20-Poly1305, AES-128-GCM and
+//! AES-256-GCM. The secret says which one it is for, and with it which hash makes
+//! the keys. Initial packets always have AES-128-GCM.
 
 use super::error::{Discard, ErrorCode, TransportError};
 use super::header::{Header, HeaderError, MAX_NUMBER_LEN, SAMPLE_LEN, TAG_LEN};
 use super::number;
 use super::varint;
 use crypto::aes::Aes;
-use crypto::gcm::Aes128Gcm;
+use crypto::gcm::{Aes128Gcm, Aes256Gcm};
 use crypto::{aead, chacha20, hkdf};
+use tls::quic::Secret;
+
+pub use tls::Suite;
 
 /// The salt of version 1's Initial secrets (RFC 9001 section 5.2).
 const INITIAL_SALT: [u8; 20] = [
@@ -27,16 +31,10 @@ const RETRY_KEY: [u8; 16] =
     [0xbe, 0x0c, 0x69, 0x0b, 0x9f, 0x66, 0x57, 0x5a, 0x1d, 0x76, 0x6b, 0x54, 0xe3, 0x68, 0xc8, 0x4e];
 const RETRY_NONCE: [u8; 12] = [0x46, 0x15, 0x99, 0xd3, 0x5d, 0x63, 0x2b, 0xf2, 0x23, 0x98, 0x25, 0xbb];
 
-/// The cipher that TLS chose. Initial packets always use the first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Suite {
-    Aes128Gcm,
-    ChaCha20Poly1305,
-}
-
 #[derive(Clone)]
 enum Cipher {
-    Aes(Aes128Gcm),
+    Aes128(Aes128Gcm),
+    Aes256(Aes256Gcm),
     ChaCha([u8; 32]),
 }
 
@@ -49,7 +47,7 @@ enum Mask {
 /// The keys of the packets that one side sends at one level.
 #[derive(Clone)]
 pub struct Keys {
-    secret: [u8; 32],
+    secret: Secret,
     cipher: Cipher,
     nonce: [u8; 12],
     mask: Mask,
@@ -120,47 +118,49 @@ pub struct Opened {
 /// sees it can open these packets. They only show that the peer sees it too.
 /// The first is for the client's packets, the second for the server's.
 pub fn initial_keys(client_dcid: &[u8]) -> (Keys, Keys) {
-    let secret = hkdf::extract(&INITIAL_SALT, client_dcid);
-    let keys = |label| Keys::new(Suite::Aes128Gcm, &expand(&secret, label));
-    (keys(b"client in"), keys(b"server in"))
+    let secret = Secret::new(Suite::Aes128Gcm, &hkdf::extract(&INITIAL_SALT, client_dcid));
+    let secret = secret.expect("SHA-256 gives as many bytes as the suite wants");
+    (Keys::new(&secret.derive(b"client in")), Keys::new(&secret.derive(b"server in")))
 }
 
-fn expand<const N: usize>(secret: &[u8; 32], label: &[u8]) -> [u8; N] {
-    let mut out = [0; N];
-    // It fails only for a label, a key or an output of a wrong length, and none here is.
-    hkdf::expand_label(secret, label, b"", &mut out).expect("the lengths are fixed");
-    out
+/// How many packets one key may seal (RFC 9001 section 6.6). For ChaCha20-Poly1305
+/// there is no such limit below the highest packet number.
+pub fn most_sealed(suite: Suite) -> u64 {
+    match suite {
+        Suite::Aes128Gcm | Suite::Aes256Gcm => 1 << 23,
+        Suite::ChaCha20Poly1305 => u64::MAX,
+    }
 }
 
 impl Keys {
     /// From the traffic secret of TLS for this side and level.
-    pub fn new(suite: Suite, secret: &[u8; 32]) -> Keys {
-        let mask = match suite {
-            Suite::Aes128Gcm => Mask::Aes(Aes::new_128(&expand(secret, b"quic hp"))),
-            Suite::ChaCha20Poly1305 => Mask::ChaCha(expand(secret, b"quic hp")),
+    pub fn new(secret: &Secret) -> Keys {
+        let mask = match secret.suite() {
+            Suite::Aes128Gcm => Mask::Aes(Aes::new_128(&secret.expand(b"quic hp"))),
+            Suite::Aes256Gcm => Mask::Aes(Aes::new_256(&secret.expand(b"quic hp"))),
+            Suite::ChaCha20Poly1305 => Mask::ChaCha(secret.expand(b"quic hp")),
         };
-        Keys::with_mask(suite, *secret, mask)
+        Keys::with_mask(secret.clone(), mask)
     }
 
-    fn with_mask(suite: Suite, secret: [u8; 32], mask: Mask) -> Keys {
-        let cipher = match suite {
-            Suite::Aes128Gcm => Cipher::Aes(Aes128Gcm::new(&expand(&secret, b"quic key"))),
-            Suite::ChaCha20Poly1305 => Cipher::ChaCha(expand(&secret, b"quic key")),
+    fn with_mask(secret: Secret, mask: Mask) -> Keys {
+        let cipher = match secret.suite() {
+            Suite::Aes128Gcm => Cipher::Aes128(Aes128Gcm::new(&secret.expand(b"quic key"))),
+            Suite::Aes256Gcm => Cipher::Aes256(Aes256Gcm::new(&secret.expand(b"quic key"))),
+            Suite::ChaCha20Poly1305 => Cipher::ChaCha(secret.expand(b"quic key")),
         };
-        Keys { secret, cipher, nonce: expand(&secret, b"quic iv"), mask }
+        let nonce = secret.expand(b"quic iv");
+        Keys { secret, cipher, nonce, mask }
     }
 
     pub fn suite(&self) -> Suite {
-        match self.cipher {
-            Cipher::Aes(_) => Suite::Aes128Gcm,
-            Cipher::ChaCha(_) => Suite::ChaCha20Poly1305,
-        }
+        self.secret.suite()
     }
 
     /// The keys after a key update (RFC 9001 section 6). Header protection
     /// keeps its key.
     pub fn next(&self) -> Keys {
-        Keys::with_mask(self.suite(), expand(&self.secret, b"quic ku"), self.mask.clone())
+        Keys::with_mask(self.secret.derive(b"quic ku"), self.mask.clone())
     }
 
     /// The nonce of one packet: the number, in the last bytes of the IV.
@@ -214,7 +214,8 @@ impl Keys {
     ) -> Result<Vec<u8>, SealError> {
         let nonce = self.nonce(number);
         let sealed = match &self.cipher {
-            Cipher::Aes(aes) => aes.seal(&nonce, &packet, payload),
+            Cipher::Aes128(aes) => aes.seal(&nonce, &packet, payload),
+            Cipher::Aes256(aes) => aes.seal(&nonce, &packet, payload),
             Cipher::ChaCha(key) => aead::seal(key, &nonce, &packet, payload),
         };
         let number_at = packet.len() - number_len;
@@ -260,7 +261,8 @@ impl Keys {
         let sealed = packet.get(unmasked.header.len()..).ok_or(forged)?;
         let nonce = self.nonce(number);
         let opened = match &self.cipher {
-            Cipher::Aes(aes) => aes.open(&nonce, &unmasked.header, sealed),
+            Cipher::Aes128(aes) => aes.open(&nonce, &unmasked.header, sealed),
+            Cipher::Aes256(aes) => aes.open(&nonce, &unmasked.header, sealed),
             Cipher::ChaCha(key) => aead::open(key, &nonce, &unmasked.header, sealed),
         };
         let payload = opened.map_err(|_| forged)?;
@@ -278,6 +280,11 @@ impl Unmasked {
     /// keys. `None` for the other packets.
     pub fn key_phase(&self) -> Option<bool> {
         (self.header[0] & 0x80 == 0).then_some(self.header[0] & 0x04 != 0)
+    }
+
+    /// The whole packet number, as `Keys::open` takes it. Nothing has proved it yet.
+    pub fn number(&self, largest: Option<u64>) -> u64 {
+        number::restore(self.cut_number, self.number_len, largest)
     }
 }
 
