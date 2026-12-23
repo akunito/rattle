@@ -2090,11 +2090,11 @@ rows:
     feature: "Editions 2015, 2018 and 2021 for .rs files"
     rust: "edition in Cargo.toml, rustc --edition"
     openrattle: "No"
-    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel]
+    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel, rattle/tests/dialect/edition_2018/BUILD.bazel, rattle/tests/dialect/edition_2021/BUILD.bazel, rattle/tests/dialect/expr_2021/BUILD.bazel]
     issue: 1500
-    reason: "An older edition changes only when temporaries are dropped (rattle/tests/dialect/README.md, Older editions); its paths, preludes and closures follow 2024."
-    done_steps: [the drop order of temporaries with a test program that CI runs]
-    open_steps: [the other differences between editions]
+    reason: "The paths of 2015, panic! with a message that is no format string, and c\"a\" as two tokens follow 2024 (rattle/tests/dialect/README.md, Older editions)."
+    done_steps: [the drop order of temporaries, what a closure captures, into_iter on arrays and boxed slices, the traits of the prelude and the type after a panic, each with a test program]
+    open_steps: [the paths of 2015, panic! before 2021, c-string tokens before 2021]
   - id: lang-type-aliases
     area: language
     feature: "Type aliases"
