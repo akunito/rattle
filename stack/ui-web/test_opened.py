@@ -69,6 +69,8 @@ def run(chrome, site):
     visit("/note/7?from=mail#top", "Note 7 | 1 /note/7?from=mail#top Ok(())", "the page opens at its route")
     visit("/nowhere", "Home | 1 /nowhere Err(Unknown)", "a page the app does not know is refused")
     visit("//evil.test/note/7", "Home | 1 //evil.test/note/7 Err(Unknown)", "so is one that looks like another site")
+    visit("/open?link=web%2Bnotes%3A%2F%2Fnote%2F5", "Note 5 | 1 /open?link=web%2Bnotes%3A%2F%2Fnote%2F5 Ok(())",
+          "a link of the app's scheme, as the browser hands it over")
     visit("/note/3?plain", "Note 3 | 1 /note/3?plain Ok(())", "a browser that installs no apps opens it too")
 
     check(chrome.evaluate("errors.length") == 0, "and nothing fails there")
