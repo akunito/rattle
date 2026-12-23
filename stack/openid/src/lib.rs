@@ -5,7 +5,7 @@
 //! (OpenID Connect Core 1.0, section 3.1: the authorization code flow, always with PKCE). See issue #1408.
 //! `AccountSignIn` does the same at GitHub and Discord, which have no ID token and tell who it is themselves (#1411).
 //! `SteamSignIn` signs people in at Steam, which speaks the older OpenID 2.0, and `SteamApi` checks a game's session
-//! ticket and reads a player's name (#1412).
+//! ticket, reads a player's name (#1412), and sets and reads achievements, stats and scores (#1438).
 //!
 //! Owns: the requests to the provider over `https` (its discovery document, its keys, the change of the code for
 //! tokens, a person's profile, the renewal and the return of a token), the sign-ins that wait for the person to come back, and the cookie that ties each to one browser.
