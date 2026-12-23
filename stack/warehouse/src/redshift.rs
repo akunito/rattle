@@ -541,9 +541,10 @@ fn read(kind: Type, cell: &Json) -> Result<Value, Error> {
 }
 
 /// What went wrong with a call, without anything that was sent.
-fn refused(error: aws::Error) -> Error {
+pub(crate) fn refused(error: aws::Error) -> Error {
     match error {
         aws::Error::BadAddress(why) | aws::Error::BadKey(why) => Error::BadName(why),
+        aws::Error::Role(error) => Error::Role(error),
         aws::Error::Refused(_, word) if word == "AccessDeniedException" => Error::Forbidden,
         aws::Error::Refused(_, word) if word == "ResourceNotFoundException" => Error::NotFound,
         aws::Error::Refused(status, word) => Error::Service(status, word),

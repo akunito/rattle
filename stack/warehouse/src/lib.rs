@@ -37,6 +37,8 @@ pub enum Error {
     BadParameter(&'static str),
     /// No access token could be had.
     NoToken(google_storage::Error),
+    /// The role of this container gave no keys. Nothing was sent.
+    Role(object_store::role::Error),
     /// The service refused the token, and a new one too.
     TokenRefused,
     /// The account may not do this.
@@ -67,6 +69,7 @@ impl fmt::Display for Error {
         match self {
             Error::BadName(why) | Error::BadParameter(why) => f.write_str(why),
             Error::NoToken(why) => write!(f, "{why}"),
+            Error::Role(error) => error.fmt(f),
             Error::TokenRefused => f.write_str("the service refused the access token"),
             Error::Forbidden => f.write_str("the account may not do this"),
             Error::NotFound => f.write_str("no such project, dataset, table or job"),
