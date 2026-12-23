@@ -196,6 +196,17 @@ def read_json(path):
         return json.load(f)
 
 
+def _manifest_json(path):
+    """The JSON object at PATH, or die with the file and what is wrong."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        die("%s is not valid JSON: %s" % (path, e))
+    if type(data) is not dict:
+        die("%s is not a JSON object" % path)
+    return data
+
+
 def crate_names_from_build(root):
     """The crate names a folder's BUILD.bazel declares (rattle_library/binary)."""
     build = root / "BUILD.bazel"
@@ -220,7 +231,7 @@ def package_manifest(folder):
     folder = Path(folder)
     bt = folder / MANIFEST
     if bt.exists():
-        return read_json(bt), False
+        return _manifest_json(bt), False
     rt = folder / "rattle.toml"
     if not rt.exists():
         die("no %s and no rattle.toml in %s — write a %s (a package: its name, version and "
@@ -723,13 +734,7 @@ def _read_root_manifest(folder):
         die("%s is not a folder" % folder)
     path = folder / MANIFEST
     if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            die("%s is not valid JSON: %s" % (path, e))
-        if type(data) is not dict:
-            die("%s is not a JSON object" % path)
-        return data, path
+        return _manifest_json(path), path
     if (folder / "rattle.toml").exists():
         return package_manifest(folder)[0], folder / "rattle.toml"
     die("no %s and no rattle.toml in %s" % (MANIFEST, folder))
@@ -1377,9 +1382,14 @@ def _lock_from_graph(graph, known, comparing):
             requires = {e["name"]: e["req"] for e in node["dependencies"]}
         else:
             old = (known or {}).get(node["name"])
-            # The sha256 fixes the archive, so what it requires is fixed with it.
+            old_source = old.get("source") if old is not None else None
+            # The sha256 fixes the archive, so what it requires is fixed with it: a
+            # moved archive (another url, the same bytes) keeps its entry.
             same = old is not None and old.get("version") == node["version"] \
-                and old.get("source") == node["source"] and node["source"]["kind"] != "path"
+                and type(old_source) is dict \
+                and old_source.get("kind") == node["source"].get("kind") \
+                and old_source.get("kind") != "path" \
+                and old_source.get("sha256") == node["source"].get("sha256")
             if old is not None and (same or comparing) and type(old.get("requires")) is dict:
                 requires = old["requires"]
             else:
@@ -2795,6 +2805,9 @@ class PackageFile:
                 raise Refusal("index-invalid", "%s of the index is not valid: %s"
                               % (where, getattr(error, "detail", error))) from None
             kind = record.get("t") if type(record) is dict else None
+            if kind in ("version", "yank", "unyank") and type(record.get("vers")) is not str:
+                raise Refusal("index-invalid",
+                              "%s of the index is not valid: `vers` has to be text" % where)
             if kind == "owners":
                 self.owners = record.get("github", [])
             elif kind == "version":
@@ -3279,14 +3292,21 @@ def _source(args):
 
 
 def _package_settings(folder):
-    """The [package] table of the folder's rattle.toml, if there is one."""
+    """The [package] table of the folder's rattle.toml, if there is one: the file
+    is read best-effort, but a table that is there and malformed is refused."""
     if folder is None or not (Path(folder) / "rattle.toml").is_file():
         return {}
+    path = Path(folder) / "rattle.toml"
     try:
-        with open(Path(folder) / "rattle.toml", "rb") as f:
-            return tomllib.load(f).get("package", {})
+        with open(path, "rb") as f:
+            t = tomllib.load(f)
     except (tomllib.TOMLDecodeError, OSError):
         return {}
+    pkg = _package_table(t, path)
+    for key in ("license", "description", "repository"):
+        if key in pkg and type(pkg[key]) is not str:
+            die("`package.%s` of %s has to be text" % (key, path))
+    return pkg
 
 
 def refuse_submit_elsewhere(args):
@@ -6908,23 +6928,733 @@ def exit_text(code):
 
 def cmd_run(args):
     job, programs = run_build(args, "run")
-    program = programs[0]
+    end_with(*start_program(job, programs[0], args.rest))
+
+
+def start_program(job, program, rest):
+    """Run a program that `job` built: (its exit status, its path as shown)."""
     shown = os.path.relpath(program) if _same_drive(program) else str(program)
     say("Running", "`%s`" % shown, job.quiet)
     try:
-        proc = subprocess.Popen([str(program)] + list(args.rest))
+        proc = subprocess.Popen([str(program)] + list(rest))
     except OSError as e:
         die("could not start %s: %s" % (program, e))
     while True:
         try:  # Ctrl+C reaches the program as well; it decides what to do, and so do we after it
-            code = proc.wait()
-            break
+            return proc.wait(), shown
         except KeyboardInterrupt:
             continue
+
+
+def end_with(code, shown):
+    """End this command as the program ended that it ran."""
     if code != 0:
         print("error: process didn't exit successfully: `%s` (%s)" % (shown, exit_text(code)),
               file=sys.stderr)
         sys.exit(code if 0 < code < 256 else FAILED)
+
+
+# --- coverage --------------------------------------------------------------
+#
+# The compiler has no coverage counters, and none are asked of it: its code generators are proved, and
+# counters would change what is proved. So `coverage` marks the source. It copies the package's own
+# crates into target/coverage/marked, puts a call before each statement of the copy, on the same line,
+# and builds that copy as `build` does. A mark that runs for the first time adds its number to a file,
+# at once: an abort or `std::process::exit` loses nothing.
+
+_COVER_MODULE = "rattle_coverage_marks"
+_COVER_TOKEN = re.compile(r'''
+    (?P<space>\s+|//[^\n]*)
+  | (?P<comment>/\*)
+  | (?P<raw>(?:b|c)?r(?P<hashes>\#*)")
+  | (?P<text>(?:b|c)?")
+  | (?P<char>b?'(?:\\(?:u\{[^}]*\}|x..|.)|[^\\'\n])')
+  | (?P<life>'\w+)
+  | (?P<word>(?:r\#)?[^\W\d]\w*)
+  | (?P<number>\d\w*(?:\.\d\w*)?)
+  | (?P<sign>::|->|=>|==|!=|<=|>=|&&|\|\||\.\.=|\.\.\.|\.\.|.)
+''', re.X | re.S)
+_COVER_CLAUSES = ("always", "canceled", "panics_only_if", "spec", "total_if")
+_COVER_ITEMS = ("pub", "final", "fn", "struct", "enum", "trait", "impl", "type", "static", "mod",
+                "ghost", "use", "extern")
+# after these words an expression starts, so a brace there opens a block and no struct
+_COVER_BEFORE_VALUE = ("return", "break", "in", "as", "move", "mut", "ref", "else", "async", "unsafe",
+                       "loop", "do", "finally", "const", "dyn", "let", "if", "while", "match", "for")
+_COVER_BLOCK_LIKE = ("if", "match", "while", "loop", "for", "unsafe", "do", "const")
+_COVER_CLOSER = {"(": ")", "[": "]", "{": "}"}
+
+
+class CannotMark(Exception):
+    """The reader below met something that it does not know: that file gets no marks."""
+
+    def __init__(self, line):
+        super().__init__(line)
+        self.line = line
+
+
+def _antt_end(text, start):
+    """Where the "{ .. }" of antt at "start" ends. Its comments and strings are not Rattle's."""
+    depth, i = 0, start
+    while i < len(text):
+        if text.startswith("{-", i):
+            inner, i = 1, i + 2
+            while inner and i < len(text):
+                step = {"{-": 1, "-}": -1}.get(text[i:i + 2], 0)
+                inner, i = inner + step, i + (2 if step else 1)
+            continue
+        c = text[i]
+        if text.startswith("--", i) and (i == start or text[i - 1] in " \n(){}.;,@"):
+            i = text.find("\n", i)
+            if i < 0:
+                break
+        elif c == '"':
+            i += 1
+            while i < len(text) and text[i] not in '"\n':
+                i += 2 if text[i] == "\\" else 1
+        elif c == "\u00ab":
+            while i < len(text) and text[i] not in "\u00bb\n":
+                i += 1
+        elif c == "b" and re.match(r"b'(?:\\.|[^\\'])'", text[i:i + 5]) and text[i - 1] in " \n(){}.;,@":
+            i += 3 if text[i + 2] != "\\" else 4
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    raise CannotMark(text.count("\n", 0, start) + 1)
+
+
+class _Marks:
+    """Finds where the statements of one source file start. It follows the compiler's parser
+    (rattle/compiler/syntax/src/parser) as far as that needs, and knows no types.
+
+    "places": (offset, line) for each statement; "modules": (folders, name, path) of each "mod x;";
+    "arms" and "constant": how many match arms without braces and "const fn"s have no marks."""
+
+    def __init__(self, text, rust=False):  # "rust": a .rs file, which has no contracts and no antt
+        self.text, self.tokens, self.rust = text, [], rust
+        self.places, self.modules = [], []
+        self.arms = self.constant = 0
+        self.at, self.inside = 0, []
+        self.quiet = 0  # above 0 in code that is read and not marked
+        self.scan()
+        try:
+            self.items(None)
+        except RecursionError:
+            raise CannotMark(self.line()) from None
+
+    # tokens: (kind, text, offset)
+    def scan(self):
+        text, i = self.text, 0
+        if text.startswith("#!") and not re.match(r"#!\s*\[", text):
+            i = text.find("\n") if "\n" in text else len(text)
+        nested = 0
+        signature = False  # words such as "always" open a contract only there; elsewhere they are names
+        while i < len(text):
+            found = _COVER_TOKEN.match(text, i)
+            kind, start, i = found.lastgroup, i, found.end()
+            if found.group("raw"):
+                kind = "text"
+                end = text.find('"' + found.group("hashes"), i)
+                i = end + 1 + len(found.group("hashes")) if end >= 0 else -1
+            elif kind == "text":
+                while i < len(text) and text[i] != '"':
+                    i += 2 if text[i] == "\\" else 1
+                i = i + 1 if i < len(text) else -1
+            elif kind == "comment":
+                depth = 1
+                while depth and i < len(text):
+                    step = {"/*": 1, "*/": -1}.get(text[i:i + 2], 0)
+                    depth, i = depth + step, i + (2 if step else 1)
+                if depth:
+                    i = -1
+            if i < 0:
+                raise CannotMark(text.count("\n", 0, start) + 1)
+            if kind in ("space", "comment"):
+                continue
+            word = text[start:i]
+            if word == "{" and not self.rust and self.opens_antt(signature):
+                i = _antt_end(text, start)
+                kind, word = "antt", "{}"
+            elif word in ("fn", "->"):
+                signature = True
+            elif word == "{" or (word == ";" and not nested):  # not the ";" of "[T; N]"
+                signature, nested = False, 0
+            nested = max(nested + {"(": 1, "[": 1, ")": -1, "]": -1}.get(word, 0), 0)
+            self.tokens.append((kind, word, start))
+        self.tokens.append(("end", "", len(text)))
+
+    def opens_antt(self, signature):
+        """Whether the brace after the tokens so far holds antt: "requires {", "ensures * name {",
+        "ghost x: {" and its "= {", "for \"C\" {", "prove! {"."""
+        words = [t[1] for t in self.tokens[-6:]]
+        kinds = [t[0] for t in self.tokens[-6:]]
+        if words[-2:] == ["prove", "!"] or (kinds[-1:] == ["text"] and words[-2:-1] == ["for"]):
+            return True
+        if words[-1:] == [":"] and words[-3:-2] == ["ghost"]:
+            return True
+        if words[-1:] == ["="] and (words[-3:-2] == ["ghost"]
+                                    or (kinds[-2:-1] == ["antt"] and words[-5:-4] == ["ghost"])):
+            return True
+        back = len(words)
+        if back and kinds[-1] == "word" and words[-1] not in _COVER_CLAUSES + ("requires", "ensures", "ghost"):
+            back -= 1
+        if back and words[back - 1] == "*":
+            back -= 1
+        if not back or kinds[back - 1] != "word":
+            return False
+        before = words[back - 2] if back > 1 else ""
+        if words[back - 1] in ("requires", "ensures", "ghost"):
+            return True
+        return signature and words[back - 1] in _COVER_CLAUSES and (before in (")", "}", "{}", ">", ",", "]", "!")
+                                                                    or kinds[back - 2:back - 1] == ["word"])
+
+    def line(self):
+        return self.text.count("\n", 0, self.tokens[self.at][2]) + 1
+
+    def word(self, ahead=0):
+        kind, word, _ = self.tokens[min(self.at + ahead, len(self.tokens) - 1)]
+        return word if kind in ("word", "sign", "antt") else ""
+
+    def kind(self, ahead=0):
+        return self.tokens[min(self.at + ahead, len(self.tokens) - 1)][0]
+
+    def next(self):
+        if self.kind() == "end":
+            raise CannotMark(self.line())
+        self.at += 1
+
+    def expect(self, word):
+        if self.word() != word:
+            raise CannotMark(self.line())
+        self.next()
+
+    def group(self):
+        """Skip "( .. )", "[ .. ]" or "{ .. }", or one other token."""
+        closers = []
+        while True:
+            word = self.word()
+            if word in _COVER_CLOSER:
+                closers.append(_COVER_CLOSER[word])
+            elif word in (")", "]", "}") and (not closers or closers.pop() != word):
+                raise CannotMark(self.line())
+            self.next()
+            if not closers:
+                return
+
+    def angles(self):
+        """Skip "< .. >"."""
+        depth = 0
+        while True:
+            word = self.word()
+            depth += {"<": 1, ">": -1, ">=": -1}.get(word, 0)
+            if word == ">=" and depth == 0:
+                raise CannotMark(self.line())
+            self.group()
+            if depth == 0:
+                return
+
+    def attributes(self):
+        """Skip attributes, and say whether they leave this out of a program (tests), and the file
+        that a "#[path = ..]" names."""
+        left_out, path = False, None
+        while self.word() == "#":
+            start = self.at
+            self.next()
+            if self.word() == "!":
+                self.next()
+            self.group()
+            words = [t[1] for t in self.tokens[start:self.at]]
+            if words[1:] in (["[", "test", "]"], ["[", "cfg", "(", "test", ")", "]"]):
+                left_out = True
+            if words[1:4] == ["[", "path", "="]:
+                path = words[4].strip('"')
+        return left_out, path
+
+    # items
+    def items(self, closer):
+        while self.kind() != "end" and self.word() != closer:
+            if self.word() == "}":
+                raise CannotMark(self.line())
+            self.item()
+        if closer is not None:
+            self.expect(closer)
+
+    def item(self):
+        left_out, path = self.attributes()
+        if self.word() == "}" or self.kind() == "end":
+            return
+        self.quiet += left_out
+        try:
+            self.declaration(path)
+        finally:
+            self.quiet -= left_out
+
+    def declaration(self, path):
+        constant = assembly = False
+        while True:
+            word = self.word()
+            if word == "pub":
+                self.next()
+                if self.word() == "(":
+                    self.group()
+            elif word == "const" and self.word(1) in ("fn", "async", "unsafe", "extern"):
+                constant = True
+                self.next()
+            elif word == "asm" and self.word(1) == "fn":
+                assembly = True
+                self.next()
+            elif word in ("final", "async", "unsafe") or (word == "safe" and self.word(1) in ("fn", "static")):
+                self.next()
+            elif word == "extern" and self.kind(1) == "text" and self.word(2) == "fn":
+                self.next()
+                self.next()
+            elif word == "extern" and self.word(1) == "fn":
+                self.next()
+            else:
+                break
+        if word == "fn":
+            self.function(constant, assembly)
+        elif word == "mod":
+            self.next()
+            name = self.word()
+            self.next()
+            if self.word() == ";":
+                self.next()
+                if not self.quiet:
+                    self.modules.append((tuple(self.inside), name, path))
+                return
+            self.expect("{")
+            self.inside.append(name)
+            self.items("}")
+            self.inside.pop()
+        elif word in ("impl", "trait") or (word == "extern" and self.word(1) != "crate"):
+            self.header()
+            if self.word() == ";":
+                self.next()
+            else:
+                self.expect("{")
+                self.items("}")
+        elif word in ("struct", "enum", "union"):
+            self.header()
+            self.group()
+        elif word in ("type", "const", "static", "use", "ghost", "extern"):
+            self.to_semicolon()
+        elif self.kind() == "word":  # a macro call, or macro_rules
+            while self.word() not in ("(", "[", "{", "{}"):
+                if self.kind() not in ("word", "sign") or self.word() in ("", ";", "}"):
+                    raise CannotMark(self.line())
+                self.next()
+            braces = self.word().startswith("{")
+            self.group()
+            if self.word() == ";" and not braces:
+                self.next()
+        elif word == ";":
+            self.next()
+        else:
+            raise CannotMark(self.line())
+
+    def to_semicolon(self):
+        while self.word() != ";":
+            self.group()
+        self.next()
+
+    def header(self):
+        """Go to the "{" or ";" that ends an item's header."""
+        while self.word() not in ("{", ";"):
+            if self.word() == "<":
+                self.angles()
+            else:
+                self.group()
+
+    def function(self, constant, assembly):
+        self.next()
+        self.next()
+        self.header()
+        if self.word() == ";":
+            return self.next()
+        if assembly:
+            return self.group()
+        if constant and not self.quiet:
+            self.constant += 1
+        self.quiet += constant
+        self.block()
+        self.quiet -= constant
+
+    # statements and expressions
+    def block(self):
+        self.expect("{")
+        while self.word() == "#" and self.word(1) == "!":  # and no further: the next ones are a statement's
+            self.next()
+            self.next()
+            self.group()
+        while self.word() != "}":
+            self.statement()
+        self.next()
+
+    def statement(self):
+        if self.word() == ";":
+            return self.next()
+        start = self.at
+        left_out, _ = self.attributes()
+        word, second = self.word(), self.word(1)
+        is_item = (word in _COVER_ITEMS and not (self.rust and word in ("ghost", "final"))) or (word == "const" and second not in ("{", "{}")) \
+            or (word == "unsafe" and second != "{") or (word == "async" and second in ("fn", "unsafe")) \
+            or (word == "asm" and second == "fn") or (word == "macro_rules" and second == "!")
+        if is_item:
+            self.at = start
+            return self.item()
+        if word == "prove" and second == "!":
+            self.next()
+            self.next()
+            self.group()
+            if self.word() == ";":
+                self.next()
+            return
+        self.quiet += left_out
+        if not self.quiet:
+            self.places.append((self.tokens[start][2], self.line()))
+        self.expression((";", "}"), True, True)
+        self.quiet -= left_out
+        if self.word() == ";":
+            self.next()
+
+    def expression(self, ends, structs, starts=False):
+        """Read up to one of "ends", which stays unread, or, without "structs" (a condition), up to
+        the "{" of the body. "starts": a statement or an arm, which ends at the "}" of an "if", a
+        "match" or such a thing at its start, unless a "." or a "?" follows."""
+        value = False  # whether the token before ended a value
+        while True:
+            word, kind = self.word(), self.kind()
+            if word in ends:
+                return
+            if kind == "end" or word in (")", "]", "}"):
+                raise CannotMark(self.line())
+            first, starts = starts, False
+            if first and kind == "life":
+                self.next()
+                self.expect(":")
+                word, kind = self.word(), self.kind()
+            if word == "{" and value and not structs:
+                return
+            whole = False  # a block-like expression, or a macro call with braces
+            if word == "{" and value:  # a struct: its fields are expressions
+                self.next()
+                self.expression(("}",), True)
+                self.next()
+            elif word == "{":
+                self.block()
+                whole = value = True
+            elif word in ("(", "["):
+                self.next()
+                self.expression((_COVER_CLOSER[word],) + ((";",) if word == "[" else ()), True)
+                while word == "[" and self.word() != "]":  # the length is a constant
+                    self.group()
+                self.next()
+                value = True
+            elif kind == "word" and not word.startswith("r#") and self.before() != "." \
+                    and (word in _COVER_BLOCK_LIKE or word == "let"):
+                whole = value = self.keyword(word)
+            elif kind == "word" and self.word(1) == "!" and self.word(2) in ("(", "[", "{", "{}") \
+                    and word not in _COVER_BEFORE_VALUE:
+                self.next()
+                self.next()
+                whole = self.word().startswith("{")
+                self.group()
+                value = True
+            elif word == "#":
+                self.attributes()
+                starts = first
+                continue
+            elif word in ("|", "||") and not value:
+                self.closure(word)
+            elif word == "::" and self.word(1) == "<":
+                self.next()
+                self.angles()
+                value = True
+            elif word == "<" and not value:  # <T as Trait>::name
+                self.angles()
+                value = True
+            elif word == "<" and self.word(1) == "<" \
+                    and self.tokens[self.at + 1][2] == self.tokens[self.at][2] + 1:  # a shift
+                self.next()
+                self.next()
+                value = False
+            else:
+                value = (kind in ("word", "number", "text", "char", "life", "antt") or word == "?") \
+                    and (word not in _COVER_BEFORE_VALUE or self.before() == ".")
+                self.next()
+            if first and whole and self.word() not in (".", "?"):
+                return
+
+    def before(self):
+        return self.tokens[self.at - 1][1] if self.at else ""
+
+    def keyword(self, word):
+        """What starts with "if", "match", "let" and the like. True when it is a value by now."""
+        self.next()
+        if word == "let":
+            self.pattern(("=", ";"))
+            return False
+        if word == "const":
+            if self.word() != "{":
+                return False
+            self.group()
+            return True
+        if word in ("unsafe", "loop"):
+            self.block()
+            return True
+        if word == "do":
+            self.block()
+            self.expect("finally")
+            self.block()
+            return True
+        if word == "for" and self.word() == "<":  # for<'a> fn(&'a u8)
+            self.angles()
+            return False
+        if word == "for":
+            self.pattern(("in",))
+            self.next()
+        self.expression((), False)
+        if word == "match":
+            self.match_arms()
+            return True
+        self.block()
+        if word == "if" and self.word() == "else":
+            self.next()
+            if self.word() == "if":
+                return self.keyword("if")
+            self.block()
+        return True
+
+    def pattern(self, ends):
+        """Skip a pattern and its type."""
+        while self.word() not in ends:
+            if self.word() == "<":
+                self.angles()
+            else:
+                self.group()
+
+    def closure(self, word):
+        self.next()
+        if word == "|":
+            self.pattern(("|",))
+            self.next()
+        if self.word() == "->" or self.word() in ("requires", "ensures", "ghost") \
+                or (self.word() in _COVER_CLAUSES and (self.kind(1) == "antt" or self.kind(2) == "antt")):
+            self.header()
+            self.block()
+            self.at -= 1  # the block is a value: let its "}" be read as the end of one
+            self.tokens[self.at] = ("text", "", self.tokens[self.at][2])
+
+    def match_arms(self):
+        self.expect("{")
+        while self.word() != "}":
+            left_out, _ = self.attributes()
+            self.pattern(("=>", "if"))
+            if self.word() == "if":
+                self.next()
+                self.expression(("=>",), True)
+            self.next()
+            self.quiet += left_out
+            if self.word() not in _COVER_BLOCK_LIKE + ("{",) and not self.quiet:
+                self.arms += 1
+            self.expression((",", "}"), True, True)
+            self.quiet -= left_out
+            if self.word() == ",":
+                self.next()
+        self.next()
+
+
+def marked_text(text, places, first):
+    """"text" with a mark before each place, numbered from "first". No line moves."""
+    out, last = [], 0
+    for number, (offset, _) in enumerate(places, first):
+        out += [text[last:offset], "crate::%s::ran(%d); " % (_COVER_MODULE, number)]
+        last = offset
+    return "".join(out) + text[last:]
+
+
+def marks_module(count, base, record):
+    """The module that a marked crate ends with. "record": the file that gets the numbers."""
+    name = str(record).replace("\\", "\\\\").replace('"', '\\"')
+    return """
+mod %s {
+    use ::std::io::Write;
+    use ::std::sync::atomic::{AtomicBool, Ordering};
+    static RAN: [AtomicBool; %d] = [const { AtomicBool::new(false) }; %d];
+    pub fn ran(mark: usize) {
+        if RAN[mark].load(Ordering::Relaxed) || RAN[mark].swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let line = ::std::format!("{}\\n", mark + %d);
+        let written = match ::std::fs::OpenOptions::new().append(true).open("%s") {
+            Ok(mut file) => file.write_all(line.as_bytes()).is_ok(),
+            Err(_) => false,
+        };
+        if !written {
+            ::std::eprintln!("cargo rattle coverage: a line that ran could not be recorded");
+        }
+    }
+}
+""" % (_COVER_MODULE, count, count, base, name)
+
+
+def _module_files(root, name, marks, files):
+    """The files of the "mod x;"s in the file "name": names in "files" ("/" between folders)."""
+    folder, _, file = name.rpartition("/")
+    stem = file.rpartition(".")[0]
+    own = folder if name == root or stem == "mod" else "/".join(filter(None, (folder, stem)))
+    for inside, module, path in marks.modules:
+        if path is not None:
+            tried = [posixpath.normpath("/".join(filter(None, (own if inside else folder,)
+                                                        + inside + (path,))))]
+        else:
+            base = "/".join(filter(None, (own,) + inside + (module,)))
+            tried = [base + end for end in (".rt", ".rs", "/mod.rt", "/mod.rs")]
+        yield from [t for t in tried if t in files][:1]
+
+
+class Coverage:
+    """The marked copy of a project's own crates, and which line each mark stands for."""
+
+    def __init__(self, job, order):
+        self.job, self.lines = job, []  # for each mark: (file, line)
+        self.arms = self.constant = 0
+        self.unread = []
+        self.record = job.made("ran.txt")
+        folder = own_path(job.out / "marked", job.root)
+        if folder.exists():
+            shutil.rmtree(folder)
+        for name in order:
+            crate = job.project.crates[name]
+            if crate.package is job.project.package:
+                self.mark(crate, folder / name)
+        job.project.package.folder = folder  # what "source_files" lets the copies lie in
+
+    def mark(self, crate, folder):
+        files = source_files(crate.sources, crate.package.folder)
+        root = crate.root.relative_to(crate.sources).as_posix()
+        base, todo, texts = len(self.lines), [root], {}
+        while todo:
+            name = todo.pop()
+            if name in texts:
+                continue
+            shown = self.job.path(files[name])
+            try:
+                text = files[name].read_bytes().decode("utf-8")
+                marks = _Marks(text, name.endswith(".rs"))
+            except (UnicodeDecodeError, CannotMark) as error:
+                self.unread.append("%s:%s" % (shown, getattr(error, "line", 1)))
+                texts[name] = None
+                continue
+            texts[name] = marked_text(text, marks.places, len(self.lines) - base)
+            self.lines += [(shown, line) for _, line in marks.places]
+            self.arms, self.constant = self.arms + marks.arms, self.constant + marks.constant
+            todo += _module_files(root, name, marks, files)
+        count = len(self.lines) - base
+        if count:  # so the root was read: a file is reached only through it
+            texts[root] += marks_module(count, base, self.record)
+        for name, path in files.items():
+            text = texts.get(name)
+            data = path.read_bytes() if text is None else text.encode("utf-8")
+            write_own(folder / "src" / name, self.job.root, data)
+        crate.root, crate.folder, crate.sources = folder / "src" / root, folder, folder / "src"
+
+    def result(self):
+        """{file: {line: whether every statement that starts on it ran}}"""
+        ran = set()
+        for line in self.record.read_text(encoding="ascii", errors="replace").splitlines():
+            if line.isdecimal() and int(line) < len(self.lines):
+                ran.add(int(line))
+        found = {}
+        for number, (file, line) in enumerate(self.lines):
+            lines = found.setdefault(file, {})
+            lines[line] = lines.get(line, True) and number in ran
+        return {file: dict(sorted(found[file].items())) for file in sorted(found)}
+
+
+def _line_ranges(lines):
+    """"3, 7-9" for the missed ones of {line: ran}: a range has no line that ran in it."""
+    out, last = [], None
+    for line, ran in lines.items():
+        if ran:
+            last = None
+        elif last is None:
+            last = [line, line]
+            out.append(last)
+        else:
+            last[1] = line
+    return ", ".join("%d" % a if a == b else "%d-%d" % (a, b) for a, b in out)
+
+
+def coverage_report(result):
+    rows = [("File", "Lines", "Missed", "Run", "Missed lines")]
+    total = missed = 0
+    for file, lines in result.items():
+        gone = sum(not ran for ran in lines.values())
+        total, missed = total + len(lines), missed + gone
+        rows.append((file, len(lines), gone, _share(len(lines), gone), _line_ranges(lines)))
+    rows.append(("Total", total, missed, _share(total, missed), ""))
+    width = max(len(row[0]) for row in rows)
+    return "\n".join(("%-*s  %6s  %6s  %7s  %s" % ((width,) + row)).rstrip() for row in rows)
+
+
+def _share(total, missed):
+    """Rounded down, so that 100% means every line."""
+    return "%.1f%%" % ((total - missed) * 1000 // total / 10) if total else "-"
+
+
+def lcov_text(result, folder):
+    """The report as lcov's "genhtml" and the coverage sites read it. The compiler has no counters,
+    so a line has 1 or 0, not how often it ran."""
+    out = []
+    for file, lines in result.items():
+        out += ["TN:", "SF:%s" % (folder / file)]
+        out += ["DA:%d,%d" % (line, ran) for line, ran in lines.items()]
+        out += ["LF:%d" % len(lines), "LH:%d" % sum(lines.values()), "end_of_record"]
+    return "".join(line + "\n" for line in out)
+
+
+def cmd_coverage(args):
+    _safe_streams()
+    args.lib, args.example = False, None  # `pick_in_members` asks for them, and `coverage` has neither
+    (job, (name,)), = pick_in_members(build_jobs(args, "run"), args, "run")
+    job.out = own_path(job.target / "coverage", job.root)
+    job.out.mkdir(parents=True, exist_ok=True)
+    marked = Coverage(job, crate_order(job.project, [name]))
+    if not marked.lines:
+        die("no statement to count" + (": could not read " + ", ".join(marked.unread) if marked.unread else ""))
+    try:
+        program = job.build_program(job.project.crates[name])
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        sys.exit(_BUILD_INTERRUPTED)
+    if program is None:
+        print("help: this was a copy of the package with a mark before each statement. If `cargo rattle "
+              "build` succeeds here, the marks are at fault: please report it", file=sys.stderr)
+        sys.exit(FAILED)
+    job.finish()
+    write_own(marked.record, job.root, b"")
+    code, shown = start_program(job, program, args.rest)
+    result = marked.result()
+    sys.stdout.flush()
+    print(coverage_report(result))
+    if args.lcov:
+        try:
+            Path(args.lcov).write_text(lcov_text(result, job.project.folder), encoding="utf-8")
+        except OSError as e:
+            die("cannot write %s: %s" % (args.lcov, e))
+    for count, what in ((marked.arms, "match arms without braces"),
+                        (marked.constant, "`const fn` functions")):
+        if count:
+            print("note: %d %s are not counted" % (count, what), file=sys.stderr)
+    for where in marked.unread:
+        print("warning: %s: no line of this file or of its modules is counted: `coverage` does "
+              "not know what stands here" % where, file=sys.stderr)
+    end_with(code, shown)
 
 
 def _same_drive(path):
@@ -7832,6 +8562,18 @@ def main():
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser(
+        "coverage", help="run a program and show which of its lines ran",
+        description="Copy the package's own crates into target/coverage, put a mark before each "
+                    "statement of the copy, build and run it, and print which lines ran. A line "
+                    "counts when a statement starts on it, and it ran when all of those did. "
+                    "Nothing is proved. Arguments after `--` go to the program, whose exit status is "
+                    "this command's.")
+    build_flags(p, programs=False)
+    p.add_argument("--bin", metavar="NAME", help="the program to run")
+    p.add_argument("--lcov", metavar="FILE", help="also write the lines to FILE as lcov does")
+    p.set_defaults(fn=cmd_coverage)
+
+    p = sub.add_parser(
         "check", help="read the package and check its types, and make no program",
         description="Check the package and its dependencies as far as the compiler can without "
                     "making a program, into target/check. Nothing is proved.")
@@ -7850,8 +8592,8 @@ def main():
     p = sub.add_parser(
         "toolchain", help="install, link, list and choose compilers, as rustup does",
         description="Keep several compilers in ~/.rattle/toolchains and choose one. A command that "
-                    "needs a compiler (build, run, check, test --doc, bench, fuzz) takes --compiler, else +NAME (cargo "
-                    "rattle +NAME bench), else $RATTLE_COMPILER, else the channel of the nearest "
+                    "needs a compiler (build, run, check, test --doc, bench, coverage, fuzz) "
+                    "takes --compiler, else +NAME (cargo rattle +NAME bench), else $RATTLE_COMPILER, else the channel of the nearest "
                     "rattle-toolchain.toml, else the default. No compiler is published yet, so "
                     "`install` takes an archive and `link` a folder that you built. Bazel does not "
                     "read any of this: a module's build uses the compiler that the module names.")
@@ -7896,7 +8638,7 @@ def main():
     if argv and not argv[0].startswith("-") and argv[0] not in sub.choices:
         argv = expand_alias(argv, sub.choices, read_config(Path.cwd(), _home())["alias"])
     rest = []
-    if argv[:1] in (["test"], ["install"], ["run"]) and "--" in argv:  # what follows `--` is for Bazel (`run`: the program)
+    if argv[:1] in (["test"], ["install"], ["run"], ["coverage"]) and "--" in argv:  # what follows `--` is for Bazel (`run`, `coverage`: the program)
         cut = argv.index("--")
         argv, rest = argv[:cut], argv[cut + 1:]
     args = ap.parse_args(argv)
