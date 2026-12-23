@@ -163,7 +163,8 @@ class LongComments(unittest.TestCase):
             (5, ("inner", "two"), ["Two. "])])
 
     def test_other_comments_are_not_docs(self):
-        for text in ("/* ```\nx\n``` */\n", "/***\n```\nx\n```\n*/\n", "/**/\n// ```\n"):
+        for text in ("/* ```\nx\n``` */\n", "/***\n```\nx\n```\n*/\n", "/**/\n// ```\n",
+                     "//// ```\n//// x\n//// ```\n"):
             self.assertEqual(examples(text + "fn f() {}\n"), [], text)
         found = examples("/**/\n/// ```\n/// let a = 1;\n/// ```\nfn f() {}\n")
         self.assertEqual([line for line, _, _ in found], [2])
@@ -176,6 +177,10 @@ class Wrapper(unittest.TestCase):
     def test_a_program_with_main_is_kept(self):
         code = "fn main() {\n    let a = 1;\n}\n"
         self.assertEqual(cargo_rattle.wrap_example(code), code)
+
+    def test_the_word_main_alone_is_not_a_main_function(self):
+        for code in ("let main = 1;\n", "// main\nf();\n", "domain_main();\n"):
+            self.assertEqual(cargo_rattle.wrap_example(code), "fn main() {\n" + code + "}\n")
 
     def test_inner_attributes_and_extern_crate_go_above_main(self):
         wrapped = cargo_rattle.wrap_example("#![allow(unused)]\nextern crate x;\nlet a = 1;\n")

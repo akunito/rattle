@@ -217,6 +217,13 @@ class Members(Case):
         self.assertTrue((stray / "Rattle.lock.json").is_file())
         self.assertFalse((self.ws / "Rattle.lock.json").exists())
 
+    def test_a_folder_below_an_excluded_one_is_a_program_of_its_own(self):
+        self.root(["a"], exclude=["stray"])
+        self.write("a", {"packages": {}})
+        below = self.write("stray/deep/program", {"packages": {}})
+        out, _ = self.run_in(below, "metadata")
+        self.assertNotIn("workspace", json.loads(out))
+
     def test_default_members_are_the_ones_at_the_root(self):
         self.root(["*"], **{"default-members": ["b"]})
         self.write("a", {"packages": {}})

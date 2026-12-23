@@ -149,6 +149,15 @@ class GitTests(unittest.TestCase):
                                 for p in (self.prog / "vendor").rglob("*") if p.is_file()),
                          ["tiny/.cargo-checksum.json", "tiny/Rattle.json", "tiny/src/lib.rt"])
 
+    def test_a_folder_whose_name_starts_with_the_packages_is_not_in_the_archive(self):
+        make_package(self.repo / "crates/tiny-extra", name="extra")
+        self.tiny(folder="crates/tiny")
+        self.add("tiny")
+        self.rattle("vendor")
+        self.assertEqual(sorted(p.relative_to(self.prog / "vendor").as_posix()
+                                for p in (self.prog / "vendor").rglob("*") if p.is_file()),
+                         ["tiny/.cargo-checksum.json", "tiny/Rattle.json", "tiny/src/lib.rt"])
+
     def test_two_packages_of_one_name_and_a_repository_without_any_are_refused(self):
         (self.repo / "README").write_text("x")
         self.commit()

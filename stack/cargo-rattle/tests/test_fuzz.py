@@ -193,6 +193,11 @@ class Loop(unittest.TestCase):
         self.loop(lambda d: (seen.append(d), ("ok", 0, "", ""))[1], seeds=[b"a", b"b"], runs=0)
         self.assertEqual(seen, [b"a", b"b"])
 
+    def test_a_seed_longer_than_max_len_is_cut(self):
+        seen = []
+        self.loop(lambda d: (seen.append(d), ("ok", 0, "", ""))[1], seeds=[b"abcdef"], runs=0, max_len=4)
+        self.assertEqual(seen, [b"abcd"])
+
     def test_with_no_seed_it_starts_from_the_empty_input(self):
         seen = []
         self.loop(lambda d: (seen.append(d), ("ok", 0, "", ""))[1], runs=1)
@@ -472,6 +477,13 @@ with open("ran.txt", "a") as ran:
         # A second run starts from the corpus.
         code, out, _ = self.fuzz("run", "quiet", "--seed", "2", "--runs", "0")
         self.assertIn("INFO: 3 seed inputs in fuzz/corpus/quiet", out)
+
+    def test_a_seed_of_the_corpus_is_not_written_a_second_time(self):
+        self.targets(quiet="print(1)\n")
+        write(self.package, {"fuzz/corpus/quiet/mine": "abc"})
+        code, out, err = self.fuzz("run", "quiet", "--seed", "1", "--runs", "0")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual([f.name for f in (self.package / "fuzz" / "corpus" / "quiet").iterdir()], ["mine"])
 
     def test_an_ordinary_nonzero_exit_is_not_a_crash(self):
         self.targets(refuses="import sys\nsys.exit(1)\n")

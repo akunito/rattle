@@ -108,6 +108,10 @@ class Statistics(unittest.TestCase):
         base = [100.0 + i for i in range(20)]  # q1 104.75, q3 114.25, iqr 9.5
         counts = cargo_rattle.bench_outliers(base + [135.0])  # q3 + 1.5 iqr is 128.5
         self.assertEqual((counts["high mild"], counts["high severe"]), (1, 0))
+        counts = cargo_rattle.bench_outliers(base + [85.0])  # q1 is 104.5 and iqr 10: 74.5 to 89.5 is mild
+        self.assertEqual((counts["low mild"], counts["low severe"]), (1, 0))
+        counts = cargo_rattle.bench_outliers(base + [60.0])
+        self.assertEqual((counts["low mild"], counts["low severe"]), (0, 1))
 
     def test_a_slower_run_is_a_regression_and_a_faster_one_an_improvement(self):
         old = spread(100e6, step=0.002)
@@ -385,6 +389,13 @@ class Running(unittest.TestCase):
         samples = json.loads(self.saved("fib").read_text())["samples_ns"]
         self.assertEqual(len(samples), 10)
         self.assertTrue(all(s >= 4_000_000 for s in samples), samples)  # the 5 ms sleep
+
+    def test_the_program_warms_up_until_the_time_is_over(self):
+        self.benches(fib="fn main() {}\n")
+        code, out, err = self.bench("--sample-size", "10", "--warm-up-time", "0.3")
+        self.assertEqual(code, 0, out + err)
+        # One run takes at least 5 ms and far less than 0.3 s, so one warm-up run is not enough.
+        self.assertGreater(len(self.calls("run")), 11)
 
     def test_the_second_run_shows_the_change_against_the_first(self):
         self.benches(fib="fn main() {}\n")

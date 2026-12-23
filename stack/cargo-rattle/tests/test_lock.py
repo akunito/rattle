@@ -219,6 +219,23 @@ class LockTests(unittest.TestCase):
         _, err = self.run_lock("--offline", code=1)
         self.assertIn("http: its archive is not here", err)
 
+    def test_offline_does_not_trust_the_old_lock_for_other_bytes_of_one_version(self):
+        entry = self.https_entry("http")
+        write_program(self.prog, {"http": entry})
+        self.run_lock("--archives", str(self.cache))
+        write_program(self.prog, {"http": dict(entry, sha256="0" * 64)})
+        _, err = self.run_lock("--offline", code=1)
+        self.assertIn("http: its archive is not here", err)
+
+    def test_a_problem_of_one_package_does_not_hide_that_of_a_package_whose_name_it_starts_with(self):
+        write_program(self.prog, {"core": self.file_entry("core")})
+        self.run_lock()
+        write_program(self.prog, {"http": self.https_entry("http"),
+                                  "httpd": dict(self.file_entry("httpd"), sha256="0" * 64)})
+        _, err = self.run_lock("--offline", code=1)
+        self.assertIn("  httpd: ", err)
+        self.assertIn("  http: its archive is not here", err)
+
     def test_offline_reuses_the_old_lock_when_the_url_moved_and_the_sha256_is_the_same(self):
         entry = self.https_entry("http", requires={"core": "0.1.0"})
         core = self.file_entry("core")
@@ -345,6 +362,13 @@ class LockTests(unittest.TestCase):
             _, err = self.run_lock("--locked", code=1)
             self.assertIn(words, err)
             self.assertIn("Rattle.lock.json", err)
+
+    def test_a_lock_of_another_format_is_refused_though_it_reads_like_this_one(self):
+        self.program()
+        self.run_lock()
+        self.lock_path.write_text(json.dumps(dict(self.lock(), format_version=2)))
+        _, err = self.run_lock("--locked", code=1)
+        self.assertIn("not a lock file", err)
 
     # vendor
 
