@@ -30,6 +30,7 @@ fn parts(item: Item<'_>) -> Parts {
     match item.kind() {
         ItemKind::Function(function) => function_parts(function),
         ItemKind::Struct(it) => ("Struct", [Some(it.name().span()), None, None]),
+        ItemKind::Union(it) => ("Union", [Some(it.name().span()), None, None]),
         ItemKind::Enum(it) => (
             "Enum",
             [
@@ -133,6 +134,16 @@ fn items() {
         "const A: u8 = 1; static mut B: u8 = 2; mod c;",
         "Const [A] [u8];Static [B] [u8];Module [c];",
     );
+}
+
+#[test]
+fn unions() {
+    check(
+        "union A { a: u8, pub b: [u8; 2] } union B<T> where T: C { a: T }",
+        "Union [A];Union [B];",
+    );
+    check("fn union() { union(); union U { a: u8 } union::<U>; }", "Function [union] [{ union(); union U { a: u8 } union::<U>; }];");
+    check("union! { a }", "Macro [union];");
 }
 
 #[test]

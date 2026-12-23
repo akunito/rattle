@@ -1,0 +1,176 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Sign-in with Steam: a website over OpenID 2.0, a game with a session ticket, and the player's name.
+//!
+//! And what a game's own server keeps at Steam for a player: achievements, stats and scores.
+//!
+//! Owns: the requests to Steam, the wait for the person to come back, and the web API key.
+//! Never absorbs: what an answer has to be, which is in `auth::steam`, and whether a player earned a score.
+//!
+//! OpenID 2.0 has no secret between the app and Steam, so what the browser brings proves nothing by itself. Each answer
+//! is checked here, and then Steam is asked whether it is its own. An answer is good once: it has to carry the state
+//! of a sign-in that waits, in the return address, which Steam's signature covers.
+
+use crate::waiting::{Pending, Waiting};
+use crate::{browser_for, browser_of, random, send, sent_to, state_of, Error, COOKIE, LIFETIME, MAX_WAITING, TIMEOUT};
+use auth::oauth::State;
+use auth::providers::{MAX_PROFILE, STEAM_ENDPOINT};
+use auth::steam::scores::{self, Achievement, Entry, Keep, Places};
+use auth::steam::{self, Player, SteamId};
+use client::{Options, Roots};
+use session::cookie::{SameSite, SetCookie};
+use std::sync::Arc;
+
+/// Sign-in with Steam for a website. Make one at start and share it between the threads.
+pub struct SteamSignIn {
+    pub(crate) endpoint: String,
+    back: String,
+    options: Options,
+    waiting: Waiting<()>,
+}
+
+impl SteamSignIn {
+    /// `back` is the full address of the route that calls `finish`, without a query. Nothing has to be registered.
+    /// `roots` are the certificates to trust for `https`.
+    pub fn new(back: &str, roots: Arc<Roots>) -> SteamSignIn {
+        SteamSignIn { endpoint: STEAM_ENDPOINT.to_string(), back: back.to_string(), options: options(roots), waiting: Waiting::new(MAX_WAITING) }
+    }
+
+    /// Starts a sign-in: the answer that sends this browser to Steam.
+    pub fn start(&self, request: &http::request::Request, now: u64) -> Result<http::response::Response, Error> {
+        let browser = browser_for(request, COOKIE)?;
+        let state = State::new(&random()?).map_err(Error::Request)?;
+        let return_to = steam::return_address(&self.back, &state).map_err(Error::Request)?;
+        let cookie = SetCookie::new(COOKIE, &browser).max_age(LIFETIME).same_site(SameSite::Lax);
+        self.waiting.put(Pending { browser, state, kept: (), started: now }, now);
+        sent_to(&steam::start_url(&self.endpoint, &return_to), cookie)
+    }
+
+    /// Finishes a sign-in: `request` is the browser's, at the address `back`. Gives the person's Steam id, once Steam
+    /// has confirmed it.
+    ///
+    /// Find the account by the id, start the app's own session with a new session id, and send the browser on.
+    pub fn finish(&self, request: &http::request::Request, now: u64) -> Result<SteamId, Error> {
+        let query = request.query.as_deref().unwrap_or("");
+        // Taken out first: from here on this state is used up.
+        let pending = browser_of(request, COOKIE)
+            .zip(state_of(query))
+            .and_then(|(browser, state)| self.waiting.take(&browser, &state, now))
+            .ok_or(Error::NotStarted)?;
+        let return_to = steam::return_address(&self.back, &pending.state).map_err(Error::Request)?;
+        let answer = steam::read(query, &self.endpoint, &return_to).map_err(Error::Steam)?;
+        let question = client::request::Request::new("POST", &self.endpoint)
+            .and_then(|r| r.header("Content-Type", "application/x-www-form-urlencoded"))
+            .map_err(Error::Http)?
+            .body(answer.question().as_bytes());
+        match send(&question, &self.options)? {
+            (200, said) => answer.confirmed(&said).map_err(Error::Steam),
+            (status, _) => Err(Error::Status(status)),
+        }
+    }
+}
+
+/// Steam's web API, with the app's key. The key goes in a header and in no address; this type has no `Debug`.
+pub struct SteamApi {
+    pub(crate) host: String,
+    key: String,
+    options: Options,
+}
+
+impl SteamApi {
+    /// With a publisher's web API key, which belongs on a server only.
+    pub fn publisher(key: &str, roots: Arc<Roots>) -> SteamApi {
+        SteamApi { host: "https://partner.steam-api.com".to_string(), key: key.to_string(), options: options(roots) }
+    }
+
+    /// With the web API key of a Steam account. Steam limits how often it takes one.
+    pub fn user(key: &str, roots: Arc<Roots>) -> SteamApi {
+        SteamApi { host: "https://api.steampowered.com".to_string(), ..SteamApi::publisher(key, roots) }
+    }
+
+    /// Whose session `ticket` this is: the bytes that a game got from `GetAuthTicketForWebApi` and sent here.
+    /// `identity` is the text that the game gave to that call. Take one that names your service and nobody else's: a
+    /// ticket for another service is then refused.
+    ///
+    /// Take a ticket once, over `https`, and start your own session for the `id`. Whoever sees a ticket can send it
+    /// too. Whether a banned player, or one who plays a lent game, may come in is for the app to decide.
+    pub fn player(&self, app_id: u32, ticket: &[u8], identity: &str) -> Result<Player, Error> {
+        let query = steam::ticket_query(app_id, ticket, identity).map_err(Error::Steam)?;
+        Player::read(&self.ask("ISteamUserAuth/AuthenticateUserTicket/v1", &query)?).map_err(Error::Steam)
+    }
+
+    /// The name that the player `id` goes by now. `None` when Steam tells none.
+    pub fn name(&self, id: u64) -> Result<Option<String>, Error> {
+        steam::name(&self.ask("ISteamUser/GetPlayerSummaries/v2", &steam::name_query(id))?, id).map_err(Error::Steam)
+    }
+
+    /// All the achievements of the game, and which of them `player` has. Players can keep this private at Steam; the
+    /// call is then an error.
+    pub fn achievements(&self, app_id: u32, player: SteamId) -> Result<Vec<Achievement>, Error> {
+        let said = self.ask("ISteamUserStats/GetPlayerAchievements/v1", &scores::player_query(app_id, player))?;
+        scores::achievements(&said, player).map_err(Error::Steam)
+    }
+
+    /// The stats of `player` that were ever set: name and value.
+    pub fn stats(&self, app_id: u32, player: SteamId) -> Result<Vec<(String, f64)>, Error> {
+        let said = self.ask("ISteamUserStats/GetUserStatsForGame/v2", &scores::player_query(app_id, player))?;
+        scores::stats(&said, player).map_err(Error::Steam)
+    }
+
+    /// Sets stats of `player`, and achievements, where 1 unlocks and 0 takes back: Steam's page takes both here and does
+    /// not name the two numbers, other clients do. Needs the publisher's key. Each name
+    /// is an API name set up at Steam, in a kind that a server may set.
+    ///
+    /// After an `Error::Http` it may have been done or not. The values are whole ones and no steps, so ask again.
+    pub fn set_stats(&self, app_id: u32, player: SteamId, values: &[(&str, u32)]) -> Result<(), Error> {
+        let form = scores::set_form(app_id, player, values).map_err(Error::Steam)?;
+        self.tell("ISteamUserStats/SetUserStatsForGame/v1", &form)
+    }
+
+    /// Unlocks one achievement: `set_stats` with the value 1.
+    pub fn unlock(&self, app_id: u32, player: SteamId, achievement: &str) -> Result<(), Error> {
+        self.set_stats(app_id, player, &[(achievement, 1)])
+    }
+
+    /// Posts a score for `player` to the leaderboard with the number `board`. Needs the publisher's key. Set the
+    /// leaderboard to trusted writes at Steam, or a changed game can post there too, past this server.
+    ///
+    /// After an `Error::Http` it may have been done or not. The same score again does no harm.
+    pub fn post_score(&self, app_id: u32, board: u32, player: SteamId, score: i32, keep: Keep) -> Result<(), Error> {
+        self.tell("ISteamLeaderboards/SetLeaderboardScore/v1", &scores::score_form(app_id, board, player, score, keep))
+    }
+
+    /// Some places of the leaderboard with the number `board`, at most `scores::MAX_ENTRIES`. Needs the publisher's key.
+    pub fn scores(&self, app_id: u32, board: u32, places: Places) -> Result<Vec<Entry>, Error> {
+        let query = scores::entries_query(app_id, board, places).map_err(Error::Steam)?;
+        scores::entries(&self.ask("ISteamLeaderboards/GetLeaderboardEntries/v1", &query)?).map_err(Error::Steam)
+    }
+
+    fn ask(&self, method: &str, query: &str) -> Result<String, Error> {
+        self.answer(client::request::Request::new("GET", &format!("{}/{method}/?{query}", self.host)))
+    }
+
+    /// Has Steam change something: good only when it says that it did.
+    fn tell(&self, method: &str, form: &str) -> Result<(), Error> {
+        let request = client::request::Request::new("POST", &format!("{}/{method}/", self.host))
+            .and_then(|r| r.header("Content-Type", "application/x-www-form-urlencoded"))
+            .map(|r| r.body(form.as_bytes()));
+        scores::done(&self.answer(request)?).map_err(Error::Steam)
+    }
+
+    fn answer(&self, request: Result<client::request::Request, client::Error>) -> Result<String, Error> {
+        let request = request
+            .and_then(|r| r.header("Accept", "application/json"))
+            .and_then(|r| r.header("x-webapi-key", &self.key))
+            .map_err(Error::Http)?;
+        match send(&request, &self.options)? {
+            (200, text) => Ok(text),
+            (status, _) => Err(Error::Status(status)),
+        }
+    }
+}
+
+fn options(roots: Arc<Roots>) -> Options {
+    Options { timeout: TIMEOUT, max_body: MAX_PROFILE, tls: Some(roots), ..Options::default() }
+}
