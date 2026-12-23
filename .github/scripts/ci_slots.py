@@ -22,7 +22,9 @@ holds every number and lists every workflow with the way it takes machines.
            admit step out of its own copy of the workflow.
   watch    the alarm: keeps one issue open while nothing has merged for
            stall_hours though pull requests have been green that long.
-  report   who and what used the machines in the last day, as one issue.
+  report   who and what used the machines in the last day, as one issue, and
+           alarms for a workflow that always fails and for a required job
+           that comes close to its time limit.
   check    static, in the repo checks: every workflow is listed in the budget
            and keeps to its kind, so a new workflow or job that takes
            machines without a budget fails here.
@@ -65,6 +67,8 @@ KINDS = ("tests", "long", "gated", "own-file", "paths", "light", "no-pr")
 STALL_TITLE = "Merging has stalled"
 REPORT_TITLE = "CI usage report"
 BROKEN_TITLE = "A workflow fails every time it runs"
+CLOSE_TITLE = "A required job runs close to its time limit"
+REQUIRED = (TESTS, "trusted-base.yml")  # the workflows whose checks a merge waits for
 
 
 # ---------- the budget ----------
@@ -86,7 +90,8 @@ def load_budget(text: str) -> tuple[dict[str, int], dict[str, str]]:
             raise ValueError(f"ci-budget.yaml line {n}: not `key: number` or `  file.yml: kind`")
     need = {"slots", "pr_runs", "contributor_runs", "author_runs", "matrix_parallel", "long_jobs",
             "long_jobs_idle", "long_minutes", "light_minutes", "max_attempts", "max_waits", "max_starts",
-            "max_job_reads", "enforce_after_minutes", "stall_hours", "report_job_reads", "broken_after_failures"}
+            "max_job_reads", "enforce_after_minutes", "stall_hours", "report_job_reads", "broken_after_failures",
+            "near_limit_percent"}
     if need - limits.keys():
         raise ValueError(f"ci-budget.yaml lacks {sorted(need - limits.keys())}")
     return limits, kinds
@@ -617,6 +622,37 @@ def always_failing(repo: str, since: str, limits: dict, api) -> list[tuple[str, 
     return broken(failed + passed, limits)
 
 
+def near_limit(rows: list[tuple[dict, list[dict]]], texts: dict[str, str], limits: dict) -> list[tuple[str, str, float, int]]:
+    """Required jobs whose slowest run used too much of their time limit.
+
+    A limit set to a job's usual time cuts it on the first slow machine, and
+    a required check goes red with nothing wrong. rows: (run, its jobs);
+    texts: workflow file -> its text. A failed run may have stopped early, so
+    only runs that passed count, and those the limit itself ended."""
+    rules = [(name, job_key(block, "name") or job, job_minutes(block))
+             for name, text in texts.items() for job, block in job_blocks(text).items()]
+    slowest: dict[tuple[str, str, int], float] = {}
+    for run, jobs in rows:
+        for name, shown, limit in rules:
+            if limit is None or str(run.get("path", "")).rsplit("/", 1)[-1] != name:
+                continue
+            pattern = ".*".join(map(re.escape, re.split(r"\$\{\{.*?\}\}", shown)))
+            took = [minutes(j)[0] for j in jobs if re.fullmatch(pattern, j.get("name") or "")
+                    and (j.get("conclusion") == "success" or minutes(j)[0] >= limit)]
+            slowest[name, shown, limit] = max([slowest.get((name, shown, limit), 0.0), *took])
+    return sorted((name, shown, took, limit) for (name, shown, limit), took in slowest.items()
+                  if took * 100 > limit * limits["near_limit_percent"])
+
+
+def near_limit_text(found: list[tuple[str, str, float, int]], limits: dict) -> str | None:
+    if not found:
+        return None
+    return (f"In the last 24 hours each of these took more than {limits['near_limit_percent']} % of its time limit, "
+            "so a slow machine can cut it and turn a required check red with nothing wrong:\n\n"
+            + "\n".join(f"- `{name}`, {shown}: {took:.0f} of {limit} minutes" for name, shown, took, limit in found)
+            + "\n\nMake the job shorter or raise its `timeout-minutes`; this issue closes itself with the next report.")
+
+
 def report(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> int:
     api = api or gh
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -644,6 +680,9 @@ def report(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -
     keep_issue(repo, REPORT_TITLE, text, dry_run, api)
     keep_issue(repo, BROKEN_TITLE, broken_text(always_failing(repo, since, limits, api)), dry_run, api,
                "No workflow failed every time in the last 24 hours.")
+    texts = {name: (WORKFLOWS / name).read_text(encoding="utf-8") for name in REQUIRED}
+    keep_issue(repo, CLOSE_TITLE, near_limit_text(near_limit(rows, texts, limits), limits), dry_run, api,
+               "No required job came close to its time limit in the last 24 hours.")
     return 0
 
 

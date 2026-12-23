@@ -679,6 +679,7 @@ fn a_connection_that_ends_without_close_notify_is_an_error_in_the_middle_of_the_
     let proxy = Proxy::start(server.address(), Cut::After(100_000));
     let error = send(&get(&format!("https://localhost:{}/big.txt", proxy.port)), &options).unwrap_err();
     assert_eq!(error, Error::Tls(TlsError::Truncated));
+    assert!(error.is_cut_off());
     proxy.finish();
 
     // After every byte of the body, but without the `close_notify`: this is the cut that looks like a whole answer.
