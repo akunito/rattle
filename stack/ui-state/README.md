@@ -261,14 +261,33 @@ browser host does this for any app that listens for a gesture.
 
 ### Async event handlers
 
-Use `Runtime::event_at_async` when a listener needs to await. Override
-`App::on_event_async` and return an `EventHandler<'a>` with
-`Box::pin(async move { ... })`. Its default implementation calls
-`App::on_event`, so `event_at_async` also works for existing synchronous
-apps. A caller that supports async dispatch must poll the returned future
-with its task context. No renderer currently polls it; `ui-web` and `ui-live`
-still use `event_at`. This is therefore a partial API slice, not an
-end-to-end async handler feature.
+A handler or an `update` that has to wait spawns a future, which ends in a
+message:
+
+```rust
+Msg::Load => {
+    state.status = "loading".to_owned();
+    send.spawn(async { Msg::Loaded(load().await) });
+}
+```
+
+The change to the state is drawn at once, and other events run during the
+wait. The future owns what it needs (it is `Send + 'static`) and never
+borrows the state. The dispatch that spawns it polls it once; later, the
+renderer calls `Runtime::resume` when something may have woken it, and any
+other dispatch goes on with it too. One that only wakes itself counts
+towards the dispatch budget and ends as `Runaway`. That drops every future
+of the app, since it is not known which one it was, and the app goes on with
+its next message. Dropping the runtime drops its futures too.
+
+`ui-web` resumes them when the page answers an awaited call
+([`js::call_async`, `js::fetch_async`](../ui-web/README.md#call-javascript-with-typed-answers)).
+`ui-live` does not push a frame when one completes: its message waits for
+the next event of that session that a listener handles.
+
+`App::on_event_async` with `Runtime::event_at_async` is the other form, for
+a caller that polls the dispatch itself. Its handler borrows the state, so
+nothing can be drawn or handled until it completes, and no renderer uses it.
 
 When driven by a caller, bubbling, cancellation, follow-up messages, the
 `MAX_MESSAGES` budget and the single final diff are the same as for

@@ -2088,11 +2088,11 @@ rows:
     feature: "Editions 2015, 2018 and 2021 for .rs files"
     rust: "edition in Cargo.toml, rustc --edition"
     openrattle: "No"
-    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel]
+    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel, rattle/tests/dialect/edition_2018/BUILD.bazel, rattle/tests/dialect/edition_2021/BUILD.bazel, rattle/tests/dialect/expr_2021/BUILD.bazel]
     issue: 1500
-    reason: "An older edition changes only when temporaries are dropped (rattle/tests/dialect/README.md, Older editions); its paths, preludes and closures follow 2024."
-    done_steps: [the drop order of temporaries with a test program that CI runs]
-    open_steps: [the other differences between editions]
+    reason: "The paths of 2015, panic! with a message that is no format string, and c\"a\" as two tokens follow 2024 (rattle/tests/dialect/README.md, Older editions)."
+    done_steps: [the drop order of temporaries, what a closure captures, into_iter on arrays and boxed slices, the traits of the prelude and the type after a panic, each with a test program]
+    open_steps: [the paths of 2015, panic! before 2021, c-string tokens before 2021]
   - id: lang-type-aliases
     area: language
     feature: "Type aliases"
@@ -2826,7 +2826,7 @@ rows:
     openrattle: "No"
     evidence: [rattle/library/std/src/backtrace.rt]
     issue: 1494
-    reason: "Only the types exist, so that an error that carries one compiles. A backtrace has no frames, since nothing can walk the stack."
+    reason: "Only the types exist, so that an error that carries one compiles. `Backtrace::capture` follows `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE`, but a backtrace has no frames, since nothing can walk the stack."
   - id: lib-alloc-layout
     area: library
     feature: "Layouts and raw allocation"
@@ -3035,11 +3035,14 @@ rows:
     area: frontend
     feature: "Async closures as event handlers"
     rust: "Rust UI libraries: async event handlers"
-    openrattle: "No"
-    issue: 887
-    reason: "The async App/Runtime API is partial: no renderer polls Runtime::event_at_async; ui-web and ui-live still call event_at, and there is no end-to-end async renderer test."
-    done_steps: [async handlers in the shared code]
-    open_steps: [Web - the page waits for them, macOS - the window waits for them, a test of one in a renderer]
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/runtime.rs, stack/ui-web/src/js.rs, stack/ui-web/examples/later.rs, stack/ui-desktop/examples/check.rs]
+    test_file: stack/ui-state/src/tests/events.rs
+    test_name: a_spawned_future_leaves_the_app_live_and_ends_in_a_message
+    achieved_at: 2026-12-23
+    web_test: stack/ui-web/tests.js::a_waiting_handler_leaves_the_page_live
+    macos_test: stack/ui-desktop/test.py::main
   - id: ui-server-only-code
     area: frontend
     feature: "Code marked to run only on the server"
@@ -3983,7 +3986,9 @@ rows:
     rust: "Terraform, Pulumi"
     openrattle: "No"
     issue: 1423
-    reason: "No templates yet."
+    reason: "stack/deploy writes a setup for Google Cloud with the app and a database and a bucket. OpenTofu checks it in CI, but it has never made a real setup."
+    done_steps: [the file for Google Cloud with no secret in it, a check of every resource and argument by OpenTofu]
+    open_steps: [a run that makes the setup in a real project, a setup for the other clouds]
   - id: compute-launch-nvidia
     area: compute
     feature: "NVIDIA: load a kernel, copy memory and launch it"
@@ -4265,11 +4270,13 @@ rows:
     area: cloud
     feature: "GitHub: publish built programs as a release"
     rust: "community crates"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1433
-    reason: "stack/app/release.yml publishes built files and their SHA-256 sums as a release and stops when a file or a sum is missing; stack/app/release_test.py runs it with a stand-in for gh. It stays No until a run in a test repository is linked."
-    done_steps: [an example workflow that writes and checks the sums, a test of its steps with a stand-in for gh]
-    open_steps: [a run in a test repository]
+    origin: fork
+    evidence: [stack/app/release.yml, stack/app/README.md]
+    test_file: stack/app/release_test.py
+    test_name: test_every_built_file_is_published_with_its_sum
+    achieved_at: 2026-12-23
   - id: compute-launch-intel
     area: compute
     feature: "Intel: load a kernel, copy memory and launch it"

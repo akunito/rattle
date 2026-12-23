@@ -83,7 +83,8 @@ enforcement:
   - gate:.github/scripts/free_ports.py
   - test:.github/scripts/test_free_ports.py::test_bind_then_drop_on_later_lines_is_refused
   - test:.github/scripts/test_free_ports.py::test_no_comment_excuses_a_probe_for_a_closed_port
-  - test:stack/postgres/src/tests.rs::a_closed_port_refuses_and_is_given_to_nobody_while_it_is_held
+  - test:.github/scripts/test_free_ports.py::test_a_listener_from_a_helper_that_is_dropped_is_refused
+  - test:stack/postgres/src/tests.rs::nobody_answers_at_the_closed_port
   - test:stack/server/src/tests.rs::a_stopped_servers_port_is_given_to_no_other_test
   codeql-in-the-repo:
   - lint:.github/scripts/workflow_limits.py
@@ -444,8 +445,8 @@ lessons:
     prevention: Stop a closed pull request's runs with no runner (pr-closed.yml only joins the gate's group, ci-sweep.yml cancels the rest through the API and force-cancels a run that still waits), let pushes to main share one group that never cancels a started run, judge a run of main by what main changed since the commit whose ci-ok last passed, and start nothing on a push to any other branch
     guards: [.github/scripts/test_ci_queue.py and test_pr_closed.py in the repo checks job, .github/workflows/ci-sweep.yml every ten minutes and at each close, tools/hooks/pre-push]
   closed-port-by-dropping-a-listener:
-    cause: Tests that wanted a port nobody listens on bound port 0, dropped the listener and connected; another test of the same run could be given that port, and then the connection was not refused. free_ports.py let them through, by its free-port-probe comment or because the drop was a line of its own (22 Dec 2026)
-    prevention: Take the local port of a connection that the test holds open (closed_port in stack/postgres/src/tests.rs); free_ports.py follows a named listener to its drop, and no comment excuses a probe; a test that knocks at a server it has stopped starts it with own_listener (stack/server/src/tests.rs), whose port no bind of port 0 is given
+    cause: Tests that wanted a port nobody listens on bound port 0, dropped the listener and connected; another test of the same run could be given that port, and then the connection was not refused. free_ports.py let them through, by its free-port-probe comment or because the drop was a line of its own (22 Dec 2026). The local port of a connection held open, used instead, was no closed port either, since Linux can pick it for a connection to that same port, which then connects to itself (three failed runs on 22 and 23 Dec 2026)
+    prevention: Connect to port 0, which no socket ever has (CLOSED_PORT in stack/postgres/src/tests.rs), or to port 1 where a URL refuses 0; free_ports.py follows a named listener to its drop, also one that a helper made, and no comment excuses a probe; a test that knocks at a server it has stopped starts it with own_listener (stack/server/src/tests.rs), whose port no bind of port 0 is given
     guards: [.github/scripts/free_ports.py in the repo checks job, test_free_ports.py, ci_controls.py control on free_ports.py]
   codeql-in-the-repo:
     cause: GitHub's CodeQL default setup scanned eight languages, C, C++, Java and Kotlin among them, on every pull request ref; its dynamic runs cannot be cancelled through the API, so 335 of them, 204 for PRs already merged, sat in the queue ahead of every PR's checks on the free runners (21 Dec 2026)
