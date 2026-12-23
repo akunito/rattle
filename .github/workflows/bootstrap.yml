@@ -1,7 +1,8 @@
 # Builds the compiler from source with no compiler given, once a week. No
 # other workflow does. Main had stopped building so twice (#1327, #1353), and
 # nobody saw it: whoever has a compiler lets it build the next one, which
-# skips stage 1.
+# skips stage 1. It does so twice, on machines and in folders of their own, and
+# the job `same` fails if the two compilers aren't the same bytes (#233).
 name: bootstrap
 
 on:
@@ -23,9 +24,21 @@ env:
 
 jobs:
   first:
-    name: stages 0 and 1
+    name: stages 0 and 1${{ matrix.suffix }}
     if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
     runs-on: ubuntu-24.04
+    strategy:
+      # One that fails doesn't keep the other from saying whether main builds.
+      fail-fast: false
+      matrix:
+        include: &copies
+          - folder: .
+            suffix: ""
+          - folder: again/in/another/folder
+            suffix: "-again"
+    defaults:
+      run:
+        working-directory: ${{ matrix.folder }}
     # From 3 h to 4 h 35 min in December 2026. GitHub stops any job at six hours, so the
     # step stops itself before that and says how far it came.
     timeout-minutes: 358
@@ -33,10 +46,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          path: ${{ matrix.folder }}
       - name: Room on the disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - name: Install the pinned toolchain
-        working-directory: antt
+        working-directory: ${{ matrix.folder }}/antt
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add x86_64-unknown-linux-musl
@@ -49,39 +63,52 @@ jobs:
           tar -C rattle --exclude=build/stage1/antt-cache --exclude=build/stage1/bootstrap.work -cf - build | zstd -T0 -3 -q -o stage1.tar.zst
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: stage1
+          name: stage1${{ matrix.suffix }}
           path: |
-            crates.tar.zst
-            stage1.tar.zst
+            ${{ matrix.folder }}/crates.tar.zst
+            ${{ matrix.folder }}/stage1.tar.zst
           retention-days: 2
           compression-level: 0
 
   second:
-    name: stages 2 to 5
+    name: stages 2 to 5${{ matrix.suffix }}
     needs: first
+    # Each copy goes on if the other has failed. One without a stage 1 stops at its download.
+    if: "!cancelled() && needs.first.result != 'skipped'"
     runs-on: ubuntu-24.04
+    strategy:
+      # One that fails doesn't keep the other from saying whether main builds.
+      fail-fast: false
+      matrix:
+        include: *copies
+    defaults:
+      run:
+        working-directory: ${{ matrix.folder }}
     # From 52 to 93 minutes in December 2026
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          path: ${{ matrix.folder }}
       # Named before anything is built: rattle/build would change the hash.
       - name: Name the sources for the cache
         id: sources
+        if: matrix.folder == '.'
         env:
           KEY: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
         run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
       - name: Room on the disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - name: Install the pinned toolchain
-        working-directory: antt
+        working-directory: ${{ matrix.folder }}/antt
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add x86_64-unknown-linux-musl
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: stage1
+          name: stage1${{ matrix.suffix }}
+          path: ${{ matrix.folder }}
       - name: Unpack stage 1
         run: |
           mkdir -p ~/.cargo
@@ -94,16 +121,37 @@ jobs:
       # hours of stage 1: ./bootstrap.sh PATH, in rattle/.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rattle-${{ github.sha }}
-          path: rattle/build/rattle
+          name: rattle-${{ github.sha }}${{ matrix.suffix }}
+          path: ${{ matrix.folder }}/rattle/build/rattle
           retention-days: 30
       # The proof workflows take their compiler from the cache, and none of them
       # can build the first one (#640, #1214). Path and key are the ones they
       # look for. A run on main fills it for every branch.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.folder == '.'
         with:
           path: rattle/build/rattle
           key: ${{ steps.sources.outputs.key }}
+
+  same:
+    name: both compilers are the same bytes
+    needs: second
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rattle-${{ github.sha }}
+          path: one
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rattle-${{ github.sha }}-again
+          path: two
+      - run: python3 -B .github/scripts/same_bytes.py one/rattle two/rattle
 
   # The new compiler on the programs of rattle/tests (#1493): it is of exactly
   # this commit, and no pull request's lane has one that is.

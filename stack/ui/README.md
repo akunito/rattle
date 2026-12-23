@@ -46,6 +46,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | Placeholders fill in one pass, reorder per locale, keep unknown names and unescape `{{` / `}}` | `i18n::word_order_per_locale`, `i18n::unknown_placeholders_stay`, `i18n::values_are_not_rescanned`, `i18n::braces_escape` |
 | Every language's plural forms agree with another implementation of CLDR's rules, for whole and decimal numbers | `plural::every_language_agrees_with_the_reference_on_every_number` |
 | A count's message has the form of its language, or else that language's `other`, before the fallback locale is asked | `plural::a_catalog_finds_the_form_that_the_language_uses` |
+| A plural form has its placeholders filled, with the number as given or as the values show it | `plural::a_plural_form_has_its_placeholders_filled` |
 | A user gets the first of their languages that the catalog has | `plural::a_user_gets_the_first_of_their_languages_that_the_catalog_has` |
 | A locale's direction comes from its script, or else its language, and never from its settings | `direction::a_locale_runs_by_its_script_and_else_by_its_language`, `direction::settings_in_a_locale_are_no_script` |
 | Unknown tags, bad or repeated attributes, unknown entities, stray and unclosed tags are flagged; the rest is kept | `html::unsupported_parts_are_flagged_and_the_rest_is_kept` |
@@ -417,8 +418,20 @@ assert_eq!(messages.plural("pl", "files", 22), Some("pliki"));
 assert_eq!(messages.choose(["de", "pl-PL", "en"]), "pl");
 ```
 
-`plural` gives the message as it is written: unlike `format`, it fills no
-placeholders.
+`plural` gives the message as it is written. `format_plural` also fills its
+placeholders, as `format` does. `{number}` is the number as given; to show it
+another way, pass a `number` with the values:
+
+```rust
+let messages = Catalog::new("en")
+    .with("en", "files.one", "{name} has {number} file")
+    .with("en", "files.other", "{name} has {number} files");
+
+let ada = ("name", "Ada");
+assert_eq!(messages.format_plural("en", "files", 1, &[ada]), "Ada has 1 file");
+let shown = [ada, ("number", "1,234")];
+assert_eq!(messages.format_plural("en", "files", 1234, &shown), "Ada has 1,234 files");
+```
 
 A number is read as it is written, so pass `"1.0"` as text if that is what
 the page shows. The forms are for counts, not for "1st, 2nd". `choose` takes
