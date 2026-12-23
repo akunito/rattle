@@ -14,6 +14,12 @@
 //!
 //! Pure: `examine` gets the answers from the function it is given.
 //! `run::doctor` is the one that starts programs.
+//!
+//! `verdict` then says, for each platform, whether an app for it can be built
+//! on this machine. Three things can be in the way, and they are kept apart,
+//! since only the first is put right by installing something: a tool is
+//! missing, the app has to be built on another system, or the stack can't
+//! make an app for that platform yet.
 
 /// The first rustc that knows edition 2024, which the stack is written in.
 pub const RUSTC: (u32, u32) = (1, 85);
@@ -31,8 +37,42 @@ const WASM_LIBRARY: &str = "#[unsafe(no_mangle)]\npub extern \"C\" fn answer() -
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum System {
     Mac,
+    Linux,
     Windows,
     Other,
+}
+
+/// What an app can be made for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Browser,
+    Mac,
+    Linux,
+    Windows,
+    Ios,
+    Android,
+}
+
+/// Each platform by the name that `app doctor` takes.
+pub const PLATFORMS: &[(&str, Platform)] = &[
+    ("browser", Platform::Browser),
+    ("macos", Platform::Mac),
+    ("linux", Platform::Linux),
+    ("windows", Platform::Windows),
+    ("ios", Platform::Ios),
+    ("android", Platform::Android),
+];
+
+/// Whether this machine can build an app for a platform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Ready,
+    /// The tools that are missing, or that could not be checked.
+    Missing(Vec<&'static str>),
+    /// Every tool may be here, but it is built on that system itself.
+    NotHere,
+    /// The stack can't make an app for it, and no tool changes that.
+    NotYet,
 }
 
 /// One program to start.
@@ -114,8 +154,91 @@ pub fn healthy(findings: &[Finding]) -> bool {
     findings.iter().all(|f| f.optional || f.state == State::Ready)
 }
 
-/// The findings as text, one per line, each missing tool followed by its fix.
+/// The names of the findings that an app for `platform` needs.
+fn needs(platform: Platform) -> &'static [&'static str] {
+    match platform {
+        // rustc brings the linker for WebAssembly itself.
+        Platform::Browser => &["rustc", "WebAssembly", "Python"],
+        // What signs a macOS app and makes its disk image is part of macOS, and
+        // `app package` writes a Linux package with no other tool.
+        Platform::Mac | Platform::Linux => &["rustc", "native programs"],
+        Platform::Windows | Platform::Ios | Platform::Android => &[],
+    }
+}
+
+/// Whether `system`, where `examine` found `findings`, can build an app for `platform`.
+pub fn verdict(platform: Platform, system: System, findings: &[Finding]) -> Verdict {
+    let here = match platform {
+        Platform::Browser => true,
+        Platform::Mac => system == System::Mac,
+        Platform::Linux => system == System::Linux,
+        Platform::Windows | Platform::Ios | Platform::Android => return Verdict::NotYet,
+    };
+    if !here {
+        return Verdict::NotHere;
+    }
+    let ready = |name: &str| findings.iter().any(|f| f.name == name && f.state == State::Ready);
+    let missing: Vec<_> = needs(platform).iter().copied().filter(|name| !ready(name)).collect();
+    if missing.is_empty() { Verdict::Ready } else { Verdict::Missing(missing) }
+}
+
+/// What `app doctor` prints, and whether it is good news: for one platform
+/// that an app for it can be built here, and without one that no tool is missing.
+pub fn answer(only: Option<Platform>, system: System, findings: &[Finding]) -> (String, bool) {
+    let Some(platform) = only else {
+        let mut text = report(findings);
+        text.push('\n');
+        for &(_, platform) in PLATFORMS {
+            text.push_str(&line(platform, &verdict(platform, system, findings)));
+        }
+        return (text, healthy(findings));
+    };
+    let verdict = verdict(platform, system, findings);
+    let mut text = String::new();
+    // Its tools say nothing about a platform that they can't help with.
+    if !matches!(verdict, Verdict::NotHere | Verdict::NotYet) {
+        let used = |f: &&Finding| needs(platform).contains(&f.name) || (platform == Platform::Browser && f.optional);
+        text = table(&findings.iter().filter(used).cloned().collect::<Vec<_>>());
+    }
+    text.push_str(&line(platform, &verdict));
+    (text, verdict == Verdict::Ready)
+}
+
+/// One platform's line of the report.
+fn line(platform: Platform, verdict: &Verdict) -> String {
+    let name = PLATFORMS.iter().find(|(_, known)| *known == platform).map_or("", |(name, _)| name);
+    let (word, said) = match verdict {
+        Verdict::Ready => ("ready", made(platform).to_string()),
+        Verdict::Missing(tools) => ("missing", format!("first get what is missing above: {}", tools.join(", "))),
+        Verdict::NotHere => ("not here", format!("build it on {}", if platform == Platform::Mac { "a Mac" } else { "Linux" })),
+        Verdict::NotYet => ("not yet", "the stack can't make an app for it yet, and no tool changes that".to_string()),
+    };
+    format!("{word:<8}  {name:<7}  {said}\n")
+}
+
+/// What can be made for a platform that is ready.
+fn made(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Browser => "an app written with ui-web",
+        Platform::Mac => "an app with a window (ui-desktop) or in a terminal (ui-terminal); app package makes a .app or .dmg of it",
+        Platform::Linux => "an app in a terminal (ui-terminal), not yet one with a window; app package makes a .deb or .rpm of it",
+        Platform::Windows | Platform::Ios | Platform::Android => "",
+    }
+}
+
+/// The findings and what they mean for an app written with `ui`.
 pub fn report(findings: &[Finding]) -> String {
+    let mut text = table(findings);
+    text.push_str(if healthy(findings) {
+        "This machine can build an app.\n"
+    } else {
+        "An app of plain pages needs none of these. One written with ui needs all that are not optional.\n"
+    });
+    text
+}
+
+/// The findings, one per line, each missing tool followed by its fix.
+fn table(findings: &[Finding]) -> String {
     let width = findings.iter().map(|f| f.name.len()).max().unwrap_or(0);
     let mut text = String::new();
     for finding in findings {
@@ -130,11 +253,6 @@ pub fn report(findings: &[Finding]) -> String {
             text.push_str(&format!("{:<8}  {:<width$}  {fix}\n", "", ""));
         }
     }
-    text.push_str(if healthy(findings) {
-        "This machine can build an app.\n"
-    } else {
-        "An app of plain pages needs none of these. One written with ui needs all that are not optional.\n"
-    });
     text
 }
 
@@ -144,7 +262,7 @@ fn linker_fix(system: System) -> &'static str {
     match system {
         System::Mac => "run: xcode-select --install",
         System::Windows => "install the Visual Studio Build Tools, with \"Desktop development with C++\"",
-        System::Other => "install a C compiler, which brings the linker: gcc or clang, from your system's packages",
+        System::Linux | System::Other => "install a C compiler, which brings the linker: gcc or clang, from your system's packages",
     }
 }
 
