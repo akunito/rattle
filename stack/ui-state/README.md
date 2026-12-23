@@ -19,6 +19,7 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | [`src/reactive.rs`](src/reactive.rs) | `Reactive<T>` tracks memo and effect inputs, settles derived values and runs effects after a view update |
 | [`src/suspense.rs`](src/suspense.rs) | Show a placeholder while a region waits for its resources, and run a component's hook once every boundary above it has resolved |
 | [`src/resource.rs`](src/resource.rs) | `Resource` tracks inputs and polls the current async load |
+| [`src/query.rs`](src/query.rs) | `Queries`: one shared copy of what the server answered, by key, with `invalidate` and changes shown before the server agrees |
 | [`src/boundary.rs`](src/boundary.rs) | `Boundary<E>` keeps one subtree or its render failure until retry |
 | [`src/keyed.rs`](src/keyed.rs) | `Keyed<S>` keeps each row's state across changes to list order |
 | [`src/lifecycle.rs`](src/lifecycle.rs) | `Lifecycle` runs mount, ready and destroy hooks for a component tree |
@@ -66,6 +67,9 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | A suspended server region emits its HTML once | `suspended_regions_stream_independently_and_only_once` |
 | A new request replaces the old one and unmount cancels a pending load | `only_the_latest_load_is_displayed_and_unmount_cancels_it` |
 | A changed input hides a ready value or an error before a replacement runs | `a_changed_input_hides_the_result_before_and_after_the_flush` |
+| Two readers of one key make one request, and `invalidate` makes one more for both | `query::two_readers_of_one_key_make_one_request`, `query::invalidate_loads_once_for_both_readers_and_keeps_the_old_value_on_screen` |
+| A change is on screen at once, and a refused one brings the old value back | `query::a_refused_action_brings_the_old_value_back`, `query::a_refused_change_leaves_the_others_and_a_newer_answer` |
+| An accepted change stays on screen until an answer that knows about it arrives | `query::an_accepted_change_stays_until_the_next_answer` |
 | A failed child shows a fallback while its sibling keeps updating | `failing_child_leaves_its_sibling_live` |
 | A reorder keeps each row's state and duplicate keys leave the old list intact | `reordering_preserves_every_row_and_its_state`, `duplicate_keys_do_not_partly_update_a_list` |
 | Hooks run once per component, children before parents | `nested_hooks_run_once_children_first` |
@@ -471,6 +475,50 @@ Dropping the resource cancels its future and the next flush detaches
 its effect. Dropping the graph cancels outstanding loads too. Cancellation
 drops the future, so the I/O adapter must release its operation on drop.
 
+## Shared answers
+
+A `Resource` belongs to one component. When several components show the same
+data, keep one `Queries` in the app's state: they share one request and one
+answer by key.
+
+```rust
+use std::task::{Context, Waker};
+use ui_state::action::{Action, Policy};
+use ui_state::query::Queries;
+
+let mut names = Queries::new(|id: &u32| {
+    let id = *id;
+    async move { Ok::<_, &str>(format!("User {id}")) }
+});
+let mut task = Context::from_waker(Waker::noop());
+assert!(names.read(&7, 1).loading);
+names.read(&7, 2); // the same key: no second request
+assert!(names.poll(&mut task));
+assert_eq!(names.take_woken(), [1, 2]);
+
+let mut rename = Action::new(Policy::Queue, |_name: String| async { Err::<(), _>("not allowed") });
+let change = names.change(&7, |_| "Ann".to_owned());
+rename.start("Ann".to_owned());
+assert_eq!(*names.read(&7, 1).value.unwrap(), "Ann");
+let result = rename.poll(&mut task).unwrap();
+assert!(names.settle(change, &result).is_none());
+assert_eq!(*names.read(&7, 1).value.unwrap(), "User 7");
+```
+
+After a write that another key depends on, call `invalidate(&key)` or
+`invalidate_where`. A key on screen is loaded again at once, with the old value
+shown and `loading` set. Any other key is loaded when somebody reads it.
+A failed load keeps the old value beside the error, and is not tried again
+until `invalidate`.
+
+A change stays on screen until it is settled, so settle each one, and call
+`refuse` for an action you cancelled. With `Policy::Queue` the results come in
+the order of the starts, so keep the open changes in a queue. A change is applied
+again to each new answer, which may contain it already: set a value, do not add
+to one. Call `unsubscribe` for a component that leaves, and `forget_unused`
+now and then in an app with many keys. Answers do not grow old by themselves
+and are not kept across a page load.
+
 ## Shared context
 
 Keep a `Context` alongside the component tree. Children inherit the current
@@ -537,7 +585,8 @@ level, not component integration.
 
 `plural` and `read_plural` give the form of a counted message that the current
 locale uses, and `choose_locale` changes to the first of the user's languages
-that the catalog has; [ui's README](../ui/README.md#plural-forms-and-the-users-languages)
+that the catalog has, and `direction` says which way it is written, for the
+page's `dir`; [ui's README](../ui/README.md#plural-forms-and-the-users-languages)
 has the rules. In a browser, [`ui_web::languages()`](../ui-web/README.md#the-users-languages)
 gives that list.
 
@@ -1169,6 +1218,38 @@ Use `cx.timeout` for a single call. Call the hooks in the same order on
 each render. A new clock or delay restarts a timer. Otherwise the callback
 sees the latest props and a completed timeout stays finished. Removing the
 component cancels its timers. A zero wait is due on the next `advance`.
+
+## Springs and keyframes
+
+A `Motion` is one number that moves: a place, a size, an opacity. The view
+reads `value()` as it reads any other state. Hand each frame of the screen
+to `advance`, which says whether another one is needed.
+
+```rust
+use ui_state::motion::{Ease, Frame, Keyframes, Motion, Spring};
+
+let mut left = Motion::new(0.0);
+left.spring_to(300.0, Spring::new(120.0, 9.0).unwrap());
+left.advance(Frame { ms: 16.0, reduced: false });
+assert!(left.value() > 0.0 && left.is_moving());
+
+// It goes on from where it is, at the speed it has.
+left.spring_to(0.0, Spring::new(120.0, 22.0).unwrap());
+while left.advance(Frame { ms: 16.0, reduced: false }) {}
+assert_eq!(left.value(), 0.0);
+
+let shake = Keyframes::new().to(20.0, 80, Ease::Out).to(-20.0, 160, Ease::InOut).to(0.0, 80, Ease::In);
+left.play(shake);
+
+// For a person who asks for less motion it is at the end at once.
+assert!(!left.advance(Frame { ms: 0.0, reduced: true }));
+```
+
+The first number of a `Spring` is its pull and the second its brake. With a
+brake under twice the square root of the pull it swings past the target.
+The place depends on the time alone, so a slow screen or a page that was
+hidden ends in the same place. On a page the frames come from
+[`ui_web::frames`](../ui-web/README.md#move-things-from-code).
 
 ## Headless tests
 

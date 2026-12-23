@@ -386,7 +386,8 @@ fn states(node: &Node, role: &Role) -> States {
     };
     let selected = match role {
         Role::Option | Role::Tab => Some(aria_bool(node, "aria-selected").unwrap_or_else(|| flag(node, "selected"))),
-        _ => None,
+        // The cells and rows of a grid, and the items of a tree.
+        _ => aria_bool(node, "aria-selected"),
     };
     States {
         disabled: flag(node, "disabled") || aria_bool(node, "aria-disabled") == Some(true),

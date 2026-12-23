@@ -81,11 +81,14 @@ def run(directory):
     # element.js imports ui.js, which the page inlines just above it.
     element = "\n".join(line for line in (HERE / "element.js").read_text(encoding="utf-8").splitlines()
                          if not line.startswith("import "))
+    hydrate = (HERE / "hydrate.js").read_bytes() + b"export {editedFields};"
+    hydrate = base64.b64encode(hydrate).decode()
     page = directory / "test.html"
     page.write_text(f"""<!doctype html><meta charset="utf-8"><main></main>{markup}
 <script type="module">
 {(directory / 'ui.js').read_text(encoding='utf-8')}
-{(HERE / 'hydrate.js').read_text(encoding='utf-8')}
+// A module of its own, as in a page, so that it cannot use a name of ui.js.
+const {{hydrate, editedFields}} = await import("data:text/javascript;base64,{hydrate}");
 {element}
 {(HERE / 'tests.js').read_text(encoding='utf-8')}
 try {{
