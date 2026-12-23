@@ -4055,9 +4055,14 @@ rows:
     area: cloud
     feature: "Google Cloud: Spanner database"
     rust: "the cloud SDKs"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1432
-    reason: "No client yet."
+    reason: "stack/postgres reaches Spanner's PostgreSQL dialect through Google's proxy, PGAdapter. Tested with a made-up server, never with Spanner itself."
+    origin: fork
+    evidence: [stack/postgres/src/lib.rs, stack/postgres/src/retry.rs, stack/postgres/README.md]
+    test_file: stack/postgres/src/tests/retry_tests.rs
+    test_name: a_transaction_aborted_at_the_commit_runs_again_from_the_start
+    achieved_at: 2026-12-23
   - id: infra-aurora-dsql
     area: cloud
     feature: "AWS: Aurora DSQL database"
