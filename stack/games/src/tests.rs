@@ -13,7 +13,7 @@ use client::bearer::Bearer;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 struct Model {
@@ -163,9 +163,18 @@ impl Google {
     }
 }
 
+/// Where nobody answers: one end of a connection that stays open, so no other test gets this port.
+fn nowhere() -> String {
+    static HELD: OnceLock<(TcpListener, TcpStream)> = OnceLock::new();
+    let (_, held) = HELD.get_or_init(|| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (listener, stream)
+    });
+    format!("http://{}", held.local_addr().unwrap())
+}
+
 /// A game on a device without a network.
 fn offline() -> PlayGames {
-    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", gone.local_addr().unwrap());
-    PlayGames::at(&address, Bearer::new(|| Ok(Some("good".into()))), client::Options::default())
+    PlayGames::at(&nowhere(), Bearer::new(|| Ok(Some("good".into()))), client::Options::default())
 }
