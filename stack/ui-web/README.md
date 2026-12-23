@@ -392,7 +392,21 @@ instance of its own with its own memory: it sees no signal, no DOM and no
 `cancel` ends the work at any point. New work on the same channel, or the end of the
 app, ends it without an answer. Each start makes a worker and an instance, which takes
 some milliseconds, so keep short work on the page. A Content Security
-Policy needs `worker-src blob:`. [The heavy example](examples/heavy.rs) runs the
+Policy needs `worker-src blob:`, and `'unsafe-eval'` as for every snippet.
+
+`workers::call` gives the same work as a future, for what the app keeps in an
+`Action`, a `Resource` or a `Coroutine`:
+
+```rust,ignore
+let words = Action::new(Policy::CancelPrevious, |text: String| workers::call("words", count_words, &text));
+// In on_event: the event on the channel means the answer is there.
+state.words.poll(&mut Context::from_waker(Waker::noop()));
+```
+
+Dropping the future stops the worker, and other work on the channel ends it as
+`Failure::Cancelled`, so give each its own channel. The view still needs
+`data-on-<channel>`: nothing else polls between events.
+[The action example](examples/heavy_action.rs) does this. [The heavy example](examples/heavy.rs) runs the
 same function both ways. `test_work.py` checks in Chrome or Chromium that the page
 draws a frame at least every 50 ms during two seconds of work.
 
