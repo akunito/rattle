@@ -168,7 +168,8 @@ impl Checker<'_> {
         &mut self,
         span: Span,
         op: BinaryOp,
-        (field, old): (Expr, Expr),
+        field: Expr,
+        old: Expr,
         value: Expr,
     ) -> Expr
         requires { HasExpr self.old.cx field × HasExpr self.old.cx old × HasExpr self.old.cx value }

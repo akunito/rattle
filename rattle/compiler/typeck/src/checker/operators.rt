@@ -504,7 +504,7 @@ impl<'src> Checker<'src> {
             if !self.is_path(field) {
                 return self.reject(span, Error::UnalignedPart);
             }
-            return self.assign_to_moved(span, op, (field, place), value);
+            return self.assign_to_moved(span, op, field, place, value);
         }
 
         // With a reference on its right, it has a call's order.
