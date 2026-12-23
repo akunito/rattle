@@ -36,6 +36,9 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add wasm32-unknown-unknown
+      # antt/ pins its own toolchain; the browser tests of stack/ use the runner's.
+      - name: Let the default toolchain build for the browser too
+        run: rustup target add wasm32-unknown-unknown
       - name: The whole check
         run: |
           set -o pipefail

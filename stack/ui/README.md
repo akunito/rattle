@@ -14,6 +14,8 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | `src/i18n.rs` | Pure translation catalogs: locale selection, fallback, message-key fallback and value interpolation |
 | `src/i18n/plural.rs` | Plural forms: which of a language's forms goes with a number, and the message for it |
 | `src/i18n/choose.rs` | The catalog's locale for a user's list of languages |
+| `src/i18n/file.rs` | A language's messages from its file |
+| `src/i18n/missing.rs` | The keys that one language has and another lacks |
 | `src/i18n/direction.rs` | `TextDirection`: whether a locale is written from left to right or from right to left |
 | `src/format.rs` | Formatter: lays out every `markup!` in a Rust file, leaving what it cannot read as written |
 | `src/lint.rs` | Hook rules and server-only references: reports unsafe hook calls and calls to server-marked functions from unmarked callers |
@@ -40,6 +42,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | The check flags unnamed images, buttons, links and fields; Tab follows `tabindex`, then document order | `a11y::the_check_flags_unnamed_controls_and_tab_follows_document_order` |
 | `markup!` builds the same tree as the builder calls, with `if`, `for`, `match`, keys and escaped text | `markup::the_macro_builds_the_same_tree_as_the_builder_calls` |
 | A misspelled tag or attribute, or a value of the wrong type, is a compile error at the markup | `markup::a_misspelled_name_is_a_compile_error_at_the_markup` |
+| An island keeps its tag, carries its file and state, and is alone inside its tag | `island::an_island_keeps_its_tag_and_carries_its_file_and_state`, `island::a_tag_with_an_island_has_nothing_else_inside` |
 | Errors inside nested markup come back like those of a tree built by hand | `markup::errors_in_the_markup_come_back_like_hand_built_ones` |
 | Translated HTML compiles and renders back to the same page | `html::translated_html_compiles_and_renders_back_to_the_same_page` |
 | A catalog selects exact, language and fallback-locale messages | `i18n::catalog_selects_exact_language_and_fallback_locales` |
@@ -47,7 +50,10 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | Placeholders fill in one pass, reorder per locale, keep unknown names and unescape `{{` / `}}` | `i18n::word_order_per_locale`, `i18n::unknown_placeholders_stay`, `i18n::values_are_not_rescanned`, `i18n::braces_escape` |
 | Every language's plural forms agree with another implementation of CLDR's rules, for whole and decimal numbers | `plural::every_language_agrees_with_the_reference_on_every_number` |
 | A count's message has the form of its language, or else that language's `other`, before the fallback locale is asked | `plural::a_catalog_finds_the_form_that_the_language_uses` |
+| A plural form has its placeholders filled, with the number as given or as the values show it | `plural::a_plural_form_has_its_placeholders_filled` |
 | A user gets the first of their languages that the catalog has | `plural::a_user_gets_the_first_of_their_languages_that_the_catalog_has` |
+| A language's messages come from its file, and a line that cannot be read is named and none of the file is added | `catalog_files::a_language_is_read_from_its_file`, `catalog_files::a_bad_line_is_named_and_none_of_its_file_is_added` |
+| Every key that a language lacks is named once, plural forms by the language's own rules | `catalog_files::every_key_that_a_language_lacks_is_named`, `catalog_files::a_regional_locale_may_leave_a_key_to_its_language`, `catalog_files::each_language_needs_its_own_plural_forms`, `catalog_files::a_language_needs_the_forms_of_its_whole_numbers` |
 | A locale's direction comes from its script, or else its language, and never from its settings | `direction::a_locale_runs_by_its_script_and_else_by_its_language`, `direction::settings_in_a_locale_are_no_script` |
 | Unknown tags, bad or repeated attributes, unknown entities, stray and unclosed tags are flagged; the rest is kept | `html::unsupported_parts_are_flagged_and_the_rest_is_kept` |
 | A messy file formats to the frozen expected layout | `format::golden_files_format_to_their_expected_layout` |
@@ -243,6 +249,10 @@ let list = markup!(ul { class: "todo",
   with rustc's "a constant with a similar name exists" suggestion. A value
   that is not an attribute value or a child fails there too.
 - Text is escaped when rendered, as all text is: no value becomes markup.
+- `island: value` makes the tag the host of an [island](src/island.rs), a
+  part of the page that a browser starts as an app of its own. The tag has
+  no other children. [`ui_web::islands`](../ui-web/README.md#islands) makes
+  the value from an app.
 
 ### From HTML
 
@@ -434,6 +444,47 @@ subscribe to signals or rerender components. The low-level `Translations`
 signal API and the untested `Scope::reader` → `take_woken` → `Tree::wake`
 integration are described in [ui-state's Translations section](../ui-state/README.md#translations).
 
+### A file for each language
+
+Keep each language's messages in a file of its own, with a `key = message` on
+each line, and let `load` read it:
+
+```text
+# shop/de.txt
+title = Willkommen
+files.one = {number} Datei
+files.other = {number} Dateien
+```
+
+```rust
+pub fn catalog() -> Catalog {
+    let mut catalog = Catalog::new("en");
+    for (locale, file) in [("en", include_str!("shop/en.txt")), ("de", include_str!("shop/de.txt"))] {
+        catalog.load(locale, file).unwrap_or_else(|error| panic!("{locale}.txt, {error}"));
+    }
+    catalog
+}
+
+#[test]
+fn every_language_has_every_message() {
+    assert_eq!(catalog().missing(), []);
+}
+```
+
+The first `=` ends the key, so a key cannot hold one, and spaces around the
+key and the message do not count. A line that starts with `#` is a comment. In
+a message, `\n` is a new line and `\\` a backslash. A line that cannot be read
+and a key that the file has twice are errors with the line's number.
+
+`missing` gives each key that one language has and another lacks, such as
+`de has no title`, so the test above fails and names it. The fallback locale is
+checked too, which finds a misspelled key in a translation. `fr-CA` may leave a
+message to `fr`. Of a plural message, one with an `other` form in some language,
+each language needs the forms that its whole numbers take: `one`, `few` and
+`many` in Polish, only `other` in Japanese. A form for decimals (`other` in
+Polish) or for millions (`many` in French) is not asked for, so add it where
+the app shows such numbers. The check does not compare placeholders.
+
 ### Plural forms and the user's languages
 
 Give each form of a counted message its own key, ending in the form's name:
@@ -455,14 +506,28 @@ assert_eq!(messages.plural("pl", "files", 22), Some("pliki"));
 assert_eq!(messages.choose(["de", "pl-PL", "en"]), "pl");
 ```
 
-`plural` gives the message as it is written: unlike `format`, it fills no
-placeholders.
+`plural` gives the message as it is written. `format_plural` also fills its
+placeholders, as `format` does. `{number}` is the number as given; to show it
+another way, pass a `number` with the values:
+
+```rust
+let messages = Catalog::new("en")
+    .with("en", "files.one", "{name} has {number} file")
+    .with("en", "files.other", "{name} has {number} files");
+
+let ada = ("name", "Ada");
+assert_eq!(messages.format_plural("en", "files", 1, &[ada]), "Ada has 1 file");
+let shown = [ada, ("number", "1,234")];
+assert_eq!(messages.format_plural("en", "files", 1234, &shown), "Ada has 1,234 files");
+```
 
 A number is read as it is written, so pass `"1.0"` as text if that is what
 the page shows. The forms are for counts, not for "1st, 2nd". `choose` takes
 the user's languages with the best first, as a browser's
 `navigator.languages` has them. In a browser,
-[`ui_web::languages()`](../ui-web/README.md#the-users-languages) gives that list.
+[`ui_web::languages()`](../ui-web/README.md#the-users-languages) gives that list,
+and on a server [`ui_server::languages`](../ui-server/README.md#pages-in-the-readers-language)
+gives a request's.
 
 ### Right to left
 

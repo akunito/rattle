@@ -11,8 +11,10 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 
 
-def build(app, output, *, native=False, server=False, also=(), options=()):
-    """Build `app` with ui-web and what it needs, and the crates in `also`. rustc gets `options` for `app` alone."""
+def build(app, output, *, native=False, server=False, also=(), names=False, options=()):
+    """Build `app` with ui-web and what it needs, and the crates in `also`.
+    With `names`, the Wasm file keeps the names of its functions. rustc gets
+    `options` for `app` alone."""
     with tempfile.TemporaryDirectory() as work:
         flags = ["rustc", "--edition=2024", "-Dwarnings", "-L", work]
         if not native:
@@ -30,7 +32,7 @@ def build(app, output, *, native=False, server=False, also=(), options=()):
                             source, "-o", target], check=True)
             flags.extend(["--extern", f"{name}={target}"])
         if not native:
-            flags.extend(["--crate-type=cdylib", "-Clto", "-Cstrip=symbols"])
+            flags.extend(["--crate-type=cdylib", "-Clto", "-Cstrip=" + ("debuginfo" if names else "symbols")])
         subprocess.run([*flags, *options, app, "-o", output], check=True)
 
 

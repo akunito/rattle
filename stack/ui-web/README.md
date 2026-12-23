@@ -97,6 +97,7 @@ stack/test.sh ui-web
 python3 -B stack/controls.py ui-web
 python3 -B stack/ui-web/test.py
 python3 -B stack/ui-web/test_lazy.py
+python3 -B stack/ui-web/test_islands.py
 python3 -B stack/ui-web/test_work.py
 python3 -B stack/ui-web/test_motion.py
 python3 -B stack/ui-web/test_print.py
@@ -165,7 +166,8 @@ messages.choose_locale(languages().iter().map(String::as_str));
 
 When the user changes the list while the app runs, its root element gets a
 `languagechange` event: listen with `data-on-languagechange` and choose again.
-[The languages example](examples/languages.rs) does both. A page that starts
+[The languages example](examples/languages.rs) does both, with a file for each
+language; a name typed before the change is still in its field after it. A page that starts
 from server HTML should keep the locale the server chose, in its snapshot,
 so that both render the same text. The list is empty outside a browser.
 
@@ -190,6 +192,8 @@ Posts wait until the snippet sets `onmessage`, as with a message port. A new
 run on a channel takes it over, so later posts reach only the new snippet.
 `channel.signal`, an `AbortSignal`, then aborts for the old one, as it does
 when the app stops: a snippet that holds on to something lets go of it there.
+`channel.host` is the element that the app is mounted in, to look for the app's
+own elements.
 [The scripts example](examples/scripts.rs) returns `6 * 7`, and counts to
 three, replies, then returns the reply.
 
@@ -242,6 +246,45 @@ have, so `show` answers `Failed` there. [The device example](examples/device.rs)
 has a button for each call. `test.py` runs it against stand-ins for the two
 browser objects.
 
+## Camera and microphone
+
+[`media`](src/media.rs) opens the devices for one element of the app, given by
+its `id`. A `<video>` shows the picture, without the sound, so that nobody
+hears themselves:
+
+```rust
+use ui_web::media::{self, Camera, Devices};
+
+media::open("booth", &Devices { element: "view", camera: Some(Camera::Front), microphone: true })?;
+```
+
+The browser asks the person at that moment and not before. Listen with
+`data-on-booth` and read each detail with `media::Update::read(detail)`:
+
+| Call | Updates on the channel |
+|---|---|
+| `media::open(channel, &devices)` | `Open { camera, microphone }`, or `Denied`, `NoDevice`, `Busy`, `Unsupported` or `Failed(reason)` |
+| `media::photo(channel)` | `Photo(photo)`: a JPEG as a `data:` address, with its size |
+| `media::record(channel, most_ms)` | `Recording(url)` after `finish`, after `most_ms`, or when the devices stop |
+| `media::finish(channel)` | Ends the recording |
+| `media::close(channel)` | `Closed` |
+
+`TakenBack` comes when the person takes the permission back or unplugs a device
+while it runs. If one of the two ends, both stop; the app can open the other one
+again. `NotNow` answers a photo or a recording that is not possible, such as a
+photo without a camera.
+
+The devices stop when their element leaves the page, also if the browser was
+still asking, and when its `id` changes, since the renderer can reuse an element
+for another component. They stop with the app too, and when the channel is used
+for something else. A recording stays in memory until it is given to the app as
+one text, so this is for short ones. Browsers open the devices only on HTTPS or
+loopback pages.
+
+[The camera example](examples/camera.rs) has a button for each call.
+`test_media.py` runs it in Chrome with the browser's own test devices, never a
+real camera.
+
 ## Print
 
 `print::page("printed")` opens the browser's print dialog after the event, so
@@ -282,6 +325,103 @@ touched the page) or `Unsupported`. A computer with no motor may well say
 [The share example](examples/share.rs) does both; `test_share.py` tries each
 answer in Chrome or Chromium.
 
+## Passkeys
+
+```rust
+use ui_web::passkey;
+
+passkey::register("passkey", "/passkey/start", "/passkey/finish")?; // for the account that is signed in
+passkey::sign_in("passkey", "/sign-in/start", "/sign-in/finish")?;  // asks for no name
+```
+
+Each asks your server for a challenge, hands it to the browser, and sends the
+browser's answer back; the server's side is
+[`passkeys`](../passkeys/README.md). Call them from a click.
+`passkey::Outcome::read` says what became of it: `Done` with the text the
+server answered, `Dismissed` (closed, too slow, or no passkey here: browsers
+do not say which), `Exists` when this device has one for the account already,
+`Refused` with the server's status, `Unsupported`, or `Failed` with a reason.
+Offering passkeys in a name field as the person types is not there yet.
+`stack/passkeys/test.py` tries it in Chrome or Chromium.
+
+## Notches and the on-screen keyboard
+
+```rust
+use ui_web::safe_area::{self, CLEAR, Covered};
+
+let screen = Node::new("main")?.attr("style", CLEAR)?;
+safe_area::watch("covered")?;
+```
+
+`watch` lets the page reach the screen's edges (`viewport-fit=cover`, unless
+the page chose for itself) and measures what covers them. It sets `--ui-top`,
+`--ui-right`, `--ui-bottom`, `--ui-left` and `--ui-keyboard` on the page's
+root, in pixels, for `CLEAR` and for your own CSS, and keeps them right as the
+phone turns and the keyboard comes and goes. `CLEAR` is the padding of an
+element that fills the screen, such as a column with a bar at its end: the
+bar then stays above the keyboard. `Covered::read` gives the same five sizes
+to the app. The keyboard's is measured from the screen's edge, so keep clear
+of the larger of `bottom` and `keyboard`, not of the sum.
+
+A browser tells of its keyboard only by showing less of the page. One that
+shrinks the page itself needs nothing more, and `keyboard` stays 0.
+[The safe area example](examples/safe_area.rs) has such a bar;
+`test_safe_area.py` checks where it is in Chrome or Chromium.
+
+## Links that open the app
+
+```rust
+use ui_state::app_links::AppLinks;
+use ui_web::opened;
+
+const LINKS: AppLinks<'static> = AppLinks { hosts: &["notes.example.org"], schemes: &["web+notes"] };
+
+opened::listen("opened")?; // once, as the app starts
+// ... and on each custom event "opened":
+if let Some(address) = opened::read(detail) {
+    history.open(&LINKS, &address)?; // or why it was refused
+}
+```
+
+The first address is the one the page was opened with, so the app starts at
+the page a link names; the server answers every page path with the app's HTML.
+An installed app hears of each later link too, in a browser that has
+`launchQueue`. Set `one_window` in its
+[`Manifest`](../ui-pwa/README.md) so that such a link goes to the open window,
+and `schemes` so that a `web+notes:` link opens the app at all.
+[`AppLinks`](../ui-state/README.md#links-that-open-the-app) decides which
+address is the app's, and refuses the rest. The address bar stays as it is.
+[The opened example](examples/opened.rs) shows where each link leads;
+`test_opened.py` tries good and bad ones in Chrome or Chromium.
+
+## Rich text
+
+```rust,ignore
+use ui_primitives::rich_text::RichText; // the text, its rules and its undo
+use ui_web::editable;
+
+editable::listen("edit", "note")?; // once, as the app starts
+// ... and on each custom event "edit":
+if editable::read(detail).is_some_and(|change| note.apply(&change)) {
+    editable::select("edit", &note.selection_text())?;
+}
+// ... in the view, inside the element with data-on-edit:
+note.view("note", "Your note")?
+```
+
+The browser changes nothing in the field by itself. Typing, erasing, a paste,
+a drop and the shortcuts for bold, italic, undo and redo are stopped, sent to
+the app, and come back as a new view. A button calls a method such as
+`note.toggle_bold()` and then `editable::select`, which gives the focus back
+to the text. An input method cannot be stopped: what it writes is in the page
+only until it is done, and then goes to the app as one change. Until then the
+app does not know of it, so do not change the text yourself meanwhile.
+
+Text cannot be dragged about inside the field, but from elsewhere it can be
+dropped there. [The example](../ui-primitives/examples/rich_text.rs) is a note
+with a toolbar; `ui-primitives/test_rich_text.py` writes in it in Chrome or
+Chromium.
+
 ## Heavy work in a browser worker
 
 A handler that computes for a second holds up typing, scrolling and
@@ -314,7 +454,21 @@ instance of its own with its own memory: it sees no signal, no DOM and no
 `cancel` ends the work at any point. New work on the same channel, or the end of the
 app, ends it without an answer. Each start makes a worker and an instance, which takes
 some milliseconds, so keep short work on the page. A Content Security
-Policy needs `worker-src blob:`. [The heavy example](examples/heavy.rs) runs the
+Policy needs `worker-src blob:`, and `'unsafe-eval'` as for every snippet.
+
+`workers::call` gives the same work as a future, for what the app keeps in an
+`Action`, a `Resource` or a `Coroutine`:
+
+```rust,ignore
+let words = Action::new(Policy::CancelPrevious, |text: String| workers::call("words", count_words, &text));
+// In on_event: the event on the channel means the answer is there.
+state.words.poll(&mut Context::from_waker(Waker::noop()));
+```
+
+Dropping the future stops the worker, and other work on the channel ends it as
+`Failure::Cancelled`, so give each its own channel. The view still needs
+`data-on-<channel>`: nothing else polls between events.
+[The action example](examples/heavy_action.rs) does this. [The heavy example](examples/heavy.rs) runs the
 same function both ways. `test_work.py` checks in Chrome or Chromium that the page
 draws a frame at least every 50 ms during two seconds of work.
 
@@ -444,6 +598,62 @@ What only the server may have, such as the rule behind a price, goes into
 [`server_only.rs`](examples/server_only.rs) starts with a price from there, and
 the test checks that its Wasm stays the same, byte for byte, when that rule
 changes.
+
+## Islands
+
+Most pages are text with a few parts that react. Such a part can be an
+island: the server renders the whole page, and the browser gets the code of
+the islands alone.
+
+```rust,ignore
+use ui_web::islands::{Island, island};
+
+impl Island for Counter { // an app with `Hydrate`, as above
+    const NAME: &'static str = "counter";
+    const FILE: &'static str = "page.wasm";
+}
+ui_web::islands!(Counter); // every island of page.wasm, once in the file
+
+fn page(count: &u32) -> Result<Element, BuildError> {
+    markup!(main {
+        article { h1 { "Bread" } p { "Text that never changes." } }
+        aside { class: "box", island: island::<Counter>(count) }
+    })
+}
+```
+
+The server and the Wasm file are built from the same source. In the Wasm file
+only the islands can start, so the linker leaves out `page` and what only it
+uses. The tag with `island` keeps its other attributes and holds the island
+alone. The state is in the page as `Hydrate::save` gives it: only public data.
+
+In the page, serve [`islands.js`](islands.js) beside `ui.js`, `hydrate.js`,
+`lazy.js` and `element.js`:
+
+```js
+import {startIslands} from "./islands.js";
+const stop = startIslands(document);
+```
+
+| `startIslands(root, {onReady, onError, report})` | Why |
+|---|---|
+| Starts each island from the HTML that is there | The text around it is never touched |
+| Loads a `FILE` once and gives each island its own instance | Islands do not share state |
+| Passes what an island emits on, as an event from its tag that bubbles | The page and other islands can listen |
+| Leaves the HTML of one that cannot start, and calls `onError(host, error)` | The others go on |
+| Can be called again after more HTML came | Those that run are left alone |
+| Refuses an island inside another app | That app would rewrite its HTML |
+
+Give an island a file of its own when only some pages show it. `FILE` follows
+the rule of `<ui-lazy>`. The function that `startIslands` returns stops the
+islands and empties their tags, as the one from `mount` does.
+
+[The example](examples/islands.rs) is a page of ten plain parts and one
+counter. `test_islands.py` looks into its Wasm file and uses it in Chrome or
+Chromium. The file has the counter and nothing of the ten parts. The saving is
+what the page's own code would weigh, here 7 of 138 kB: the runtime that each
+app has stays, so a page of short texts gains little, and one with much code
+or many texts gains more.
 
 ## Stream independent regions
 

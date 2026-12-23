@@ -2,12 +2,14 @@
 //! make, checked here until they are contracts.
 
 mod a11y;
+mod catalog_files;
 mod css_module;
 mod direction;
 mod editor;
 mod format;
 mod html;
 mod i18n;
+mod island;
 mod lint;
 mod markup;
 mod page_assets;

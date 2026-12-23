@@ -10,14 +10,22 @@
 //! locale for a user's list of languages. `translate`
 //! reports a missing message; `text` uses the message key as the last resort
 //! so a view can always display something; `format` looks up a message as
-//! `text` does and fills `{name}` placeholders in a single pass. Write `{{`
-//! and `}}` for literal `{` and `}`.
+//! `text` does and fills `{name}` placeholders in a single pass, and
+//! `format_plural` does that with the plural form. Write `{{` and `}}` for
+//! literal `{` and `}`.
+//!
+//! `load` reads a language's messages from its own file, and `missing` names
+//! the keys that one language has and another lacks, for a test.
 
 mod choose;
 mod direction;
+mod file;
+mod missing;
 pub mod plural;
 
 pub use direction::TextDirection;
+pub use file::BadLine;
+pub use missing::Missing;
 
 use std::collections::BTreeMap;
 

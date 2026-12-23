@@ -21,6 +21,11 @@ pub const SECTION_NAME: &str = ".rattle.imports";
 /// there is yet to be filled in.
 const JUMP: [u8; 6] = [0xff, 0x25, 0, 0, 0, 0];
 
+pub const JUMP_BYTES: i32 = 6;
+
+/// Where a jump has its distance.
+pub const JUMP_DISTANCE_AT: i32 = 2;
+
 /// The bytes that start an import's entry and an export's.
 const IMPORT: u8 = 0xf4;
 
