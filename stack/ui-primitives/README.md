@@ -44,7 +44,10 @@ Each component is a plain state value, with a `key` method for the keyboard on t
 | [`src/pagination.rs`](src/pagination.rs) | Pagination: page numbers with gaps, and Previous/Next that stop at the ends |
 | [`src/roving.rs`](src/roving.rs) | The shared arrow, Home/End and typeahead model, skipping disabled items |
 | [`src/key.rs`](src/key.rs) | `Key`, read from the platform's key names |
+| [`src/reply.rs`](src/reply.rs) | `Reply` and `Target`: what a key did, and where focus goes |
 | `src/tests.rs` and [`src/tests/`](src/tests/) | Keyboard and accessibility-tree tests, one file per component |
+
+To have the source of one component in a project, to change it there, use [`ui-registry`](../ui-registry/README.md): it copies the component and the files it needs. That is why a file here names what it uses by module (`crate::key::Key`, not `crate::Key`).
 
 ## Example
 

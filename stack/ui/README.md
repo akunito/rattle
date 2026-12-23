@@ -466,6 +466,10 @@ so local work is not overwritten. The fixture in
 $STACK_OUT/ui component-registry list stack/ui/src/tests/fixtures/registry
 ```
 
+A component of several files, a registry on a server and the components of
+[ui-primitives](../ui-primitives/README.md) are for
+[ui-registry](../ui-registry/README.md).
+
 ## Props
 
 `ui::props!` declares what a component takes. A plain field is required and becomes a parameter of `new`, so leaving it out is a compile error. `name?: Type` is optional (`None` until set), and `name: Type = expr` has a default. Optional and default props get a setter that takes anything `Into` the type. Props can be generic.

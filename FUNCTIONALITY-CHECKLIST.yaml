@@ -3040,9 +3040,14 @@ rows:
     area: frontend
     feature: "Fetch ready-made components into a project from the CLI"
     rust: "Rust UI libraries: a CLI component registry"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 887
-    reason: "The UI CLI can install components from a local registry; a remote registry and a ui-primitives catalog are still missing."
+    origin: fork
+    evidence: [stack/ui-registry/src/publish.rs, stack/ui-registry/src/install.rs]
+    test_file: stack/ui-registry/src/tests.rs
+    test_name: a_component_installs_over_https_from_a_server_with_a_trusted_certificate
+    reason: "ui_registry publishes a crate of components as files and a catalog with the SHA-256 of each, made from the source, and installs one component with all it needs from a folder or an https address. There is no public registry: the address and the certificates to trust are the caller's."
+    achieved_at: 2026-12-24
   - id: ui-mapped-signals
     area: frontend
     feature: "Derive a read-only view of part of a signal without copying it"

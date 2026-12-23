@@ -4,7 +4,7 @@
 //! whole numbers at each step from the minimum, plus the maximum.
 
 use crate::part::Part;
-use crate::Key;
+use crate::key::Key;
 use ui::element::{BuildError, Element};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

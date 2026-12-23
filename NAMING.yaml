@@ -67,6 +67,7 @@ words:
   - {"word": "openid", "meaning": "OpenID Connect, the standard for signing in through another provider"}
   - {"word": "postgres", "meaning": "PostgreSQL"}
   - {"word": "primitives", "meaning": "Basic building blocks"}
+  - {"word": "registry", "meaning": "A place that packages or components are fetched from, as in Cargo"}
   - {"word": "proofs", "meaning": "Proofs"}
   - {"word": "pwa", "meaning": "Progressive web app"}
   - {"word": "rattle", "meaning": "Rattle, the language"}
