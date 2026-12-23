@@ -88,7 +88,7 @@ while let Some(rows) = answer.next_page()? {
 | A number is exact or an error | The service sends whole numbers as JSON numbers, which are read here as `f64` and may lose their last digits from 2^53 on. Such a cell is `Inexact`: write `CAST(id AS VARCHAR)` for that column |
 | A statement that fails is an error | `Failed` has the service's name for the statement, which keeps the reason for 24 hours. The reason itself is left out, since it may hold a value |
 
-The service takes each parameter as text and makes of it what its place in the SQL asks for. Null, empty text, bytes, JSON and lists cannot go that way, and are refused here before anything is sent. For bytes, send their hexadecimal digits as text and write `FROM_HEX(:name)`; for JSON, `JSON_PARSE(:name)`. Dates and times arrive as the text that the service writes.
+The service takes each parameter as text and makes of it what its place in the SQL asks for. Null, empty text, bytes, JSON and lists cannot go that way, and are refused here before anything is sent. For bytes, send their hexadecimal digits as text and write `TO_VARBYTE(:name, 'hex')`; for JSON, `JSON_PARSE(:name)`. Dates and times arrive as the text that the service writes.
 
 A load sends one `INSERT` for each row, up to 40 in one transaction, which is the most that the service takes, and at most 200 000 bytes of them.
 
