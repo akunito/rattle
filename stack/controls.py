@@ -109,7 +109,7 @@ CONTROLS = [
      "a_failed_page_answers_its_routes_error_page_with_its_status"),
     ("ui-server", "ui-server/src/lib.rs",
      'if request.method != "GET" && request.method != "HEAD" {', 'if request.method != "GET" && request.method != "HEAD" && request.method != "POST" {',
-     "the_programs_own_routes_come_first_and_pages_are_only_read"),
+     ("the_programs_own_routes_come_first_and_pages_are_only_read", "translated::a_page_is_served_in_the_first_language_of_the_request_that_the_app_has")),
     ("ui-server", "ui-server/src/lib.rs",
      'Some(query) => format!("{}?{query}", request.path),', 'Some(query) => format!("{}{query}", request.path),',
      "an_unknown_path_is_404_with_the_not_found_page"),
