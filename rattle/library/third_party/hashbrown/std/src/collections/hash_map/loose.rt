@@ -32,7 +32,9 @@ impl<K, V, S> LooseMap<K, V, S> {
         &self.hasher
     }
 
-    pub fn capacity(&self) -> usize {
+    pub fn capacity(&self) -> usize
+        ensures { specs.raw.size self.now.raw ≤ result }
+    {
         self.raw.capacity()
     }
 
@@ -51,24 +53,55 @@ impl<K, V, S> LooseMap<K, V, S> {
     }
 
     #[inline]
-    pub fn iter(&self) -> Iter<'_, K, V> {
+    pub fn iter(&self) -> Iter<'_, K, V>
+        ensures { result ≡ specs.raw.entries self.now.raw }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.raw.iter()
     }
 
     #[inline]
-    pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
+    pub fn iter_mut(&mut self) -> IterMut<'_, K, V>
+        ensures lends {
+            specs.iter.LendsAll
+              (record { old = specs.raw.entries self.old.raw;
+                        new = specs.raw.entries self.new.raw }) result
+        }
+        ensures keys {
+            specs.counted.firsts (specs.raw.entries self.new.raw)
+              ≡ specs.counted.firsts (specs.raw.entries self.old.raw)
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.raw.iter_mut()
     }
 
-    pub fn keys(&self) -> Keys<'_, K, V> {
+    pub fn keys(&self) -> Keys<'_, K, V>
+        ensures { result ≡ specs.counted.firsts (specs.raw.entries self.now.raw) }
+        ensures fits { length result < 2 ^ 64 }
+    {
         Keys(self.iter())
     }
 
-    pub fn values(&self) -> Values<'_, K, V> {
+    pub fn values(&self) -> Values<'_, K, V>
+        ensures { result ≡ specs.counted.seconds (specs.raw.entries self.now.raw) }
+        ensures fits { length result < 2 ^ 64 }
+    {
         Values(self.iter())
     }
 
-    pub fn values_mut(&mut self) -> ValuesMut<'_, K, V> {
+    pub fn values_mut(&mut self) -> ValuesMut<'_, K, V>
+        ensures lends {
+            specs.iter.LendsAll
+              (specs.visiting.values_in (record { old = specs.raw.entries self.old.raw;
+                                                  new = specs.raw.entries self.new.raw })) result
+        }
+        ensures keys {
+            specs.counted.firsts (specs.raw.entries self.new.raw)
+              ≡ specs.counted.firsts (specs.raw.entries self.old.raw)
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         ValuesMut(self.iter_mut())
     }
 
@@ -76,6 +109,8 @@ impl<K, V, S> LooseMap<K, V, S> {
     where
         K: Drop,
         S: Drop,
+        ensures { result ≡ specs.raw.entries self.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         Firsts(self.into_iter())
     }
@@ -83,11 +118,17 @@ impl<K, V, S> LooseMap<K, V, S> {
     pub(crate) fn into_firsts(self) -> Firsts<IntoIter<K, V>>
     where
         S: Drop,
+        ensures { result ≡ specs.raw.entries self.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         Firsts(self.into_iter())
     }
 
-    pub(crate) fn drain_firsts(&mut self) -> Firsts<IntoIter<K, V>> {
+    pub(crate) fn drain_firsts(&mut self) -> Firsts<IntoIter<K, V>>
+        ensures entries { result ≡ specs.raw.entries self.old.raw }
+        ensures empty { specs.raw.IsEmpty self.new.raw }
+        ensures fits { length result < 2 ^ 64 }
+    {
         Firsts(self.raw.drain())
     }
 
@@ -95,6 +136,8 @@ impl<K, V, S> LooseMap<K, V, S> {
     where
         K: Drop,
         S: Drop,
+        ensures { result ≡ specs.raw.entries self.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         Seconds(self.into_iter())
     }
@@ -104,6 +147,10 @@ impl<K, V, S> LooseMap<K, V, S> {
     where
         K: Drop,
         V: Drop,
+        ensures { specs.raw.IsEmpty self.new.raw }
+        ensures drops {
+            specs.dropping.AllEntries (specs.raw.entries self.old.raw) K-Drop.dropped V-Drop.dropped
+        }
     {
         self.raw.clear();
     }
@@ -114,6 +161,10 @@ impl<K, V, S> LooseMap<K, V, S> {
     where
         K: Drop,
         V: Drop,
+        ensures {
+            specs.visiting.InAnyOrder (specs.sifting.Retains F-FnMut.post keep)
+              (specs.raw.entries self.old.raw) (specs.raw.entries self.new.raw)
+        }
     {
         self.raw.retain(keep);
     }
@@ -123,6 +174,9 @@ impl<K, V, S> LooseMap<K, V, S> {
     pub fn drain(&mut self) -> IntoIter<K, V>
     where
         K: Drop,
+        ensures entries { result ≡ specs.raw.entries self.old.raw }
+        ensures empty { specs.raw.IsEmpty self.new.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         self.raw.drain()
     }
@@ -136,6 +190,10 @@ impl<K, V, S> LooseMap<K, V, S> {
 impl<K, V, S: Drop> IntoIterator for LooseMap<K, V, S> {
     type Item = (K, V);
     type IntoIter = IntoIter<K, V>;
+
+    ghost into_iter_gives = {
+        λ map made. (made ≡ specs.raw.entries map.raw) × length made < 2 ^ 64
+    };
 
     fn into_iter(self) -> IntoIter<K, V> {
         let LooseMap { raw, hasher: _hasher } = self;
