@@ -158,6 +158,7 @@ class Workflows(unittest.TestCase):
         for name, first, then in (("antt.yml", "changes", ("macos", "stack")),
                                   ("platforms.yml", "gate", ("build",)),
                                   ("x86-run.yml", "ready", ("host-tests",)),
+                                  ("models.yml", "ready", ("lean",)),
                                   ("windows-tests.yml", "ready", ("test",)),
                                   ("stack-cloud.yml", "ready", ("container",)),
                                   ("slow-kernel.yml", "ready", ("recheck",))):
