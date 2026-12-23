@@ -570,6 +570,13 @@ files:
   - {"path": "rattle/compiler/proving/derivation/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/typeck/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/simplify/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/simplify/src/walk/arith/limbs.rt", "change": "edited", "why": "A sum with a number reads as a difference, and the flag of the first limb starts a chain of differences (anthropics/rattle#1447)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/simplify/specs/Rules/Limbing.antt", "change": "edited", "why": "`Less`, what the parts of a difference say of its word (anthropics/rattle#1447)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/simplify/lemmas/Walking/Words/LimbWords.antt", "change": "edited", "why": "A number that is added takes away what gives 2 ^ 64 with it (anthropics/rattle#1447)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/simplify/lemmas/Walking/Words/Limbing.antt", "change": "edited", "why": "The rules of differences take `Less` (anthropics/rattle#1447)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/simplify/proofs/Answers/Walk/Arith/Limbs.antt", "change": "edited", "why": "The goals of `less_by` (anthropics/rattle#1447)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/simplify/tests/shapes/src/choosing/joins.rt", "change": "edited", "why": "The second limb of a long difference is two steps (anthropics/rattle#1447)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/simplify/tests/shapes/src/numbers/words.rt", "change": "edited", "why": "The second limb of a long difference (anthropics/rattle#1447)"}
   - {"path": "rattle/compiler/elaborate/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/proving/proof-terms/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/common/graph/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
@@ -746,6 +753,15 @@ files:
   - {"path": "antt/crates/antt-core/src/files.rs", "change": "edited", "why": "Read a GNU archive that starts with a symbol index (anthropics/rattle#1455)"}
   - {"path": "antt/crates/antt-core/tests/core/forged.rs", "change": "edited", "why": "Tests for a GNU archive's symbol index, leading or misplaced (anthropics/rattle#1455)"}
   - {"path": "antt/docs/core-checker.md", "change": "edited", "why": "Say that an archive's leading symbol index is not read (anthropics/rattle#1455)"}
+  - {"path": "rattle/library/third_party/rust/std/src/sync/mutex/condvar.rt", "change": "edited", "why": "`mod timed` for `wait_timeout`, `wait_timeout_while` and `WaitTimeoutResult` (#1356)"}
+  - {"path": "rattle/library/third_party/rust/std/src/sync/mutex.rt", "change": "edited", "why": "Export `WaitTimeoutResult` (#1356)"}
+  - {"path": "rattle/library/std/src/sync.rt", "change": "edited", "why": "Export `WaitTimeoutResult` (#1356)"}
+  - {"path": "rattle/library/std/proofs/Concurrency/Sync/Condvar.antt", "change": "edited", "why": "The proof of `MutexGuard::wait_at_most`, the timed twin of `wait` (#1356)"}
+  - {"path": "rattle/library/std/proofs/Lib.antt", "change": "edited", "why": "Export that proof (#1356)"}
+  - {"path": "rattle/library/std/proofs/Invariants/Sync.antt", "change": "edited", "why": "The loop invariant of `Condvar::wait_timeout_while` (#1356)"}
+  - {"path": "rattle/library/std/proofs/Invariants.antt", "change": "edited", "why": "Export it (#1356)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "The plain `Condvar` has `wait_timeout` and `wait_timeout_while` (#1356)"}
+  - {"path": "rattle/library/std/specs/Allows.antt", "change": "edited", "why": "The timed waits of the plain `Condvar` read the clock (#1356)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Volatile reads and writes are supported (#886); statics in `extern` blocks are supported (#886 statics); #228 unions are no longer missing; AsyncFn, AsyncFnMut and AsyncFnOnce, and their limits (#225); what `repr(C)` and `repr(packed)` accept (#229)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "AsyncFn bounds (#225); `repr(packed)` is no longer listed as missing (#229); #228 unions are no longer missing"}
   - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`packed` and `packed(N)` in a `repr` (#229)"}
