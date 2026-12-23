@@ -68,6 +68,8 @@ def repo_steps(base, upstream):
         Step("test ports", script("free_ports.py")),
         Step("reference copy of the compiler's types", ["bash", "rattle/reference/mounts/generate.sh", "--check"],
              missing=None if new_enough_bash() else "generate.sh needs bash 4.4 (on macOS: brew install bash)"),
+        Step("names in Rattle's build files", script("rattle_refs.py")),
+        Step("the Windows model's functions", PY + ["win-model/win-user/docs/check_lists.py"]),
         Step("CODEOWNERS matches MAINTAINERS", script("codeowners.py", "--check")),
         Step("names follow Rust", script("naming.py", "--check")),
         Step("workflow time limits", script("workflow_limits.py", "--check")),
@@ -136,8 +138,8 @@ def has_chrome():
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
 
 
-def stack_steps(files):
-    said = subprocess.run(script("stack_scope.py"), cwd=ROOT, input="\n".join(files) + "\n",
+def stack_steps(files, base):
+    said = subprocess.run(script("stack_scope.py", "--base", base), cwd=ROOT, input="\n".join(files) + "\n",
                           capture_output=True, text=True, check=True).stdout
     scope = dict(line.split("=", 1) for line in said.splitlines() if "=" in line)
     crates = scope["stack_crates"].split()
@@ -149,10 +151,8 @@ def stack_steps(files):
     if scope["stack_controls"] == "true":
         steps.append(Step("planted stack bugs are caught", PY + ["stack/controls.py", *crates], missing=rustc or bash))
     steps.append(Step("cargo rattle", PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests"], missing=rustc))
-    for test in ("ui-web/test.py", "ui-web/test_lazy.py", "ui-web/test_stream.py", "ui-web/test_work.py",
-                 "ui-web/test_motion.py", "ui-web/test_print.py", "ui-web/test_share.py",
-                 "ui-primitives/test_touch.py", "ui-primitives/test_rtl.py", "app/test.py"):
-        steps.append(Step(f"browser: {test}", PY + [f"stack/{test}"], missing=rustc or web))
+    if browser := scope["stack_browser"].split():
+        steps.append(Step("browser tests", script("stack_browser.py", *browser), missing=rustc or web))
     return steps
 
 
@@ -166,8 +166,8 @@ def steps_for(files, base, upstream, quick=False):
     ci = ".github/workflows/antt.yml" in files
     if ci or any(f.startswith("antt/") for f in files):
         steps += antt_steps(files)
-    if ci or f"{SCRIPTS}/stack_scope.py" in files or any(f.startswith("stack/") for f in files):
-        steps += stack_steps(files)
+    if ci or any(f"{SCRIPTS}/{own}" in files for own in ("stack_scope.py", "stack_browser.py")) or any(f.startswith("stack/") for f in files):
+        steps += stack_steps(files, base)
     return steps
 
 

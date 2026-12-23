@@ -13,7 +13,13 @@
 #   - exact hit: the compiler was built from these sources;
 #   - restore-key hit: it was built from earlier sources, and checks this
 #     commit's core, std and crates. compiler-proofs.yml rebuilds it, which
-#     takes too long to repeat here; the job summary says which one it was;
+#     takes too long to repeat here; the job summary says which one it was.
+#     An earlier compiler can refuse a commit that is right, as when core uses
+#     a lang item that only this commit's compiler knows. For that, start
+#     bootstrap.yml by hand on the pull request's branch, then this lane on the
+#     same commit: it finds the branch's own compiler. A pull request whose
+#     proofs fail with an earlier compiler passes only if such a run of its
+#     newest commit, with the compiler of these sources, passed;
 #   - nothing cached: no proof is checked. The job summary says so plainly. A
 #     pull request then passes with a notice; the nightly run on main, and a
 #     run started by hand, fail, so a lane that checks nothing cannot stay
@@ -24,6 +30,7 @@ on:
   pull_request:
     paths:
       - "stack/crypto/**"
+      - "stack/db-proofs/**"
       - "rattle/library/core/**"
       - "rattle/library/std/**"
       - ".github/workflows/crypto-proofs.yml"
@@ -75,8 +82,12 @@ jobs:
     if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
     runs-on: ubuntu-latest
     # The first warm run, with an empty disk cache, took 15 minutes in
-    # December 2026 (13.5 of them checking the proofs).
-    timeout-minutes: 40
+    # December 2026 (13.5 of them checking the proofs); allow extra room for
+    # stack/db-proofs and its planted-bug test.
+    timeout-minutes: 55
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,7 +100,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bazel-disk-cache
-          key: crypto-disk-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**', 'stack/crypto/**') }}
+          key: crypto-disk-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**', 'stack/crypto/**', 'stack/db-proofs/**') }}
           restore-keys: crypto-disk-${{ runner.os }}-
       # Exactly compiler-proofs.yml's path, key and restore key: a cache entry
       # is found only when all three match.
@@ -100,6 +111,10 @@ jobs:
           path: rattle/build/rattle
           key: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
           restore-keys: compiler-${{ runner.os }}-
+      # "Check the proofs" looks for this step's name in a run started by hand.
+      - name: The compiler was built from these sources
+        if: steps.compiler.outputs.cache-hit == 'true'
+        run: test -x rattle/build/rattle
       - name: Say whether any proof can be checked
         id: compiler_state
         env:
@@ -149,10 +164,35 @@ jobs:
         working-directory: stack/crypto
         env:
           TARGETS: ${{ steps.targets.outputs.targets }}
+          EVENT: ${{ github.event_name }}
+          EXACT: ${{ steps.compiler.outputs.cache-hit }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           # A free runner has 4 CPUs and 16 GB; keep Bazel below that.
           # Bazel 9 dropped --local_ram_resources for --local_resources.
           # shellcheck disable=SC2086 # TARGETS is one label per word
-          bazel build --disk_cache="$RUNNER_TEMP/bazel-disk-cache" \
-            --local_resources=memory="HOST_RAM*.5" --jobs=3 $TARGETS
-          echo "Checked the proofs of \`$TARGETS\`." >> "$GITHUB_STEP_SUMMARY"
+          if bazel build --disk_cache="$RUNNER_TEMP/bazel-disk-cache" \
+            --local_resources=memory="HOST_RAM*.5" --jobs=3 $TARGETS; then
+            echo "Checked the proofs of \`$TARGETS\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$EVENT" != pull_request ] || [ "$EXACT" = true ]; then exit 1; fi
+          runs=$(gh api "repos/$GH_REPO/actions/workflows/crypto-proofs.yml/runs?event=workflow_dispatch&status=success&head_sha=$HEAD" --jq '.workflow_runs[].id')
+          for run in $runs; do
+            exact=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .steps[] | select(.name == "The compiler was built from these sources" and .conclusion == "success")] | length')
+            if [ "$exact" -gt 0 ]; then
+              echo "An earlier compiler refused this commit. Run $run checked the proofs of $HEAD with the compiler built from it." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "::error::failed with an earlier compiler. If this commit's own compiler is needed, start bootstrap.yml by hand on the branch, then crypto-proofs.yml, then run this job again"
+          exit 1
+      - name: Check stack/db-proofs
+        if: steps.compiler_state.outputs.cold != 'true'
+        working-directory: stack/db-proofs
+        run: |
+          bazel test --disk_cache="$RUNNER_TEMP/bazel-disk-cache" \
+            --local_resources=memory="HOST_RAM*.5" --jobs=3 //...
+          echo "Checked \`stack/db-proofs\` (\`bazel test //...\`)." >> "$GITHUB_STEP_SUMMARY"

@@ -30,6 +30,9 @@ class Order(unittest.TestCase):
         block = block[:block.index("\nfi\n")]
         self.assertNotIn("FORK-CHANGES.md", text)
         self.assertIn("grep -vxF -e FORK-CHANGES.yaml -e MISTAKES.yaml -e REDTEST-CHECKLIST.yaml", block)
+        # The merge bot tells an author that these, and no others, need no move of theirs.
+        import automerge_gate
+        self.assertIn("grep -vxF " + " ".join("-e " + name for name in automerge_gate.SELF_MERGING) + " ", block)
         self.assertIn("mistakes.py --resolve\n    git add MISTAKES.yaml", block)
         self.assertIn("redtest_checklist.py", block)
         # Keeping both sides of a rewritten row leaves its old reasons twice; --tidy says each once.
