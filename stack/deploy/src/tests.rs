@@ -1,6 +1,6 @@
 //! Each host's file, refused values and stable output.
 
-use crate::{cloud_run, fly, kubernetes, App, DeployError};
+use crate::{cloud_run, container_instances, ecs, fly, kubernetes, App, DeployError};
 
 fn notes() -> App {
     App::new("notes", "ghcr.io/openrattleorg/notes:1.0").unwrap()
@@ -101,5 +101,149 @@ fn yaml_values_stay_strings_whatever_they_look_like() {
         assert!(run.contains(&format!("  name: \"{name}\"\n")), "{run}");
         assert!(run.contains(&format!("cloud.googleapis.com/location: \"{region}\"\n")), "{run}");
         assert_eq!(kube.matches(&format!(": \"{name}\"\n")).count(), 7, "{kube}");
+    }
+}
+
+#[test]
+fn an_ecs_template_has_the_service_and_its_two_roles() {
+    let app = notes().port(9000).unwrap().health("/ready").unwrap().instances(0, 5).unwrap();
+    assert_eq!(
+        ecs::template_yaml(&app).unwrap(),
+        "AWSTemplateFormatVersion: \"2010-09-09\"
+Resources:
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: \"2012-10-17\"
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+      ManagedPolicyArns:
+      - !Sub \"arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy\"
+  InfrastructureRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: \"2012-10-17\"
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs.amazonaws.com
+          Action: sts:AssumeRole
+      ManagedPolicyArns:
+      - !Sub \"arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices\"
+  Service:
+    Type: AWS::ECS::ExpressGatewayService
+    Properties:
+      ServiceName: \"notes\"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      InfrastructureRoleArn: !GetAtt InfrastructureRole.Arn
+      Cpu: \"256\"
+      Memory: \"512\"
+      HealthCheckPath: \"/ready\"
+      PrimaryContainer:
+        Image: \"ghcr.io/openrattleorg/notes:1.0\"
+        ContainerPort: 9000
+        Environment:
+        - Name: PORT
+          Value: \"9000\"
+      ScalingTarget:
+        MinTaskCount: 1
+        MaxTaskCount: 5
+Outputs:
+  Endpoint:
+    Value: !GetAtt Service.Endpoint
+"
+    );
+}
+
+#[test]
+fn ecs_gets_the_smallest_size_that_has_the_memory() {
+    let sizes = [
+        (1, 256, 512),
+        (513, 256, 1024),
+        (1025, 256, 2048),
+        (2049, 512, 3072),
+        (4097, 1024, 5120),
+        (8193, 2048, 9216),
+        (16385, 4096, 17408),
+        (30720, 4096, 30720),
+        (30721, 8192, 32768),
+        (32769, 8192, 36864),
+        (61440, 8192, 61440),
+    ];
+    for (mb, cpu, memory) in sizes {
+        let yaml = ecs::template_yaml(&notes().memory_mb(mb).unwrap()).unwrap();
+        assert!(yaml.contains(&format!("Cpu: \"{cpu}\"\n      Memory: \"{memory}\"\n")), "{mb}: {yaml}");
+    }
+    assert_eq!(ecs::template_yaml(&notes().memory_mb(61441).unwrap()), Err(DeployError::BadNumber("memory")));
+}
+
+#[test]
+fn an_oracle_instance_runs_without_root_on_a_read_only_root() {
+    let app = notes().port(9000).unwrap().health("/ready").unwrap().memory_mb(1025).unwrap();
+    assert_eq!(
+        container_instances::instance_json(&app).unwrap(),
+        r#"{
+  "displayName": "notes",
+  "shape": "CI.Standard.E4.Flex",
+  "shapeConfig": {"ocpus": 1, "memoryInGBs": 2},
+  "containerRestartPolicy": "ALWAYS",
+  "containers": [
+    {
+      "displayName": "notes",
+      "imageUrl": "ghcr.io/openrattleorg/notes:1.0",
+      "environmentVariables": {"PORT": "9000"},
+      "healthChecks": [
+        {
+          "healthCheckType": "HTTP",
+          "path": "/ready",
+          "port": 9000,
+          "initialDelayInSeconds": 5,
+          "intervalInSeconds": 15,
+          "failureThreshold": 3,
+          "failureAction": "KILL"
+        }
+      ],
+      "securityContext": {
+        "securityContextType": "LINUX",
+        "runAsUser": 65534,
+        "runAsGroup": 65534,
+        "isNonRootUserCheckEnabled": true,
+        "isRootFileSystemReadonly": true,
+        "capabilities": {"dropCapabilities": ["ALL"]}
+      }
+    }
+  ]
+}
+"#
+    );
+}
+
+#[test]
+fn oracle_gets_no_more_than_one_instance_and_64_gb() {
+    let json = |app: App| container_instances::instance_json(&app);
+    assert!(json(notes()).unwrap().contains("\"memoryInGBs\": 1}"));
+    assert!(json(notes().memory_mb(65536).unwrap()).unwrap().contains("\"memoryInGBs\": 64}"));
+    assert_eq!(json(notes().memory_mb(65537).unwrap()), Err(DeployError::BadNumber("memory")));
+    assert_eq!(json(notes().instances(2, 2).unwrap()), Err(DeployError::BadNumber("instances")));
+}
+
+/// As for the other YAML files: each value from the app is double-quoted.
+#[test]
+fn ecs_and_oracle_values_stay_strings_whatever_they_look_like() {
+    for (name, image, health) in [("true", "12345", "/1.0"), ("no", "1.0", "/"), ("null", "x:", "/-"), ("y", "-", "/y")] {
+        let app = App::new(name, image).unwrap().health(health).unwrap();
+        let yaml = ecs::template_yaml(&app).unwrap();
+        for line in [format!("ServiceName: \"{name}\"\n"), format!("Image: \"{image}\"\n"), format!("HealthCheckPath: \"{health}\"\n")] {
+            assert!(yaml.contains(&line), "{line} in\n{yaml}");
+        }
+        let json = container_instances::instance_json(&app).unwrap();
+        for part in [format!("\"displayName\": \"{name}\","), format!("\"imageUrl\": \"{image}\","), format!("\"path\": \"{health}\",")] {
+            assert!(json.contains(&part), "{part} in\n{json}");
+        }
     }
 }
