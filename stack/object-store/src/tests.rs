@@ -21,6 +21,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::thread::JoinHandle;
 
 mod certificates;
+mod role;
 mod secure;
 
 // ---- helpers ----
@@ -486,7 +487,7 @@ fn headers_that_could_change_the_request_are_refused() {
         Err(Error::BadHeader(why)) => why,
         other => panic!("{headers:?}: {other:?}"),
     };
-    for name in ["Authorization", "x-amz-date", "X-Amz-Content-SHA256", "Host", "content-length", "two words", ""] {
+    for name in ["Authorization", "x-amz-date", "X-Amz-Content-SHA256", "X-Amz-Security-Token", "Host", "content-length", "two words", ""] {
         assert_eq!(refused(&[Header { name: name.to_string(), value: "v".to_string() }]), "a name that is not one to set", "{name}");
     }
     assert_eq!(refused(&[Header::new("a", "1"), Header { name: "A".to_string(), value: "2".to_string() }]), "a name that is there twice");

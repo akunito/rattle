@@ -30,6 +30,9 @@ while !stop() {
 }
 ```
 
+On AWS Lambda, `Keys::from_env` finds the keys; in a container with a role,
+[`Keys::of`](../aws/README.md#keys) does.
+
 `done` remembers which jobs were done (the trait `Once`): a table in a
 database, or `Recent` with one machine only.
 

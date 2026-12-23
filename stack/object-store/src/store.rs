@@ -49,7 +49,8 @@ pub struct Config {
     pub region: String,
     /// The bucket name.
     pub bucket: String,
-    /// Access key ID and secret access key.
+    /// `Credentials::new` for keys that stay, `Credentials::of_task_role` for
+    /// the role of a container on AWS.
     pub credentials: Credentials,
     /// The service name for signing, `"s3"` for S3-compatible stores.
     pub service: String,
@@ -146,12 +147,14 @@ impl Store {
     ) -> Result<Response, Error> {
         check_date(date)?;
         let (url_text, authority) = self.parse_url(path)?;
+        let credentials = self.config.credentials.current().map_err(Error::Keys)?;
+        let headers: Vec<Header> = headers.iter().cloned().chain(credentials.token_header()).collect();
         let signed = sigv4::sign(
-            &self.config.credentials,
+            &credentials,
             method,
             path,
             "",
-            headers,
+            &headers,
             body,
             date,
             &self.config.region,
@@ -167,7 +170,7 @@ impl Store {
             .header("Authorization", &signed.authorization)
             .map_err(|_| Error::BadHeader("Authorization"))?
             .body(body);
-        for header in headers {
+        for header in &headers {
             request = request.header(&header.name, &header.value).map_err(|_| Error::BadHeader("a name that is not one to set"))?;
         }
         let response = client::send(&request, &self.options).map_err(|e| match e {
@@ -231,7 +234,9 @@ impl Store {
     }
 
     /// Builds a presigned URL for GET. Returns the full URL with the
-    /// `X-Amz-*` query parameters appended.
+    /// `X-Amz-*` query parameters appended. With temporary keys their token is
+    /// one of them, and the URL stops working when the keys do, however large
+    /// `expires` is.
     pub fn presign_get(&self, key: &str, date: &Date, expires: u32) -> Result<String, Error> {
         if !(1..=604800).contains(&expires) {
             return Err(Error::BadDate("expires must be 1 to 604800 seconds (7 days)"));
@@ -240,7 +245,7 @@ impl Store {
         let path = self.object_path(key)?;
         let (url, authority) = self.parse_url(&path)?;
         let params = sigv4::presign(
-            &self.config.credentials,
+            &self.config.credentials.current().map_err(Error::Keys)?,
             "GET",
             &path,
             &[],
@@ -260,7 +265,7 @@ fn checked_headers(headers: &[Header]) -> Result<Vec<Header>, Error> {
     let mut checked: Vec<Header> = Vec::with_capacity(headers.len());
     for header in headers {
         let header = Header::new(&header.name, &header.value);
-        if ["authorization", "x-amz-date", "x-amz-content-sha256"].contains(&header.name.as_str()) {
+        if ["authorization", "x-amz-date", "x-amz-content-sha256", "x-amz-security-token"].contains(&header.name.as_str()) {
             return Err(Error::BadHeader("a name that is not one to set"));
         }
         if checked.iter().any(|other| other.name == header.name) {

@@ -248,6 +248,7 @@ impl From<aws::Error> for Error {
     fn from(error: aws::Error) -> Error {
         match error {
             aws::Error::BadAddress(why) | aws::Error::BadKey(why) => Error::BadName(why),
+            aws::Error::Role(error) => Error::Role(error),
             aws::Error::Refused(status, word) => match word.as_str() {
                 "ConditionalCheckFailedException" => Error::Changed,
                 "ThrottlingException" | "ProvisionedThroughputExceededException" | "RequestLimitExceeded" => Error::Busy,
