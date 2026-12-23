@@ -12,6 +12,7 @@ Run: python3 -m unittest discover -s tests -v
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,16 +29,21 @@ PATH = os.environ.get("PATH", "")
 
 
 def places(text, rust=False):
-    """The text with a "@" where each mark goes."""
+    """The text with a "@" where each mark goes, and "‹" and "›" where one gets its own braces."""
+    added = []
+    for offset, _, end in cargo_rattle._Marks(text, rust).places:
+        added.append((offset, 1, "@" if end is None else "‹@"))
+        if end is not None:
+            added.append((end, 0, "›"))
     out, last = "", 0
-    for offset, _ in cargo_rattle._Marks(text, rust).places:
-        out, last = out + text[last:offset] + "@", offset
+    for offset, _, mark in sorted(added):
+        out, last = out + text[last:offset] + mark, offset
     return out + text[last:]
 
 
 class Places(unittest.TestCase):
     def check(self, marked, rust=False):
-        self.assertEqual(places(marked.replace("@", ""), rust), marked)
+        self.assertEqual(places(re.sub("[‹@›]", "", marked), rust), marked)
 
     def test_each_statement_and_the_value_at_the_end_get_a_mark(self):
         self.check("fn f(x: u8) -> u8 { @let y = x; @g(y); @y + 1 }")
@@ -53,22 +59,38 @@ class Places(unittest.TestCase):
         self.check("fn f() { @if a { @b } else { @c }.d(); @match e { _ => { @g } }?; @h() }")
         self.check("fn f() { @vec! { a; b } @c!{ d; e }.g(); @h(); }")
 
-    def test_match_arms_have_marks_only_in_their_braces(self):
-        text = "fn f() { @match a { B { c, .. } if c < 3 => d, E | G => { @h(); } _ => match i { _ => j }, } }"
-        self.check(text)
-        self.assertEqual(cargo_rattle._Marks(text.replace("@", "")).arms, 2)
+    def test_a_match_arm_without_braces_gets_a_pair_and_a_mark(self):
+        self.check("fn f() { @match a { B { c, .. } if c < 3 => ‹@d›, E | G => { @h(); } _ => ‹@match i { _ => ‹@j ›}›, } }")
+        self.check("fn f() { @match a { b => {} c => ‹@if d { @e() } ›g => ‹@return›, h => ‹@i = 3›, j => ‹@k!{ l } ›_ => ‹@()›} }")
+        self.check("fn f() { @match a { b => { @c }.d(), e => unsafe { @f() }, g => ‹@const { 3 }›, h => ‹@#[i] j›} }")
+        self.check("fn f() { @match a { #[cfg(test)] b => c, d => ‹@e ›} }")
+
+    def test_the_braces_of_nested_values_close_in_order(self):
+        text = "fn f() { match a { b => |c| d, e => g // h\n } }"
+        ran = "crate::rattle_coverage_marks::ran(%d); "
+        self.assertEqual(cargo_rattle.marked_text(text, cargo_rattle._Marks(text).places, 0),
+                         ("fn f() { " + ran + "match a { b => { " + ran + "|c| { " + ran + "d}}, e => { " + ran
+                          + "g // h\n }} }") % (0, 1, 2, 3))
 
     def test_a_struct_is_no_block_but_the_blocks_in_it_are(self):
         self.check("fn f() { @let s = S { a, b: { @c() }, ..d }; @if x == (S { a: 1 }) { @g(); } }")
         self.check("fn f() -> S { @a::S::<{ 3 }> { b } }")
 
     def test_a_condition_ends_at_its_body(self):
-        self.check("fn f() { @if match a { _ => true } { @b(); } @if { @c } { @d(); } @if a && b[1] { @e(); } }")
+        self.check("fn f() { @if match a { _ => ‹@true ›} { @b(); } @if { @c } { @d(); } @if a && b[1] { @e(); } }")
 
     def test_closures(self):
-        self.check("fn f() { @a(|x| { @b(x) }, || { @c(); }, move |(d, e): (u8, u8)| d | e); @g() }")
+        self.check("fn f() { @a(|x| { @b(x) }, || { @c(); }, move |(d, e): (u8, u8)| ‹@d | e›); @g() }")
         self.check("fn f() { @let h = |x: u8| -> u8 ensures { result ≡ x } { @x }; @h(1) }")
         self.check("fn f() { @a || b; @c(#[inline] |x| { @x }) }")
+        self.check("fn f() { @let g = |x| ‹@x + 1›; @h(|| ‹@|y: u8| ‹@y = 2››, [|z| ‹@S { z, a: 1 }›; 3]) }")
+        self.check("fn f() { @a.b(|x| ‹@match x { c => ‹@d›, }.e()›).g(|(h, i)| ‹@h < i›) }")
+        self.check("fn f() { @if a.any(|x| ‹@x == S { b: 1 }›) { @c() } }")
+        self.check("fn f() -> G { @|x| ‹@x ›}")
+
+    def test_the_contract_of_a_closure_is_no_code(self):
+        self.check("fn f() { @a(|| total_if { ⊤ } { @b() }, move |x| always io { x } ensures { -- }\n x } { @c() }) }")
+        self.check("fn f() { @a(|x| panics_only_if * g { h' } { @x }, |spec| ‹@spec›, |y| ‹@always + y›) }")
 
     def test_shifts_comparisons_and_generics(self):
         self.check("fn f() { @a << 3; @b < c; @let v: Vec<Vec<u8>> = <T as D>::e(); @g::<Vec<u8>>(1 << (2 >> 1)) }")
@@ -107,7 +129,7 @@ class Places(unittest.TestCase):
     def test_a_mark_goes_before_attributes_and_counts_for_the_line_of_the_statement(self):
         text = "fn f() {\n    #![allow(b)]\n    #[allow(c)]\n    let d = 1;\n}\n"
         marks = cargo_rattle._Marks(text)
-        self.assertEqual([(text[at:at + 2], line) for at, line in marks.places], [("#[", 4)])
+        self.assertEqual([(text[at:at + 2], line) for at, line, _ in marks.places], [("#[", 4)])
         self.check("fn f() { #![allow(b)] #[cfg(test)] c(); @d() }")
 
     def test_strings_chars_and_comments_hide_braces(self):
@@ -293,9 +315,8 @@ class Command(Base):
     def test_what_is_not_counted_is_said(self):
         folder = self.app()
         write(folder / "src/b.rt", "pub fn c() { a(; }\n")
-        write(folder / "src/main.rt", self.MAIN + "const fn k() {}\nfn l() { match m { _ => n } }\n")
+        write(folder / "src/main.rt", self.MAIN + "const fn k() {}\n")
         _, out, err = self.coverage(folder)
-        self.assertIn("note: 1 match arms without braces are not counted", err)
         self.assertIn("note: 1 `const fn` functions are not counted", err)
         self.assertIn("warning: src/b.rt:1: no line of this file", err)
         self.assertNotIn("src/b.rt", out)
@@ -306,7 +327,7 @@ class Command(Base):
         self.fake.fail_on = "build"
         code, out, err = self.coverage(folder)
         self.assertEqual((code, out), (101, ""))
-        self.assertIn("a copy of the package with a mark before each statement", err)
+        self.assertIn("a copy of the package with marks in it", err)
 
     def test_a_program_that_cannot_be_read_and_a_library_alone_are_refused(self):
         folder = self.app()
@@ -416,6 +437,66 @@ pub fn unused() {
                 main, shapes = [line for line in done.stdout.splitlines() if line.startswith("src/")]
                 self.assertEqual(main.split(None, 4)[4], missed)
                 self.assertEqual(shapes.split(None, 4)[4], "12-13")
+
+    VALUES = """\
+struct Loud(u8);
+impl Drop for Loud {
+    fn drop(&mut self) {
+        println!("drop {}", self.0);
+    }
+}
+impl Loud {
+    fn value(&self) -> u8 {
+        self.0
+    }
+}
+
+fn name(x: u8) -> &'static str {
+    match x {
+        0 => "none",
+        1 | 2 => {
+            "few"
+        }
+        n if n > 200 => return "lots",
+        _ => match x % 2 {
+            0 => "even",
+            _ => "odd",
+        },
+    }
+}
+
+fn main() {
+    println!("{} {} {}", name(1), name(9), name(201));
+    let got = match std::env::args().count() {
+        0 => 0,
+        _ => Loud(7).value(), // the temporary goes here
+    };
+    println!("got {}", got);
+    let add = |x: u8|
+        x + got;
+    let unused = |x: u8|
+        x + 1;
+    println!("{}", [1u8, 2].iter().map(|x| add(*x)).fold(0, |a, b| a + b));
+    let _ = &unused;
+}
+"""
+
+    def test_match_arms_and_closures_without_braces(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve() / "app"
+            write(folder / "Rattle.json", json.dumps({"name": "app", "version": "0.1.0", "crates": {
+                "app": {"path": ".", "deps": ["std"]}}}))
+            write(folder / "src/main.rt", self.VALUES)
+            said = {}
+            for command in ("run", "coverage"):
+                done = subprocess.run([sys.executable, str(SCRIPT), command], cwd=folder,
+                                      capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                said[command] = done.stdout
+            self.assertEqual(said["run"], "few odd lots\ndrop 7\ngot 7\n17\n")
+            self.assertTrue(said["coverage"].startswith(said["run"]), said["coverage"])
+            main, = [line for line in said["coverage"].splitlines() if line.startswith("src/")]
+            self.assertEqual(main.split(None, 4)[4], "15, 21, 30, 37")
 
 
 if __name__ == "__main__":

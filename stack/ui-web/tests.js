@@ -286,6 +286,20 @@ function hydrate_and_click(host, wasm) {
     check(rejected && broken.firstChild === old, "invalid snapshot leaves the server view visible");
 }
 
+function a_page_keeps_what_only_the_server_could_work_out(page, host, wasm) {
+    const text = at => at.querySelector("output").textContent + " " + at.querySelector("button").textContent;
+    check(text(page) === "323 cents 0", "the server's page: " + text(page));
+    const report = (_, why) => { throw new Error(why); };
+    const stop = mount(page, new WebAssembly.Instance(wasm).exports, {hydrate, report});
+    page.querySelector("button").click();
+    check(text(page) === "323 cents 1", "the app goes on with the server's price: " + text(page));
+    stop();
+    // Started without the server's page, the app has no price, since its Wasm can't work one out.
+    const detach = mount(host, new WebAssembly.Instance(wasm).exports);
+    check(text(host) === "ask us 0", "the app without a server: " + text(host));
+    detach();
+}
+
 function hydrate_joined_text(host, wasm) {
     const button = host.querySelector("button");
     const title = host.querySelector("h1");

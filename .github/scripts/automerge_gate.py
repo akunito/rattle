@@ -48,6 +48,7 @@ REASONS = {
     "path": "a file name is unusual (non-ASCII, a leading dash, a .git part, or a case clash)",
     "link": "it links to a web host the tree does not already link to",
     "axiom": "it adds an axiom, an unproved escape or a `sorry`",
+    "unsafe": "it adds or removes a line of Rust with `unsafe` in it, a symbol's name, or a file taken in as code",
     "ci": "its checks have not all finished and passed yet",
     "untested": "it changes antt code, and ci-ok does not run its tests: the full landing gate must pass first",
     "too-new": "its latest commit is newer than the waiting period",
@@ -89,6 +90,11 @@ GENERATED = {RECONCILE_FILE}
 LINK = re.compile(r"https?://([A-Za-z0-9.-]+)")
 OPAQUE = re.compile(r"[A-Za-z0-9+/=_-]{120,}")
 AXIOM = re.compile(r"^\s*(pub\s+)?axiom\b|\"axioms\"|--unproved|\bsorry\b")
+# A crate that forbids unsafe code still takes the unsafe code that a macro of
+# another crate expands to, so a person reads every such line of Rust, also in
+# a comment, and also a removed one (a crate that no longer forbids it). A file
+# taken in by `include!` or `#[path]` is Rust whatever its name says.
+UNSAFE = re.compile(r"\bunsafe(_code)?\b|\b(no_mangle|export_name|link_section)\b|\binclude\s*!|\bpath\s*=")
 MAX_LINE = 500
 
 
@@ -383,11 +389,14 @@ def added_lines(f):
     return list(gained.elements())
 
 
-def changed_line_count(f):
-    new = f.get("text") or ""
+def removed_lines(f):
+    """The lines a file loses, as text: all of them when it is deleted."""
     old = f["old"].decode("utf-8", "replace") if f.get("old") is not None else ""
-    a, b = collections.Counter(_lines(new)), collections.Counter(_lines(old))
-    return sum((a - b).values()) + sum((b - a).values())
+    return list((collections.Counter(_lines(old)) - collections.Counter(_lines(f.get("text") or ""))).elements())
+
+
+def changed_line_count(f):
+    return len(added_lines(f)) + len(removed_lines(f))
 
 
 def _is_build_file(path):
@@ -503,6 +512,8 @@ def file_reasons(f, ctx):
                 out.add("link")
         if not is_md and AXIOM.search(line):
             out.add("axiom")
+    if path.endswith(".rs") and any(UNSAFE.search(line) for line in added_lines(f) + removed_lines(f)):
+        out.add("unsafe")
     return out
 
 
