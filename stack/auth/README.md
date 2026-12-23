@@ -96,9 +96,9 @@ let signed_in = passkey::sign_in(&credential, &client_data_json, &authenticator_
 // store signed_in.sign_count and signed_in.backed_up; the account is the one the credential was stored with
 ```
 
-In the browser, ask with `attestation: "none"`, `userVerification: "required"` and the two algorithms of `passkey::ALGORITHMS`. [`passkeys`](../passkeys/README.md) does all of this: the routes, the challenges, the storage and, with `ui_web::passkey`, the page.
+In the browser, ask with `attestation: "none"`, `userVerification: "required"` and the two algorithms of `passkey::ALGORITHMS`. This crate has no code for the page.
 
-- **Use a challenge once.** Make 16 bytes or more with `crypto::random` for each request, keep them with the browser's session on the server, and forget them at the first answer, right or wrong. This crate does not remember challenges; `passkeys` does.
+- **Use a challenge once.** Make 16 bytes or more with `crypto::random` for each request, keep them with the browser's session on the server, and forget them at the first answer, right or wrong. This crate does not remember challenges.
 - **One credential, one account.** Refuse a registration whose `id` is stored already. At a sign-in check that the credential belongs to the account that was named, or to the one in `userHandle`.
 - **`counter_stuck` is a hint.** The device's counter did not go up: the key may have been copied. Most synced passkeys always send 0, which is not reported. What to do about it is the app's choice.
 - **User verification is on.** Turn it off (`user_verification: false`) only where the passkey is a second step after a password.

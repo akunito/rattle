@@ -26,6 +26,7 @@ words:
   - {"word": "bindgen", "meaning": "Rust declarations from a C header, as Rust's bindgen makes"}
   - {"word": "cargo", "meaning": "Rust's package tool; ours is run through it"}
   - {"word": "cbindgen", "meaning": "A C header from a crate's exports, as Rust's cbindgen makes"}
+  - {"word": "charts", "meaning": "Charts: numbers drawn as lines, bars or slices"}
   - {"word": "checked", "meaning": "Checked by a proof or test"}
   - {"word": "choice", "meaning": "A choice between rules"}
   - {"word": "client", "meaning": "The side that sends requests"}
@@ -63,7 +64,6 @@ words:
   - {"word": "no", "meaning": "Not, as in `no-panic` (no panic)"}
   - {"word": "notes", "meaning": "The example notes app"}
   - {"word": "panic", "meaning": "A panic, the abort of a program"}
-  - {"word": "passkeys", "meaning": "Passkeys, the sign-in keys of WebAuthn"}
   - {"word": "object", "meaning": "An object in object storage, a named piece of data"}
   - {"word": "storage", "meaning": "Keeping objects in a cloud"}
   - {"word": "store", "meaning": "A place that keeps data, as in Rust's object_store crate"}
@@ -81,7 +81,6 @@ words:
   - {"word": "runtime", "meaning": "Async runtime, as in Rust"}
   - {"word": "rust", "meaning": "Rust"}
   - {"word": "safety", "meaning": "Safety checks"}
-  - {"word": "save", "meaning": "Saves of a game or an app"}
   - {"word": "secret", "meaning": "A password or key that only its owner may read"}
   - {"word": "server", "meaning": "The side that answers requests"}
   - {"word": "serverless", "meaning": "Functions run by a cloud on demand"}

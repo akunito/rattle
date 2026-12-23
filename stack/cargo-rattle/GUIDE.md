@@ -163,6 +163,8 @@ A name from the index does the same without a download: `cargo rattle add tiny` 
 
 That file is also the lock file: a build reads nothing else, and it checks the hash. A new release by someone else cannot change your build. While you work on a package and its user together, give a folder instead of a URL. `cargo rattle add --path ../tiny` writes `"tiny": {"version": "0.1.0", "path": "../tiny"}`, in place of the entry that was there.
 
+`cargo rattle add --git https://github.com/you/tiny --tag v0.1.0` takes a package from a git repository that has no archive to download. The entry holds the commit and a hash, so a later push does not change your build either. `cargo rattle build` fetches it; Bazel does not, so there, run `cargo rattle vendor` and use the entry that it prints.
+
 `cargo rattle remove tiny` takes the entry out again, unless another listed package requires it.
 
 Tell Bazel about the file once in `MODULE.bazel`, and list each package you use:
