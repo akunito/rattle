@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright 2026 Anthropic PBC
+# Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """Runs programs whose functions C calls, on arm64-macos or aarch64-linux.
 

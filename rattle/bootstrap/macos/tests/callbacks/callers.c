@@ -1,4 +1,4 @@
-// Copyright 2026 Anthropic PBC
+// Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // For each signature, `call_` calls a pointer with the values below, and `check_` is a function that expects them.
