@@ -1,0 +1,7 @@
+error: a field that is aligned to more than its struct's `packed` allows has to be `Copy`
+ --> packed_not_copy.rs:5:1
+  |
+5 | #[repr(packed)]
+  | ^
+
+found 1 error
