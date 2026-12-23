@@ -12,15 +12,19 @@ use ui_state::gestures::Gestures;
 use ui_state::runtime::{App, Runtime};
 
 pub mod console;
+pub mod editable;
 pub mod emit;
 pub mod frames;
 pub mod geo;
 pub mod hydration;
+pub mod islands;
 pub mod js;
 pub mod languages;
 pub mod lazy;
 pub mod notify;
+pub mod opened;
 pub mod print;
+pub mod safe_area;
 pub mod script;
 pub mod share;
 #[cfg(not(target_arch = "wasm32"))]

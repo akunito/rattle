@@ -3099,9 +3099,14 @@ rows:
     area: frontend
     feature: "Islands: only the interactive parts of a page are shipped and hydrated"
     rust: "Rust UI libraries: islands"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1368
-    reason: "A page hydrates as one tree."
+    origin: fork
+    evidence: [stack/ui-web/islands.js, stack/ui-web/src/islands.rs, stack/ui/src/island.rs, stack/ui-web/examples/islands.rs]
+    test_file: stack/ui-web/test_islands.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "A tag with `island` starts as an app of its own; the Wasm file holds the islands and none of the page around them, which stack/ui-web/test_islands.py checks in the file and in Chrome."
   - id: ui-query-cache
     area: frontend
     feature: "Cached server data with refetch and invalidation"
@@ -3677,9 +3682,14 @@ rows:
     area: frontend
     feature: "Rich text editor"
     rust: "Rust UI libraries: rich text editing"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1458
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/rich_text.rs, stack/ui-web/src/editable.rs]
+    test_file: stack/ui-primitives/test_rich_text.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "No phone's keyboard was tried, and no browser but Chrome."
   - id: ui-charts
     area: frontend
     feature: "Chart components"
@@ -3782,16 +3792,26 @@ rows:
     area: frontend
     feature: "Safe areas and the on-screen keyboard"
     rust: "Rust UI libraries: safe area insets"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1460
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-web/src/safe_area.rs]
+    test_file: stack/ui-web/test_safe_area.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "In a browser: content keeps clear of what covers the screen's edges and of the on-screen keyboard; stack/ui-web/test_safe_area.py checks where it is in Chrome."
   - id: ui-deep-links
     area: frontend
     feature: "Links that open the app"
     rust: "Rust UI libraries: deep link plugins"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1460
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-state/src/app_links.rs, stack/ui-web/src/opened.rs]
+    test_file: stack/ui-web/test_opened.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "In a browser: a link goes to the right route, and another site's or an unknown one is refused; stack/ui-web/test_opened.py opens good and bad ones in Chrome."
   - id: ui-print
     area: frontend
     feature: "Print a page"

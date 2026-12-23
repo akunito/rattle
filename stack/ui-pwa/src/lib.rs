@@ -82,6 +82,10 @@ pub struct Manifest {
     pub theme_color: Option<String>,
     pub background_color: Option<String>,
     pub icons: Vec<Icon>,
+    /// Whether a link that opens the installed app goes to its open window,
+    /// which hears of it through `ui_web::opened`. Otherwise the browser
+    /// chooses, and may open a second window.
+    pub one_window: bool,
 }
 
 impl Manifest {
@@ -97,6 +101,7 @@ impl Manifest {
             theme_color: None,
             background_color: None,
             icons: Vec::new(),
+            one_window: false,
         }
     }
 
@@ -129,6 +134,10 @@ impl Manifest {
                 })
                 .collect();
             entries.push(("icons".to_owned(), Value::Array(icons)));
+        }
+        if self.one_window {
+            let mode = ("client_mode".to_owned(), text("focus-existing"));
+            entries.push(("launch_handler".to_owned(), Value::Object(vec![mode])));
         }
         json::encode(&Value::Object(entries))
     }

@@ -148,7 +148,9 @@ def stack_steps(files):
     steps.append(Step("cargo rattle", PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests"], missing=rustc))
     for test in ("ui-web/test.py", "ui-web/test_lazy.py", "ui-web/test_stream.py", "ui-web/test_work.py",
                  "ui-web/test_motion.py", "ui-web/test_print.py", "ui-web/test_share.py",
-                 "ui-primitives/test_touch.py", "ui-primitives/test_rtl.py", "app/test.py"):
+                 "ui-web/test_safe_area.py", "ui-web/test_opened.py", "ui-web/test_islands.py",
+                 "ui-primitives/test_touch.py", "ui-primitives/test_rtl.py",
+                 "ui-primitives/test_rich_text.py", "app/test.py"):
         steps.append(Step(f"browser: {test}", PY + [f"stack/{test}"], missing=rustc or web))
     return steps
 

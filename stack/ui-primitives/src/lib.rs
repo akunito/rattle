@@ -2,8 +2,8 @@
 //! card, menu, context menu, tabs, accordion, slider, switch, tooltip,
 //! select, combobox, number field, calendar, date picker, colour picker,
 //! toggle group, toolbar, navigation menu, sidebar, data table, tree view,
-//! virtual list, scroll area, pull to refresh, resizable panels, carousel and
-//! toast. Each is a plain state value with a `key` method for the keyboard
+//! virtual list, scroll area, pull to refresh, resizable panels, carousel,
+//! toast and rich text editor. Each is a plain state value with a `key` method for the keyboard
 //! and a view that builds an element tree with the roles, states and
 //! relations a screen reader needs, so an app gets keyboard use, focus and announcements right
 //! by default.
@@ -36,6 +36,7 @@ mod part;
 pub mod popover;
 pub mod pull_to_refresh;
 pub mod resizable_panels;
+pub mod rich_text;
 pub mod roving;
 pub mod scroll_area;
 pub mod select;
