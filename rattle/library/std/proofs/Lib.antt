@@ -457,6 +457,7 @@ pub from Rattle.std.crate.proofs.Concurrency.RwLock.ObjectWriter {𝓁} use
     sync-rw_lock-object-impl-DerefUnsizedMut-a-for-RwLockWriteGuardDyn-b-D-deref_mut-by_hand,
     sync-rw_lock-object-impl-Drop-for-RwLockWriteGuardDyn-D-drop-by_hand
 pub from Rattle.std.crate.proofs.Concurrency.Sync.Condvar {𝓁} use
+    sync-mutex-condvar-timed-impl-MutexGuard-T-wait_at_most-by_hand,
     sync-mutex-impl-MutexGuard-T-wait-by_hand
 pub from Rattle.std.crate.proofs.Concurrency.Sync.Promises {𝓁} use
     sync-promise-impl-Brand-B-with_level-by_hand, sync-promise-impl-Condvar-promise-by_hand,

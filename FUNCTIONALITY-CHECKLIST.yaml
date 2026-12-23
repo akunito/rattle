@@ -4045,7 +4045,9 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 1433
-    reason: "No action or command publishes an app yet."
+    reason: "stack/app/release.yml publishes built files and their SHA-256 sums as a release and stops when a file or a sum is missing; stack/app/release_test.py runs it with a stand-in for gh. It stays No until a run in a test repository is linked."
+    done_steps: [an example workflow that writes and checks the sums, a test of its steps with a stand-in for gh]
+    open_steps: [a run in a test repository]
   - id: compute-launch-intel
     area: compute
     feature: "Intel: load a kernel, copy memory and launch it"
