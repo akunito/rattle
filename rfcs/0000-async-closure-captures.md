@@ -140,7 +140,7 @@ Clauses on an `async` closure stay refused, and its future promises nothing abou
 
 ## Steps
 
-1. A crate that writes the traits by hand, with a hand-written lending type and a generic caller, and its proof. It decides whether the proofs can carry the design, before the compiler changes. See the first unresolved question.
+1. A crate that writes the traits by hand, with a hand-written lending type and a generic caller, and its proof. It decides whether the proofs can carry the design, before the compiler changes. See the first decision below.
 2. The traits, the fallback impls and the lang items, and calls through the async bounds. No closure lends yet. This is the step that takes away `Fn` from `AsyncFn`.
 3. Lending closures, in the compiler and the borrow checker's tests, with programs for a counter, an owned `String`, a nested closure, a future that is dropped half-way, and two that are alive at once.
 4. The prover's side of step 3, with an example under `proof-terms/tests/examples/closures`.
@@ -189,20 +189,21 @@ The risk is a contract that says too much. If `post` promised the closure's stat
 - Rust has had these traits since 1.85, from its RFC 3668. There too an `AsyncFn` bound doesn't give `Fn`, a closure that lends is a plain `FnOnce` only, and the names of the associated types are unstable. The compiler makes a second body for `AsyncFnOnce`.
 - Before that, Rust libraries asked for `F: FnMut(A) -> Fut`, which has exactly the limit described here, or boxed each future with a `for<'a>` bound.
 
+# Decisions
+
+1. **A proof by hand comes first.** Two known limits in `rattle/compiler/proving` are close: a trait's method that returns a generic `async fn`'s future at a type that borrows for the call has no proof, and nor has passing some impls whose associated type borrows. So step 1 is done before the compiler changes, and if it fails, this RFC is amended before any more work.
+2. **An `AsyncFn` bound no longer gives `Fn`**, as in Rust. An `AsyncFn` that lends can't be an `Fn`, so to keep it the bound would have to refuse those closures.
+3. **One body serves both kinds of call.** `AsyncFnOnce` gets a future around it, and no second body.
+
 # Unresolved questions
 
-To settle here:
+These can wait for the implementation:
 
-1. **Can the proofs carry it?** Two known limits in `rattle/compiler/proving` are close: a trait's method that returns a generic `async fn`'s future at a type that borrows for the call has no proof, and nor has passing some impls whose associated type borrows. The proposal is to do step 1 first, and to come back to this RFC if it fails.
-2. **Should `AsyncFn` stop giving `Fn`?** Proposed: yes. An `AsyncFn` that lends can't be an `Fn`, so to keep it the bound would have to refuse those closures.
-3. **One body or two for `AsyncFnOnce`?** Proposed: one, with a future around it.
-
-Can wait for the implementation:
-
-4. Clauses on an `async` closure, and an inferred contract for its output.
-5. Calling a `dyn AsyncFn`, which Rust doesn't allow either, and returning an `impl AsyncFn`.
-6. A way to ask that the future of each call is `Send`. Rust has no stable one.
+1. Clauses on an `async` closure, and an inferred contract for its output.
+2. Calling a `dyn AsyncFn`, which Rust doesn't allow either, and returning an `impl AsyncFn`.
+3. A way to ask that the future of each call is `Send`. Rust has no stable one.
 
 # Revisions
 
 - 2026-12-24: first draft.
+- 2026-12-24: the three open questions of the draft are decided, each as proposed.
