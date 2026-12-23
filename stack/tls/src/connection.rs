@@ -84,6 +84,7 @@ use crate::error::{Alert, AlertDescription, Error, Result};
 use crate::extension::{self, types, Extension, KeyShareEntry};
 use crate::handshake::{self, types as handshake_types, Message};
 use crate::negotiate::{self, Choice, Outcome, Policy};
+use crate::quic::Layer;
 use crate::recordlayer::{Event, RecordLayer};
 use crate::schedule::{EarlySecret, FinishedKey, Hash, TrafficSecret, Transcript};
 use crate::server::{self, CertificateEntryOut, ServerHelloOut};
@@ -217,7 +218,7 @@ enum State {
 pub struct ServerConnection {
     config: Arc<ServerConfig>,
     random: Box<dyn Random>,
-    layer: RecordLayer,
+    pub(crate) layer: Layer,
     state: State,
     transcript: Transcript,
     queue: VecDeque<u8>,
@@ -260,7 +261,12 @@ fn unexpected(reason: &'static str) -> Error {
 
 impl ServerConnection {
     pub fn new(config: Arc<ServerConfig>, random: Box<dyn Random>) -> ServerConnection {
-        let layer = RecordLayer::new(config.limits.max_message);
+        let layer = Layer::Records(RecordLayer::new(config.limits.max_message));
+        ServerConnection::with_layer(config, random, layer)
+    }
+
+    /// The machine over records or, for `quic`, over CRYPTO frames.
+    pub(crate) fn with_layer(config: Arc<ServerConfig>, random: Box<dyn Random>, layer: Layer) -> ServerConnection {
         ServerConnection {
             config,
             random,
@@ -396,6 +402,15 @@ impl ServerConnection {
             Ok(())
         } else {
             Err(Truncated)
+        }
+    }
+
+    /// The application protocol that the handshake chose (RFC 7301), once it is done: also after the peer's
+    /// `close_notify`, when `status` says `Closing` and no longer says what was chosen.
+    pub fn alpn(&self) -> Option<&[u8]> {
+        match &self.state {
+            State::Connected { alpn, .. } => alpn.as_deref(),
+            _ => None,
         }
     }
 
@@ -544,7 +559,9 @@ impl ServerConnection {
         let config = Arc::clone(&self.config);
         let hello = ClientHello::parse_message(message.as_bytes())?;
         let policy = Policy { alpn: &config.alpn, signature_algorithm: config.signer.algorithm() };
-        match negotiate::first_hello(&hello, &policy)? {
+        let outcome = negotiate::first_hello(&hello, &policy)?;
+        self.layer.check_client_hello(&hello)?;
+        match outcome {
             Outcome::Proceed(choice) => {
                 self.transcript
                     .add(message.as_bytes())
@@ -609,12 +626,16 @@ impl ServerConnection {
         let server_secret = handshake.server_traffic(&hash);
 
         // The rest of the flight, whole, before anything is written.
+        self.layer.check_alpn(choice.alpn)?;
         let alpn_data = match choice.alpn {
             Some(name) => Some(extension::write_alpn_selected(name)?),
             None => None,
         };
-        let extensions: Vec<Extension<'_>> =
+        let mut extensions: Vec<Extension<'_>> =
             alpn_data.iter().map(|d| Extension { kind: types::ALPN, data: d }).collect();
+        if let Some(data) = self.layer.our_params() {
+            extensions.push(Extension { kind: types::QUIC_TRANSPORT_PARAMETERS, data });
+        }
         let mut flight = vec![server::write_encrypted_extensions(&extensions)?];
         let entries: Vec<CertificateEntryOut<'_>> =
             config.chain.iter().map(|c| CertificateEntryOut { cert_data: c, extensions: &[] }).collect();

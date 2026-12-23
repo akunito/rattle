@@ -23,6 +23,7 @@ CODEOWNERS = """\
 /docs/
 /antt/crates/
 /rattle/examples/
+/rattle/tests/
 /REDTEST-CHECKLIST.yaml
 /antt/crates/antt-core/ @o
 /.github/ @o
@@ -328,9 +329,12 @@ class Gate(unittest.TestCase):
                      "\"axioms\": [\"x\"]", "antt check --unproved"):
             self.held("axiom", edits={"rattle/examples/x.rt": line + "\n"})
 
-    def test_an_axiom_in_a_proof_file_is_held(self):
+    def test_a_sorry_in_lean_is_held(self):
         self.held("axiom", edits={"rattle/examples/X.lean": "theorem t : P := sorry\n"})
-        self.held("axiom", edits={"rattle/examples/m.json": "\"axioms\": [\"x\"]\n"})
+
+    def test_an_unproved_switch_in_a_script_is_held(self):
+        for path in ("rattle/tests/run.py", "rattle/tests/run.ps1", "rattle/examples/run.yaml"):
+            self.held("axiom", edits={path: "rattle build --unproved\n"})
 
     def test_sorry_in_a_python_comment_is_not_an_axiom(self):
         for path in ("rattle/examples/x.py", "docs/notes.yaml", "rattle/examples/x.rt"):
@@ -522,6 +526,32 @@ class Workflow(unittest.TestCase):
         self.assertEqual(runs, [".github/scripts/redtest_checklist.py"])
 
 
+class ApproveCi(unittest.TestCase):
+    """The bot's own checklist branch is nobody's first contribution."""
+
+    def test_the_bots_own_branch_gets_no_first_contribution_note(self):
+        import automerge_bot as B
+        from unittest import mock
+
+        def pull(number, ref, login, kind, repo="o/r"):
+            return {"number": number, "head": {"sha": f"sha{number}", "ref": ref, "repo": {"full_name": repo}},
+                    "user": {"id": number, "login": login, "type": kind}}
+        prs = [pull(1, G.RECONCILE_BRANCH, "github-actions[bot]", "Bot"),
+               pull(2, "fix", "some-bot[bot]", "Bot", "x/r"),
+               pull(3, G.RECONCILE_BRANCH, "someone", "User", "x/r")]
+        said = []
+        with mock.patch.multiple(
+                B, REPO="o/r", base_context=lambda: {"policy": {}}, open_prs=lambda: prs,
+                gh_pages=lambda path: [{"id": 10 + p["number"], "head_sha": p["head"]["sha"]} for p in prs]
+                if "action_required" in path else [],
+                read_files=lambda *a: [], log=lambda msg: None,
+                say=lambda number, body, mark=None: said.append(number)), \
+                mock.patch.object(G, "ci_reasons", lambda facts, files, ctx: {"author"}):
+            self.assertEqual(B.approve_ci(), 0)
+        # A bot from elsewhere, and a person's fork using the same branch name, still hear why.
+        self.assertEqual(said, [2, 3])
+
+
 def run(id, conclusion="success", event="push", branch="main", repo="o/r", status="completed"):
     return {"id": id, "conclusion": conclusion, "event": event, "head_branch": branch,
             "head_repository": {"full_name": repo}, "status": status}
@@ -545,27 +575,70 @@ class MainRed(unittest.TestCase):
         self.assertTrue(self.red([]))
 
     def test_fork_or_other_branch_runs_are_ignored(self):
-        for other in (run(1, event="pull_request"), run(1, repo="x/r"), run(1, branch="pr")):
+        for other in (run(1, repo="x/r"), run(1, branch="pr"), run(1, event="schedule")):
             self.assertTrue(self.red([other, run(2)]), other)
 
-    def test_a_dispatched_main_run_counts(self):
-        # The bot dispatches antt.yml on main after it merges (Mythos F-04).
+    def test_a_dispatched_run_of_main_counts(self):
+        # The bot's merges start no push run: it dispatches main's gate.
         self.assertFalse(self.red([run(1, event="workflow_dispatch"), run(2)]))
+        self.assertTrue(self.red([run(2, "failure", event="workflow_dispatch"), run(1)]))
+
+    # ci-ok failed in each; what differs is why.
+    NO_MAC = [{"name": "ci-ok", "conclusion": "failure"},
+              {"name": "release build (macOS arm64)", "conclusion": "cancelled", "runner_name": "", "steps": []},
+              {"name": "repo checks", "conclusion": "success", "runner_name": "GitHub Actions 7", "steps": [{}]}]
+    TEST_FAILED = NO_MAC + [{"name": "stack library tests (part 3)", "conclusion": "failure",
+                             "runner_name": "GitHub Actions 8", "steps": [{}]}]
+    TIMED_OUT = [{"name": "ci-ok", "conclusion": "failure"},
+                 {"name": "release build (macOS arm64)", "conclusion": "cancelled",
+                  "runner_name": "GitHub Actions 9", "steps": [{}]}]
+
+    def test_a_job_that_got_no_machine_says_nothing(self):
+        self.assertIsNone(G.verdict(self.NO_MAC))
+        jobs = {1: self.JOBS[1], 2: self.JOBS[2], 5: self.NO_MAC}
+        red = lambda runs: G.main_red(runs, "o/r", lambda i: jobs[i])  # noqa: E731
+        # The run before it decides: green stays green, red stays red.
+        self.assertFalse(red([run(5, "failure"), run(1)]))
+        self.assertTrue(red([run(5, "failure"), run(2, "failure")]))
+        # And nothing but such runs is red: the bot never guesses.
+        self.assertTrue(red([run(5, "failure")]))
+        self.assertTrue(red([run(5, "failure")] * (G.VERDICT_READS + 1) + [run(1)]))
+
+    def test_a_real_failure_is_red(self):
+        self.assertEqual(G.verdict(self.TEST_FAILED), "red")
+        jobs = {1: self.JOBS[1], 6: self.TEST_FAILED}
+        self.assertTrue(G.main_red([run(6, "failure"), run(1)], "o/r", lambda i: jobs[i]))
+
+    def test_a_job_cut_off_by_its_time_limit_is_red(self):
+        # It had a machine: the code ran and did not finish.
+        self.assertEqual(G.verdict(self.TIMED_OUT), "red")
+
+    def test_an_advisory_job_never_makes_main_red(self):
+        jobs = [{"name": "ci-ok", "conclusion": "success"}, {"name": G.LANDING, "conclusion": "failure"}]
+        self.assertEqual(G.verdict(jobs), "green")
+        self.assertIsNone(G.verdict(self.NO_MAC + [{"name": G.LANDING, "conclusion": "failure"}]))
+
+    def test_a_failed_ci_ok_nothing_explains_is_red(self):
+        self.assertEqual(G.verdict([{"name": "ci-ok", "conclusion": "failure"}]), "red")
+        self.assertIsNone(G.verdict([]))
 
     def test_a_running_run_with_ci_ok_done_decides_main(self):
         # Advisory jobs keep the run open long after ci-ok has its verdict.
         self.assertFalse(self.red([run(1, None, status="in_progress"), run(2)]))
-        self.JOBS[3] = [{"name": "ci-ok", "status": "in_progress", "conclusion": None}]
-        self.addCleanup(self.JOBS.pop, 3)
-        # ci-ok still running: the run before it decides.
-        self.assertFalse(self.red([run(3, None, status="in_progress"), run(1)]))
-        self.assertTrue(self.red([run(3, None, status="in_progress"), run(2)]))
+        self.assertTrue(self.red([run(2, None, status="in_progress"), run(1)]))
 
-    def test_red_main_with_no_run_for_tip_dispatches_one(self):
-        self.assertTrue(G.needs_main_run([]))
-        self.assertTrue(G.needs_main_run([run(1, "cancelled")]))
-        self.assertFalse(G.needs_main_run([run(1, None, status="queued")]))
-        self.assertFalse(G.needs_main_run([run(1, "failure")]))
+    def test_a_run_whose_ci_ok_is_still_to_come_says_nothing(self):
+        jobs = {1: self.JOBS[1], 2: self.JOBS[2], 4: [{"name": "repo checks", "conclusion": "failure"}],
+                3: [{"name": "ci-ok", "status": "in_progress", "conclusion": None}]}
+        for going in (3, 4):  # 4: GitHub lists ci-ok only once the jobs before it are done
+            first = run(going, None, status="in_progress")
+            self.assertFalse(G.main_red([first, run(1)], "o/r", lambda i: jobs[i]))
+            self.assertTrue(G.main_red([first, run(2)], "o/r", lambda i: jobs[i]))
+            self.assertTrue(G.main_red([first], "o/r", lambda i: jobs[i]))
+
+    def test_a_page_with_only_a_running_run_is_read_past(self):
+        pages = {1: [run(3, None, status="in_progress"), run(9, "cancelled")], 2: [run(1)]}
+        self.assertEqual(len(G.main_runs(lambda n: pages.get(n, []), "o/r")), 3)
 
     def test_a_page_of_cancelled_runs_is_read_past(self):
         # Pushes to main share one group: a busy day leaves a whole page of

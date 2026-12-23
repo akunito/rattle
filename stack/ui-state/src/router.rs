@@ -255,6 +255,11 @@ fn segment(raw: &str) -> Option<String> {
     }
 }
 
+/// The text of a percent-encoded path. A broken escape, a control character or text that is not UTF-8 has none.
+pub fn path_text(raw: &str) -> Option<String> {
+    decode(raw, false)
+}
+
 fn decode(raw: &str, form: bool) -> Option<String> {
     let mut bytes = raw.bytes();
     let mut out = Vec::with_capacity(raw.len());

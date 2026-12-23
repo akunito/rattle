@@ -7,9 +7,10 @@
 //! randomness, so a client's encoder takes them from its caller.
 //! The properties it keeps, tested in `tests.rs`: every byte string that it
 //! returns is a frame that `Decoder` of the other role reads back, with the
-//! length in its shortest form, no reserved bit, no mask from a server and
-//! a fresh key from the caller on every frame of a client, control frames
-//! included; a text frame takes
+//! length in its shortest form, no reserved bit (RSV1 is set only with
+//! `permessage-deflate`, below), no mask from a server and a fresh key from
+//! the caller on every frame of a client, control frames included; a text
+//! frame takes
 //! `&str`, so its message is UTF-8 in whatever fragments; a message is one
 //! frame, or a first frame, continuations and a last one with FIN, and
 //! the encoder refuses a second message begun inside an unfinished one;
@@ -17,6 +18,12 @@
 //! a close frame takes a `CloseCode`, so no code that may not be on the wire,
 //! and a reason that leaves the body within 125 bytes; after a close frame
 //! nothing else is written (section 5.5.1).
+//!
+//! With `permessage-deflate` negotiated (`deflate`, `client_deflate`), each
+//! data message is compressed with `compress` and written as one frame with
+//! RSV1 set (tested in `tests/deflate.rs`); the fragments are held in memory
+//! until the last arrives, because `compress` compresses a whole message at
+//! a time. Control frames are never compressed and never carry RSV1.
 
 use crate::close::CloseCode;
 use crate::frame::{Opcode, MAX_CONTROL};
@@ -55,6 +62,12 @@ pub struct Encoder {
     closed: bool,
     /// A client's mask keys; None for a server, which does not mask.
     keys: Option<Keys>,
+    /// Whether `permessage-deflate` is negotiated: data messages are
+    /// compressed and their first frame carries RSV1.
+    deflate: bool,
+    /// The fragments of a message being compressed, held until its last
+    /// fragment arrives.
+    pending: Vec<u8>,
 }
 
 impl std::fmt::Debug for Encoder {
@@ -63,6 +76,7 @@ impl std::fmt::Debug for Encoder {
             .field("open", &self.open)
             .field("closed", &self.closed)
             .field("client", &self.keys.is_some())
+            .field("deflate", &self.deflate)
             .finish()
     }
 }
@@ -76,6 +90,20 @@ impl Encoder {
     /// A client's encoder: every frame is masked with the next of `keys`.
     pub fn client(keys: Keys) -> Encoder {
         Encoder { keys: Some(keys), ..Encoder::default() }
+    }
+
+    /// A server's encoder for a connection that negotiated
+    /// `permessage-deflate`: data messages are compressed and their frame
+    /// carries RSV1.
+    pub fn deflate() -> Encoder {
+        Encoder { deflate: true, ..Encoder::default() }
+    }
+
+    /// A client's encoder for a connection that negotiated
+    /// `permessage-deflate`: every frame is masked, and data messages are
+    /// compressed with RSV1 on the first frame.
+    pub fn client_deflate(keys: Keys) -> Encoder {
+        Encoder { keys: Some(keys), deflate: true, ..Encoder::default() }
     }
 
     /// The key for the next frame: a client's next one, or none.
@@ -103,6 +131,34 @@ impl Encoder {
         if self.closed {
             return Err(SendError::Closed);
         }
+        if self.deflate {
+            // Buffer the fragments and compress the whole message when its
+            // last fragment arrives. The compressed message is written as
+            // one frame with RSV1 set.
+            match (self.open, kind) {
+                (None, _) => {
+                    self.open = if last { None } else { Some(kind) };
+                    self.pending.extend_from_slice(data);
+                }
+                (Some(open), kind) if open == kind => {
+                    self.pending.extend_from_slice(data);
+                    if last {
+                        self.open = None;
+                    }
+                }
+                _ => return Err(SendError::Interleaved),
+            }
+            if !last {
+                return Ok(Vec::new());
+            }
+            let opcode = match kind {
+                Open::Text => Opcode::Text,
+                Open::Binary => Opcode::Binary,
+            };
+            let compressed = crate::deflate::compress(&self.pending);
+            self.pending.clear();
+            return Ok(frame(opcode, true, true, &compressed, self.key()));
+        }
         let opcode = match (self.open, kind) {
             (None, Open::Text) => Opcode::Text,
             (None, Open::Binary) => Opcode::Binary,
@@ -110,7 +166,7 @@ impl Encoder {
             _ => return Err(SendError::Interleaved),
         };
         self.open = if last { None } else { Some(kind) };
-        Ok(frame(opcode, last, data, self.key()))
+        Ok(frame(opcode, last, false, data, self.key()))
     }
 
     /// A ping. It may come between the fragments of a message.
@@ -130,7 +186,7 @@ impl Encoder {
         if data.len() > MAX_CONTROL {
             return Err(SendError::TooLong);
         }
-        Ok(frame(opcode, true, data, self.key()))
+        Ok(frame(opcode, true, false, data, self.key()))
     }
 
     /// A close frame with a code and a reason; nothing can follow it.
@@ -144,7 +200,7 @@ impl Encoder {
         let mut body = code.get().to_be_bytes().to_vec();
         body.extend_from_slice(reason.as_bytes());
         self.closed = true;
-        Ok(frame(Opcode::Close, true, &body, self.key()))
+        Ok(frame(Opcode::Close, true, false, &body, self.key()))
     }
 
     /// A close frame with no body: the reply to a close that had no code.
@@ -153,15 +209,16 @@ impl Encoder {
             return Err(SendError::Closed);
         }
         self.closed = true;
-        Ok(frame(Opcode::Close, true, &[], self.key()))
+        Ok(frame(Opcode::Close, true, false, &[], self.key()))
     }
 }
 
 /// One frame with the shortest length (section 5.2), masked with `key` if
-/// there is one (section 5.3).
-fn frame(opcode: Opcode, fin: bool, payload: &[u8], key: Option<[u8; 4]>) -> Vec<u8> {
+/// there is one (section 5.3). `rsv1` sets the first reserved bit, for a
+/// `permessage-deflate` message (RFC 7692 section 5.1).
+fn frame(opcode: Opcode, fin: bool, rsv1: bool, payload: &[u8], key: Option<[u8; 4]>) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + 14);
-    out.push(if fin { 0x80 } else { 0 } | opcode as u8);
+    out.push(if fin { 0x80 } else { 0 } | if rsv1 { 0x40 } else { 0 } | opcode as u8);
     let masked = if key.is_some() { 0x80 } else { 0 };
     match payload.len() {
         n if n < 126 => out.push(masked | n as u8),

@@ -99,9 +99,13 @@ impl Registry {
     pub fn handler(&self) -> Handler {
         let registry = self.clone();
         Box::new(move |_: &Call| {
-            let mut response = Response::new(200).header("Content-Type", CONTENT_TYPE).expect("constant header");
-            response.body = registry.render().into_bytes();
-            response
+            match Response::new(200).header("Content-Type", CONTENT_TYPE) {
+                Ok(mut response) => {
+                    response.body = registry.render().into_bytes();
+                    response
+                }
+                Err(_) => Response::text(500, "internal server error"),
+            }
         })
     }
 }

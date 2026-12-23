@@ -13,7 +13,20 @@
 //! checks this before it changes a single byte, and never wraps the counter
 //! around to reuse a keystream block. The last block, number `u32::MAX`, may be
 //! used.
+//!
+//! Status: plain Rust, tested on the vectors of RFC 8439 (2.1.1 to 2.4.2, A.1
+//! and A.2). It is proved: the text between the marks
+//! `BEGIN chacha20/src/chacha20.rt` and `END chacha20/src/chacha20.rt` is that
+//! of `chacha20/src/chacha20.rt` without its contracts, which Rattle proves
+//! equal to RFC 8439, sections 2.1 to 2.4 (`chacha20/specs/Lib.antt`): the
+//! quarter round, the block function, and `apply` both when the data fits the
+//! counter and when it returns `CounterOverflow`; the README says what the
+//! proof covers. `CounterOverflow`'s `Display` and `Error` are tested and not
+//! proved. It has had no outside review, and nothing checks by machine that its
+//! running time is independent of the key and the data. It does not wipe the
+//! key from memory.
 
+// BEGIN chacha20/src/chacha20.rt, without its clauses. The test `proved::text_is_that_of_chacha20_rt` checks it.
 /// Bytes in a key.
 pub const KEY_LEN: usize = 32;
 /// Bytes in a nonce.
@@ -27,14 +40,6 @@ const CONSTANTS: [u32; 4] = [0x6170_7865, 0x3320_646e, 0x7962_2d32, 0x6b20_6574]
 /// The data would need a block number above `u32::MAX`. Nothing was changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CounterOverflow;
-
-impl std::fmt::Display for CounterOverflow {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the ChaCha20 block counter would pass 2^32 - 1")
-    }
-}
-
-impl std::error::Error for CounterOverflow {}
 
 /// One quarter round (RFC 8439 section 2.1) on the words at `a`, `b`, `c`, `d`.
 #[inline(always)]
@@ -120,6 +125,15 @@ pub fn apply(
     }
     Ok(())
 }
+// END chacha20/src/chacha20.rt
+
+impl std::fmt::Display for CounterOverflow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the ChaCha20 block counter would pass 2^32 - 1")
+    }
+}
+
+impl std::error::Error for CounterOverflow {}
 
 #[cfg(test)]
 mod tests {
@@ -274,5 +288,60 @@ mod tests {
         apply(&KEY, u32::MAX, &NONCE, &mut short).unwrap();
         assert_eq!(short, &data[..5]);
         apply(&KEY, u32::MAX, &NONCE, &mut []).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod proved {
+    /// `chacha20/src/chacha20.rt` without what rustc can't read or reads elsewhere: its header (inner
+    /// attributes, comments but not doc comments, `ghost` imports, `use` lines and blank lines), and
+    /// each `requires` or `ensures` clause, to the line where its braces close. A signature whose
+    /// clauses go takes back the `{` that followed them.
+    fn without_clauses(rt: &str) -> Vec<String> {
+        let header = |l: &str| {
+            l.starts_with("#![")
+                || (l.starts_with("//") && !l.starts_with("///"))
+                || l.starts_with("ghost {")
+                || l.starts_with("use ")
+                || l.trim().is_empty()
+        };
+        let mut out: Vec<String> = Vec::new();
+        let mut depth = 0i64;
+        let mut after_clause = false;
+        for line in rt.lines().skip_while(|l| header(l)) {
+            let text = line.trim_start();
+            let braces = line.matches('{').count() as i64 - line.matches('}').count() as i64;
+            if depth > 0 {
+                depth += braces;
+                after_clause = depth == 0;
+            } else if text.starts_with("requires ") || text.starts_with("ensures ") {
+                depth = braces;
+                after_clause = depth == 0;
+            } else if after_clause && text == "{" {
+                out.last_mut().expect("a signature before its clauses").push_str(" {");
+                after_clause = false;
+            } else {
+                out.push(line.to_string());
+                after_clause = false;
+            }
+        }
+        while out.last().is_some_and(|l| l.is_empty()) {
+            out.pop();
+        }
+        out
+    }
+
+    #[test]
+    fn text_is_that_of_chacha20_rt() {
+        let here = include_str!("chacha20.rs");
+        let begin =
+            here.lines().position(|l| l.starts_with("// BEGIN chacha20/src/chacha20.rt")).expect("the mark BEGIN");
+        let end = here.lines().position(|l| l == "// END chacha20/src/chacha20.rt").expect("the mark END");
+        let between: Vec<String> = here.lines().skip(begin + 1).take(end - begin - 1).map(String::from).collect();
+        let proved = without_clauses(include_str!("../chacha20/src/chacha20.rt"));
+        for (i, (a, b)) in between.iter().zip(&proved).enumerate() {
+            assert_eq!(a, b, "line {} after the mark BEGIN differs from chacha20/src/chacha20.rt", i + 1);
+        }
+        assert_eq!(between.len(), proved.len(), "chacha20.rs and chacha20/src/chacha20.rt have different lengths");
     }
 }

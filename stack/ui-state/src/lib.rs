@@ -19,6 +19,7 @@ pub mod devtools;
 pub mod events;
 pub mod files;
 pub mod forms;
+pub mod gestures;
 pub mod globals;
 pub mod i18n;
 pub mod keyed;
@@ -42,7 +43,9 @@ pub mod sorted;
 pub mod stores;
 pub mod suspense;
 pub mod testing;
+pub mod timers;
 pub mod transfer;
+pub mod window;
 
 #[cfg(test)]
 mod tests;

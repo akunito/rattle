@@ -88,6 +88,7 @@ use crate::connection::{Limits, Random, Truncated};
 use crate::error::{Alert, AlertDescription, Error, Result};
 use crate::extension::{self, Extension, KeyShareEntry, types};
 use crate::handshake::{self, Message, types as handshake_types};
+use crate::quic::Layer;
 use crate::reader::Writer;
 use crate::recordlayer::{Event, RecordLayer};
 use crate::schedule::{EarlySecret, HandshakeSecret, TrafficSecret, Transcript};
@@ -150,8 +151,10 @@ impl ServerName {
 /// Why a certificate was refused. Each has the alert that goes with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CertError {
-    /// Malformed, or not for this name.
+    /// Malformed, or not usable (a CA rule broken, a wrong key usage, a chain too long).
     Bad,
+    /// A good certificate, but not for the name that the caller asked for.
+    NotForName,
     /// A kind of certificate or key that the verifier does not take.
     Unsupported,
     Expired,
@@ -167,7 +170,7 @@ impl CertError {
     /// The alert for the refusal (sections 4.4.2.4 and 6.2).
     pub fn alert(self) -> AlertDescription {
         match self {
-            CertError::Bad => AlertDescription::BadCertificate,
+            CertError::Bad | CertError::NotForName => AlertDescription::BadCertificate,
             CertError::Unsupported => AlertDescription::UnsupportedCertificate,
             CertError::Expired => AlertDescription::CertificateExpired,
             CertError::UnknownIssuer => AlertDescription::UnknownCa,
@@ -179,8 +182,9 @@ impl CertError {
     fn reason(self) -> &'static str {
         match self {
             CertError::Bad => "the verifier refused the certificate",
+            CertError::NotForName => "the certificate is not valid for the name that was asked for",
             CertError::Unsupported => "the verifier does not take this certificate",
-            CertError::Expired => "the certificate is not valid now",
+            CertError::Expired => "a certificate in the chain has expired or is not valid yet",
             CertError::UnknownIssuer => "the certificate has no path to a trusted root",
             CertError::BadSignature => "the CertificateVerify signature is wrong",
             CertError::Unknown => "the verifier refused the certificate for another reason",
@@ -263,7 +267,7 @@ enum State {
 pub struct ClientConnection {
     config: Arc<ClientConfig>,
     random: Box<dyn Random>,
-    layer: RecordLayer,
+    pub(crate) layer: Layer,
     state: State,
     transcript: Transcript,
     queue: VecDeque<u8>,
@@ -327,9 +331,10 @@ fn public_value(secret: &[u8; 32], group: u16) -> Result<Vec<u8>> {
 }
 
 /// The ClientHello message (section 4.2.2). `shares` are the public values to send, each with its group,
-/// `cookie` what a HelloRetryRequest gave.
+/// `params` the transport parameters of QUIC, `cookie` what a HelloRetryRequest gave.
 fn write_hello(
     config: &ClientConfig,
+    params: Option<&[u8]>,
     random: &[u8; 32],
     session_id: &[u8],
     shares: &[(u16, Vec<u8>)],
@@ -348,6 +353,9 @@ fn write_hello(
     if !config.alpn.is_empty() {
         let names: Vec<&[u8]> = config.alpn.iter().map(|n| &n[..]).collect();
         data.push((types::ALPN, extension::write_alpn(&names)?));
+    }
+    if let Some(params) = params {
+        data.push((types::QUIC_TRANSPORT_PARAMETERS, params.to_vec()));
     }
     if let Some(cookie) = cookie {
         data.push((types::COOKIE, extension::write_cookie(cookie)?));
@@ -377,12 +385,23 @@ impl ClientConnection {
     /// cannot be written as a hello (an empty or too long protocol name): then nothing is written.
     pub fn new(
         config: Arc<ClientConfig>,
+        random: Box<dyn Random>,
+    ) -> std::result::Result<ClientConnection, StartError> {
+        let layer = Layer::Records(RecordLayer::new(config.limits.max_message));
+        ClientConnection::with_layer(config, random, layer)
+    }
+
+    /// The machine over records or, for `quic`, over CRYPTO frames.
+    pub(crate) fn with_layer(
+        config: Arc<ClientConfig>,
         mut random: Box<dyn Random>,
+        layer: Layer,
     ) -> std::result::Result<ClientConnection, StartError> {
         let mut hello_random = [0u8; 32];
-        let mut session_id = [0u8; 32];
+        // RFC 9001 section 8.4: QUIC has no compatibility mode, and so no session id.
+        let mut session_id = vec![0u8; if layer.is_quic() { 0 } else { 32 }];
         let mut secret = [0u8; 32];
-        for buf in [&mut hello_random, &mut session_id, &mut secret] {
+        for buf in [&mut hello_random[..], &mut session_id[..], &mut secret[..]] {
             random.fill(buf).map_err(|_| StartError::NoRandom)?;
         }
         let mut shares = Vec::new();
@@ -394,29 +413,21 @@ impl ClientConnection {
         for (secret, group) in &shares {
             public.push((*group, public_value(secret, *group).map_err(|e| StartError::BadConfig(e.reason()))?));
         }
-        let hello = write_hello(&config, &hello_random, &session_id, &public, None)
+        let hello = write_hello(&config, layer.our_params(), &hello_random, &session_id, &public, None)
             .map_err(|e| StartError::BadConfig(e.reason()))?;
-        Ok(ClientConnection::start(
-            config,
-            random,
-            hello,
-            hello_random,
-            session_id.to_vec(),
-            shares,
-            vec![CIPHER_SUITE],
-        ))
+        Ok(ClientConnection::start(config, random, layer, hello, hello_random, session_id, shares, vec![CIPHER_SUITE]))
     }
 
     fn start(
         config: Arc<ClientConfig>,
         random: Box<dyn Random>,
+        mut layer: Layer,
         hello: Vec<u8>,
         hello_random: [u8; 32],
         session_id: Vec<u8>,
         shares: Vec<([u8; 32], u16)>,
         suites: Vec<u16>,
     ) -> ClientConnection {
-        let mut layer = RecordLayer::new(config.limits.max_message);
         // The server may answer with the dummy change_cipher_spec of Appendix E.4 at any point of the handshake.
         layer.set_ccs_window(true);
         let mut transcript = Transcript::new();
@@ -558,6 +569,11 @@ impl ClientConnection {
         if self.peer_closed { Ok(()) } else { Err(Truncated) }
     }
 
+    /// The application protocol that the server chose, once the handshake is done: as `ServerConnection::alpn`.
+    pub fn alpn(&self) -> Option<&[u8]> {
+        if self.state == State::Connected { self.alpn.as_deref() } else { None }
+    }
+
     pub fn status(&self) -> Status {
         match (&self.failed, self.state) {
             (Some(failed), _) => Status::Failed(*failed),
@@ -685,6 +701,7 @@ impl ClientConnection {
         let hash = self.transcript.hash();
         let (client, server) = (handshake.client_traffic(&hash), handshake.server_traffic(&hash));
         self.layer.set_read_keys(&server)?;
+        self.layer.prepare_write_keys(&client);
         self.flight = Some(Flight { handshake, client, server });
         self.state = State::WaitEncryptedExtensions;
         Ok(())
@@ -720,7 +737,8 @@ impl ClientConnection {
         for (secret, group) in &self.shares {
             shares.push((*group, public_value(secret, *group)?));
         }
-        let second = write_hello(&self.config, &self.hello_random, &self.session_id, &shares, request.cookie)?;
+        let params = self.layer.our_params();
+        let second = write_hello(&self.config, params, &self.hello_random, &self.session_id, &shares, request.cookie)?;
         transcript.add(&second).map_err(|_| internal("the transcript refused a ClientHello"))?;
         self.layer.write_handshake(&second)?;
         self.transcript = transcript;
@@ -730,6 +748,7 @@ impl ClientConnection {
 
     fn on_extensions(&mut self, message: &Message) -> Result<()> {
         let list = server::parse_encrypted_extensions(message.body())?;
+        let mut params = None;
         for e in list.iter() {
             match e.kind {
                 types::ALPN => {
@@ -749,6 +768,7 @@ impl ClientConnection {
                 }
                 // Section 4.2.7: a server may tell its own groups.
                 types::SUPPORTED_GROUPS => {}
+                types::QUIC_TRANSPORT_PARAMETERS if self.layer.is_quic() => params = Some(e.data),
                 kind if self.also_allowed.contains(&kind) => {}
                 _ => {
                     return Err(Error::new(
@@ -758,6 +778,8 @@ impl ClientConnection {
                 }
             }
         }
+        self.layer.check_server_params(params)?;
+        self.layer.check_alpn(self.alpn.as_deref())?;
         self.add(message)?;
         self.state = State::WaitCertificate;
         Ok(())
@@ -925,11 +947,18 @@ pub(crate) mod harness {
         secret: [u8; 32],
         suites: Vec<u16>,
     ) -> ClientConnection {
-        ClientConnection::start(Arc::new(config), random, hello, [0; 32], session_id, vec![(secret, GROUP)], suites)
+        let layer = Layer::Records(RecordLayer::new(config.limits.max_message));
+        let shares = vec![(secret, GROUP)];
+        ClientConnection::start(Arc::new(config), random, layer, hello, [0; 32], session_id, shares, suites)
     }
 
     pub(crate) fn also_allow(conn: &mut ClientConnection, kind: u16) {
         conn.also_allowed.push(kind);
+    }
+
+    /// The `KeyUpdate` messages that came since the last data.
+    pub(crate) fn updates_since_data(conn: &ClientConnection) -> usize {
+        conn.updates_in_row
     }
 
     pub(crate) fn retried(conn: &ClientConnection) -> bool {

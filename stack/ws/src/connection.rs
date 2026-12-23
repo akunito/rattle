@@ -50,12 +50,36 @@ impl Connection {
         }
     }
 
+    /// A server's end for a connection that negotiated `permessage-deflate`
+    /// (RFC 7692): RSV1 is accepted and compressed messages are decompressed
+    /// on the way in, and data messages are compressed on the way out. The
+    /// `max_message` limit applies after decompression.
+    pub fn server_deflate(limits: Limits) -> Connection {
+        Connection {
+            decoder: Decoder::new_deflate(Role::Server, limits),
+            encoder: Encoder::deflate(),
+            received_close: false,
+            failed: false,
+        }
+    }
+
     /// A client's end: it reads unmasked frames and masks what it writes
     /// with `keys` (see `Keys`).
     pub fn client(limits: Limits, keys: Keys) -> Connection {
         Connection {
             decoder: Decoder::new(Role::Client, limits),
             encoder: Encoder::client(keys),
+            received_close: false,
+            failed: false,
+        }
+    }
+
+    /// A client's end for a connection that negotiated `permessage-deflate`
+    /// (RFC 7692): see `server_deflate`.
+    pub fn client_deflate(limits: Limits, keys: Keys) -> Connection {
+        Connection {
+            decoder: Decoder::new_deflate(Role::Client, limits),
+            encoder: Encoder::client_deflate(keys),
             received_close: false,
             failed: false,
         }
@@ -122,16 +146,20 @@ impl Connection {
     }
 
     pub fn ping(&mut self, data: &[u8]) -> Result<Vec<u8>, SendError> {
-        self.encoder.ping(data).and_then(|frame| self.unless_peer_closed(frame))
+        // After the peer's close nobody reads a ping: refuse it before the
+        // encoder, so a client's mask key is not consumed for a frame that
+        // is not written (the encoder stays as it was, see `SendError`).
+        if self.received_close && !self.encoder.is_closed() {
+            return Err(SendError::PeerClosed);
+        }
+        self.encoder.ping(data)
     }
 
     pub fn pong(&mut self, data: &[u8]) -> Result<Vec<u8>, SendError> {
-        self.encoder.pong(data).and_then(|frame| self.unless_peer_closed(frame))
-    }
-
-    /// After the peer's close nobody reads a ping or a pong.
-    fn unless_peer_closed(&self, frame: Vec<u8>) -> Result<Vec<u8>, SendError> {
-        if self.received_close { Err(SendError::PeerClosed) } else { Ok(frame) }
+        if self.received_close && !self.encoder.is_closed() {
+            return Err(SendError::PeerClosed);
+        }
+        self.encoder.pong(data)
     }
 
     /// Starts the closing handshake with a code and a reason of ours.

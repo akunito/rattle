@@ -5,10 +5,17 @@
 # why the change is sound, in a `## Soundness` section of its description.
 # It runs again when the description is edited, so adding the section is enough.
 #
+# Each of the three gates gives its own verdict: a step after the first runs
+# whatever the ones before it said (workflow_limits.py checks that).
+#
 # The script and CODEOWNERS come from the base branch, not the PR, so a PR
 # cannot loosen the check that judges it. The PR's commits are fetched only
 # as data for `git diff`. (A PR can still edit this workflow file itself;
 # CODEOWNERS review of .github/ is what covers that.)
+#
+# A path that is the owner's alone passes only on a commit the owner approved
+# with an `owner-approved` commit status (trusted_base.py); the job reads the
+# statuses and can write none.
 #
 # A PR that a workflow opens with GITHUB_TOKEN (upstream-sync) starts no
 # workflows, so that workflow dispatches this one on the PR's branch with
@@ -27,6 +34,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  statuses: read
 
 concurrency:
   group: trusted-base-${{ github.event.pull_request.number || inputs.pr }}
@@ -70,11 +78,23 @@ jobs:
       - name: A change to the trusted base says why it is sound
         env:
           BASE: ${{ steps.pr.outputs.base }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           PR_BODY=$(jq -r '.body // ""' "$RUNNER_TEMP/pr.json")
           PR_AUTHOR=$(jq -r '.user.login // ""' "$RUNNER_TEMP/pr.json")
           export PR_BODY PR_AUTHOR
           python3 .github/scripts/trusted_base.py "$BASE" refs/pr/head
+      - name: Its author ran tools/check.py (the line in the description)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          # The base's copy judges the PR; before the gate itself has landed there is none.
+          [ -f .github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B .github/scripts/pr_box.py --line "$PR"
       - name: An AI disclosure names the harness and the exact model
         if: ${{ !cancelled() }}
         env:
@@ -86,6 +106,7 @@ jobs:
           export PR_BODY
           python3 -B .github/scripts/model_declaration.py "$BASE" refs/pr/head
       - name: No key, token or key file in any commit of the PR
+        if: ${{ !cancelled() }}
         env:
           BASE: ${{ steps.pr.outputs.base }}
         run: |

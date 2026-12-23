@@ -3,7 +3,7 @@ use client::websocket::{connect, connect_with};
 use client::Options;
 use http::router::Router;
 use json::Value;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -63,7 +63,7 @@ fn serve(live: Live<Counter>) -> (String, Arc<Live<Counter>>) {
 /// A browser, as far as the wire goes: its session, the `seq` it saw and
 /// the tree it shows, kept by applying each frame as `live.js` does.
 struct Browser {
-    socket: Socket<TcpStream>,
+    socket: Socket<Box<dyn http::response::Wire>>,
     session: String,
     seq: u32,
     shown: Element,

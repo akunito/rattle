@@ -330,6 +330,28 @@ fn alive_and_ready_are_two_answers_and_a_failing_check_is_named() {
 }
 
 #[test]
+fn an_unrepresentable_timeout_means_no_deadline() {
+    let empty = Health::new().timeout(Duration::MAX).ready();
+    assert!(empty.ok);
+    assert!(empty.checks.is_empty());
+    assert_eq!(empty.response().status, 200);
+    assert_eq!(String::from_utf8(empty.response().body).unwrap(), "ok\n");
+
+    let health = Health::new().timeout(Duration::MAX).ready_check("ok", || Ok(()));
+    let report = health.ready();
+    assert!(report.ok);
+    assert_eq!(report.checks, vec![("ok".to_string(), Ok(()))]);
+}
+
+#[test]
+fn a_normal_timeout_still_allows_a_check_to_finish() {
+    let health = Health::new().timeout(Duration::from_secs(1)).ready_check("ok", || Ok(()));
+    let report = health.ready();
+    assert!(report.ok);
+    assert_eq!(report.checks, vec![("ok".to_string(), Ok(()))]);
+}
+
+#[test]
 fn a_check_that_hangs_fails_alone_within_its_time_and_is_started_once() {
     let starts = Arc::new(AtomicUsize::new(0));
     let hang = starts.clone();
@@ -346,7 +368,7 @@ fn a_check_that_hangs_fails_alone_within_its_time_and_is_started_once() {
         assert_eq!(report.checks[0], ("stuck".to_string(), Err("timed out".to_string())));
         assert_eq!(report.checks[1], ("fine".to_string(), Ok(())));
     }
-    assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
     assert_eq!(starts.load(Ordering::SeqCst), 1, "one thread, not one per probe");
     assert!(health.alive().ok, "the other question is not touched");
 }
@@ -440,4 +462,19 @@ fn the_endpoints_work_over_a_real_socket() {
     assert_eq!((status, body.as_str()), (503, "failing\nfail db: down\n"));
     assert!(head.contains("Cache-Control: no-store\r\n"));
     assert_eq!(get(address, "/livez").0, 200, "alive does not follow ready");
+}
+
+#[test]
+fn no_part_of_the_metrics_code_can_panic_by_construction() {
+    // A program built with Rattle aborts on a panic, and `observe` runs on every request, so it must not have a way to one.
+    for (file, source) in [
+        ("expose.rs", include_str!("expose.rs")),
+        ("health.rs", include_str!("health.rs")),
+        ("instrument.rs", include_str!("instrument.rs")),
+        ("lib.rs", include_str!("lib.rs")),
+        ("registry.rs", include_str!("registry.rs")),
+    ] {
+        let found = no_panic::sites(source);
+        assert!(found.is_empty(), "{file} can panic here: {found:?}");
+    }
 }

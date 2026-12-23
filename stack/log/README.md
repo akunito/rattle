@@ -13,7 +13,7 @@ logger.log(Level::Info, "listening", || vec![field("port", 8080), field("token",
 // One line for each request, and the request id in every line the handler writes:
 let requests = Requests::new(logger.clone(), |bytes: &mut [u8]| fill_with_random(bytes));
 let router = requests.route(Router::new(), "GET", "/users/:id", Box::new(|call: &Call, ctx: &Ctx| {
-    ctx.logger.log(Level::Info, "lookup", || vec![field("id", call.param("id").unwrap())]);
+    ctx.logger.log(Level::Info, "lookup", || vec![field("id", call.param("id").unwrap_or_default())]);
     Response::text(200, "ok")
 }) as Routed);
 // {"time":"...","level":"info","msg":"request","request_id":"0102030405060708","trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"00f067aa0ba902b7","method":"GET","route":"/users/:id","status":200,"duration_ms":0.3}
@@ -28,7 +28,7 @@ let router = requests.route(Router::new(), "GET", "/users/:id", Box::new(|call: 
 | A level below the minimum writes nothing and never runs the closure that makes its fields | A debug line costs a comparison when debug is off |
 | A number over 2^53 is written as a string | JSON readers keep numbers as `f64` and would round it |
 | One `write_all` of the whole line under a lock | Lines of many threads are never mixed (inside one process) |
-| A write that fails or panics loses that line, counted in `Sink::lost`, and never reaches the caller | A full disk or a closed pipe must not take the program down. The next line starts on a fresh line, so a half-written line is never joined to a good one (an empty line may appear) |
+| A write that fails or panics loses that line, counted in `Sink::lost`, and never reaches the caller | A full disk or a closed pipe must not take the program down. The next line starts on a fresh line, so a half-written line is never joined to a good one (an empty line may appear). A panic can be caught only when built with `rustc`; under Rattle it ends the program |
 | The request line has the route pattern, never the path | A path may hold a name or a token, and the client chooses it; the pattern keeps the cardinality of the log |
 | `traceparent` is read as the W3C standard says (section 3.2: lowercase hex, 55 characters for version 00, no all-zero id, version `ff` refused, higher versions by their first four fields) and a header that fails any of it, or a second `traceparent`, starts a new trace | Two readers must never disagree about which trace a request is in. Only the `sampled` bit is read, and `ctx.span.traceparent()` (version 00, this request's span as the parent) is the header for a request the handler makes |
 | Every line of a request has `trace_id` and `span_id`; the request line also has `parent_id` | Lines are found by trace. The ids are written from the parsed bytes, so no text of the header is ever in a line |

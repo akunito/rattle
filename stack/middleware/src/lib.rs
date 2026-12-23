@@ -101,7 +101,7 @@ fn dispatch(router: &Router<Handler>, call: &Call) -> Response {
         Found::Route(handler, params) => handler(&Call { request, params, body: call.body, peer: call.peer }),
         Found::NotFound => Response::text(404, "not found"),
         Found::NotAllowed(methods) => {
-            Response::text(405, "method not allowed").header("Allow", &methods.join(", ")).expect("tokens")
+            headers::with_field(Response::text(405, "method not allowed"), "Allow", &methods.join(", "))
         }
     }
 }

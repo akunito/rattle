@@ -65,8 +65,18 @@ pub enum Backend {
     PortalSuspended,
     /// `v`: the server speaks an older minor version than asked. We ask for 3.0 and no options, so it is harmless.
     NegotiateProtocolVersion,
-    /// `G`, `H` or `W`: the server wants to start a COPY.
-    Copy,
+    /// `d`: copy data, sent by the server in a `COPY TO STDOUT`.
+    CopyData(Vec<u8>),
+    /// `c`: the server is done sending copy data.
+    CopyDone,
+    /// `G`: the server is ready to receive `COPY FROM STDIN` data. The body
+    /// holds the format codes.
+    CopyIn(Vec<u8>),
+    /// `H`: the server is ready to send `COPY TO STDOUT` data. The body
+    /// holds the format codes.
+    CopyOut(Vec<u8>),
+    /// `W`: both directions at once (streaming replication).
+    CopyBoth(Vec<u8>),
 }
 
 /// Reads fields out of one message body, never past its end.
@@ -228,11 +238,10 @@ pub fn decode_body(ty: u8, body: &[u8]) -> Result<Backend, Error> {
         b'R' => return authentication(&mut r),
         b'S' => Backend::ParameterStatus { name: r.cstr()?, value: r.cstr()? },
         b'K' => {
+            // Int32 pid || Int32 secret: the key is exactly four bytes, and
+            // `finish` below refuses any byte that trails the eighth.
             let pid = r.i32()?;
-            let key = r.rest();
-            if !(4..=256).contains(&key.len()) {
-                return Err(Error::Protocol("a backend key of a bad length"));
-            }
+            let key = r.take(4)?;
             Backend::BackendKeyData { pid, key: key.to_vec() }
         }
         b'Z' => Backend::ReadyForQuery(match r.u8()? {
@@ -268,10 +277,11 @@ pub fn decode_body(ty: u8, body: &[u8]) -> Result<Backend, Error> {
             r.rest();
             Backend::NegotiateProtocolVersion
         }
-        b'G' | b'H' | b'W' => {
-            r.rest();
-            Backend::Copy
-        }
+        b'G' => Backend::CopyIn(r.rest().to_vec()),
+        b'H' => Backend::CopyOut(r.rest().to_vec()),
+        b'W' => Backend::CopyBoth(r.rest().to_vec()),
+        b'd' => Backend::CopyData(r.rest().to_vec()),
+        b'c' => Backend::CopyDone,
         _ => return Err(Error::Protocol("an unknown message type")),
     };
     r.finish()?;

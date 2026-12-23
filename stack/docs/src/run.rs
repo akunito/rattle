@@ -8,7 +8,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::links::Links;
 use crate::page;
+use crate::search;
 use crate::source::{self, Module};
 
 /// The most modules one crate may have.
@@ -88,8 +90,8 @@ pub fn read_crate(dir: &Path) -> Result<Vec<(Vec<String>, Module)>, String> {
     Ok(out)
 }
 
-/// Writes the pages of the crate in `dir` to `out`, and returns their file
-/// names. Every module is read and every page made before the first is
+/// Writes the pages of the crate in `dir` and its search box to `out`, and
+/// returns their file names. Every module is read and every page made before the first is
 /// written, so a crate that can't be read leaves `out` as it was. `out`
 /// may not be inside the crate's `src`.
 pub fn generate(dir: &Path, out: &Path) -> Result<Vec<String>, String> {
@@ -102,8 +104,12 @@ pub fn generate(dir: &Path, out: &Path) -> Result<Vec<String>, String> {
     if out_full.starts_with(&src) || out_full.starts_with(&src_absolute) {
         return Err(format!("{}: the pages may not go inside the crate's src", out.display()));
     }
-    let pages: Vec<(String, String)> =
-        read_crate(dir)?.iter().map(|(path, module)| (page::file_name(&krate, path), page::render(&krate, path, module))).collect();
+    let modules = read_crate(dir)?;
+    let links = Links::new(&krate, &modules);
+    let mut pages: Vec<(String, String)> =
+        modules.iter().map(|(path, module)| (page::file_name(&krate, path), page::render(&krate, path, module, &links))).collect();
+    pages.push((search::INDEX_FILE.to_string(), search::index(&krate, &modules)));
+    pages.push((search::SCRIPT_FILE.to_string(), search::SCRIPT.to_string()));
     fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     for (name, text) in &pages {
         let partial = out.join(format!("{name}.partial"));

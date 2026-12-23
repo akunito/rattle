@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keep the queue of workflow runs short: cancel the runs nobody waits for.
 
-All pull requests and main share 20 free runners. A run nobody needs still
+All pull requests and main share the free runners (.github/ci-budget.yaml says how many). A run nobody needs still
 stands in the queue, and enough of them stop every pull request (#793).
 Concurrency groups cancel what they can the moment it happens; this script
 is the sweep for everything a group cannot reach: runs of workflows that
@@ -16,7 +16,7 @@ still waits to start.
                   of the same workflow waits (a started run is never touched:
                   the merge bot needs finished runs of main);
                3. runs on a branch of this repository with no open pull
-                  request;
+                  request, except check-branch.yml, which is for those;
                4. runs of code scanning's default setup, which is off
                   (force-cancelled at once);
                and deletes the Actions caches of pull requests that are no
@@ -70,6 +70,9 @@ MAX_JOB_READS = LIMITS["max_job_reads"]
 MAX_CACHE_DELETES = LIMITS["max_cache_deletes"]
 SETTLE_SECONDS = LIMITS["settle_seconds"]
 DEFAULT_SCAN = "dynamic/github-code-scanning/"
+# The whole check of a branch that has no pull request yet, started by hand.
+CHECK_BRANCH = ".github/workflows/check-branch.yml"
+
 
 def when(stamp: str) -> dt.datetime:
     return dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
@@ -80,6 +83,9 @@ def kind(run: dict, repo: str) -> str | None:
 
     Scheduled runs, runs started by another run, and runs for issues and
     comments are never swept: each has a group of its own or is one small job.
+    Nor is check-branch.yml: whoever started it waits for it, on a branch that
+    has no pull request yet, for longer than the grace period. Its group
+    cancels an older run of the same branch, and it has a timeout.
     """
     event = run.get("event")
     branch = run.get("head_branch") or ""
@@ -92,6 +98,8 @@ def kind(run: dict, repo: str) -> str | None:
     if event == "dynamic" and PULL_REF.match(branch):
         return "pull"
     if event not in ("push", "dynamic", "workflow_dispatch"):
+        return None
+    if event == "workflow_dispatch" and (run.get("path") or "").split("@")[0] == CHECK_BRANCH:
         return None
     if (run.get("head_repository") or {}).get("full_name") != repo or not branch:
         return None
