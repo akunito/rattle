@@ -286,6 +286,9 @@ fn the_element_budget_counts_every_element_of_the_reply() {
     let three = b"%3\r\n+a\r\n:1\r\n+b\r\n:2\r\n+c\r\n:3\r\n".to_vec();
     let result = parse_all(&three, limits);
     assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+    // The header alone is enough to refuse it: nothing waits for the entries.
+    let result = parse_all(b"%3\r\n", limits);
+    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
 }
 
 #[test]
@@ -385,6 +388,8 @@ fn malformed_input_is_refused_without_panicking() {
         b":not a number\r\n".to_vec(),                         // bad integer
         b":99999999999999999999\r\n".to_vec(),                 // integer overflow
         b"$-2\r\n".to_vec(),                                   // negative bulk length
+        b"$2\r\nabcd".to_vec(),                                // bulk not followed by \r\n
+        b"_x\r\n".to_vec(),                                    // null that holds something
         b"*-2\r\n".to_vec(),                                   // negative array count
         b"#x\r\n".to_vec(),                                    // bad boolean
         b",not a double\r\n".to_vec(),                         // bad double
@@ -451,6 +456,24 @@ fn an_argument_with_special_bytes_keeps_its_own_length() {
         Value::BulkString(Some(b"GET".to_vec())),
         Value::BulkString(Some(b"a\r\n$9\r\ninjected".to_vec())),
     ]))]);
+}
+
+#[test]
+fn an_argument_is_counted_in_bytes() {
+    assert_eq!(command(&["é".as_bytes()]), b"*1\r\n$2\r\n\xc3\xa9\r\n".to_vec());
+}
+
+#[test]
+fn each_reply_has_the_whole_element_budget() {
+    let two = array(&[integer(1), integer(2)]);
+    let limits = Limits { max_elements: 3, ..Limits::default() };
+    assert_eq!(parse_all(&[two.clone(), two].concat(), limits).map(|values| values.len()), Ok(2));
+}
+
+#[test]
+fn the_debug_output_of_a_config_hides_the_password() {
+    let shown = format!("{:?}", Config::new("localhost", 6379).password("hunter2")); // a made-up one. not-a-secret
+    assert!(shown.contains("...") && !shown.contains("hunter2"), "{shown}");
 }
 
 #[test]

@@ -64,6 +64,14 @@ fn a_gpu_that_is_not_there_is_an_error() {
 }
 
 #[test]
+fn a_size_past_every_memory_and_a_driver_error_are_told() {
+    assert_eq!(memory::bytes::<f64>(3).ok(), Some(24));
+    assert!(matches!(memory::bytes::<f64>(usize::MAX / 8 + 1), Err(Error::TooLarge)));
+    assert!(result("cuInit", 0).is_ok());
+    assert!(matches!(result("cuInit", 100), Err(Error::Driver { call: "cuInit", code: 100 })));
+}
+
+#[test]
 fn a_kernel_adds_two_arrays_and_leaves_what_is_past_them() {
     let Some(gpu) = first() else { return };
     assert!(!gpu.name().unwrap().is_empty());

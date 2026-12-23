@@ -22,7 +22,7 @@ macro_rules! elements {
 
 elements!(u8 i8 u16 i16 u32 i32 u64 i64 f32 f64);
 
-fn bytes<T>(length: usize) -> Result<usize, Error> {
+pub(crate) fn bytes<T>(length: usize) -> Result<usize, Error> {
     length.checked_mul(std::mem::size_of::<T>()).ok_or(Error::TooLarge)
 }
 

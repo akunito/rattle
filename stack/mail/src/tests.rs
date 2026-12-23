@@ -1,6 +1,6 @@
 //! The properties the module docs claim, checked here until they are
-//! contracts. The guards that `stack/controls.py` could plant bugs in
-//! are each checked by one test alone.
+//! contracts. `controls.py` in this crate's folder plants the bugs that
+//! try them.
 
 use crate::encoding::{base64, base64_wrapped, encoded_word, quoted_printable};
 use crate::message::{Attachment, Error as MessageError, Message};
@@ -84,6 +84,7 @@ fn q_encoding_escapes_underscore_and_question_mark() {
     assert!(encoded.starts_with("=?UTF-8?Q?"), "got: {encoded}");
     assert!(encoded.contains("=5F"), "underscore not encoded: {encoded}");
     assert!(encoded.contains("=3F"), "question mark not encoded: {encoded}");
+    assert!(encoded.contains("=3F_=C3=A9"), "space not written as an underscore: {encoded}");
 }
 
 #[test]
@@ -126,16 +127,32 @@ fn a_simple_message_has_the_required_headers() {
     assert!(text.contains("\r\n\r\nHello, Bob!"), "got: {text}");
 }
 
+/// `basic_message` with `value` in one header, for each header that takes a text of the caller.
+fn with_header(value: &str) -> Vec<(&'static str, Message)> {
+    let value = value.to_string();
+    vec![
+        ("From", Message { from: value.clone(), ..basic_message() }),
+        ("To", Message { to: vec![value.clone()], ..basic_message() }),
+        ("Cc", Message { cc: vec![value.clone()], ..basic_message() }),
+        ("Subject", Message { subject: value.clone(), ..basic_message() }),
+        ("Date", Message { date: value.clone(), ..basic_message() }),
+        ("Message-ID", Message { message_id: Some(value), ..basic_message() }),
+    ]
+}
+
 #[test]
 fn header_injection_is_refused() {
-    for bad in ["evil\r\nBcc: victim@example.com", "evil\nBcc: victim@example.com", "evil\0Bcc: x"] {
-        let mut msg = basic_message();
-        msg.subject = bad.to_string();
-        assert!(msg.build().is_err(), "subject {:?} was not refused", bad);
-        msg.from = bad.to_string();
-        assert!(msg.build().is_err(), "from {:?} was not refused", bad);
-        msg.to = vec![bad.to_string()];
-        assert!(msg.build().is_err(), "to {:?} was not refused", bad);
+    for bad in ["evil\r\nBcc: victim@example.com", "evil\nBcc: victim@example.com", "evil\0Bcc: x", "evil\rBcc: x"] {
+        for (header, message) in with_header(bad) {
+            assert_eq!(message.build(), Err(MessageError::HeaderInjection(header)), "{bad:?}");
+        }
+    }
+}
+
+#[test]
+fn an_empty_header_is_refused() {
+    for (header, message) in with_header("") {
+        assert_eq!(message.build(), Err(MessageError::Empty(header)));
     }
 }
 
@@ -224,6 +241,11 @@ fn attachment_fields_cannot_inject_headers() {
         data: b"x".to_vec(),
     });
     assert!(msg.build().is_err(), "content type was not refused");
+    // The type stands outside quotes, so a quote or a backslash has no place in it.
+    for bad in ["text/plain\"", "text/plain\\"] {
+        msg.attachments[0].content_type = bad.to_string();
+        assert!(msg.build().is_err(), "content type {bad:?} was not refused");
+    }
 }
 
 #[test]
@@ -317,6 +339,9 @@ fn a_non_ascii_addr_spec_is_refused_not_encoded() {
     // A malformed angle address: the whole value would be an addr-spec.
     msg.from = "J\u{fc}rgen <jose@example.com".to_string();
     assert!(matches!(msg.build(), Err(MessageError::NonAsciiAddrSpec(_))));
+    // A `<` in quotes starts no angle address.
+    msg.from = "j\u{fc}rgen@example.com \"<x>".to_string();
+    assert!(matches!(msg.build(), Err(MessageError::NonAsciiAddrSpec(_))));
     // The same non-ASCII text is fine as a display name.
     msg.from = "J\u{fc}rgen <jose@example.com>".to_string();
     let text = String::from_utf8(msg.build().unwrap()).unwrap();
@@ -336,6 +361,10 @@ fn a_boundary_collision_in_attachment_data_gets_a_longer_boundary() {
     let text = String::from_utf8(msg.build().unwrap()).unwrap();
     // Five underscores: one more than the four the data has after the prefix.
     assert!(text.contains("boundary=\"=_mail_mixed_boundary_=_____\""), "got: {text}");
+    // The prefix with nothing after it is a collision too.
+    msg.attachments[0].data = b"=_mail_mixed_boundary_=".to_vec();
+    let text = String::from_utf8(msg.build().unwrap()).unwrap();
+    assert!(text.contains("boundary=\"=_mail_mixed_boundary_=_\""), "got: {text}");
 }
 
 #[test]
@@ -359,6 +388,11 @@ fn no_line_exceeds_998_bytes() {
     let mut msg = basic_message();
     msg.subject = "x".repeat(2000);
     assert!(matches!(msg.build(), Err(MessageError::LineTooLong)));
+    // "Subject: " takes nine of the 998 bytes.
+    msg.subject = "x".repeat(990);
+    assert!(matches!(msg.build(), Err(MessageError::LineTooLong)));
+    msg.subject = "x".repeat(989);
+    assert!(msg.build().is_ok());
 
     // A large attachment is wrapped at 76 characters, so every line of
     // the built message stays within the limit.
@@ -380,7 +414,14 @@ fn a_message_without_body_is_refused() {
     let mut msg = basic_message();
     msg.text = None;
     msg.html = None;
-    assert!(msg.build().is_err());
+    assert_eq!(msg.build(), Err(MessageError::NoBody));
+    // An attachment is no body.
+    msg.attachments.push(Attachment {
+        filename: "a.txt".to_string(),
+        content_type: "text/plain".to_string(),
+        data: b"x".to_vec(),
+    });
+    assert_eq!(msg.build(), Err(MessageError::NoBody));
 }
 
 // ---------- SMTP client ----------
@@ -515,11 +556,12 @@ fn dot_stuffing_doubles_leading_dots() {
     );
     let port = addr.port();
     let mut client = Client::connect("127.0.0.1", port, Options::default()).unwrap();
-    let message = b"line one\r\n.dot line\r\n..two dots\r\n".to_vec();
+    let message = b".first\r\nline one\r\n.dot line\r\n..two dots\r\n".to_vec();
     client.send("a@b.c", &["d@e.f".to_string()], &message).unwrap();
     client.quit().unwrap();
     let received = handle.join().unwrap();
     let text = String::from_utf8_lossy(&received);
+    assert!(text.contains("\r\n..first\r\n"), "dot not stuffed: {text}");
     assert!(text.contains("\r\n..dot line\r\n"), "dot not stuffed: {text}");
     assert!(text.contains("\r\n...two dots\r\n"), "dot not stuffed: {text}");
 }
@@ -633,7 +675,10 @@ fn each_message_built_without_an_id_gets_its_own() {
         let built = String::from_utf8(message.build().unwrap()).unwrap();
         built.lines().find(|l| l.starts_with("Message-ID: ")).map(str::to_string)
     };
-    assert_ne!(id(), id());
+    let (first, second) = (id().unwrap(), id().unwrap());
+    assert_ne!(first, second);
+    // The clock alone does not make them differ: the count after it does.
+    assert_ne!(first.split('.').nth(2), second.split('.').nth(2), "{first} {second}");
 }
 
 #[test]
@@ -649,17 +694,67 @@ fn a_server_error_is_returned_with_its_code() {
 }
 
 #[test]
+fn a_temporary_refusal_is_a_server_error_too() {
+    let (addr, _handle) = fake_server("220 ready", vec!["250 hello", "450 try later"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    let error = client.send("a@b.c", &["d@e.f".to_string()], b"x").unwrap_err();
+    assert_eq!(error, crate::smtp::Error::Server(450, "try later".to_string()));
+}
+
+#[test]
+fn a_message_to_nobody_is_refused_before_anything_is_sent() {
+    let (addr, handle) = fake_server("220 ready", vec!["250 hello", "221 bye"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    assert_eq!(client.send("a@b.c", &[], b"x"), Err(crate::smtp::Error::BadRequest("there is no recipient")));
+    client.quit().unwrap();
+    let received = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
+    assert!(!received.contains("MAIL"), "got: {received}");
+}
+
+#[test]
+fn a_reply_line_has_at_most_512_bytes() {
+    // The CR counts, the LF does not.
+    for (length, fits) in [(511, true), (512, false)] {
+        let greeting = format!("220 {}", "x".repeat(length - 4));
+        let (addr, _handle) = fake_server(Box::leak(greeting.into_boxed_str()), vec!["250 hello"]);
+        let result = Client::connect("127.0.0.1", addr.port(), Options::default());
+        match result {
+            Ok(_) => assert!(fits, "{length}"),
+            Err(error) => assert!(!fits && matches!(error, crate::smtp::Error::Protocol(_)), "{length}: {error:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_server_that_sends_a_byte_at_a_time_does_not_stretch_the_timeout() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        // Two seconds of a greeting that never ends, and never 100 ms without a byte.
+        for byte in "220 a slow server says a lot".bytes() {
+            if stream.write_all(&[byte]).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    });
+    let options = Options { timeout: Duration::from_millis(500), ..Options::default() };
+    let result = Client::connect("127.0.0.1", address.port(), options);
+    assert!(matches!(result, Err(crate::smtp::Error::Timeout)), "{:?}", result.err());
+    handle.join().unwrap();
+}
+
+#[test]
 fn addresses_with_injection_characters_are_refused() {
     let (addr, _handle) = fake_server("220 ready", vec!["250 hello"]);
     let port = addr.port();
     let mut client = Client::connect("127.0.0.1", port, Options::default()).unwrap();
-    for bad in ["a@b.c\r\nRCPT TO:<evil@x.y>", "a b@c.d", "a<b>@c.d", "a@b.c\n"] {
+    for bad in ["a@b.c\r\nRCPT TO:<evil@x.y>", "a b@c.d", "a<b@c.d", "a>b@c.d", "a@b.c\n", "a@b.c\r", "a\0@b.c", ""] {
         let result = client.send(bad, &["good@example.com".to_string()], b"test");
-        assert!(result.is_err(), "address {:?} was not refused", bad);
-    }
-    for bad in ["bad\r\naddress", "has space", "<angle>"] {
+        assert!(matches!(result, Err(crate::smtp::Error::BadRequest(_))), "sender {bad:?}: {result:?}");
         let result = client.send("good@example.com", &[bad.to_string()], b"test");
-        assert!(result.is_err(), "recipient {:?} was not refused", bad);
+        assert!(matches!(result, Err(crate::smtp::Error::BadRequest(_))), "recipient {bad:?}: {result:?}");
     }
 }
 
@@ -755,7 +850,7 @@ fn a_server_error_with_non_utf8_text_keeps_its_code() {
 
 #[test]
 fn malformed_reply_lines_are_protocol_errors() {
-    for bad in ["25", "2500", "250x"] {
+    for bad in ["25", "2500", "250x", "+25 ok", "ok 250"] {
         let (addr, _handle) = fake_server("220 ready", vec![bad]);
         let result = Client::connect("127.0.0.1", addr.port(), Options::default());
         assert!(matches!(result, Err(crate::smtp::Error::Protocol(_))), "{bad}: {:?}", result.err());

@@ -89,6 +89,7 @@ fn all_four_string_forms_read() {
         ok(r#"a = "tab\tnewline\nquote\"backslash\\Aé😀""#).get_str("a"),
         Some("tab\tnewline\nquote\"backslash\\Aé😀")
     );
+    assert_eq!(ok(r#"a = "\b\f\r""#).get_str("a"), Some("\u{8}\u{c}\r"));
     // \u and \U escapes.
     assert_eq!(ok(r#"a = "\u00E9\U0001F600""#).get_str("a"), Some("é😀"));
     // A quotation mark next to the closing delimiter is content.
@@ -192,6 +193,10 @@ leap_day = 2020-02-29
     assert_eq!(doc.get_datetime("time"), Some("07:32:00"));
     assert_eq!(doc.get_datetime("fraction"), Some("1979-05-27T07:32:00.999999-07:00"));
     assert_eq!(doc.get_datetime("leap_day"), Some("2020-02-29"));
+    // A century is a leap year only when it divides by 400.
+    assert_eq!(ok("a = 2000-02-29").get_datetime("a"), Some("2000-02-29"));
+    // One space after a date is the start of a time only if one follows.
+    assert_eq!(ok("a = 1979-05-27 # a day").get_datetime("a"), Some("1979-05-27"));
     // A date-time is not a string.
     assert_eq!(doc.get("date").and_then(|v| v.as_str()), None);
 }
@@ -354,6 +359,7 @@ fn redefining_a_key_is_refused() {
 fn redefining_a_table_is_refused() {
     bad_why("[a]\n[a]", "redefining a table");
     bad_why("[a.b]\n[a.b]", "redefining a table");
+    bad_why("[a.b]\n[a]\n[a]", "redefining a table");
     bad_why("a.b = 1\n[a]", "redefining a table");  // a table made by dotted keys
     bad_why("[a]\nb.c = 1\n[a.b]", "redefining a table");  // a dotted-key table by a header
     // A table a header made as a parent, then a dotted key, then a header.
@@ -447,6 +453,11 @@ fn number_edges_are_refused() {
 #[test]
 fn bad_date_times_are_refused() {
     bad_why("a = 1979-13-01", "bad date-time");
+    bad_why("a = 1979-04-31", "bad date-time");
+    bad_why("a = 1900-02-29", "bad date-time");
+    bad_why("a = 1979-05-27T24:00:00", "bad date-time");
+    bad_why("a = 1979-05-27T07:32:00.", "bad date-time");
+    bad_why("a = 1979-05-27T07:32:00+24:00", "bad date-time");
     bad_why("a = 2019-02-29", "bad date-time");  // not a leap year
     bad_why("a = 1979-05-27T25:00:00", "bad date-time");
     bad_why("a = 07:32", "bad date-time");
@@ -460,6 +471,8 @@ fn structure_edges_are_refused() {
     bad_why("[a..b]", "expected a key");
     bad_why("a. = 1", "expected a key");
     bad_why("a = 1 2", "expected a newline or a comment");
+    bad_why("[[a]\nb = 1", "expected ]]");
+    bad_why("a = 1 # \u{7f}", "control character in comment");
     bad_why("a = { b = 1, }", "trailing comma in inline table");
     bad_why("a = {\n b = 1 }", "expected a key");  // a newline in an inline table
     bad_why("a = [1 2]", "expected , or ]");
@@ -502,6 +515,23 @@ fn limits_are_enforced() {
     bad_why(&deep_path, "nested too deep");
     let shallow_path = format!("[{}]", "a.".repeat(MAX_DEPTH - 1) + "a");
     ok(&shallow_path);
+    // An array of tables is two levels: the array, and the table in it.
+    bad_why(&format!("[[{}a]]", "a.".repeat(MAX_DEPTH - 1)), "nested too deep");
+    ok(&format!("[[{}a]]", "a.".repeat(MAX_DEPTH - 2)));
+    bad_why(&format!("[[a]]\n[a{}]", ".a".repeat(MAX_DEPTH - 1)), "nested too deep");
+    ok(&format!("[[a]]\n[a{}]", ".a".repeat(MAX_DEPTH - 2)));
+    // A key counts from the table that it is in.
+    bad_why(&format!("[a]\n{}a = 1", "a.".repeat(MAX_DEPTH - 1)), "nested too deep");
+    ok(&format!("[a]\n{}a = 1", "a.".repeat(MAX_DEPTH - 2)));
+    // Inline tables, each in the one before.
+    bad_why(&format!("a = {}1{}", "{ a = ".repeat(MAX_DEPTH + 1), " }".repeat(MAX_DEPTH + 1)), "nested too deep");
+    ok(&format!("a = {}1{}", "{ a = ".repeat(MAX_DEPTH), " }".repeat(MAX_DEPTH)));
+    // An inline table in arrays, an empty one too.
+    let in_arrays = |arrays: usize, table: &str| format!("a = {}{table}{}", "[".repeat(arrays), "]".repeat(arrays));
+    bad_why(&in_arrays(MAX_DEPTH, "{}"), "nested too deep");
+    ok(&in_arrays(MAX_DEPTH - 1, "{}"));
+    bad_why(&in_arrays(MAX_DEPTH - 1, "{ a.b = 1 }"), "nested too deep");
+    ok(&in_arrays(MAX_DEPTH - 1, "{ a = 1 }"));
 }
 
 #[test]
