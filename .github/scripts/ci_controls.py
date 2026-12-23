@@ -70,7 +70,8 @@ CONTROLS = [
     # Only direct dependents count, so a change two crates down skips controls it can break.
     ("scripts/stack_scope.py", "if folder not in reach and deps & reach:", "if folder not in reach and deps & changed:",
      "test_stack_scope", ("test_a_crate_change_reaches_every_crate_built_on_it", "test_parts_follow_the_number_of_controls",
-                          "test_a_control_adds_its_crate_and_a_crate_row_adds_its_dependents")),
+                          "test_a_control_adds_its_crate_and_a_crate_row_adds_its_dependents",
+                          "test_a_browser_test_runs_for_its_crate_and_all_that_it_builds_on")),
     # A new control is not seen as a change, so the pull request that brings it never runs it.
     ("scripts/stack_scope.py", "rows_of(old) ^ rows_of(new)}", "rows_of(old) - rows_of(new)}",
      "test_stack_scope", "test_only_the_crates_of_changed_controls_count"),
@@ -82,6 +83,36 @@ CONTROLS = [
     # The code that runs the controls no longer counts, so a runner that catches nothing passes unseen.
     ("scripts/stack_scope.py", "if without_controls(old) != without_controls(new):", "if False:",
      "test_stack_scope", "test_a_change_to_the_runner_beside_a_new_control_runs_everything"),
+    # Only a test's own crate counts, so a change to the server never opens the page that the server streams.
+    ("scripts/stack_scope.py", "if reach is None or uses & reach]", 'if reach is None or name.split("/")[0] in reach]',
+     "test_stack_scope", "test_a_browser_test_runs_for_its_crate_and_all_that_it_builds_on"),
+    # Every pull request that only adds a control opens browsers.
+    ("scripts/stack_scope.py", '[f for f in files if f != "stack/controls.py"]', "files",
+     "test_stack_scope", "test_a_new_control_opens_no_browser"),
+    # A test with its own way to find Chrome is never picked, and nothing says so.
+    ("scripts/stack_scope.py", '|\\bbrowser\\(\\)", re.M)', '", re.M)',
+     "test_stack_scope", "test_the_browser_tests_are_found_by_what_they_say"),
+    # A changed runner of the browser tests is not tried out by its own pull request.
+    ("scripts/stack_scope.py", ', ".github/scripts/stack_browser.py"}', "}",
+     "test_stack_scope", "test_shared_files_and_the_runner_run_everything"),
+    (ANTT, "stack_(scope|browser)", "stack_(scope)",
+     "test_ci_queue", "test_a_pull_request_opens_a_browser_only_for_the_crates_it_reaches"),
+    # The step reads an output the job never sets, so it is skipped every time and the job stays green.
+    (ANTT, "      stack_browser: ${{ steps.diff.outputs.stack_browser }}\n", "",
+     "test_stack_scope", "test_antt_yml_feeds_the_stack_job_from_the_scope"),
+    # The whole check of a branch skips the browser tests again: the target is there for antt/'s toolchain alone.
+    ("workflows/check-branch.yml", "        run: rustup target add wasm32-unknown-unknown\n", "        run: rustup show\n",
+     "test_check_branch", "test_the_browser_tests_find_the_browser_target"),
+    # The first broken browser test hides the ones after it.
+    ("scripts/stack_browser.py", "            bad.append(test)", "            return 1",
+     "test_stack_browser", "test_a_failed_test_is_red_and_the_ones_after_it_still_run"),
+    # A browser test that breaks for any reason counts as one that caught the planted bug.
+    ("scripts/stack_browser.py", "    if reason not in said:", "    if not said:",
+     "test_stack_browser", "test_a_failure_for_another_reason_does_not_count_as_caught"),
+    # A browser test that cannot fail is reported, but the job stays green.
+    ("scripts/stack_browser.py", "return 1 if bad else 0", "return 1 if set(bad) & set(tests) else 0",
+     "test_stack_browser", ("test_a_test_that_misses_the_planted_bug_is_red", "test_a_failure_for_another_reason_does_not_count_as_caught",
+                            "test_a_planted_bug_that_no_longer_fits_is_red")),
     # A cfg(windows) change no longer counts, so a pull request that can break Windows skips the lane.
     ("scripts/platform_lanes.py", "(windows|unix|target_os", "(unix|target_os",
      "test_platform_lanes", "test_a_changed_line_that_names_a_platform_builds"),
@@ -161,6 +192,13 @@ CONTROLS = [
     # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
     ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
      "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
+    # The merge bot merges unsafe Rust that a crate's own ban on it does not see.
+    (G, '    if path.endswith(".rs") and any(', '    if False and any(',
+     "test_automerge_gate", ("test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held",
+                             "test_a_crate_that_no_longer_forbids_unsafe_code_is_held")),
+    # It reads only the lines a pull request adds, so the ban itself can go.
+    (G, "for line in added_lines(f) + removed_lines(f))", "for line in added_lines(f))",
+     "test_automerge_gate", "test_a_crate_that_no_longer_forbids_unsafe_code_is_held"),
     # The author of a pull request that conflicts in code is told to wait for a maintainer.
     (G, "    if all(f in SELF_MERGING for f in files):\n", "    if files:\n",
      "test_automerge_gate", ("test_a_conflict_in_code_is_the_authors_move",
@@ -369,6 +407,7 @@ def run(control):
         shutil.copy2(ROOT / "GC.yaml", base / "GC.yaml")  # ci_queue.py reads its limits there
         shutil.copy2(ROOT / "MAINTAINERS", base / "MAINTAINERS")  # pr_box.py asks who is a core maintainer
         shutil.copy2(ROOT / "MISTAKES.yaml", base / "MISTAKES.yaml")  # test_mistakes.py reads the real file
+        shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
         (base / "stack").mkdir()
         for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
