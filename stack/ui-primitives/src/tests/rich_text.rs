@@ -240,6 +240,37 @@ fn the_field_has_a_name_and_says_when_it_is_empty() {
 }
 
 #[test]
+fn a_change_from_the_page_is_read_and_nothing_else_is() {
+    let mut editor = RichText::default();
+    let steps = [
+        ("insert 0 0 0 0\none\ntwo", true, "<p>one</p><p>two</p>", "1 3 1 3"),
+        ("back 1 3 1 3 1 2 1 3", true, "<p>one</p><p>tw</p>", "1 2 1 2"),
+        ("delete 1 0 1 0 1 1 1 0", true, "<p>one</p><p>w</p>", "1 0 1 0"),
+        ("select 0 3 0 1", false, "<p>one</p><p>w</p>", "0 3 0 1"),
+        ("bold 0 3 0 1\n", true, "<p>o<strong>ne</strong></p><p>w</p>", "0 3 0 1"),
+        ("italic 0 0 0 1", true, "<p><em>o</em><strong>ne</strong></p><p>w</p>", "0 0 0 1"),
+        ("undo 0 0 0 1", true, "<p>o<strong>ne</strong></p><p>w</p>", "0 0 0 1"),
+        ("split 0 1 0 1", true, "<p>o</p><p><strong>ne</strong></p><p>w</p>", "1 0 1 0"),
+        ("undo 1 0 1 0", true, "<p>o<strong>ne</strong></p><p>w</p>", "0 1 0 1"),
+        ("redo 0 1 0 1", true, "<p>o</p><p><strong>ne</strong></p><p>w</p>", "1 0 1 0"),
+        ("paste 0 0 2 9\n<h1>T</h1>\n", true, "<h1>T</h1>", "0 1 0 1"),
+    ];
+    for (change, moves, want, selection) in steps {
+        assert_eq!(editor.apply(change), moves, "{change}");
+        assert_eq!((shown(&editor).as_str(), editor.selection_text().as_str()), (want, selection), "{change}");
+    }
+    let before = editor.clone();
+    let wrong = [
+        "", "\n", "insert", "insert 0 0\nx", "insert 0 0 0\nx", "insert 0 0 0 0 0 0\nx", "insert 0 0 0 -1\nx", "insert 0 0 0 a\nx",
+        "insert  0 0 0 0\nx", "delete 0 0 0 1", "back 0 0 0 1 0 1 0 1 0 1", "drop 0 0 0 1", "insert 0 0 0 99999999999999999999\nx",
+    ];
+    for change in wrong {
+        assert!(!editor.apply(change), "{change:?}");
+        assert_eq!(editor, before, "{change:?}");
+    }
+}
+
+#[test]
 fn undo_goes_back_a_word_at_a_time_and_redo_forward() {
     let mut editor = typed("one two");
     assert!(editor.undo());
@@ -266,6 +297,13 @@ fn undo_goes_back_a_word_at_a_time_and_redo_forward() {
     editor.undo();
     assert_eq!(editor.document().text(), "one tw");
     editor.undo();
+    // What an input method puts in at once is a step of its own.
+    editor.insert("日本");
+    editor.insert("語");
+    editor.undo();
+    assert_eq!(editor.document().text(), "one two日本");
+    editor.undo();
+    assert_eq!(editor.document().text(), "one two");
     // A new change ends what redo could do.
     editor.insert("!");
     assert!(!editor.redo());

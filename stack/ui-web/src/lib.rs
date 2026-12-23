@@ -12,6 +12,7 @@ use ui_state::gestures::Gestures;
 use ui_state::runtime::{App, Runtime};
 
 pub mod console;
+pub mod editable;
 pub mod emit;
 pub mod frames;
 pub mod geo;

@@ -85,6 +85,45 @@ impl RichText {
         }
     }
 
+    /// Does what a person did in the page. `change` is its name and its
+    /// places, a line and an offset each, and after a line break its text:
+    /// `insert 0 5 0 5\nword`. It is what `ui_web::editable` sends. True when
+    /// the caret has to be put at `selection_text` again; a change that is
+    /// not one of these does nothing.
+    pub fn apply(&mut self, change: &str) -> bool {
+        let (head, text) = change.split_once('\n').unwrap_or((change, ""));
+        let mut words = head.split(' ');
+        let name = words.next().unwrap_or("");
+        let Ok(numbers) = words.map(str::parse).collect::<Result<Vec<usize>, _>>() else { return false };
+        let (pairs, []) = numbers.as_chunks::<2>() else { return false };
+        let places: Vec<Place> = pairs.iter().map(|&[line, offset]| Place::new(line, offset)).collect();
+        let [anchor, head, reach @ ..] = &places[..] else { return false };
+        let act: &dyn Fn(&mut RichText) = match (name, reach) {
+            ("select", []) => {
+                self.select(*anchor, *head);
+                return false;
+            }
+            ("insert", []) => &|editor| editor.insert(text),
+            ("paste", []) => &|editor| editor.paste(text),
+            ("split", []) => &RichText::split,
+            ("bold", []) => &RichText::toggle_bold,
+            ("italic", []) => &RichText::toggle_italic,
+            ("undo", []) => &|editor| _ = editor.undo(),
+            ("redo", []) => &|editor| _ = editor.redo(),
+            ("back", &[a, b]) => &move |editor| editor.delete_back(a.min(b)),
+            ("delete", &[a, b]) => &move |editor| editor.delete(a, b),
+            _ => return false,
+        };
+        self.select(*anchor, *head);
+        act(self);
+        true
+    }
+
+    /// The selection as four numbers, `0 5 0 5`, for the page.
+    pub fn selection_text(&self) -> String {
+        format!("{} {} {} {}", self.anchor.line, self.anchor.offset, self.head.line, self.head.offset)
+    }
+
     /// The marks of what is typed next, or those that all of the selected
     /// text has: whether to show a toolbar's button as pressed.
     pub fn marks(&self) -> Marks {
@@ -162,14 +201,16 @@ impl RichText {
                 line
             })
             .collect();
-        let one_line = lines.len() == 1;
+        // One character after another is typing. More at once is a word that an
+        // input method or a correction put in, and a step of its own.
+        let typed = lines.len() == 1 && text.chars().nth(1).is_none();
         // A word and the space after it are one step to undo.
         let new_word = !text.starts_with(char::is_whitespace)
             && from.offset.checked_sub(1).is_some_and(|at| {
                 self.document.line(from.line).text().chars().nth(at).is_some_and(char::is_whitespace)
             });
-        let joins = one_line && from == to && !new_word && self.going == Some(Going::Typing);
-        self.change(one_line.then_some(Going::Typing), joins, |editor| {
+        let joins = typed && from == to && !new_word && self.going == Some(Going::Typing);
+        self.change(typed.then_some(Going::Typing), joins, |editor| {
             editor.document.remove(from, to);
             let end = editor.document.insert(from, &Document::from_lines(lines));
             editor.caret(end);

@@ -331,6 +331,34 @@ address is the app's, and refuses the rest. The address bar stays as it is.
 [The opened example](examples/opened.rs) shows where each link leads;
 `test_opened.py` tries good and bad ones in Chrome or Chromium.
 
+## Rich text
+
+```rust,ignore
+use ui_primitives::rich_text::RichText; // the text, its rules and its undo
+use ui_web::editable;
+
+editable::listen("edit", "note")?; // once, as the app starts
+// ... and on each custom event "edit":
+if editable::read(detail).is_some_and(|change| note.apply(&change)) {
+    editable::select("edit", &note.selection_text())?;
+}
+// ... in the view, inside the element with data-on-edit:
+note.view("note", "Your note")?
+```
+
+The browser changes nothing in the field by itself. Typing, erasing, a paste,
+a drop and the shortcuts for bold, italic, undo and redo are stopped, sent to
+the app, and come back as a new view. A button calls a method such as
+`note.toggle_bold()` and then `editable::select`, which gives the focus back
+to the text. An input method cannot be stopped: what it writes is in the page
+only until it is done, and then goes to the app as one change. Until then the
+app does not know of it, so do not change the text yourself meanwhile.
+
+Text cannot be dragged about inside the field, but from elsewhere it can be
+dropped there. [The example](../ui-primitives/examples/rich_text.rs) is a note
+with a toolbar; `ui-primitives/test_rich_text.py` writes in it in Chrome or
+Chromium.
+
 ## Heavy work in a browser worker
 
 A handler that computes for a second holds up typing, scrolling and

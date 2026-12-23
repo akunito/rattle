@@ -3618,9 +3618,14 @@ rows:
     area: frontend
     feature: "Rich text editor"
     rust: "Rust UI libraries: rich text editing"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1458
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/rich_text.rs, stack/ui-web/src/editable.rs]
+    test_file: stack/ui-primitives/test_rich_text.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "No phone's keyboard was tried, and no browser but Chrome."
   - id: ui-charts
     area: frontend
     feature: "Chart components"

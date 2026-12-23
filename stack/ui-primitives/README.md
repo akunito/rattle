@@ -95,7 +95,9 @@ editor.undo();
 assert_eq!(editor.document().text(), "Read this\n");
 ```
 
-HTML never becomes elements. A paste is read into the document, which has no room for a script, a handler or a style; the view is built from the document alone. The same reader opens a saved text: keep `document().view()` rendered with `ui::render::render_to_string`, and `RichText::from_html` gives the same document again. Undo goes back a word at a time, up to 200 steps. A place that no longer exists becomes the nearest one.
+HTML never becomes elements. A paste is read into the document, which has no room for a script, a handler or a style; the view is built from the document alone. The same reader opens a saved text: keep `document().view()` rendered with `ui::render::render_to_string`, and `RichText::from_html` gives the same document again. Undo goes back a word at a time, up to 200 steps; what an input method puts in at once is a step of its own. A place that no longer exists becomes the nearest one.
+
+In a browser, [`ui_web::editable`](../ui-web/README.md#rich-text) sends what the person does to `apply` and puts the caret back. [The example](examples/rich_text.rs) is a note with a toolbar.
 
 ## Right to left
 
@@ -122,3 +124,5 @@ A browser counts `scrollLeft` down from zero there: pass its absolute value to `
 `python3 -B stack/ui-primitives/test_touch.py` builds [the touch example](examples/touch.rs) for the browser and touches it in a phone-sized Chrome or Chromium: a long press opens the menu and its lift chooses nothing, the scroll area follows the finger and flings while the page stays still, and a pull from the top loads again. Set `CHROME` to pick the browser. The example also shows how an app puts its listeners on the parts of a component.
 
 `python3 -B stack/ui-primitives/test_rtl.py` does the same with [the page in English and Arabic](examples/rtl.rs): with real keys and a mouse, tabs, a divider and a scroll bar must go the way the arrow or the mouse goes, in both directions.
+
+`python3 -B stack/ui-primitives/test_rich_text.py` writes in [the note](examples/rich_text.rs): real keys, a drop of hostile HTML, and an input method. After each step the page must show the HTML that the document gives. A paste is handed to the page by the test, because the real clipboard is the person's.
