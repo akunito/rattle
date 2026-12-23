@@ -64,7 +64,7 @@ TRANSIENT = {"off", "main-red", "ci", "too-new", "rate", "state", "moved"}
 REQUIRED_CHECKS = ("ci-ok", "trusted-base")
 PASSING = {"success", "skipped", "neutral"}
 # Checks that report but do not gate, exactly as ci-ok treats them: the
-# Windows lanes are known red until #16/#17, and the landing gate joins ci-ok
+# Windows lanes are known red until #16, and the landing gate joins ci-ok
 # once it has passed three times in a row (#5). Move a name out of here when
 # it joins ci-ok.
 ADVISORY = {"release build (Windows x86-64)", "release build (Windows arm64)",
