@@ -1809,12 +1809,11 @@ rows:
     area: cloud
     feature: "Google Cloud: read and write Cloud Storage from a Rattle server"
     rust: "google-cloud-rust"
-    openrattle: "Yes"
-    origin: fork
-    evidence: [stack/google-storage/src/storage.rs, stack/google-storage/src/token.rs, stack/google-storage/src/service_account.rs, stack/google-storage/README.md]
-    test_file: stack/google-storage/src/tests.rs
-    test_name: an_object_is_put_read_looked_at_and_deleted
-    achieved_at: 2026-12-23
+    openrattle: "No"
+    issue: 1417
+    reason: "stack/google-storage gets and puts and heads and deletes an object, tested against a test server on one machine. It has never stored an object in a real bucket."
+    done_steps: [the four calls with a test, a token from the metadata service or a key file, checksums both ways]
+    open_steps: [a run that stores and reads an object in a real bucket]
   - id: infra-aws
     area: cloud
     feature: "AWS: read and write S3 with signed requests from a Rattle server"
@@ -3819,16 +3818,22 @@ rows:
     area: cloud
     feature: "AWS: a deploy file for containers on ECS"
     rust: "community templates"
-    openrattle: "No"
-    issue: 1418
-    reason: "No ECS deploy file yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/deploy/src/ecs.rs]
+    test_file: stack/deploy/src/tests.rs
+    test_name: an_ecs_template_has_the_service_and_its_two_roles
+    achieved_at: 2026-12-23
   - id: infra-oracle-containers
     area: cloud
     feature: "Oracle Cloud: a deploy file for Container Instances"
     rust: "community templates"
-    openrattle: "No"
-    issue: 1418
-    reason: "No Oracle Cloud deploy file yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/deploy/src/container_instances.rs]
+    test_file: stack/deploy/src/tests.rs
+    test_name: an_oracle_instance_runs_without_root_on_a_read_only_root
+    achieved_at: 2026-12-23
   - id: infra-kubernetes-managed
     area: cloud
     feature: "The Kubernetes deploy file run on GKE, EKS, AKS and OKE"
@@ -3906,24 +3911,20 @@ rows:
     area: cloud
     feature: "Publish a static site to storage behind a CDN"
     rust: "community tools"
-    openrattle: "Yes"
+    openrattle: "No"
     issue: 1427
-    origin: fork
-    achieved_at: 2026-12-23
-    evidence: [stack/publish-site/src/lib.rs]
-    test_file: stack/publish-site/src/tests.rs
-    test_name: a_second_run_sends_only_what_changed
+    reason: "stack/publish-site sends a folder to S3-compatible storage, tested against a test server on one machine. It has never completed an upload to a real bucket."
+    done_steps: [only changed files are sent and pages go last, cache headers for hashed files]
+    open_steps: [a run that publishes a site to a real bucket behind a CDN]
   - id: infra-metrics-export
     area: cloud
     feature: "Send logs and metrics to each cloud's monitoring"
     rust: "opentelemetry"
-    openrattle: "Yes"
+    openrattle: "No"
     issue: 1428
-    origin: fork
-    achieved_at: 2026-12-23
-    evidence: [stack/telemetry/src/lib.rs]
-    test_file: stack/telemetry/src/tests.rs
-    test_name: a_collector_receives_logs_spans_and_metrics
+    reason: "stack/telemetry sends logs and spans and metrics with OTLP over HTTP, tested against a collector on one machine. It has never sent to the monitoring of a cloud."
+    done_steps: [a queue with a limit and one sending thread, lost lines are counted]
+    open_steps: [a run against the monitoring of each cloud]
   - id: infra-deploy-action
     area: cloud
     feature: "Deploy from GitHub Actions to each cloud"
@@ -4586,14 +4587,9 @@ rows:
     area: cloud
     feature: "Sign in with a passkey (WebAuthn)"
     rust: "webauthn-rs"
-    openrattle: "Yes"
+    openrattle: "No"
     issue: 1415
-    origin: fork
-    achieved_at: 2026-12-23
-    evidence: [stack/passkeys/src/lib.rs, stack/passkeys/src/routes.rs, stack/ui-web/src/passkey.rs, stack/auth/src/passkey.rs]
-    test_file: stack/passkeys/test.py
-    test_name: "def use"
-    reason: "Routes, challenges that work once, storage per account and the page's code. The browser test adds a passkey with a virtual authenticator, signs in with it, and is refused when an answer is sent twice. No autofill prompt and no attestation yet."
+    reason: "No client yet."
   - id: cloud-save-google
     area: cloud
     feature: "Cloud save: Google Drive app folder and Play Games"
@@ -4626,14 +4622,9 @@ rows:
     area: cloud
     feature: "Cloud save on your own server"
     rust: "community crates"
-    openrattle: "Yes"
+    openrattle: "No"
     issue: 1434
-    origin: fork
-    evidence: [stack/cloud-save/src/lib.rs, stack/cloud-save/src/store.rs, stack/cloud-save/src/routes.rs, stack/cloud-save/src/remote.rs]
-    test_file: stack/cloud-save/src/tests.rs
-    test_name: two_devices_over_http_keep_the_contract
-    achieved_at: 2026-12-23
-    reason: "The server and a client for programs; a web page calls the routes itself."
+    reason: "No client yet."
   - id: games-google
     area: cloud
     feature: "Scores and achievements: Google Play Games"

@@ -13,18 +13,22 @@ use ui_state::runtime::{App, Runtime};
 
 pub mod console;
 pub mod emit;
+pub mod frames;
 pub mod geo;
 pub mod hydration;
 pub mod js;
 pub mod languages;
 pub mod lazy;
 pub mod notify;
-pub mod passkey;
+pub mod print;
 pub mod script;
+pub mod share;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stream;
 mod touch;
 mod typed;
+pub mod vibrate;
+pub mod workers;
 
 pub use languages::languages;
 
