@@ -112,6 +112,8 @@ the keys never printed.
   container differs from that for a missing item, so `get` may give `None` for both.
   With more than one region that takes writes, a read may miss a write that
   another region took. The versions of these session marks are kept in memory.
+  If somebody deletes the container and makes it again under the same name, each
+  read gives `Error::Busy` until you call `Container::forget_session`.
 - An answer has at most 16 MiB. A query of Firestore with a high `limit` can be
   longer and is then an error: ask for less at a time.
 - `Debug` of an item prints it.

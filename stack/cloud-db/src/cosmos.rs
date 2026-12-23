@@ -200,6 +200,15 @@ impl Container {
         Ok(response)
     }
 
+    /// Forgets which writes were seen. A read after this may miss a write from before it, for a short time.
+    ///
+    /// For one case: somebody deleted the container and made it again under the same name while this program ran. The
+    /// service then cannot find the writes that were seen, and each read gives `Error::Busy` for good. After a busy
+    /// moment that passes there is no need for it.
+    pub fn forget_session(&self) {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
     fn session(&self) -> String {
         let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         sessions.iter().map(|(part, token)| format!("{part}:{token}")).collect::<Vec<_>>().join(",")
