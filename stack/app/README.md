@@ -158,6 +158,37 @@ to install only signed packages refuses it.
 
 Windows, Android and iOS packages are still to come.
 
+## A GitHub release
+
+[`release.yml`](release.yml) is a workflow for your app's own repository. It
+publishes what you built as a GitHub release, beside a `SHA256SUMS` file in
+the format `sha256sum --check` reads. Copy it to `.github/workflows/release.yml`
+there, change its `Build` step to your build, and list the files to publish
+in `FILES`. Then push a tag that starts with `v`:
+
+```
+git tag v1.0
+git push origin v1.0
+```
+
+It writes the sums, makes a draft release and uploads the files and
+`SHA256SUMS` to it. Then it downloads them back and checks every sum, and
+only then publishes the release. It stops in these cases:
+
+- **Before any release is made:** a file in `FILES` is missing or empty,
+  `FILES` names nothing, or two files have the same name (a release names
+  each file by its own name).
+- **Leaving the release a draft:** a file or `SHA256SUMS` is missing from
+  the release, or something differs from what was built.
+
+A draft that was left behind is yours to look at and delete, and a
+second run with the same tag stops until you do.
+
+As it stands, its `Build` step fails on purpose: no Rattle compiler can be
+downloaded yet, so it doesn't guess at your build (#1371). It doesn't sign
+anything. `python3 -B stack/app/release_test.py` runs its steps with a stand-in
+for `gh`, and `stack/test.sh` runs that too.
+
 ## Library API
 
 The public modules declared in [`src/lib.rs`](src/lib.rs) are

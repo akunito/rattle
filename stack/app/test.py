@@ -51,7 +51,8 @@ def edit(path, old, new):
 
 
 def main():
-    with tempfile.TemporaryDirectory() as work:
+    # Chrome's children may still write to its profile for a moment after it was killed.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         work = Path(work)
         program = build(work / "out")
         subprocess.run([program, "new", "shop"], check=True, cwd=work, stdout=subprocess.DEVNULL)

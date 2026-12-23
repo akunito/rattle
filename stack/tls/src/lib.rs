@@ -30,6 +30,7 @@
 //! | `negotiate` | what a server answers to a `ClientHello`: the choice, a retry or a refusal with its alert |
 //! | `stream` | `TlsStream`: `ClientConnection` over a socket as `Read + Write`: the handshake, `close_notify` on close, an end of the socket without one an error, a deadline for the socket |
 //! | `pem` | certificates and a P-256 private key from PEM text, and the public key that a certificate holds |
+//! | `quic` | `QuicHandshake`: the handshake of `connection` and `client` for QUIC (RFC 9001), without records: bytes by encryption level and traffic secrets out |
 //! | `recordlayer` | the record layer of one connection: sorting records by type before opening, joining messages, cutting output into records |
 //!
 //! The tests are in a `mod tests` at the bottom of each source file, and in
@@ -46,6 +47,7 @@ pub mod handshake;
 pub mod negotiate;
 pub mod pem;
 pub mod plaintext;
+pub mod quic;
 pub mod reader;
 pub mod record;
 pub mod recordlayer;
@@ -76,6 +78,8 @@ mod negotiate_hellos;
 mod openssl_sessions;
 #[cfg(test)]
 mod pem_fixtures;
+#[cfg(test)]
+mod quic_tests;
 #[cfg(test)]
 mod real_hellos;
 #[cfg(test)]
