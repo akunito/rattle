@@ -17,8 +17,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 
 mod account;
+mod account_more;
 mod apple;
 mod certificates;
+mod desktop;
 mod known;
 mod steam;
 
@@ -41,7 +43,7 @@ struct Behaviour {
     shows: Vec<(u8, &'static str)>,
     /// Put in each key, with `{at}` for the provider's address.
     key_members: &'static str,
-    /// Whether this is the app's secret, for the provider at this address.
+    /// Whether this is the app's secret, for the provider at this address; empty when the app shows none.
     secret: fn(&str, &str) -> bool,
     /// The scope that the app has to ask for.
     scope: &'static str,
@@ -57,6 +59,10 @@ struct Behaviour {
     /// What it tells about the person who holds the access token, and about their addresses.
     person: (u16, &'static str),
     emails: (u16, &'static str),
+    /// Takes no PKCE and does not repeat a nonce: neither may come.
+    bare: bool,
+    /// Takes the code in the address of a `GET`, and no form.
+    by_get: bool,
     /// Each renewal ends the refresh token and gives a new one.
     rotates: bool,
 }
@@ -64,7 +70,7 @@ struct Behaviour {
 /// What the provider remembers of a code it gave.
 struct Given {
     code: String,
-    challenge: String,
+    challenge: Option<String>,
     redirect_uri: String,
     nonce: String,
 }
@@ -80,6 +86,8 @@ struct Inside {
     profile_requests: AtomicUsize,
     /// The `User-Agent` field of each request for a token, a person or their addresses.
     agents: Mutex<Vec<Option<String>>>,
+    /// The query of each request for a person.
+    asked: Mutex<Vec<String>>,
     /// How many refresh tokens it gave, and the one that is good.
     refresh: Mutex<(usize, Option<String>)>,
 }
@@ -110,7 +118,7 @@ fn json(status: u16, text: &str) -> Response {
 
 /// Whether the request shows the app's id, and its secret in one of the two places.
 fn is_the_app(authorization: Option<&str>, body: &str, secret: impl Fn(&str) -> bool) -> bool {
-    let shown = authorization == Some(BASIC) || field(body, "client_secret").is_some_and(|shown| secret(&shown));
+    let shown = authorization == Some(BASIC) || secret(&field(body, "client_secret").unwrap_or_default());
     shown && field(body, "client_id").as_deref() == Some(CLIENT)
 }
 
@@ -165,8 +173,8 @@ impl Inside {
             return no("invalid_grant");
         };
         let one = given.remove(at);
-        let challenge = base64url::encode(&sha256(field(body, "code_verifier").unwrap_or_default().as_bytes()));
-        let good = challenge == one.challenge
+        let shown = field(body, "code_verifier").map(|verifier| base64url::encode(&sha256(verifier.as_bytes())));
+        let good = shown == one.challenge
             && field(body, "redirect_uri").as_deref() == Some(&one.redirect_uri)
             && field(body, "grant_type").as_deref() == Some("authorization_code");
         if !good {
@@ -246,6 +254,8 @@ impl Provider {
                 tokens: None,
                 person: (200, r#"{"sub":"24400320"}"#),
                 emails: (404, ""),
+                bare: false,
+                by_get: false,
                 rotates: false,
             }),
             given: Mutex::new(Vec::new()),
@@ -254,9 +264,10 @@ impl Provider {
             token_requests: Mutex::new(Vec::new()),
             profile_requests: AtomicUsize::new(0),
             agents: Mutex::new(Vec::new()),
+            asked: Mutex::new(Vec::new()),
             refresh: Mutex::new((0, None)),
         });
-        let [keys, token, profile, emails, revoke] = [(); 5].map(|()| Arc::clone(&inside));
+        let [keys, token, token_by_get, profile, emails, revoke] = [(); 6].map(|()| Arc::clone(&inside));
         let router = ["", "/common/v2.0", "/organizations/v2.0", known::ONE_TENANT].iter().fold(Router::new(), |router, start| {
             let documents = Arc::clone(&inside);
             router.route("GET", &format!("{start}/.well-known/openid-configuration"), Box::new(move |_: &Call| documents.document()) as Handler)
@@ -265,10 +276,21 @@ impl Provider {
             .route("GET", "/jwks", Box::new(move |_: &Call| keys.keys()) as Handler)
             .route("POST", "/token", Box::new(move |call: &Call| {
                 token.note_agent(call);
+                if lock(&token.behaviour).by_get {
+                    return json(405, "");
+                }
                 token.token(call.request.header("Authorization"), std::str::from_utf8(call.body).unwrap())
+            }) as Handler)
+            .route("GET", "/token", Box::new(move |call: &Call| {
+                token_by_get.note_agent(call);
+                if !lock(&token_by_get.behaviour).by_get {
+                    return json(405, "");
+                }
+                token_by_get.token(call.request.header("Authorization"), call.request.query.as_deref().unwrap_or_default())
             }) as Handler)
             .route("GET", "/userinfo", Box::new(move |call: &Call| {
                 profile.note_agent(call);
+                lock(&profile.asked).push(call.request.query.clone().unwrap_or_default());
                 profile.profile(call.request.header("Authorization"), |b| b.person)
             }) as Handler)
             .route("GET", "/emails", Box::new(move |call: &Call| {
@@ -306,14 +328,21 @@ impl Provider {
 
     /// The person agrees on the provider's page: the query that their browser takes back to the app.
     fn agree(&self, address: &str) -> String {
+        self.agree_to(address, BACK)
+    }
+
+    /// The same for an app that takes the person back at `back`.
+    fn agree_to(&self, address: &str, back: &str) -> String {
         let query = address.strip_prefix(&format!("{}/authorize?", self.inside.issuer)).expect(address);
         let ask = |name: &str| field(query, name).unwrap_or_else(|| panic!("no {name} in {query}"));
         assert_eq!((ask("response_type"), ask("client_id"), ask("scope")), ("code".into(), CLIENT.into(), lock(&self.inside.behaviour).scope.into()));
-        assert_eq!((ask("code_challenge_method"), ask("redirect_uri")), ("S256".into(), BACK.into()));
+        let bare = lock(&self.inside.behaviour).bare;
+        assert_eq!((field(query, "code_challenge_method"), ask("redirect_uri")), ((!bare).then(|| "S256".into()), back.into()));
+        assert_eq!(field(query, "code_challenge").is_none(), bare);
         let code = format!("code-{}", self.inside.codes.fetch_add(1, Ordering::SeqCst));
-        let given = Given { code: code.clone(), challenge: ask("code_challenge"), redirect_uri: ask("redirect_uri"), nonce: field(query, "nonce").unwrap_or_default() };
+        let given = Given { code: code.clone(), challenge: field(query, "code_challenge"), redirect_uri: ask("redirect_uri"), nonce: field(query, "nonce").unwrap_or_default() };
         // Only an ID token has a place for it.
-        assert_eq!(given.nonce.is_empty(), !ask("scope").split(' ').any(|scope| scope == "openid"));
+        assert_eq!(given.nonce.is_empty(), bare || !ask("scope").split(' ').any(|scope| scope == "openid"));
         lock(&self.inside.given).push(given);
         format!("code={code}&state={}", ask("state"))
     }

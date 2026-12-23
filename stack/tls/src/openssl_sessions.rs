@@ -239,7 +239,7 @@ mod tests {
     use crate::plaintext::ContentType;
     use crate::record::{OpenError, Opened, Opener, Sealer};
     use crate::recordlayer::{Event, RecordLayer};
-    use crate::schedule::{TrafficSecret, Transcript};
+    use crate::schedule::{HashFunction, TrafficSecret, Transcript};
     use crate::AlertDescription as A;
 
     /// What walking the encrypted records of one direction found.
@@ -283,7 +283,7 @@ mod tests {
                         next_secret = Some(application);
                     } else if message[0] == 24 {
                         walk.key_updates += 1;
-                        let next = TrafficSecret::from_bytes(secret).next().bytes();
+                        let next: [u8; 32] = TrafficSecret::from_bytes(secret).next().bytes()[..].try_into().unwrap();
                         assert_eq!(Some(next), after_update, "next() is the secret OpenSSL logged for the update");
                         next_secret = Some(next);
                     }
@@ -362,7 +362,7 @@ mod tests {
             let (client, server) = both_sides(session);
             let hello_c = &records(&session.c2s)[0][5..];
             let hello_s = &records(&session.s2c)[0][5..];
-            let mut transcript = Transcript::new();
+            let mut transcript = Transcript::new(HashFunction::Sha256);
             for message in [hello_c, hello_s, &server.messages[0], &server.messages[1], &server.messages[2]] {
                 transcript.add(message).expect("one message");
             }
@@ -371,7 +371,7 @@ mod tests {
             let finished_key = TrafficSecret::from_bytes(key).finished_key();
             let hash = transcript.hash();
             assert!(finished_key.verify(&hash, &server_finished[4..]), "{}: server Finished", session.name);
-            assert!(!finished_key.verify(&Transcript::new().hash(), &server_finished[4..]), "the hash matters");
+            assert!(!finished_key.verify(&Transcript::new(HashFunction::Sha256).hash(), &server_finished[4..]), "the hash matters");
             transcript.add(server_finished).expect("one message");
             let key = session.secret("CLIENT_HANDSHAKE_TRAFFIC_SECRET").expect("logged");
             let finished_key = TrafficSecret::from_bytes(key).finished_key();
@@ -487,7 +487,10 @@ mod tests {
                                     layer.set_ccs_window(false);
                                     change = Some(keys.application);
                                 }
-                                24 => change = Some(TrafficSecret::from_bytes(current).next().bytes()),
+                                24 => {
+                                    let next = TrafficSecret::from_bytes(current).next();
+                                    change = Some(next.bytes()[..].try_into().unwrap());
+                                }
                                 _ => {}
                             }
                         }

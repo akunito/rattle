@@ -17,6 +17,8 @@ let password = store.get("prod/database", Version::Latest)?;
 connect(password.text().ok_or("not text")?);
 ```
 
+In a container on AWS that runs as a role, take `Credentials::of_task_role(None)?` for `credentials` and `None` for `session_token`: [the keys are found and renewed](../object-store/README.md#the-role-of-a-container-on-aws).
+
 Google Cloud and Azure take an access token in place of keys, and Oracle Cloud an RSA key. `get` is the same.
 
 | Store | `Config` | `Version::Id` | `Version::Label` |
@@ -26,7 +28,14 @@ Google Cloud and Azure take an access token in place of keys, and Oracle Cloud a
 | `azure` | `vault`, `token` | the version's id | refused: there are none |
 | `oracle` | `region`, `vault`, `key_id`, `private_key` | the version's number | `CURRENT`, `PENDING`, `LATEST`, `PREVIOUS` or `DEPRECATED` |
 
-An AWS name can also be an ARN. For Oracle Cloud, `vault` is the vault's OCID, `private_key` the text of a PEM file without a password, and `key_id` what the console shows for an API key: `TENANCY_OCID/USER_OCID/FINGERPRINT`. Only regions of the commercial cloud work.
+The token for Google Cloud comes from [`google-storage`](../google-storage/README.md#tokens), on a server there or with the key file of a service account:
+
+```rust
+let tokens = Tokens::of_this_machine(); // or Tokens::of_key_file_for(&text, google::SCOPE, Some(roots))?
+let config = google::Config { project: "my-project".to_string(), token: tokens.get()?.text().to_string() };
+```
+
+An AWS name can also be an ARN. For Oracle Cloud, `vault` is the vault's OCID, `private_key` the text of a PEM file without a password, and `key_id` what the console shows for an API key: `TENANCY_OCID/USER_OCID/FINGERPRINT`. Only regions of the commercial cloud work. `oracle::Signer` signs any other request to Oracle Cloud with the same key; [`cloud-jobs`](../cloud-jobs/README.md) uses it.
 
 ## Read this first
 
@@ -44,10 +53,12 @@ The real servers of all four clouds answer our requests over TLS, but only with 
 | Errors are safe to log | They carry the status and the store's one-word code, never the text of an answer. Keys and tokens aren't printed either |
 | The value never crosses a network in the clear | https only, to a server that the caller's roots vouch for. `Store::on_this_machine` takes a loopback address only, for tests |
 | Nothing odd is sent | A name, version, region, project or vault that isn't one, or a token with a line break, is refused first |
+| A damaged value is noticed | When Google Cloud's answer has a checksum, the value has to fit it |
 | It is the secret you asked for | An answer with another name or version is refused. Google Cloud's doesn't say which alias or project id it is for, and Oracle Cloud's doesn't say which name, so those aren't checked |
 
 ## What it doesn't do
 
-- Find the keys or the token. A server in a cloud gets short-lived ones from its environment or the metadata service, and has to make a new `Store` when they change.
+- Find the token for Google Cloud or Azure. A server there gets short-lived ones from the metadata service, and has to make a new `Store` when they change.
+- Find keys on an EC2 machine without containers. In a container on AWS, `Credentials::of_task_role` does.
 - Cache or try again. Each `get` is one request with a limit of 10 seconds (`timeout` changes it), so read secrets at startup and keep them.
 - Wipe the value from memory when it is dropped.
