@@ -59,6 +59,13 @@ impl<'a, T> RefSlice<'a, T> {
         before(self, suffix)
     }
 
+    pub fn strip_circumfix(self, prefix: &[T], suffix: &[T]) -> Option<&'a [T]>
+    where
+        T: LoosePartialEq,
+    {
+        before(after(self, prefix)?, suffix)
+    }
+
     #[partial]
     pub fn binary_search(self, item: &T) -> Result<usize, usize>
     where
