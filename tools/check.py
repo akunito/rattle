@@ -138,8 +138,8 @@ def has_chrome():
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
 
 
-def stack_steps(files):
-    said = subprocess.run(script("stack_scope.py"), cwd=ROOT, input="\n".join(files) + "\n",
+def stack_steps(files, base):
+    said = subprocess.run(script("stack_scope.py", "--base", base), cwd=ROOT, input="\n".join(files) + "\n",
                           capture_output=True, text=True, check=True).stdout
     scope = dict(line.split("=", 1) for line in said.splitlines() if "=" in line)
     crates = scope["stack_crates"].split()
@@ -169,7 +169,7 @@ def steps_for(files, base, upstream, quick=False):
     if ci or any(f.startswith("antt/") for f in files):
         steps += antt_steps(files)
     if ci or f"{SCRIPTS}/stack_scope.py" in files or any(f.startswith("stack/") for f in files):
-        steps += stack_steps(files)
+        steps += stack_steps(files, base)
     return steps
 
 
