@@ -3723,9 +3723,14 @@ rows:
     area: frontend
     feature: "Safe areas and the on-screen keyboard"
     rust: "Rust UI libraries: safe area insets"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1460
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-web/src/safe_area.rs]
+    test_file: stack/ui-web/test_safe_area.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "In a browser: content keeps clear of what covers the screen's edges and of the on-screen keyboard; stack/ui-web/test_safe_area.py checks where it is in Chrome."
   - id: ui-deep-links
     area: frontend
     feature: "Links that open the app"
