@@ -1,6 +1,8 @@
+use crate::events::{Control, Event};
 use crate::i18n::Translations;
 use crate::runtime::{App, Outbox, Runtime};
 use crate::signals::Reader;
+use ui::diff::Patch;
 use ui::element::{Element, Node};
 use ui::i18n::Catalog;
 use ui::render::render_to_string;
@@ -87,6 +89,30 @@ fn plural_reads_follow_the_locale_that_the_user_s_languages_choose() {
     assert!(messages.take_woken().is_empty(), "the same choice wakes nobody");
 }
 
+#[test]
+fn filled_messages_follow_the_locale_and_wake_their_readers() {
+    let catalog = Catalog::new("en")
+        .with("en", "greet", "Hello, {name}")
+        .with("en", "files.one", "{name} has {number} file")
+        .with("en", "files.other", "{name} has {number} files")
+        .with("pl", "greet", "Cześć, {name}")
+        .with("pl", "files.few", "{name} ma {number} pliki");
+    let mut messages = Translations::new(catalog, "en");
+    let ada = [("name", "Ada")];
+    assert_eq!(messages.format("greet", &ada), "Hello, Ada");
+    assert_eq!(messages.format_plural("files", 1, &ada), "Ada has 1 file");
+    messages.set_locale("de");
+    assert!(messages.take_woken().is_empty(), "those two do not subscribe");
+
+    assert_eq!(messages.read_format("greet", &ada, 1), "Hello, Ada");
+    assert_eq!(messages.read_format_plural("files", 3, &ada, 2), "Ada has 3 files");
+    messages.set_locale("pl");
+    assert_eq!(messages.take_woken(), [1, 2]);
+    assert_eq!(messages.read_format("greet", &ada, 1), "Cześć, Ada");
+    assert_eq!(messages.read_format_plural("files", 3, &ada, 2), "Ada ma 3 pliki");
+    assert_eq!(messages.format("absent {name}", &ada), "absent Ada");
+}
+
 enum Msg {
     English,
     French,
@@ -156,6 +182,73 @@ fn an_app_renders_translations_and_fallbacks_when_locale_changes() {
         app.event(event).unwrap().unwrap();
         assert_eq!(render_to_string(app.shown()), expected, "event {event}");
     }
+}
+
+/// A form with things in it that a change of language must not touch.
+struct Form {
+    messages: Translations,
+    name: String,
+    guests: u32,
+}
+
+struct Booking;
+
+impl App for Booking {
+    type State = Form;
+    type Msg = &'static str;
+
+    fn update(state: &mut Form, msg: &'static str, _: &mut Outbox<&'static str>) {
+        match msg {
+            "more" => state.guests += 1,
+            locale => state.messages.set_locale(locale),
+        }
+    }
+
+    fn on_event(state: &mut Form, _: &str, event: Event<'_>, _: &mut Control, _: &mut Outbox<&'static str>) {
+        if let Event::Input { value } = event {
+            state.name = value.to_owned();
+        }
+    }
+
+    fn view(state: &Form) -> Element {
+        let field = Node::new("input").unwrap().attr("data-on-input", "name").unwrap();
+        let field = field.attr("aria-label", state.messages.text("name")).unwrap().attr("value", &state.name).unwrap();
+        let guests = state.messages.format_plural("guests", state.guests, &[]);
+        let form = Node::new("form").unwrap().attr("lang", state.messages.locale()).unwrap();
+        Element::node(form.with_children([Element::node(field), Element::text(&guests)]).unwrap())
+    }
+
+    fn message(name: &str) -> Option<&'static str> {
+        ["more", "pl", "en"].into_iter().find(|known| *known == name)
+    }
+}
+
+#[test]
+fn a_change_of_language_keeps_the_apps_state_and_its_elements() {
+    let mut catalog = Catalog::new("en");
+    catalog.load("en", "name = Your name\nguests.one = {number} guest\nguests.other = {number} guests").unwrap();
+    catalog.load("pl", "name = Imię\nguests.one = {number} gość\nguests.few = {number} goście\nguests.many = {number} gości").unwrap();
+    assert_eq!(catalog.missing(), []);
+    let messages = Translations::new(catalog, "en");
+    let mut app = Runtime::<Booking>::new(Form { messages, name: String::new(), guests: 1 });
+    app.event_at(&[0], Event::Input { value: "Ada" }).patches.unwrap();
+    app.event("more").unwrap().unwrap();
+    assert_eq!(
+        render_to_string(app.shown()),
+        r#"<form lang="en"><input data-on-input="name" aria-label="Your name" value="Ada">2 guests</form>"#
+    );
+    let patches = app.event("pl").unwrap().unwrap();
+    assert_eq!(
+        render_to_string(app.shown()),
+        r#"<form lang="pl"><input data-on-input="name" aria-label="Imię" value="Ada">2 goście</form>"#
+    );
+    assert_eq!(patches.len(), 3);
+    assert!(
+        patches.iter().all(|patch| matches!(patch, Patch::SetAttrs { .. } | Patch::SetText { .. })),
+        "every element stays, only its texts change: {patches:?}"
+    );
+    app.event("more").unwrap().unwrap();
+    assert_eq!((app.state().name.as_str(), app.state().guests), ("Ada", 3));
 }
 
 #[test]

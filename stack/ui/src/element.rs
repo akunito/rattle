@@ -47,6 +47,8 @@ pub enum BuildError {
     DuplicateAttribute(String),
     DuplicateKey(String),
     ChildOfVoid(String),
+    /// An island on a tag with other children, or with a file of another site.
+    BadIsland(String),
 }
 
 impl Element {

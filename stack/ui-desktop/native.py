@@ -6,9 +6,10 @@
 2. the property list and the signature say so;
 3. in the app, off the screen, a component puts a label on the Dock icon and takes it away, as macOS reads it
    back; the camera is declared and the microphone is not; asking for the microphone does nothing;
-4. the same program outside an app has neither.
+4. macOS says how notices stand for the app, and without the user's yes none is shown;
+5. the same program outside an app has none of them.
 
-It never asks for the camera, so it shows no question and changes no setting.
+It never asks for the camera or for notices, so it shows no question and changes no setting.
 
 Run: python3 -B stack/ui-desktop/native.py (macOS).
 """
@@ -68,12 +69,18 @@ def main():
         camera, microphone = said[3][1].split()
         assert camera in {*ANSWERS, "Allowed"} and microphone == "Undeclared", said
         scan = f"camera: {ANSWERS[camera]}" if camera in ANSWERS else "scanning"
-        assert said[4][0] == "microphone" and said[5:] == [("access", f"{camera} Undeclared"), ("scan", scan)], said
+        assert said[4][0] == "microphone" and said[5:7] == [("access", f"{camera} Undeclared"), ("scan", scan)], said
         print(f"ok a component set the Dock label; camera {camera}, microphone Undeclared and not asked for")
+        notices = said[7][1]
+        assert said[7][0] == "notices" and notices in {"NotAsked", "Refused", "Allowed"}, said
+        assert said[8:] == ([] if notices == "Allowed" else [("notify", f"notices: {ANSWERS[notices]}")]), said
+        print(f"ok notices {notices}, and no notice was shown")
 
         said = run(program, work / "home")
         assert said[:3] == badge and said[5:] == [("access", "Undeclared Undeclared"),
-                                                  ("scan", "camera: app.json does not say why the app wants it")], said
+                                                  ("scan", "camera: app.json does not say why the app wants it"),
+                                                  ("notices", "Undeclared"),
+                                                  ("notify", "notices: the program is not in an app")], said
         print("ok outside an app nothing is declared, and the plugin that needs the camera does not run")
 
 

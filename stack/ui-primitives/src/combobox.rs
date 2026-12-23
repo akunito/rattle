@@ -8,7 +8,8 @@
 
 use crate::part::{bool_text, open_text, Part};
 use crate::roving::{first, last, step, Orientation};
-use crate::{Key, Reply, Target};
+use crate::key::Key;
+use crate::reply::{Reply, Target};
 use ui::element::{BuildError, Element};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

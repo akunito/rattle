@@ -43,6 +43,38 @@ fn the_manifest_carries_colors_icons_and_escapes_text() {
 }
 
 #[test]
+fn a_link_goes_to_the_open_window_when_asked() {
+    let manifest = Manifest { one_window: true, ..Manifest::new("Notes") };
+    let text = manifest.to_json();
+    assert!(text.ends_with(r#","launch_handler":{"client_mode":"focus-existing"}}"#), "{text}");
+}
+
+#[test]
+fn a_link_of_the_apps_scheme_opens_the_app() {
+    let manifest = Manifest { schemes: vec!["web+notes".into(), "web+memo".into()], ..Manifest::new("Notes") };
+    let text = manifest.to_json();
+    let handlers = concat!(
+        r#","protocol_handlers":[{"protocol":"web+notes","url":"./open?link=%s"},"#,
+        r#"{"protocol":"web+memo","url":"./open?link=%s"}]}"#
+    );
+    assert!(text.ends_with(handlers), "{text}");
+}
+
+#[test]
+fn a_scheme_no_browser_gives_a_site_is_refused_and_nothing_is_written() {
+    let dir = folder("scheme");
+    fs::write(dir.join("index.html"), "<p>hi</p>").unwrap();
+    for bad in ["", "notes", "web+", "web+Notes", "WEB+notes", "web+notes2", "web+my-notes", "web+notes:", "https", "mailto"] {
+        let manifest = Manifest { schemes: vec!["web+notes".into(), bad.into()], ..Manifest::new("Notes") };
+        assert_eq!(write(&dir, &manifest, "index.html", &["index.html"]), Err(PwaError::BadScheme { scheme: bad.into() }));
+    }
+    assert!(!dir.join(WORKER).exists() && !dir.join(MANIFEST).exists());
+    let manifest = Manifest { schemes: vec!["web+notes".into()], ..Manifest::new("Notes") };
+    write(&dir, &manifest, "index.html", &["index.html"]).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn the_version_is_stable_and_changes_with_any_byte_or_name() {
     let a = files(&[("index.html", "<p>1</p>"), ("app.js", "x")]);
     assert_eq!(version(&a), version(&a.clone()));
@@ -108,6 +140,27 @@ fn write_puts_a_manifest_and_a_worker_that_caches_every_file() {
     // So does a changed manifest, since it is cached too.
     write(&dir, &Manifest::new("Hello"), "index.html", &["index.html", "js/app.js"]).unwrap();
     assert_ne!(cache_name(&fs::read_to_string(dir.join(WORKER)).unwrap()), cache_name(&after));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_listed_manifest_is_the_one_that_is_written() {
+    let dir = folder("listed");
+    fs::write(dir.join("index.html"), "<p>hi</p>").unwrap();
+    let worker_of = |name: &str, files: &[&str]| {
+        write(&dir, &Manifest::new(name), "index.html", files).unwrap();
+        fs::read_to_string(dir.join(WORKER)).unwrap()
+    };
+    // There is none in the folder yet, and an older one the second time.
+    let first = worker_of("Hi", &["index.html", MANIFEST]);
+    assert!(first.contains(r#"const FILES = ["./index.html","./manifest.webmanifest"];"#), "{first}");
+    assert_eq!(worker_of("Hi", &["index.html", MANIFEST]), first);
+    assert_eq!(worker_of("Hi", &["index.html"]), first);
+    let changed = worker_of("Hello", &["index.html", MANIFEST]);
+    assert_ne!(cache_name(&changed), cache_name(&first));
+    assert_eq!(worker_of("Hello", &["index.html", MANIFEST]), changed);
+    let twice = write(&dir, &Manifest::new("Hi"), "index.html", &["index.html", MANIFEST, MANIFEST]);
+    assert_eq!(twice, Err(PwaError::Twice { path: MANIFEST.into() }));
     fs::remove_dir_all(&dir).unwrap();
 }
 

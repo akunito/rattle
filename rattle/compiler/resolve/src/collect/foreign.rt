@@ -28,6 +28,10 @@ pub(crate) enum Foreign {
         /// Its parameters end with `...`.
         is_variadic: bool,
     },
+    Static {
+        symbol: Name,
+        is_unsafe: bool,
+    },
     /// It has this foreign path.
     Type(Name),
     LinkedType,
@@ -99,9 +103,13 @@ impl<'a, 's> Collector<'a, 's> {
                     block.opaque_type(item, name)?,
                 )
             }
-            ItemKind::Static { name, .. } => {
-                return Err((name.span(), Error::Unsupported(Feature::ForeignStatic)));
-            }
+            // Its item is a function that gives its address.
+            ItemKind::Static { name, value, .. } => (
+                name,
+                Kind::Function,
+                Namespace::Values,
+                block.foreign_static(item, name, value)?,
+            ),
             ItemKind::Broken => return Ok(()),
             _ => return Err((item.span(), Error::MisplacedItem)),
         };
@@ -214,7 +222,7 @@ impl<'s> Block<'s> {
                 check_marks(attributes)?;
                 Implementation::Linked
             }
-            None => Implementation::C(link_name(attributes, name)?),
+            None => Implementation::C(link_name(attributes, name, Kind::Function)?),
         };
         let is_unsafe = self.is_unsafe && !item.is_safe();
         Ok(Foreign::Function {
@@ -222,6 +230,30 @@ impl<'s> Block<'s> {
             is_unsafe,
             is_win64: self.is_win64,
             is_variadic,
+        })
+    }
+
+    fn foreign_static(
+        self,
+        item: Item<'s>,
+        name: Ident<'s>,
+        value: Option<syntax::Expr<'s>>,
+    ) -> Outcome<Foreign> {
+        if self.rust_path.is_some() || self.is_linked || self.is_win64 {
+            return Err((name.span(), Error::Unsupported(Feature::ForeignStatic)));
+        }
+        if has_other_modifier(item) || (item.is_safe() && item.is_unsafe()) {
+            return Err((name.span(), Error::MisplacedModifier));
+        }
+        if let Some(value) = value {
+            return Err((value.span(), Error::Foreign(ForeignError::ImportWithValue)));
+        }
+        if name.as_str() == "_" {
+            return Err((name.span(), Error::MisplacedItem));
+        }
+        Ok(Foreign::Static {
+            symbol: link_name(item.attributes(), name, Kind::Static)?,
+            is_unsafe: !item.is_safe(),
         })
     }
 
@@ -328,8 +360,8 @@ pub(crate) fn check_marks(attributes: Attributes<'_>) -> Outcome<()> {
     check_only(attributes, None, Kind::Function)
 }
 
-fn link_name<'s>(attributes: Attributes<'s>, name: Ident<'s>) -> Outcome<Name> {
-    check_only(attributes, Some("link_name"), Kind::Function)?;
+fn link_name<'s>(attributes: Attributes<'s>, name: Ident<'s>, kind: Kind) -> Outcome<Name> {
+    check_only(attributes, Some("link_name"), kind)?;
     let symbol = string(attributes, "link_name")?.unwrap_or(name.bare());
     if !is_identifier(symbol) {
         return Err((name.span(), Error::MalformedAttribute));

@@ -369,13 +369,19 @@ fn malformed_snapshots_do_not_start_an_app() {
     }
 }
 
+mod editable;
 #[cfg(not(target_arch = "wasm32"))]
 mod frames;
 mod geo;
+mod islands;
 mod js;
+mod media;
 mod notify;
+mod opened;
+mod passkey;
 mod print;
 mod push;
+mod safe_area;
 mod share;
 mod stream;
 mod typed;

@@ -337,7 +337,7 @@ mod several {
         fn view(state: &Heard) -> Element {
             let names = ["add", "open", "act", "send", "refuse", "hear", "choose"];
             let button = |name| Element::node(Node::new("button").unwrap().attr("data-on-click", name).unwrap());
-            let main = names.into_iter().fold(Node::new("main").unwrap(), |main, name| main.child(button(name)).unwrap());
+            let main = names.into_iter().fold(Node::new("main").unwrap().attr("data-on-window-closed", "hear").unwrap(), |main, name| main.child(button(name)).unwrap());
             Element::node(main.child(Element::text(&format!("{} {:?}", state.count, state.heard))).unwrap())
         }
         fn message(_: &str) -> Option<()> {
@@ -494,6 +494,30 @@ mod several {
     }
 
     #[test]
+    fn a_second_window_closes_and_the_first_lives_on() {
+        let mut windows = desk();
+        click(&mut windows, 1, 1);
+        ask(&mut windows, 2, "start", b"");
+        assert!(click(&mut windows, 2, 0).contains("\"1 []\""), "the second has its own count");
+        acts(&mut windows);
+        windows.happened(2, Happened::CloseAsked);
+        assert_eq!(scripts(&mut windows), [(2, r#"("window-close", {}, true)"#.to_owned())]);
+        ask(&mut windows, 2, "close", b"");
+        assert_eq!(acts(&mut windows), [(2, Act::Close)]);
+        windows.happened(2, Happened::Closed);
+        assert_eq!(scripts(&mut windows), [(1, r#"("window-closed", {"window":2}, false)"#.to_owned())]);
+        // What the first window's page then sends.
+        let words = [4, 0, "window-closed".len() as u32].map(u32::to_le_bytes);
+        let body = [words.as_flattened(), b"window-closed", br#"{"window":2}"#].concat();
+        let (status, answer) = ask(&mut windows, 1, "event", &body);
+        assert_eq!(status, 200);
+        assert!(answer.contains("0 [Closed { window: Window(2) }]"), "its handler ran, and the page shows it: {answer}");
+        assert!(click(&mut windows, 1, 0).contains("1 [Closed"), "and it goes on");
+        assert_eq!(ask(&mut windows, 2, "start", b"").0, 404, "the second is gone");
+        assert_eq!(acts(&mut windows), []);
+    }
+
+    #[test]
     fn a_panels_answer_goes_to_the_window_that_asked() {
         crate::dialog::answer_with(|_| vec!["/a".into()]);
         let mut windows = desk();
@@ -583,12 +607,22 @@ fn a_permission_without_a_reason_in_the_metadata_is_undeclared_whatever_the_syst
     assert_eq!(access_of(true, None), Access::Unsupported);
 }
 
+#[test]
+fn notices_need_an_app_and_the_users_yes() {
+    use native::{Access, notice_access_of};
+    let read = [None, Some(0), Some(1), Some(2), Some(3), Some(4)].map(|status| notice_access_of(true, status));
+    let expected = [Access::Unsupported, Access::NotAsked, Access::Refused, Access::Allowed, Access::Allowed, Access::Blocked];
+    assert_eq!(read, expected);
+    assert_eq!(notice_access_of(false, None), Access::Undeclared);
+    assert_eq!(notice_access_of(false, Some(2)), Access::Undeclared);
+}
+
 /// This test program is not in an app, so nothing is declared; asking must not stop it, and shows nothing.
 #[test]
 fn outside_an_app_nothing_is_asked_and_a_plugin_says_why() {
-    use native::{Access, Badge, Permission, access, ask, call};
+    use native::{Access, Badge, Notice, Permission, access, ask, call};
     let expected = if cfg!(target_os = "macos") { Access::Undeclared } else { Access::Unsupported };
-    for permission in [Permission::Camera, Permission::Microphone] {
+    for permission in [Permission::Camera, Permission::Microphone, Permission::Notices] {
         ask(permission);
         assert_eq!(access(permission), expected);
     }
@@ -596,6 +630,10 @@ fn outside_an_app_nothing_is_asked_and_a_plugin_says_why() {
     assert_eq!((denied.permission, denied.access), (Permission::Camera, expected));
     let said = denied.to_string();
     assert!(said.starts_with("camera: ") && (said.contains("app.json") || !cfg!(target_os = "macos")), "{said}");
+    let denied = call(Notice { name: "order".into(), title: "Ready".into(), body: "Table 4".into() }).unwrap_err();
+    assert_eq!((denied.permission, denied.access), (Permission::Notices, expected));
+    let said = denied.to_string();
+    assert!(said.starts_with("notices: ") && (said.ends_with("not in an app") || !cfg!(target_os = "macos")), "{said}");
     assert_eq!(call(Badge("3".into())), Ok(None), "no window is open");
 }
 
