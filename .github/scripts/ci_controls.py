@@ -43,6 +43,13 @@ CONTROLS = [
     # The controls of one crate are never run, and nothing says so.
     ("../stack/controls.py", "for crate in sorted(os.listdir(stack)):", "for crate in sorted(os.listdir(stack))[1:]:",
      "test_stack_controls", "test_every_crate_file_is_loaded"),
+    # With Rattle a caught bug is read as one that no test saw.
+    ("../stack/controls.py", 'r"\\1 --- FAILED"', 'r"\\1 failed"',
+     "test_stack_controls", ("test_a_package_builds_the_changed_crate_with_rattle_sh",
+                             "test_with_rattle_a_control_fails_as_it_does_with_rustc")),
+    # A compiler that is not there is taken for rustc, so a run with Rattle passes without it.
+    ("../stack/controls.py", "        return Rattle(package)\n    return None", "        return Rattle(package)\n    return Rustc()",
+     "test_stack_controls", "test_a_compiler_that_is_not_there_is_an_error_not_a_run_with_rustc"),
     # Code in a crate's file is passed over, so a list that it makes is not the list that runs.
     ("../stack/controls.py", 'raise ValueError(f"{where}:{node.lineno}: a file of controls holds only NAME = VALUE")', "continue",
      "test_stack_controls", "test_a_file_that_holds_code_is_refused"),
@@ -429,7 +436,7 @@ def run(control):
         shutil.copy2(ROOT / "MISTAKES.yaml", base / "MISTAKES.yaml")  # test_mistakes.py reads the real file
         shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
         (base / "stack").mkdir()
-        for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
+        for name in ("test.sh", "rattle.sh", "controls.py"):  # stack_scope.py and test_stack_controls.py read them
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
         for path in (ROOT / "stack").glob("*/controls.py"):  # stack/controls.py gathers them
             (base / "stack" / path.parent.name).mkdir()

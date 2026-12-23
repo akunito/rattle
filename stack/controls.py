@@ -16,6 +16,11 @@ or no failure at all fails the control. The checkout is never touched.
 A control rebuilds only the crates its change can reach. The clean crates
 are built once, and each control takes them from there (test.sh explains how).
 
+STACK_COMPILER is the compiler: "rustc" (as when it is not set), which test.sh
+runs, or the folder of a package of the Rattle compiler, which rattle.sh runs.
+rattle.sh has no clean build to start from yet, so it builds every crate again
+for each control.
+
 The controls of a crate are in a file of its own, stack/CRATE/controls.py, and
 this file only runs them.
 
@@ -196,7 +201,59 @@ def output_of(command, env, most_memory=MOST_MEMORY, most_seconds=MOST_SECONDS):
             process.communicate()
 
 
-def run(control, work, clean):
+class Rustc:
+    """Builds and tests with rustc, by test.sh."""
+
+    def command(self, work, crate):
+        return [os.path.join(work, "test.sh"), crate]
+
+    def prepare(self, work):
+        """What a copy of stack/ needs beside it."""
+
+    def build_clean(self, work, clean):
+        """Builds the clean libraries into the folder CLEAN; what went wrong, or None."""
+        build = subprocess.run([os.path.join(work, "test.sh")], capture_output=True, text=True,
+                               env=dict(os.environ, STACK_OUT=clean, STACK_BUILD_ONLY="1"))
+        return build.stdout + build.stderr if build.returncode else None
+
+    def log(self, said):
+        """What the script said, in the words of test.sh."""
+        return said
+
+
+class Rattle:
+    """Builds and tests with the Rattle compiler of a package, by rattle.sh."""
+
+    def __init__(self, package):
+        self.package = package
+
+    def command(self, work, crate):
+        return [os.path.join(work, "rattle.sh"), self.package, crate]
+
+    def prepare(self, work):
+        harness = os.path.join("rattle", "bazel", "harness")
+        shutil.copytree(os.path.join(os.path.dirname(STACK), harness), os.path.join(os.path.dirname(work), harness))
+
+    def build_clean(self, work, clean):
+        return None
+
+    def log(self, said):
+        # rattle.sh names a test with its crate in front, and says nothing of one that is listed there as failing.
+        said = re.sub(r"^ERROR: \w+::(\S+) fails and is not listed\b.*$", r"\1 --- FAILED", said, flags=re.M)
+        return re.sub(r"^rattle\.sh: everything is as listed\b", "test result: ok", said, flags=re.M)
+
+
+def compiler_of(setting):
+    """The compiler that STACK_COMPILER names, or None when it is neither rustc nor a package."""
+    if setting in ("", "rustc"):
+        return Rustc()
+    package = os.path.abspath(setting)
+    if os.access(os.path.join(package, "rattle"), os.X_OK) and os.path.isfile(os.path.join(package, "std", "std.rti")):
+        return Rattle(package)
+    return None
+
+
+def run(control, work, clean, compiler=Rustc()):
     crate, path, old, new = control[:4]
     tests = tests_of(control)
     source = os.path.join(work, path)
@@ -211,9 +268,9 @@ def run(control, work, clean):
     try:
         for last in (False, True):
             try:
-                log = output_of(
-                    [os.path.join(work, "test.sh"), crate],
-                    dict(os.environ, STACK_OUT=out, STACK_REUSE=clean, STACK_DIRTY=path.split("/")[0]))
+                log = compiler.log(output_of(
+                    compiler.command(work, crate),
+                    dict(os.environ, STACK_OUT=out, STACK_REUSE=clean, STACK_DIRTY=path.split("/")[0])))
                 break
             except TooMuchMemory:
                 return "errored: a program of the tests took more than %d GB of memory" % (MOST_MEMORY >> 30)
@@ -289,6 +346,10 @@ def main():
         for control in controls:
             print(control)
         return 0
+    compiler = compiler_of(os.environ.get("STACK_COMPILER", ""))
+    if compiler is None:
+        print("controls.py: STACK_COMPILER is rustc, or a folder with rattle and std/ in it", file=sys.stderr)
+        return 2
     # (tests ignored on this system: see each test's cfg_attr; a control still runs
     # where only a "?name" is ignored, as its other tests watch it)
     controls = [c for c in controls if not IGNORED.get(sys.platform, set()).intersection(must_fail(c))]
@@ -305,7 +366,7 @@ def main():
     def in_a_copy(control):
         work = copies.get()
         try:
-            return run(control, work, clean)
+            return run(control, work, clean, compiler)
         finally:
             copies.put(work)
 
@@ -314,14 +375,13 @@ def main():
         for job in range(jobs):
             work = os.path.join(tmp, str(job), "stack")
             shutil.copytree(STACK, work, ignore=shutil.ignore_patterns(".out"))
+            compiler.prepare(work)
             copies.put(work)
         # The clean libraries, built once from the first copy.
         clean = os.path.join(tmp, "clean")
-        build = subprocess.run(
-            [os.path.join(work, "test.sh")], capture_output=True, text=True,
-            env=dict(os.environ, STACK_OUT=clean, STACK_BUILD_ONLY="1"))
-        if build.returncode:
-            print("controls.py: the clean code does not build\n" + (build.stdout + build.stderr)[-2000:], file=sys.stderr)
+        problem = compiler.build_clean(work, clean)
+        if problem is not None:
+            print("controls.py: the clean code does not build\n" + problem[-2000:], file=sys.stderr)
             return 1
         for control, problem in zip(controls, pool.map(in_a_copy, controls)):
             print("%s %s: %s -> %s" % ("ok  " if problem is None else "FAIL", control[1],

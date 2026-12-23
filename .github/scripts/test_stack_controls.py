@@ -249,6 +249,73 @@ class RunPassesTheChangedFolder(unittest.TestCase):
         self.assertEqual(seen["env"]["STACK_REUSE"], "/clean")
 
 
+@unittest.skipIf(sys.platform == "win32", "the scripts run in a Unix shell")
+class TheCompilerIsOneSetting(unittest.TestCase):
+    CONTROL = ("ws", "ws/src/a.rs", "a = 1", "a = 2", "a_test")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.package = self.root / "package"
+        (self.package / "std").mkdir(parents=True)
+        (self.package / "std" / "std.rti").write_text("")
+        (self.package / "rattle").write_text("#!/bin/sh\n")
+        (self.package / "rattle").chmod(0o755)
+        self.work = self.root / "0" / "stack"
+        (self.work / "ws" / "src").mkdir(parents=True)
+        (self.work / "ws" / "src" / "a.rs").write_text("let a = 1;")
+
+    def run_with_rattle_sh_saying(self, said):
+        """The verdict on CONTROL where rattle.sh is a stand-in that says SAID and writes down its arguments."""
+        (self.work / "said").write_text(said)
+        script = self.work / "rattle.sh"
+        script.write_text('#!/bin/sh\ncd "$(dirname "$0")"\necho "$@" > asked\ncat ws/src/a.rs > built\ncat said\n')
+        script.chmod(0o755)
+        module = load_controls()
+        return module.run(self.CONTROL, str(self.work), "/clean", module.compiler_of(str(self.package)))
+
+    def test_rustc_is_the_compiler_when_none_is_named(self):
+        module = load_controls()
+        for setting in ("", "rustc"):
+            self.assertEqual(module.compiler_of(setting).command("/w", "ws"), ["/w/test.sh", "ws"])
+
+    def test_a_package_builds_the_changed_crate_with_rattle_sh(self):
+        said = "ERROR: ws::tests::a_test fails and is not listed (see x)\nrattle.sh: 1 problem(s); outputs are in x\n"
+        self.assertIsNone(self.run_with_rattle_sh_saying(said))
+        self.assertEqual((self.work / "asked").read_text(), f"{self.package} ws\n")
+        self.assertEqual((self.work / "built").read_text(), "let a = 2;")
+        self.assertEqual((self.work / "ws" / "src" / "a.rs").read_text(), "let a = 1;")
+
+    def test_with_rattle_a_control_fails_as_it_does_with_rustc(self):
+        for said, wanted in (("rattle.sh: everything is as listed (outputs: x)\n", "undetected"),
+                             ("ERROR: ws: the library does not build and is not listed: x\n", "errored: did not build"),
+                             ("ERROR: ws::tests::b_test fails and is not listed (see x)\n", "errored: wanted only a_test")):
+            self.assertTrue((self.run_with_rattle_sh_saying(said) or "caught").startswith(wanted), said)
+
+    def test_the_runner_reads_the_words_that_rattle_sh_says(self):
+        script = (STACK / "rattle.sh").read_text()
+        self.assertIn('problem "$test fails and is not listed (see', script)
+        self.assertIn('problem() { echo "ERROR: $*"', script)
+        self.assertIn('echo "rattle.sh: everything is as listed (', script)
+
+    def test_a_copy_for_rattle_has_the_harness_that_rattle_sh_takes_from_beside_stack(self):
+        module = load_controls()
+        root = self.root / "repo"
+        (root / "rattle" / "bazel" / "harness").mkdir(parents=True)
+        (root / "rattle" / "bazel" / "harness" / "plain.rt").write_text("x")
+        module.STACK = str(root / "stack")
+        module.compiler_of(str(self.package)).prepare(str(self.work))
+        self.assertTrue((self.work / ".." / "rattle" / "bazel" / "harness" / "plain.rt").is_file())
+        self.assertIn("../rattle/bazel/harness", (STACK / "rattle.sh").read_text())
+
+    def test_a_compiler_that_is_not_there_is_an_error_not_a_run_with_rustc(self):
+        result = subprocess.run([sys.executable, "-B", str(STACK / "controls.py"), "uuid"], capture_output=True, text=True,
+                                env=dict(os.environ, STACK_COMPILER=str(self.root / "none")))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("STACK_COMPILER", result.stderr)
+
+
 class StopsTestsThatRunAway(unittest.TestCase):
     """The program that runs away is a child of the command, as a test program is one of test.sh."""
 

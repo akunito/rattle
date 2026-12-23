@@ -114,6 +114,7 @@ stack/test.sh              # build the stack and run every crate's tests
 stack/test.sh ui-state     # build the stack and run only ui-state tests
 stack/controls.py          # negative controls: each planted bug must fail its named test
 stack/controls.py --list ws  # name the planted bugs of a crate, run none
+STACK_COMPILER=/absolute/path/to/package stack/controls.py ws  # the planted bugs of a crate, built with Rattle
 stack/rattle.sh /absolute/path/to/package  # build and test with the Rattle compiler
 stack\test.ps1 [CRATE...]  # test.sh on Windows, in PowerShell (see below)
 python3 -B stack/app/test.py  # a browser test; stack/chrome.py drives headless Chrome for each
@@ -130,7 +131,7 @@ On Windows, `stack\test.ps1` does what `test.sh` does with rustc (MSVC target): 
 
 What does not pass yet is listed at the top of the script, each entry with its reason, and the list has to stay true both ways: a failure that is not listed fails the script, and so does a listed crate or test that now passes. Whoever fixes one deletes its line.
 
-When you add a guard, add a control for it in `controls.py` in the folder of the crate whose test must catch it; `stack/controls.py` runs the controls of every crate. A path there starts in that folder, so a bug in another crate is `"../http/src/head.rs"`. The file holds texts only: it is read, never run. Plant the bug a real change could make, such as an off-by-one, a dropped check or a swapped order, and name the one test that must catch it. Where the tests of two modules watch the same behavior, name both: then each of them has to fail.
+When you add a guard, add a control for it in `controls.py` in the folder of the crate whose test must catch it; `stack/controls.py` runs the controls of every crate. A path there starts in that folder, so a bug in another crate is `"../http/src/head.rs"`. The file holds texts only: it is read, never run. Plant the bug a real change could make, such as an off-by-one, a dropped check or a swapped order, and name the one test that must catch it. Where the tests of two modules watch the same behavior, name both: then each of them has to fail. `STACK_COMPILER` says which compiler `controls.py` builds with: `rustc` (also when it is not set) or the folder of a Rattle package, which `rattle.sh` takes. With Rattle every crate is built again for each control, since `rattle.sh` has no clean build to start from yet.
 
 A branch made before 24 Dec 2026 has its controls in `stack/controls.py` itself, and merging `main` into it stops with a conflict there. `python3 -B .github/scripts/split_controls.py move`, run in that unfinished merge, puts what the branch added, changed or removed into the files of the crates. Where the branch and `main` changed the same control in different ways it writes nothing and says which one.
 
