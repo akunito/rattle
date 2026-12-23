@@ -439,6 +439,12 @@ its actual HTML in Chrome and checks that the first click updates the same
 text node. It covers pre-existing edits, selection, merged text, malformed
 snapshots and local repairs.
 
+What only the server may have, such as the rule behind a price, goes into
+[`ui::server_only!`](../ui/README.md#code-that-only-the-server-has).
+[`server_only.rs`](examples/server_only.rs) starts with a price from there, and
+the test checks that its Wasm stays the same, byte for byte, when that rule
+changes.
+
 ## Stream independent regions
 
 The [native page builder](src/stream.rs) produces pieces for

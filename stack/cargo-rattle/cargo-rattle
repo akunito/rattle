@@ -3709,8 +3709,8 @@ _DOC_LIBRARIES = ("core", "os", "access", "heap", "global", "alloc", "std")  # t
 _DOC_BUILD_SECONDS = 600
 _DOC_RUN_SECONDS = 60
 # A panic aborts a Rattle program with an illegal instruction: the shell says 132 (stack/rattle.sh),
-# and Python says -4, the signal.
-_PANICKED = (132, -4)
+# and Python says -4, the signal. On an arm64 Mac the instruction is a breakpoint: 133 and -5.
+_PANICKED = (132, -4) + ((133, -5) if sys.platform == "darwin" else ())
 
 # The words of a fence's info string that rustdoc understands, and what each one does.
 _FENCE_RUNS = {"rust", "rattle"}  # the code is Rattle (a bare fence is too)
@@ -3725,6 +3725,7 @@ _ITEM_HEAD = re.compile(
 _IMPL_HEAD = re.compile(r"(?:unsafe\s+)?impl\b")
 _NAMES_A_BLOCK = {"mod", "struct", "enum", "union", "trait"}  # their `{` opens a path part
 _MAIN = re.compile(r"\bfn\s+main\s*\(")
+_GIVES_A_RESULT = re.compile(r"\(\(\)\)\s*\Z")  # rustdoc's sign that an example uses `?`
 
 
 class DocBlock:
@@ -3768,6 +3769,27 @@ def _code_without_strings(line, in_block):
     return "".join(out), in_block
 
 
+def _comment_end(line, depth):
+    """Where the block comment that is open `depth` deep ends in `line` (the index after its
+    last `*/`, or None), and how deep it is open at the end of the line. They nest."""
+    for found in re.finditer(r"/\*|\*/", line):
+        depth += 1 if found.group(0) == "/*" else -1
+        if depth == 0:
+            return found.end(), 0
+    return None, depth
+
+
+def _long_comment_lines(lines):
+    """The text of a `/** */` comment, line by line, without the column of stars that may stand
+    before it. The first line, after the `/**`, has an indent of its own."""
+    first, rest = lines[0].lstrip(), lines[1:]
+    stars = {len(t) - len(t.lstrip()) for t in rest if t.strip()}
+    if len(stars) == 1 and all(t.lstrip().startswith("*") for t in rest if t.strip()):
+        rest = [t.lstrip()[1:] for t in rest]
+    indent = min([len(t) - len(t.lstrip()) for t in rest if t.strip()] or [0])
+    return [first] + [t[indent:] for t in rest]
+
+
 def _impl_name(head):
     """The type that an `impl` line is for: `impl<T> Trait for Type<T> {` gives `Type`."""
     rest = head[len("impl"):].lstrip() if head.startswith("impl") else head
@@ -3794,8 +3816,24 @@ def scan_doc_comments(text):
     blocks, modules = [], []
     names, depth, pending, in_block = [], 0, None, False  # names: (depth it opened at, name)
     current, waiting = None, []
+    long, open_comments = None, 0  # a `/** */` or `/*! */` that goes on, as `current` is
     for number, raw in enumerate(text.splitlines(), 1):
         stripped = raw.strip()
+        if (long is None and not in_block and stripped.startswith(("/**", "/*!"))
+                and not stripped.startswith(("/***", "/**/"))):
+            if current is not None:
+                _end_block(current, names, waiting, blocks)
+                current = None
+            long, open_comments = (number, stripped[2] == "!", []), 1
+            raw = raw.lstrip()[3:]
+        if long is not None:
+            end, open_comments = _comment_end(raw, open_comments)
+            long[2].append(raw if end is None else raw[:end - 2])
+            if end is None:
+                continue
+            _end_block((long[0], long[1], _long_comment_lines(long[2])), names, waiting, blocks)
+            long, raw = None, raw[end:]  # what follows the comment is code
+            stripped = raw.strip()
         if not in_block and stripped.startswith(("///", "//!")) and not stripped.startswith("////"):
             inner = stripped.startswith("//!")
             body = raw.lstrip()[3:]
@@ -3919,13 +3957,19 @@ def _unhide(line):
 
 def wrap_example(code):
     """The program for an example: the code, in `fn main() { ... }` unless it has a `main`.
-    `#![...]` and `extern crate` lines go above it, as rustdoc puts them."""
+    `#![...]` and `extern crate` lines go above it, as rustdoc puts them. An example that ends
+    with `(())`, as `Ok::<(), E>(())` does, may use `?`: it is the body of a function that
+    returns that `Result`, and an `Err` is a panic."""
     if _MAIN.search(code):
         return code
     top, rest = [], []
     for line in code.splitlines():
         (top if line.lstrip().startswith(("#![", "extern crate")) else rest).append(line)
-    return "".join(l + "\n" for l in top) + "fn main() {\n" + "".join(l + "\n" for l in rest) + "}\n"
+    before, after = "fn main() {\n", "}\n"
+    if _GIVES_A_RESULT.search(code):
+        before += "fn _inner() -> core::result::Result<(), impl std::fmt::Debug> {\n"
+        after = "}\n_inner().unwrap()\n}\n"
+    return "".join(l + "\n" for l in top) + before + "".join(l + "\n" for l in rest) + after
 
 
 def module_files(root):

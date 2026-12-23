@@ -55,8 +55,8 @@ options:
   --lossy-casts CRATE       make `as` keep the low bits of a number that doesn't fit in that crate's
                             `.rt` files, as it does in `.rs` files and always in build; a step that
                             makes or checks a proof refuses it
-  --edition CRATE/YEAR      the edition of that crate's `.rs` files; before 2024, some temporaries
-                            end later, and nothing else changes
+  --edition CRATE/YEAR      the edition of that crate's `.rs` files; an older one
+                            changes captures, temporaries, the prelude and `into_iter`
   --env CRATE/NAME=VALUE    what `env!(\"NAME\")` gives in that crate
   --interface FILE          the interface of a dependency
   --codegen-interface FILE  the codegen interface of a dependency
