@@ -97,6 +97,7 @@ stack/test.sh ui-web
 python3 -B stack/controls.py ui-web
 python3 -B stack/ui-web/test.py
 python3 -B stack/ui-web/test_lazy.py
+python3 -B stack/ui-web/test_islands.py
 python3 -B stack/ui-web/test_work.py
 python3 -B stack/ui-web/test_motion.py
 python3 -B stack/ui-web/test_print.py
@@ -544,8 +545,33 @@ only the islands can start, so the linker leaves out `page` and what only it
 uses. The tag with `island` keeps its other attributes and holds the island
 alone. The state is in the page as `Hydrate::save` gives it: only public data.
 
-Islands with the same `FILE` share one download. Give an island a file of its
-own when only some pages show it. `FILE` follows the rule of `<ui-lazy>`.
+In the page, serve [`islands.js`](islands.js) beside `ui.js`, `hydrate.js`,
+`lazy.js` and `element.js`:
+
+```js
+import {startIslands} from "./islands.js";
+const stop = startIslands(document);
+```
+
+| `startIslands(root, {onReady, onError, report})` | Why |
+|---|---|
+| Starts each island from the HTML that is there | The text around it is never touched |
+| Loads a `FILE` once and gives each island its own instance | Islands do not share state |
+| Passes what an island emits on, as an event from its tag that bubbles | The page and other islands can listen |
+| Leaves the HTML of one that cannot start, and calls `onError(host, error)` | The others go on |
+| Can be called again after more HTML came | Those that run are left alone |
+| Refuses an island inside another app | That app would rewrite its HTML |
+
+Give an island a file of its own when only some pages show it. `FILE` follows
+the rule of `<ui-lazy>`. The function that `startIslands` returns stops the
+islands and empties their tags, as the one from `mount` does.
+
+[The example](examples/islands.rs) is a page of ten plain parts and one
+counter. `test_islands.py` looks into its Wasm file and uses it in Chrome or
+Chromium. The file has the counter and nothing of the ten parts. The saving is
+what the page's own code would weigh, here 7 of 138 kB: the runtime that each
+app has stays, so a page of short texts gains little, and one with much code
+or many texts gains more.
 
 ## Stream independent regions
 
