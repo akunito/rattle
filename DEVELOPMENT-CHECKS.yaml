@@ -20,7 +20,7 @@ scripts:
   first_proof.py: Keeps antt/docs/first-proof.md true.
   flaky_tests.py: Refuses a stack test with a tight clock or a temporary folder shared by all tests of its process.
   floor_docs.py: Fails a floor document that is missing, a rule with no check, or a root document DOCUMENTATION.yaml does not list.
-  fork_changes.py: Checks FORK-CHANGES.yaml against the real diff from upstream.
+  fork_changes.py: Checks FORK-CHANGES.yaml and the files of fork-changes/ against the real diff from upstream.
   fork_table.py: Rebuilds the site's fork comparison table.
   free_ports.py: Refuses a test port taken from a dropped listener.
   functionality_checklist.py: Keeps FUNCTIONALITY-CHECKLIST.yaml honest.
@@ -37,6 +37,7 @@ scripts:
   project_yaml.py: Keeps the project YAML templates, their samples and antt's copy in step.
   rattle_refs.py: Fails a link, mount, Bazel label or module in Rattle's build files that names nothing in the tree.
   redtest_checklist.py: Writes or checks REDTEST-CHECKLIST.yaml.
+  same_bytes.py: Compares the compilers that two bootstraps of one commit made, for the weekly build from source.
   site_assets.py: Versions stylesheet and script links by content hash.
   site_faq.py: Keeps the FAQ markup and the visible questions equal.
   skill_models.py: Checks that the shipped skills keep their specialist step.
