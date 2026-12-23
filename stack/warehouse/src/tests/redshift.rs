@@ -291,6 +291,13 @@ fn a_refusal_says_what_it_was_and_nothing_else() {
     }
 }
 
+#[test]
+fn a_role_without_keys_is_named() {
+    let error = crate::redshift::refused(aws::Error::Role(object_store::role::Error::Refused(403)));
+    assert_eq!(error, Error::Role(object_store::role::Error::Refused(403)));
+    assert_eq!(error.to_string(), "the address for the role's keys refused with status 403");
+}
+
 fn row(id: i64) -> Row {
     Row { id: None, columns: vec![("id".into(), Value::Int(id))] }
 }
