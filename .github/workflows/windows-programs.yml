@@ -84,6 +84,31 @@ jobs:
         run: |
           [ -x rattle/build/rattle ] || { echo "::error::no compiler is cached (bootstrap.yml fills the cache)"; exit 1; }
           echo "The compiler: \`$MATCHED\`." >> "$GITHUB_STEP_SUMMARY"
+      # One crate of the linker is printed from AnTT sources (generate_sources of bootstrap/steps.sh). AnTT takes minutes to
+      # build, so what it printed is kept under the sources that decide it.
+      - name: Restore the printed crate
+        id: listings
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/compiler/backend/abi/tables/listings
+          key: table-listings-${{ hashFiles('rattle/compiler/backend/abi/tables/**', 'rattle/bootstrap/steps.sh', 'antt/**') }}
+      - name: Print it
+        if: steps.listings.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          (cd antt && cargo build --release -p antt -p antt-core)
+          cd rattle
+          mkdir -p build/compiler/backend/abi/tables/listings/src
+          {
+            cat compiler/backend/abi/tables/listings/line.rt
+            ../antt/target/release/antt nf --whole --no-cache compiler/backend/abi/tables/assembly/src/Print.antt text | tr -d '"'
+          } > build/compiler/backend/abi/tables/listings/src/lib.rt
+      - name: Keep it
+        if: steps.listings.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/compiler/backend/abi/tables/listings
+          key: ${{ steps.listings.outputs.cache-primary-key }}
       - name: Build the linker for Windows
         working-directory: rattle
         run: |
