@@ -1,0 +1,10 @@
+{
+  "//compiler/backend/abi/tables/tests/races:races*": "the test needs types that are made as it runs, from tables. ARM64 code has a copy of a function for each type, and here their number doubles at each level",
+  "//compiler/backend/abi/tables/tests/nested_openings:nested_openings*": "an opened `dyn` has a copy of its code for each type behind it, and 200 openings inside one another would have 2^200",
+  "//library/std/tests/threads/left_stacks:left_stacks*": "a thread gets twice the stack that it asks for, since ARM64 frames are larger, and twice 200 MiB is more than this `ulimit -v` allows",
+  "//library/std/tests/threads/released:released*": "stacks are twice as large as on x86-64, since ARM64 frames are larger, and the threads and `main` need a little more than this `ulimit -v` allows",
+  "//tests/config:tables_fit*": "the test needs types that are made as it runs, from tables. ARM64 code has a copy of a function for each type, and here their number doubles at each level",
+  "//tests/config:tables_overflow*": "the test needs types that are made as it runs, from tables. ARM64 code has a copy of a function for each type, and here their number doubles at each level",
+  "//tests/library/pointers/heap:reclaimed*": "a thread gets twice the stack that it asks for, since ARM64 frames are larger, and twice 300 MiB is more than this `ulimit -v` allows",
+  "//tests/library/pointers/heap:unclaimed*": "a thread gets twice the stack that it asks for, since ARM64 frames are larger, and twice 300 MiB is more than this `ulimit -v` allows"
+}

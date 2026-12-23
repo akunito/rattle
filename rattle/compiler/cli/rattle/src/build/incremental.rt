@@ -76,7 +76,12 @@ impl Arm64State {
     fn new(os: arm64_macos::Arm64Os, arguments: &Arguments<'_>) -> Self {
         let cpu = crate::proved::arm64_cpu(arguments, os);
         Arm64State {
-            backend: arm64_macos::Arm64Incremental::new(os, cpu, arguments.limits),
+            backend: arm64_macos::Arm64Incremental::new(
+                os,
+                cpu,
+                arguments.limits,
+                arguments.runtime().stack_size(),
+            ),
             checked_units: Vec::new(),
             checked_foreign: Vec::new(),
             id_names: HashMap::new(),

@@ -1913,6 +1913,7 @@ rows:
     rust: "aarch64-unknown-linux-gnu"
     openrattle: "No"
     issue: 292
+    reason: "The program suite runs on ARM64 Linux (rattle/bootstrap/macos/check_programs.py) except for the tests in linux_exceptions.json, but no CI job runs it, programs linked to glibc have not run, and a verdict covers the program's MIR, not its ARM64 code."
   - id: platform-target-riscv
     area: platform
     feature: "Compile programs for Linux RISC-V (RV64GC)"
@@ -1938,6 +1939,7 @@ rows:
     rust: "aarch64-apple-ios"
     openrattle: "No"
     issue: 295
+    reason: "On ARM64, C can call a program's functions through pointers (rattle/bootstrap/macos/tests/callbacks), but not by name, and there is no library output or iOS platform tag."
   - id: platform-target-android
     area: platform
     feature: "Compile .so libraries for Android, called through JNI"

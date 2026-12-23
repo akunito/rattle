@@ -126,6 +126,7 @@ pub fn arm64_image_with_crossings(
         dylib,
         arguments.dynamic_linker,
         program.limits,
+        arguments.runtime().stack_size(),
     )
 }
 

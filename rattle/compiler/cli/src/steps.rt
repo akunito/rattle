@@ -224,6 +224,7 @@ pub fn arm64_link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> 
         arguments.image,
         arguments.dynamic_linker,
         limits,
+        arguments.runtime().stack_size(),
     )?;
     let outcome = disk::write_executable_bytes(arguments.output, &image);
     std::mem::forget((units, image));

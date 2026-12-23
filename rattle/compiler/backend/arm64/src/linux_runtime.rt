@@ -4,14 +4,15 @@
 //! Zero-dependency Linux `aarch64` (`svc #0`) runtime routines and `asm-generic` syscall adapters.
 //!
 //! Covers process startup (`_start`), static-PIE pointer relocation, `argv`/`envp` bounds setup,
-//! `prlimit64` stack limit probing, `mmap`/`munmap`/`mremap` page management, `futex` wait/wake,
+//! `main`'s stack, sized by `prlimit64`, `mmap`/`munmap`/`mremap` page management, `futex` wait/wake,
 //! raw `clone` thread spawning with guard page + per-thread TLS + register-only exit, and direct
 //! `svc #0` syscall emission with x86-64->aarch64 `O_*` flag remapping, 128->144 byte `struct stat`
 //! repacking, and legacy syscall lowering.
 
 use crate::arm64::*;
 use crate::buf::*;
-use crate::runtime::rt_key;
+use crate::callbacks::{KeySlots, emit_main_record, emit_add_record, emit_remove_record};
+use crate::runtime::{emit_stack_size, rt_key};
 
 /// Return the 7 fixed base libc GOT imports for dynamic-PIE ARM64 Linux executables.
 ///
@@ -51,6 +52,18 @@ pub const LINUX_IMP_PTHREAD_ATTR_DESTROY: u32 = 6;
 
 // ---- Linux aarch64 (asm-generic) syscall numbers (passed in X8)
 
+const SYS_SETXATTR: u32 = 5;
+const SYS_LSETXATTR: u32 = 6;
+const SYS_FSETXATTR: u32 = 7;
+const SYS_GETXATTR: u32 = 8;
+const SYS_LGETXATTR: u32 = 9;
+const SYS_FGETXATTR: u32 = 10;
+const SYS_LISTXATTR: u32 = 11;
+const SYS_LLISTXATTR: u32 = 12;
+const SYS_FLISTXATTR: u32 = 13;
+const SYS_REMOVEXATTR: u32 = 14;
+const SYS_LREMOVEXATTR: u32 = 15;
+const SYS_FREMOVEXATTR: u32 = 16;
 const SYS_GETCWD: u32 = 17;
 const SYS_EVENTFD2: u32 = 19;
 const SYS_EPOLL_CREATE1: u32 = 20;
@@ -63,13 +76,16 @@ const SYS_INOTIFY_INIT1: u32 = 26;
 const SYS_INOTIFY_ADD_WATCH: u32 = 27;
 const SYS_INOTIFY_RM_WATCH: u32 = 28;
 const SYS_IOCTL: u32 = 29;
+const SYS_IOPRIO_GET: u32 = 31;
 const SYS_FLOCK: u32 = 32;
+const SYS_MKNODAT: u32 = 33;
 const SYS_MKDIRAT: u32 = 34;
 const SYS_UNLINKAT: u32 = 35;
 const SYS_SYMLINKAT: u32 = 36;
 const SYS_LINKAT: u32 = 37;
 const SYS_STATFS: u32 = 43;
 const SYS_FSTATFS: u32 = 44;
+const SYS_TRUNCATE: u32 = 45;
 const SYS_FTRUNCATE: u32 = 46;
 const SYS_FALLOCATE: u32 = 47;
 const SYS_FACCESSAT: u32 = 48;
@@ -83,6 +99,7 @@ const SYS_FCHOWN: u32 = 55;
 const SYS_OPENAT: u32 = 56;
 const SYS_CLOSE: u32 = 57;
 const SYS_PIPE2: u32 = 59;
+const SYS_QUOTACTL: u32 = 60;
 const SYS_GETDENTS64: u32 = 61;
 const SYS_LSEEK: u32 = 62;
 const SYS_READ: u32 = 63;
@@ -105,24 +122,50 @@ const SYS_FSTAT: u32 = 80;
 const SYS_SYNC: u32 = 81;
 const SYS_FSYNC: u32 = 82;
 const SYS_FDATASYNC: u32 = 83;
+const SYS_SYNC_FILE_RANGE: u32 = 84;
 const SYS_TIMERFD_CREATE: u32 = 85;
 const SYS_TIMERFD_SETTIME: u32 = 86;
 const SYS_TIMERFD_GETTIME: u32 = 87;
 const SYS_UTIMENSAT: u32 = 88;
+const SYS_CAPGET: u32 = 90;
+const SYS_CAPSET: u32 = 91;
 const SYS_EXIT: u32 = 93;
 const SYS_EXIT_GROUP: u32 = 94;
 const SYS_FUTEX: u32 = 98;
 const SYS_NANOSLEEP: u32 = 101;
+const SYS_CLOCK_SETTIME: u32 = 112;
 const SYS_CLOCK_GETTIME: u32 = 113;
 const SYS_CLOCK_GETRES: u32 = 114;
 const SYS_CLOCK_NANOSLEEP: u32 = 115;
+const SYS_SYSLOG: u32 = 116;
+const SYS_SCHED_GETSCHEDULER: u32 = 120;
+const SYS_SCHED_GETPARAM: u32 = 121;
 const SYS_SCHED_GETAFFINITY: u32 = 123;
 const SYS_SCHED_YIELD: u32 = 124;
+const SYS_SCHED_GET_PRIORITY_MAX: u32 = 125;
+const SYS_SCHED_GET_PRIORITY_MIN: u32 = 126;
+const SYS_SCHED_RR_GET_INTERVAL: u32 = 127;
 const SYS_KILL: u32 = 129;
 const SYS_RT_SIGPROCMASK: u32 = 135;
+const SYS_SETPRIORITY: u32 = 140;
+const SYS_GETPRIORITY: u32 = 141;
+const SYS_GETRESUID: u32 = 148;
+const SYS_GETRESGID: u32 = 150;
+const SYS_TIMES: u32 = 153;
+const SYS_GETPGID: u32 = 155;
+const SYS_GETSID: u32 = 156;
+const SYS_SETSID: u32 = 157;
+const SYS_GETGROUPS: u32 = 158;
 const SYS_UNAME: u32 = 160;
+const SYS_SETHOSTNAME: u32 = 161;
+const SYS_SETDOMAINNAME: u32 = 162;
+const SYS_GETRUSAGE: u32 = 165;
 const SYS_UMASK: u32 = 166;
 const SYS_PRCTL: u32 = 167;
+const SYS_GETCPU: u32 = 168;
+const SYS_GETTIMEOFDAY: u32 = 169;
+const SYS_SETTIMEOFDAY: u32 = 170;
+const SYS_ADJTIMEX: u32 = 171;
 const SYS_GETPID: u32 = 172;
 const SYS_GETPPID: u32 = 173;
 const SYS_GETUID: u32 = 174;
@@ -130,6 +173,18 @@ const SYS_GETEUID: u32 = 175;
 const SYS_GETGID: u32 = 176;
 const SYS_GETEGID: u32 = 177;
 const SYS_GETTID: u32 = 178;
+const SYS_MQ_OPEN: u32 = 180;
+const SYS_MQ_UNLINK: u32 = 181;
+const SYS_MQ_TIMEDSEND: u32 = 182;
+const SYS_MQ_TIMEDRECEIVE: u32 = 183;
+const SYS_MQ_GETSETATTR: u32 = 185;
+const SYS_MSGGET: u32 = 186;
+const SYS_MSGCTL: u32 = 187;
+const SYS_MSGRCV: u32 = 188;
+const SYS_MSGSND: u32 = 189;
+const SYS_SEMCTL: u32 = 191;
+const SYS_SEMTIMEDOP: u32 = 192;
+const SYS_SEMOP: u32 = 193;
 const SYS_SOCKET: u32 = 198;
 const SYS_SOCKETPAIR: u32 = 199;
 const SYS_BIND: u32 = 200;
@@ -145,16 +200,23 @@ const SYS_GETSOCKOPT: u32 = 209;
 const SYS_SHUTDOWN: u32 = 210;
 const SYS_SENDMSG: u32 = 211;
 const SYS_RECVMSG: u32 = 212;
-const SYS_MUNMAP: u32 = 215;
+const SYS_READAHEAD: u32 = 213;
+pub const SYS_MUNMAP: u32 = 215;
 const SYS_MREMAP: u32 = 216;
+const SYS_KEYCTL: u32 = 219;
 const SYS_CLONE: u32 = 220;
 const SYS_EXECVE: u32 = 221;
-const SYS_MMAP: u32 = 222;
+pub const SYS_MMAP: u32 = 222;
+const SYS_FADVISE64: u32 = 223;
 const SYS_MPROTECT: u32 = 226;
 const SYS_ACCEPT4: u32 = 242;
 const SYS_WAIT4: u32 = 260;
 const SYS_PRLIMIT64: u32 = 261;
+const SYS_NAME_TO_HANDLE_AT: u32 = 264;
+const SYS_CLOCK_ADJTIME: u32 = 266;
 const SYS_SYNCFS: u32 = 267;
+const SYS_KCMP: u32 = 272;
+const SYS_SCHED_GETATTR: u32 = 275;
 const SYS_RENAMEAT2: u32 = 276;
 const SYS_GETRANDOM: u32 = 278;
 const SYS_MEMFD_CREATE: u32 = 279;
@@ -167,9 +229,31 @@ const SYS_IO_URING_ENTER: u32 = 426;
 const SYS_IO_URING_REGISTER: u32 = 427;
 const SYS_PIDFD_OPEN: u32 = 434;
 const SYS_CLOSE_RANGE: u32 = 436;
+const SYS_OPENAT2: u32 = 437;
 const SYS_FACCESSAT2: u32 = 439;
 const SYS_EPOLL_PWAIT2: u32 = 441;
+const SYS_QUOTACTL_FD: u32 = 443;
+const SYS_LANDLOCK_CREATE_RULESET: u32 = 444;
+const SYS_LANDLOCK_ADD_RULE: u32 = 445;
+const SYS_LANDLOCK_RESTRICT_SELF: u32 = 446;
+const SYS_CACHESTAT: u32 = 451;
 const SYS_FCHMODAT2: u32 = 452;
+const SYS_STATMOUNT: u32 = 457;
+const SYS_LISTMOUNT: u32 = 458;
+const SYS_LSM_GET_SELF_ATTR: u32 = 459;
+const SYS_LSM_LIST_MODULES: u32 = 461;
+const SYS_SETXATTRAT: u32 = 463;
+const SYS_GETXATTRAT: u32 = 464;
+const SYS_LISTXATTRAT: u32 = 465;
+const SYS_REMOVEXATTRAT: u32 = 466;
+const SYS_FILE_GETATTR: u32 = 468;
+const SYS_FILE_SETATTR: u32 = 469;
+
+const SYS_RT_SIGACTION: u32 = 134;
+const SYS_SYSINFO: u32 = 179;
+
+/// `emit_stack_size` refuses a larger stack.
+const MAX_STACK_BYTES: u64 = 0x0000_1000_0000_0000;
 
 // Linux ABI constants (verified on linux/arm64 kernel headers)
 const PROT_NONE: u32 = 0;
@@ -183,18 +267,22 @@ const AT_REMOVEDIR: u32 = 0x200;
 const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
 const F_GETFD: u32 = 1;
 const SIGCHLD: u32 = 17;
+const EINVAL: u32 = 22;
+const MAP_NORESERVE: u32 = 0x4000;
+const SIGPIPE: u32 = 13;
+const SIG_IGN: u32 = 1;
 // CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM
 const CLONE_THREAD_FLAGS: u64 = 0x0005_0F00;
 // 64 KiB guard page / stack granularity (portable across 4K/16K/64K kernels)
 const GUARD_BYTES: u64 = 0x10000;
 
-fn emit_svc(b: &mut CodeBuf, nr: u32) {
+pub fn emit_svc(b: &mut CodeBuf, nr: u32) {
     b.emit(movz(X8, nr, 0));
     b.emit(svc(0));
 }
 
 /// Branch to `label` if Linux syscall return in `X0` is in `[-4095 .. -1]` (`X0 + 4095 >= 2^64`).
-fn branch_if_linux_err(b: &mut CodeBuf, label: usize) {
+pub fn branch_if_linux_err(b: &mut CodeBuf, label: usize) {
     b.emit(cmn_imm(X0, 4095));
     b.b_cond(Cond::Hs, label);
 }
@@ -333,8 +421,6 @@ pub fn emit_wake() -> CodeBuf {
 pub fn emit_spawn() -> CodeBuf {
     // ABI: X0=entry_desc, X1=arg, X2=stack_size -> X0=1 (ok) or 0 (fail)
     let mut b = CodeBuf::new();
-    let have_stack = b.new_label();
-    let min_stack_ok = b.new_label();
     let skip_tls = b.new_label();
     let child_entry = b.new_label();
     let no_tls_free = b.new_label();
@@ -356,19 +442,9 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(mov_reg(X20, X1)); // arg
     b.emit(mov_reg(X21, X2)); // requested stack_size
 
-    // Default stack = 8 MiB, min = 2 MiB, max = 16 TiB, so that rounding up can't wrap.
+    emit_default_stack(&mut b, X21);
+    emit_stack_size(&mut b, X21, fail_early);
     // Rounded up to 64 KiB + 64 KiB guard page.
-    b.cbnz(X21, have_stack);
-    b.load_imm(X21, 0x80_0000);
-    b.bind(have_stack);
-    b.load_imm(X9, 0x0000_1000_0000_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hi, fail_early);
-    b.load_imm(X9, 0x20_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hs, min_stack_ok);
-    b.emit(mov_reg(X21, X9));
-    b.bind(min_stack_ok);
 
     b.load_imm(X9, GUARD_BYTES.wrapping_sub(1));
     b.emit(add_reg(X21, X21, X9));
@@ -506,13 +582,13 @@ pub fn emit_spawn() -> CodeBuf {
 
 // ---- Syscall adapters
 
-/// Remap x86-64 `O_*` flags in `X2` to `aarch64` Linux `O_*` flags:
+/// Remap x86-64 `O_*` flags in `reg` to `aarch64` Linux `O_*` flags, or back, as it swaps pairs:
 /// - x86 `O_DIRECT` (0x4000)    <-> aarch64 `O_DIRECTORY` (0x4000)
 /// - x86 `O_LARGEFILE` (0x8000) <-> aarch64 `O_NOFOLLOW`  (0x8000)
 /// - x86 `O_DIRECTORY` (0x10000)<-> aarch64 `O_DIRECT`    (0x10000)
 /// - x86 `O_NOFOLLOW` (0x20000) <-> aarch64 `O_LARGEFILE` (0x20000)
-fn remap_open_flags_x2(b: &mut CodeBuf) {
-    b.emit(uxt(Width::B32, X9, X2));
+fn remap_open_flags(b: &mut CodeBuf, reg: u32) {
+    b.emit(uxt(Width::B32, X9, reg));
     b.load_imm(X10, 0xFFFC_3FFF);
     b.emit(and_reg(X10, X9, X10)); // keep all identical bits
     b.emit(movz(X11, 0xC000, 0));
@@ -522,7 +598,7 @@ fn remap_open_flags_x2(b: &mut CodeBuf) {
     b.emit(movz(X11, 3, 1)); // 0x30000
     b.emit(and_reg(X11, X9, X11));
     b.emit(lsr_imm(X11, X11, 2)); // bits 16..17 -> bits 14..15
-    b.emit(orr_reg(X2, X10, X11));
+    b.emit(orr_reg(reg, X10, X11));
 }
 
 /// Repack 128-byte Linux `aarch64` (`asm-generic`) `struct stat` at `X19`
@@ -643,6 +719,135 @@ fn emit_epoll_wait(b: &mut CodeBuf, nr: u32) {
     b.emit(RET);
 }
 
+/// `select`: `pselect6` without a signal mask. Its time limit at `X4` is in nanoseconds instead of
+/// microseconds, and the kernel writes back what is left of it.
+fn emit_select(b: &mut CodeBuf) {
+    let no_limit = b.new_label();
+    let make_call = b.new_label();
+    let done = b.new_label();
+    b.emit(sub_imm(SP, SP, 16));
+    b.emit(mov_reg(X12, X4));
+    b.cbz(X12, no_limit);
+    b.emit(ldr_uoff(Width::B64, X9, X12, 0));
+    b.emit(ldr_uoff(Width::B64, X10, X12, 1));
+    // As the kernel's own `select` does: whole seconds move over from the microseconds
+    b.load_imm(X11, 1_000_000);
+    b.emit(sdiv(X13, X10, X11));
+    b.emit(msub(X10, X13, X11, X10));
+    b.emit(add_reg(X9, X9, X13));
+    b.emit(movz(X11, 1000, 0));
+    b.emit(mul(X10, X10, X11));
+    b.emit(str_uoff(Width::B64, X9, SP, 0));
+    b.emit(str_uoff(Width::B64, X10, SP, 1));
+    b.emit(mov_sp(X4, SP));
+    b.b(make_call);
+    b.bind(no_limit);
+    b.emit(movz(X4, 0, 0));
+    b.bind(make_call);
+    b.emit(movz(X5, 0, 0));
+    emit_svc(b, SYS_PSELECT6);
+    b.cbz(X12, done);
+    b.emit(cmn_imm(X0, EINVAL)); // a refused limit stays as it is
+    b.b_cond(Cond::Eq, done);
+    b.emit(ldr_uoff(Width::B64, X9, SP, 0));
+    b.emit(ldr_uoff(Width::B64, X10, SP, 1));
+    b.emit(movz(X11, 1000, 0));
+    b.emit(udiv(X10, X10, X11));
+    b.emit(str_uoff(Width::B64, X9, X12, 0));
+    b.emit(str_uoff(Width::B64, X10, X12, 1));
+    b.bind(done);
+    b.emit(add_imm(SP, SP, 16));
+    b.emit(RET);
+}
+
+/// `utimensat` of the directory in `X0` and the path in `X1`. The two times at `X2` are whole
+/// seconds (`utime`), or seconds and microseconds (`utimes`, `futimesat`).
+fn emit_set_times(b: &mut CodeBuf, has_microseconds: bool) {
+    let make_call = b.new_label();
+    let refused = b.new_label();
+    b.emit(sub_imm(SP, SP, 32));
+    b.cbz(X2, make_call); // both are now
+    if has_microseconds {
+        b.load_imm(X12, 1_000_000);
+        b.emit(movz(X13, 1000, 0));
+        b.emit(ldp_off(X9, X10, X2, 0));
+        b.emit(cmp_reg(X10, X12));
+        b.b_cond(Cond::Hs, refused);
+        b.emit(mul(X10, X10, X13));
+        b.emit(stp_off(X9, X10, SP, 0));
+        b.emit(ldp_off(X9, X10, X2, 2));
+        b.emit(cmp_reg(X10, X12));
+        b.b_cond(Cond::Hs, refused);
+        b.emit(mul(X10, X10, X13));
+        b.emit(stp_off(X9, X10, SP, 2));
+    } else {
+        b.emit(ldp_off(X9, X10, X2, 0));
+        b.emit(stp_off(X9, XZR, SP, 0));
+        b.emit(stp_off(X10, XZR, SP, 2));
+    }
+    b.emit(mov_sp(X2, SP));
+    b.bind(make_call);
+    b.emit(movz(X3, 0, 0));
+    emit_svc(b, SYS_UTIMENSAT);
+    b.emit(add_imm(SP, SP, 32));
+    b.emit(RET);
+    b.bind(refused);
+    b.emit(movn(X0, EINVAL - 1, 0));
+    b.emit(add_imm(SP, SP, 32));
+    b.emit(RET);
+}
+
+/// `getdents`: `getdents64`, whose entries are as long. There the type is before the name, at 18,
+/// and here it is the entry's last byte, so each name moves down by one.
+fn emit_getdents(b: &mut CodeBuf) {
+    let next_entry = b.new_label();
+    let next_byte = b.new_label();
+    let done = b.new_label();
+    b.emit(mov_reg(X9, X1));
+    emit_svc(b, SYS_GETDENTS64);
+    b.emit(cmp_imm(X0, 0));
+    b.b_cond(Cond::Le, done);
+    b.emit(add_reg(X10, X9, X0)); // the end
+    b.bind(next_entry);
+    b.emit(ldr_uoff(Width::B16, X11, X9, 8));
+    b.emit(add_reg(X11, X9, X11));
+    b.emit(sub_imm(X11, X11, 1)); // the entry's last byte
+    b.emit(ldr_uoff(Width::B8, X12, X9, 18));
+    b.emit(add_imm(X9, X9, 18));
+    b.bind(next_byte);
+    b.emit(ldr_uoff(Width::B8, X13, X9, 1));
+    b.emit(str_uoff(Width::B8, X13, X9, 0));
+    b.emit(add_imm(X9, X9, 1));
+    b.emit(cmp_reg(X9, X11));
+    b.b_cond(Cond::Lo, next_byte);
+    b.emit(str_uoff(Width::B8, X12, X11, 0));
+    b.emit(add_imm(X9, X11, 1));
+    b.emit(cmp_reg(X9, X10));
+    b.b_cond(Cond::Lo, next_entry);
+    b.bind(done);
+    b.emit(RET);
+}
+
+/// `semctl(IPC_STAT)`: x86-64 has a spare word after each of the two times in `struct semid64_ds`,
+/// so 88 bytes from the kernel become the 104 at `X3`.
+fn emit_semctl_stat(b: &mut CodeBuf) {
+    let done = b.new_label();
+    b.emit(sub_imm(SP, SP, 96));
+    b.emit(mov_reg(X12, X3));
+    b.emit(mov_sp(X3, SP));
+    emit_svc(b, SYS_SEMCTL);
+    branch_if_linux_err(b, done);
+    for (from, to) in [(0u32, 0u32), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 8), (8, 10), (9, 11), (10, 12)] {
+        b.emit(ldr_uoff(Width::B64, X9, SP, from));
+        b.emit(str_uoff(Width::B64, X9, X12, to));
+    }
+    b.emit(str_uoff(Width::B64, XZR, X12, 7));
+    b.emit(str_uoff(Width::B64, XZR, X12, 9));
+    b.bind(done);
+    b.emit(add_imm(SP, SP, 96));
+    b.emit(RET);
+}
+
 fn lookup_direct_syscall(name: &str) -> Option<u32> {
     if name.starts_with("setsockopt_") {
         return Some(SYS_SETSOCKOPT);
@@ -650,7 +855,7 @@ fn lookup_direct_syscall(name: &str) -> Option<u32> {
     if name.starts_with("getsockopt_") {
         return Some(SYS_GETSOCKOPT);
     }
-    if name.starts_with("fcntl_") {
+    if name.starts_with("fcntl_") && name != "fcntl_getfl" {
         return Some(SYS_FCNTL);
     }
     if name.starts_with("ioctl_") {
@@ -694,7 +899,6 @@ fn lookup_direct_syscall(name: &str) -> Option<u32> {
         "fchmod" => Some(SYS_FCHMOD),
         "fchown" => Some(SYS_FCHOWN),
         "flock" => Some(SYS_FLOCK),
-        "pipe2" => Some(SYS_PIPE2),
         "eventfd2" => Some(SYS_EVENTFD2),
         "epoll_create1" => Some(SYS_EPOLL_CREATE1),
         "epoll_ctl_del" => Some(SYS_EPOLL_CTL), // takes no event
@@ -753,6 +957,82 @@ fn lookup_direct_syscall(name: &str) -> Option<u32> {
         "prlimit64" => Some(SYS_PRLIMIT64),
         "getrandom" => Some(SYS_GETRANDOM),
         "execve" => Some(SYS_EXECVE),
+        "setxattr" => Some(SYS_SETXATTR),
+        "lsetxattr" => Some(SYS_LSETXATTR),
+        "fsetxattr" => Some(SYS_FSETXATTR),
+        "getxattr" => Some(SYS_GETXATTR),
+        "lgetxattr" => Some(SYS_LGETXATTR),
+        "fgetxattr" => Some(SYS_FGETXATTR),
+        "listxattr" => Some(SYS_LISTXATTR),
+        "llistxattr" => Some(SYS_LLISTXATTR),
+        "flistxattr" => Some(SYS_FLISTXATTR),
+        "removexattr" => Some(SYS_REMOVEXATTR),
+        "lremovexattr" => Some(SYS_LREMOVEXATTR),
+        "fremovexattr" => Some(SYS_FREMOVEXATTR),
+        "ioprio_get" => Some(SYS_IOPRIO_GET),
+        "mknodat" => Some(SYS_MKNODAT),
+        "truncate" => Some(SYS_TRUNCATE),
+        "quotactl_get_user" => Some(SYS_QUOTACTL),
+        "sync_file_range" => Some(SYS_SYNC_FILE_RANGE),
+        "capget" => Some(SYS_CAPGET),
+        "capset" => Some(SYS_CAPSET),
+        "clock_settime" => Some(SYS_CLOCK_SETTIME),
+        "syslog_read_all" | "syslog_size_buffer" => Some(SYS_SYSLOG),
+        "sched_getscheduler" => Some(SYS_SCHED_GETSCHEDULER),
+        "sched_getparam" => Some(SYS_SCHED_GETPARAM),
+        "sched_get_priority_max" => Some(SYS_SCHED_GET_PRIORITY_MAX),
+        "sched_get_priority_min" => Some(SYS_SCHED_GET_PRIORITY_MIN),
+        "sched_rr_get_interval" => Some(SYS_SCHED_RR_GET_INTERVAL),
+        "setpriority" => Some(SYS_SETPRIORITY),
+        "getpriority" => Some(SYS_GETPRIORITY),
+        "getresuid" => Some(SYS_GETRESUID),
+        "getresgid" => Some(SYS_GETRESGID),
+        "times" => Some(SYS_TIMES),
+        "getpgid" => Some(SYS_GETPGID),
+        "getsid" => Some(SYS_GETSID),
+        "setsid" => Some(SYS_SETSID),
+        "getgroups" => Some(SYS_GETGROUPS),
+        "sethostname" => Some(SYS_SETHOSTNAME),
+        "setdomainname" => Some(SYS_SETDOMAINNAME),
+        "getrusage" => Some(SYS_GETRUSAGE),
+        "getcpu" => Some(SYS_GETCPU),
+        "gettimeofday" => Some(SYS_GETTIMEOFDAY),
+        "settimeofday" => Some(SYS_SETTIMEOFDAY),
+        "adjtimex" => Some(SYS_ADJTIMEX),
+        "mq_open" => Some(SYS_MQ_OPEN),
+        "mq_unlink" => Some(SYS_MQ_UNLINK),
+        "mq_timedsend" => Some(SYS_MQ_TIMEDSEND),
+        "mq_timedreceive" => Some(SYS_MQ_TIMEDRECEIVE),
+        "mq_getsetattr" => Some(SYS_MQ_GETSETATTR),
+        "msgget" => Some(SYS_MSGGET),
+        "msgctl_rmid" | "msgctl_stat" => Some(SYS_MSGCTL),
+        "msgrcv" => Some(SYS_MSGRCV),
+        "msgsnd" => Some(SYS_MSGSND),
+        "semctl_rmid" | "semctl_getval" | "semctl_setval" => Some(SYS_SEMCTL),
+        "semtimedop" => Some(SYS_SEMTIMEDOP),
+        "semop" => Some(SYS_SEMOP),
+        "readahead" => Some(SYS_READAHEAD),
+        "keyctl_get_keyring_id" | "keyctl_read" => Some(SYS_KEYCTL),
+        "fadvise64" => Some(SYS_FADVISE64),
+        "name_to_handle_at" => Some(SYS_NAME_TO_HANDLE_AT),
+        "clock_adjtime" => Some(SYS_CLOCK_ADJTIME),
+        "kcmp_file" => Some(SYS_KCMP),
+        "sched_getattr" => Some(SYS_SCHED_GETATTR),
+        "quotactl_fd_get_user" => Some(SYS_QUOTACTL_FD),
+        "landlock_create_ruleset" => Some(SYS_LANDLOCK_CREATE_RULESET),
+        "landlock_add_rule_path_beneath" | "landlock_add_rule_net_port" => Some(SYS_LANDLOCK_ADD_RULE),
+        "landlock_restrict_self" => Some(SYS_LANDLOCK_RESTRICT_SELF),
+        "cachestat" => Some(SYS_CACHESTAT),
+        "statmount" => Some(SYS_STATMOUNT),
+        "listmount" => Some(SYS_LISTMOUNT),
+        "lsm_get_self_attr" => Some(SYS_LSM_GET_SELF_ATTR),
+        "lsm_list_modules" => Some(SYS_LSM_LIST_MODULES),
+        "setxattrat" => Some(SYS_SETXATTRAT),
+        "getxattrat" => Some(SYS_GETXATTRAT),
+        "listxattrat" => Some(SYS_LISTXATTRAT),
+        "removexattrat" => Some(SYS_REMOVEXATTRAT),
+        "file_getattr" => Some(SYS_FILE_GETATTR),
+        "file_setattr" => Some(SYS_FILE_SETATTR),
         _ => None,
     }
 }
@@ -784,14 +1064,44 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(mov_reg(X2, X1));
             b.emit(mov_reg(X1, X0));
             load_at_fdcwd(&mut b, X0);
-            remap_open_flags_x2(&mut b);
+            remap_open_flags(&mut b, X2);
             emit_svc(&mut b, SYS_OPENAT);
             b.emit(RET);
         }
         "openat" => {
             b.emit(sxt(Width::B32, X0, X0));
-            remap_open_flags_x2(&mut b);
+            remap_open_flags(&mut b, X2);
             emit_svc(&mut b, SYS_OPENAT);
+            b.emit(RET);
+        }
+        // Its `struct open_how` of 24 bytes starts with the flags
+        "openat2" => {
+            b.emit(sub_imm(SP, SP, 32));
+            b.emit(ldp_off(X12, X13, X2, 0));
+            b.emit(ldr_uoff(Width::B64, X14, X2, 2));
+            b.emit(lsr_imm(X15, X12, 32)); // unknown flags, which the kernel has to see
+            remap_open_flags(&mut b, X12);
+            b.emit(lsl_imm(X15, X15, 32));
+            b.emit(orr_reg(X12, X12, X15));
+            b.emit(stp_off(X12, X13, SP, 0));
+            b.emit(str_uoff(Width::B64, X14, SP, 2));
+            b.emit(mov_sp(X2, SP));
+            b.emit(sxt(Width::B32, X0, X0));
+            emit_svc(&mut b, SYS_OPENAT2);
+            b.emit(add_imm(SP, SP, 32));
+            b.emit(RET);
+        }
+        "pipe2" => {
+            remap_open_flags(&mut b, X1);
+            emit_svc(&mut b, SYS_PIPE2);
+            b.emit(RET);
+        }
+        "fcntl_getfl" => {
+            let done = b.new_label();
+            emit_svc(&mut b, SYS_FCNTL);
+            branch_if_linux_err(&mut b, done);
+            remap_open_flags(&mut b, X0);
+            b.bind(done);
             b.emit(RET);
         }
         // ---- stat family: 128-byte aarch64 -> 144-byte x86_64 layout repack
@@ -1016,6 +1326,46 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.bind(done);
             b.emit(RET);
         }
+        "mknod" => {
+            b.emit(mov_reg(X3, X2));
+            b.emit(mov_reg(X2, X1));
+            b.emit(mov_reg(X1, X0));
+            load_at_fdcwd(&mut b, X0);
+            emit_svc(&mut b, SYS_MKNODAT);
+            b.emit(RET);
+        }
+        "getdents" => emit_getdents(&mut b),
+        "utime" | "utimes" => {
+            b.emit(mov_reg(X2, X1));
+            b.emit(mov_reg(X1, X0));
+            load_at_fdcwd(&mut b, X0);
+            emit_set_times(&mut b, name == "utimes");
+        }
+        "futimesat" => {
+            b.emit(sxt(Width::B32, X0, X0));
+            emit_set_times(&mut b, true);
+        }
+        "time" => {
+            let done = b.new_label();
+            b.emit(mov_reg(X12, X0));
+            b.emit(sub_imm(SP, SP, 16));
+            b.emit(mov_sp(X0, SP));
+            b.emit(movz(X1, 0, 0));
+            emit_svc(&mut b, SYS_GETTIMEOFDAY);
+            b.emit(ldr_uoff(Width::B64, X0, SP, 0));
+            b.emit(add_imm(SP, SP, 16));
+            b.cbz(X12, done);
+            b.emit(str_uoff(Width::B64, X0, X12, 0));
+            b.bind(done);
+            b.emit(RET);
+        }
+        "getpgrp" => {
+            b.emit(movz(X0, 0, 0));
+            emit_svc(&mut b, SYS_GETPGID);
+            b.emit(RET);
+        }
+        "semctl_stat" => emit_semctl_stat(&mut b),
+        "select" => emit_select(&mut b),
         "pipe" => {
             b.emit(movz(X1, 0, 0));
             emit_svc(&mut b, SYS_PIPE2);
@@ -1153,15 +1503,20 @@ fn emit_copy_list(b: &mut CodeBuf) {
     b.emit(add_imm(X23, X23, 8));
 }
 
+/// A thread's stack size when its spawn names none is the seventh word of `RT_BOUNDS`. This puts it in `size`
+/// if that is 0.
+pub fn emit_default_stack(b: &mut CodeBuf, size: u32) {
+    let is_named = b.new_label();
+    b.cbnz(size, is_named);
+    b.load_item_addr(X9, rt_key(RT_BOUNDS), 0);
+    b.emit(ldr_uoff(Width::B64, size, X9, 6));
+    b.bind(is_named);
+}
+
 /// Copy `argv` (`X19`) and `envp` (`X20`) into anonymous `mmap` memory, populate `RT_BOUNDS`,
-/// and probe `prlimit64(RLIMIT_STACK)` to place `LIMIT_REG` safely below `ulimit -s`.
-fn emit_init_bounds_and_limit(b: &mut CodeBuf) {
+/// and ignore SIGPIPE, so that a write to a closed pipe is an error and doesn't end the program.
+fn emit_init_bounds(b: &mut CodeBuf) {
     let mmap_ok = b.new_label();
-    let use_default_stack = b.new_label();
-    let stack_not_huge = b.new_label();
-    let stack_tiny = b.new_label();
-    let stack_budget_ready = b.new_label();
-    let limit_ok = b.new_label();
 
     // Copy argv & envp into mmap'd buffer and store 6 bounds in RT_BOUNDS
     b.emit(movz(X21, 0, 0));
@@ -1197,17 +1552,124 @@ fn emit_init_bounds_and_limit(b: &mut CodeBuf) {
     b.emit(str_uoff(Width::B64, X24, X14, 2));
     b.emit(str_uoff(Width::B64, X23, X14, 5));
 
-    // Query prlimit64(0, RLIMIT_STACK=3, NULL, &rlim) to set LIMIT_REG safely below ulimit -s
-    b.emit(sub_imm(SP, SP, 16));
+    // rt_sigaction(SIGPIPE, &{ handler: SIG_IGN, flags: 0, restorer: 0, mask: 0 }, NULL, 8)
+    b.emit(sub_imm(SP, SP, 32));
+    b.emit(movz(X9, SIG_IGN, 0));
+    b.emit(stp_off(X9, XZR, SP, 0));
+    b.emit(stp_off(XZR, XZR, SP, 2));
+    b.emit(movz(X0, SIGPIPE, 0));
+    b.emit(mov_sp(X1, SP));
+    b.emit(movz(X2, 0, 0));
+    b.emit(movz(X3, 8, 0));
+    emit_svc(b, SYS_RT_SIGACTION);
+    b.emit(add_imm(SP, SP, 32));
+}
+
+/// Picks stack sizes as x86-64 code does. `X21` gets the size for `main`, `X22` the linked default. The size
+/// for other threads goes to `RT_BOUNDS`. Both sizes are `ulimit -s`. If that is above the machine's memory
+/// and swap, they are that much and the default.
+fn emit_pick_stacks(b: &mut CodeBuf, stack_size: u64) {
+    let no_limit = b.new_label();
+    let has_limit = b.new_label();
+    let has_memory = b.new_label();
+    let picked = b.new_label();
+
+    b.load_imm(X22, if stack_size < MAX_STACK_BYTES { stack_size } else { MAX_STACK_BYTES });
+    // `struct sysinfo` has 112 bytes, with the memory at 32 and the swap at 64.
+    b.emit(sub_imm(SP, SP, 112));
+    b.emit(str_uoff(Width::B64, XZR, SP, 4));
+    b.emit(str_uoff(Width::B64, XZR, SP, 8));
+    b.emit(mov_sp(X0, SP));
+    emit_svc(b, SYS_SYSINFO);
+    b.emit(ldr_uoff(Width::B64, X23, SP, 4));
+    b.emit(ldr_uoff(Width::B64, X9, SP, 8));
+    b.emit(add_reg(X23, X23, X9));
+    b.emit(cmp_reg(X23, X22));
+    b.b_cond(Cond::Hs, has_memory);
+    b.emit(mov_reg(X23, X22));
+    b.bind(has_memory);
+
+    // prlimit64(0, RLIMIT_STACK, NULL, &limits)
     b.emit(movz(X0, 0, 0));
     b.emit(movz(X1, RLIMIT_STACK, 0));
     b.emit(movz(X2, 0, 0));
     b.emit(mov_sp(X3, SP));
     emit_svc(b, SYS_PRLIMIT64);
-    branch_if_linux_err(b, use_default_stack);
-    b.emit(ldr_uoff(Width::B64, X9, SP, 0)); // rlim_cur
-    b.emit(cmn_imm(X9, 1));                  // RLIM_INFINITY (u64::MAX)?
-    b.b_cond(Cond::Eq, use_default_stack);
+    branch_if_linux_err(b, no_limit);
+    b.emit(ldr_uoff(Width::B64, X21, SP, 0)); // rlim_cur
+    b.b(has_limit);
+    b.bind(no_limit);
+    b.emit(mov_reg(X21, X22));
+    b.bind(has_limit);
+    b.emit(add_imm(SP, SP, 112));
+
+    b.emit(mov_reg(X9, X21));
+    b.emit(cmp_reg(X21, X23));
+    b.b_cond(Cond::Ls, picked);
+    b.emit(mov_reg(X21, X23));
+    b.emit(mov_reg(X9, X22));
+    b.bind(picked);
+    b.load_item_addr(X14, rt_key(RT_BOUNDS), 0);
+    b.emit(str_uoff(Width::B64, X9, X14, 6));
+}
+
+/// Moves to a new stack for `main`. Linux's own can't pass `ulimit -s`, and ARM64 frames are larger than the
+/// x86-64 ones that a program sizes its stack by. So this one has twice `X21` and 256 KiB, as a thread's does.
+/// Its pages cost nothing until they are used. If Linux refuses, it tries half the size, and at most `X22`.
+fn emit_enter_stack(b: &mut CodeBuf) {
+    let again = b.new_label();
+    let mapped = b.new_label();
+    let tries_half = b.new_label();
+    let failed = b.new_label();
+    let entered = b.new_label();
+
+    b.bind(again);
+    b.emit(add_reg(X23, X21, X21));
+    b.load_imm(X9, 0x4_0000 + 2 * GUARD_BYTES - 1);
+    b.emit(add_reg(X23, X23, X9));
+    b.load_imm(X9, !(GUARD_BYTES.wrapping_sub(1)));
+    b.emit(and_reg(X23, X23, X9)); // the size, with 64 KiB to guard it
+    b.emit(movz(X0, 0, 0));
+    b.emit(mov_reg(X1, X23));
+    b.emit(movz(X2, PROT_RW, 0));
+    b.emit(movz(X3, MAP_PRIV_ANON | MAP_NORESERVE, 0));
+    b.emit(movn(X4, 0, 0));
+    b.emit(movz(X5, 0, 0));
+    emit_svc(b, SYS_MMAP);
+    branch_if_linux_ok(b, mapped);
+    b.cbz(X21, failed);
+    b.emit(lsr_imm(X21, X21, 1));
+    b.emit(cmp_reg(X21, X22));
+    b.b_cond(Cond::Ls, tries_half);
+    b.emit(mov_reg(X21, X22));
+    b.bind(tries_half);
+    b.b(again);
+
+    b.bind(mapped);
+    b.emit(mov_reg(X24, X0));
+    b.load_imm(X1, GUARD_BYTES);
+    b.emit(movz(X2, PROT_NONE, 0));
+    emit_svc(b, SYS_MPROTECT);
+    branch_if_linux_ok(b, entered);
+    b.bind(failed);
+    b.jump_item(rt_key(RT_OVERFLOW));
+
+    b.bind(entered);
+    b.emit(add_reg(X9, X24, X23));
+    b.emit(mov_sp(SP, X9));
+    // As in a thread: the guard, and 128 KiB below the limit.
+    b.load_imm(X9, 0x3_0000);
+    b.emit(add_reg(LIMIT_REG, X24, X9));
+}
+
+/// Places `LIMIT_REG` in the stack that libc runs `main` on, safely above its end. `X21` has the stack's size.
+fn emit_limit_libc_stack(b: &mut CodeBuf) {
+    let stack_not_huge = b.new_label();
+    let stack_tiny = b.new_label();
+    let stack_budget_ready = b.new_label();
+    let limit_ok = b.new_label();
+
+    b.emit(mov_reg(X9, X21));
     // Clamp upper bound to 32 MiB
     b.load_imm(X10, 0x200_0000);
     b.emit(cmp_reg(X9, X10));
@@ -1224,13 +1686,8 @@ fn emit_init_bounds_and_limit(b: &mut CodeBuf) {
 
     b.bind(stack_tiny);
     b.emit(lsr_imm(X9, X9, 1));
-    b.b(stack_budget_ready);
-
-    b.bind(use_default_stack);
-    b.load_imm(X9, 0x78_0000); // 7.5 MiB default budget (under standard 8 MiB ulimit -s)
 
     b.bind(stack_budget_ready);
-    b.emit(add_imm(SP, SP, 16));
     b.emit(mov_sp(X10, SP));
     b.emit(movz(LIMIT_REG, 0, 0));
     b.emit(cmp_reg(X10, X9));
@@ -1239,7 +1696,7 @@ fn emit_init_bounds_and_limit(b: &mut CodeBuf) {
     b.bind(limit_ok);
 }
 
-pub fn emit_start(main_key: ItemKey) -> CodeBuf {
+pub fn emit_start(main_key: ItemKey, stack_size: u64) -> CodeBuf {
     let mut b = CodeBuf::new();
     let reloc_loop = b.new_label();
     let reloc_done = b.new_label();
@@ -1271,8 +1728,10 @@ pub fn emit_start(main_key: ItemKey) -> CodeBuf {
     b.b(reloc_loop);
     b.bind(reloc_done);
 
-    // 2-3. Copy argv/envp bounds and set stack limit
-    emit_init_bounds_and_limit(&mut b);
+    // 2-3. Copy argv/envp bounds and move to a stack for `main`
+    emit_init_bounds(&mut b);
+    emit_pick_stacks(&mut b, stack_size);
+    emit_enter_stack(&mut b);
 
     // 4. Zero TLS_REG / FP, call `main`, and exit via SYS_exit_group(94)
     b.emit(movz(TLS_REG, 0, 0));
@@ -1290,7 +1749,14 @@ pub fn emit_start(main_key: ItemKey) -> CodeBuf {
 /// relocations before jumping here, with `X0 = rtld_fini` (glibc/musl) and `[SP] = argc`.
 /// Booting through libc initializes `__environ`, `malloc`, stdio, `atexit`, and main-thread
 /// `TPIDR_EL0` before entering `rattle_c_main(argc, argv, envp)`.
-pub fn emit_start_dynamic(main_key: ItemKey, is_bionic: bool) -> CodeBuf {
+///
+/// `keys` is there if C can call the program, in `emit_spawn_dynamic` too.
+pub fn emit_start_dynamic(
+    main_key: ItemKey,
+    is_bionic: bool,
+    stack_size: u64,
+    keys: Option<KeySlots>,
+) -> CodeBuf {
     let mut b = CodeBuf::new();
     let start_label = b.new_label();
     let c_main = b.new_label();
@@ -1345,9 +1811,14 @@ pub fn emit_start_dynamic(main_key: ItemKey, is_bionic: bool) -> CodeBuf {
     b.load_item_offset(X9, rt_key(MARKER_START_OFF), 0);
     b.emit(sub_reg(BASE_REG, BASE_REG, X9));
 
-    emit_init_bounds_and_limit(&mut b);
+    emit_init_bounds(&mut b);
+    emit_pick_stacks(&mut b, stack_size);
+    emit_limit_libc_stack(&mut b);
 
     b.emit(movz(TLS_REG, 0, 0));
+    if let Some(slots) = keys {
+        emit_main_record(&mut b, slots);
+    }
     b.call_item(main_key);
     b.emit(uxt(Width::B8, X0, X0));
 
@@ -1368,12 +1839,10 @@ pub fn emit_start_dynamic(main_key: ItemKey, is_bionic: bool) -> CodeBuf {
 /// Gives every Rattle worker thread a genuine glibc/musl `TPIDR_EL0` TCB so concurrent calls
 /// into foreign shared libraries (`malloc`, `errno`, `pthread_self`, Rust `std` TLS in
 /// `libantt_facade.so`) execute safely without sharing the main thread's TCB.
-pub fn emit_spawn_dynamic() -> CodeBuf {
+pub fn emit_spawn_dynamic(keys: Option<KeySlots>) -> CodeBuf {
     let mut b = CodeBuf::new();
     let fail_early = b.new_label();
     let skip_tls = b.new_label();
-    let have_stack = b.new_label();
-    let min_stack_ok = b.new_label();
     let attr_fail = b.new_label();
     let create_fail = b.new_label();
     let fail_no_tls_free = b.new_label();
@@ -1381,6 +1850,7 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     let trampoline = b.new_label();
     let limit_ok = b.new_label();
     let no_tls_free = b.new_label();
+    let is_open = b.new_label();
 
     // Parent frame: 208 bytes (-26 * 8):
     //   [SP+0..64]   saved FP, LR, X19..X24
@@ -1427,19 +1897,9 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     b.emit(sub_reg(X24, X23, X9));
 
     b.bind(skip_tls);
-    // Default stack = 8 MiB, min = 2 MiB, max = 16 TiB (prevents 64 KiB rounding wrap to 0),
-    // rounded up to 64 KiB.
-    b.cbnz(X21, have_stack);
-    b.load_imm(X21, 0x80_0000);
-    b.bind(have_stack);
-    b.load_imm(X9, 0x0000_1000_0000_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hi, create_fail);
-    b.load_imm(X9, 0x20_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hs, min_stack_ok);
-    b.emit(mov_reg(X21, X9));
-    b.bind(min_stack_ok);
+    emit_default_stack(&mut b, X21);
+    emit_stack_size(&mut b, X21, create_fail);
+    // Rounded up to 64 KiB.
     b.load_imm(X9, GUARD_BYTES.wrapping_sub(1));
     b.emit(add_reg(X21, X21, X9));
     b.load_imm(X9, !(GUARD_BYTES.wrapping_sub(1)));
@@ -1528,9 +1988,14 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     b.emit(ldr_uoff(Width::B64, X22, X0, 5));      // tls_size
     b.emit(ldr_uoff(Width::B64, X23, X0, 6));      // stack_size
 
-    // Free launch block now that all fields are in registers
-    b.emit(movz(X1, 4096, 0));
-    emit_svc(&mut b, SYS_MUNMAP);
+    if keys.is_some() {
+        // It stays, since the thread's record goes there.
+        b.emit(mov_reg(X25, X0));
+    } else {
+        // Free launch block now that all fields are in registers
+        b.emit(movz(X1, 4096, 0));
+        emit_svc(&mut b, SYS_MUNMAP);
+    }
 
     // Compute LIMIT_REG = SP - (stack_size - 256 KiB), clamped at 0
     b.load_imm(X10, 0x4_0000);
@@ -1543,9 +2008,15 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     b.bind(limit_ok);
 
     // Invoke *(entry_desc - 8)(arg)
+    if let Some(slots) = keys {
+        emit_add_record(&mut b, X25, X24, slots);
+    }
     b.emit(mov_reg(X0, X20));
     b.emit(ldur(Width::B64, X16, X19, -8));
     b.emit(blr(X16));
+    if let Some(slots) = keys {
+        emit_remove_record(&mut b, X24, is_open, true, slots);
+    }
 
     // Free per-thread Rattle TLS if allocated
     b.cbz(X21, no_tls_free);
@@ -1553,6 +2024,12 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     b.emit(mov_reg(X1, X22));
     emit_svc(&mut b, SYS_MUNMAP);
     b.bind(no_tls_free);
+    if keys.is_some() {
+        b.emit(mov_reg(X0, X25));
+        b.emit(movz(X1, 4096, 0));
+        emit_svc(&mut b, SYS_MUNMAP);
+    }
+    b.bind(is_open);
 
     // Return NULL cleanly to glibc/musl pthread teardown
     b.emit(movz(X0, 0, 0));

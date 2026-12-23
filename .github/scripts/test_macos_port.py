@@ -40,6 +40,17 @@ class Port(unittest.TestCase):
             branch = branch[:branch.index("\n    }\n")]
             self.assertRegex(branch, r"note_unproved_code\(\)\?;[\s\S]*disk::write_executable_bytes", name)
 
+    def test_arm64_linux_knows_every_linux_call(self):
+        """An unknown call compiles, and then the program gets ENOSYS."""
+        backend = ROOT / "rattle/compiler/backend"
+        calls = (backend / "runtime/src/calls.rt").read_text(encoding="utf-8")
+        runtime = (backend / "arm64/src/linux_runtime.rt").read_text(encoding="utf-8")
+        names = re.findall(r'^    \("(\w+)", \d+, \d+\),$', calls, re.M)
+        self.assertGreater(len(names), 300)
+        families = tuple(re.findall(r'name\.starts_with\("(\w+_)"\)', runtime))
+        known = set(re.findall(r'"(\w+)"', runtime))
+        self.assertEqual([it for it in names if it not in known and not it.startswith(families)], [])
+
     def test_the_self_test_looks_for_that_note(self):
         note = re.search(r'fn note_unproved_code\(\)[^{]*\{\s*disk::note\("([^"]+)"\)',
                          (ROOT / "rattle/compiler/cli/rattle/src/proved.rt").read_text(encoding="utf-8"))

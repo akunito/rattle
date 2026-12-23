@@ -388,6 +388,149 @@ fn check_epoll_event_layout() -> Result<(), u8> {
     Ok(())
 }
 
+fn word(bytes: &[u8], at: usize) -> u64 {
+    let mut word = [0u8; 8];
+    word.copy_from_slice(&bytes[at..at + 8]);
+    u64::from_le_bytes(word)
+}
+
+fn words(values: [u64; 4]) -> [u8; 32] {
+    let mut bytes = [0u8; 32];
+    let mut i: usize = 0;
+    while i < 4 {
+        bytes[i * 8..i * 8 + 8].copy_from_slice(&values[i].to_le_bytes());
+        i += 1;
+    }
+    bytes
+}
+
+/// Calls that aarch64 doesn't have, or whose flags or structures differ from x86-64's.
+#[unconfined]
+fn check_translated_calls() -> Result<(), u8> {
+    const HERE: u32 = 0xffff_ff9c;
+    const O_DIRECT: u32 = 0x4000;
+    const O_DIRECTORY: u32 = 0x1_0000;
+    const F_GETFL: u32 = 3;
+    const EINVAL: isize = -22;
+    let dir_z = b"/tmp/rattle_arm64_calls\0";
+    let file_z = b"/tmp/rattle_arm64_calls/file\0";
+    let fifo_z = b"/tmp/rattle_arm64_calls/a_longer_name\0";
+    let _ = linux::unlink(fifo_z);
+    let _ = linux::unlink(file_z);
+    let _ = linux::rmdir(dir_z);
+    if linux::mkdir(dir_z, 0o755) != 0 { return Err(115); }
+    fs::write("/tmp/rattle_arm64_calls/file", b"12345678").map_err(|_| 116u8)?;
+
+    // select: a pipe without data, then with data. The kernel writes back what is left of the limit
+    let mut fds = [0u8; 8];
+    if linux::pipe2(&mut fds, O_DIRECT) != 0 { return Err(117); }
+    let rfd = u32::from_le_bytes([fds[0], fds[1], fds[2], fds[3]]);
+    let wfd = u32::from_le_bytes([fds[4], fds[5], fds[6], fds[7]]);
+    let mut wanted = [0u8; 128];
+    wanted[(rfd / 8) as usize] = 1 << (rfd % 8);
+    let mut reading = wanted;
+    let mut limit = [0u8; 16];
+    limit[8..16].copy_from_slice(&20_000u64.to_le_bytes());
+    let before = Instant::now();
+    if linux::select(1024, &mut reading, &mut [0; 128], &mut [0; 128], Some(&mut limit)) != 0 { return Err(118); }
+    if before.elapsed() < Duration::from_millis(15) || limit != [0u8; 16] || reading != [0u8; 128] { return Err(119); }
+    if linux::write(wfd, b"ab") != 2 || linux::write(wfd, b"cd") != 2 { return Err(120); }
+    reading = wanted;
+    limit[0..8].copy_from_slice(&100u64.to_le_bytes());
+    if linux::select(1024, &mut reading, &mut [0; 128], &mut [0; 128], Some(&mut limit)) != 1 { return Err(121); }
+    if reading != wanted || word(&limit, 0) != 99 || word(&limit, 8) >= 1_000_000 { return Err(122); }
+    if linux::select(1024, &mut reading, &mut [0; 128], &mut [0; 128], None) != 1 { return Err(123); }
+    limit[0..8].copy_from_slice(&u64::MAX.to_le_bytes());
+    if linux::select(1024, &mut reading, &mut [0; 128], &mut [0; 128], Some(&mut limit)) != EINVAL { return Err(124); }
+
+    // O_DIRECT makes a pipe of packets, so one read takes one write
+    let mut read = [0u8; 4];
+    if linux::read(rfd, &mut read) != 2 || &read[0..2] != b"ab" { return Err(125); }
+    let flags = linux::fcntl_getfl(wfd, F_GETFL); // only the writing end has the flag
+    if flags < 0 || flags as u32 & (O_DIRECT | O_DIRECTORY) != O_DIRECT { return Err(126); }
+    let _ = unsafe { linux::close(rfd) };
+    let _ = unsafe { linux::close(wfd) };
+
+    // openat2, whose structure holds the flags
+    let mut how = [0u8; 24];
+    how[0..4].copy_from_slice(&O_DIRECTORY.to_le_bytes());
+    if linux::openat2(HERE, file_z, &how, 24) != -20 { return Err(127); } // ENOTDIR
+    let dir = linux::openat2(HERE, dir_z, &how, 24);
+    if dir < 0 { return Err(128); }
+    let dir = dir as u32;
+    let flags = linux::fcntl_getfl(dir, F_GETFL);
+    if flags < 0 || flags as u32 & (O_DIRECT | O_DIRECTORY) != O_DIRECTORY { return Err(129); }
+    how[7] = 0x80;
+    if linux::openat2(HERE, dir_z, &how, 24) != EINVAL { return Err(130); } // an unknown flag
+
+    // mknod, then getdents with each entry's name at 18 and its type in its last byte
+    if linux::mknod(fifo_z, 0o010644, 0) != 0 { return Err(131); }
+    let mut entries = [0u8; 1024];
+    let size = linux::getdents(dir, &mut entries, 1024);
+    if size <= 0 { return Err(132); }
+    let mut seen: u32 = 0;
+    let mut at: usize = 0;
+    while at < size as usize {
+        let length = u16::from_le_bytes([entries[at + 16], entries[at + 17]]) as usize;
+        let name = &entries[at + 18..at + length - 1];
+        let kind = entries[at + length - 1];
+        if name.starts_with(b".\0") && kind == 4 { seen += 1; }
+        if name.starts_with(b"..\0") && kind == 4 { seen += 10; }
+        if name.starts_with(b"file\0") && kind == 8 { seen += 100; }
+        if name.starts_with(b"a_longer_name\0") && kind == 1 { seen += 1000; }
+        at += length;
+    }
+    if seen != 1111 { return Err(133); }
+    let _ = unsafe { linux::close(dir) };
+
+    // utime, utimes and futimesat, read back by stat: the access time at 72, the change of data at 88
+    let mut found = [0u8; 144];
+    if linux::utime(file_z, Some(&words([1_000_000_000, 1_500_000_000, 0, 0])[..16])) != 0 { return Err(134); }
+    if linux::stat(file_z, &mut found) != 0 || found[72..104] != words([1_000_000_000, 0, 1_500_000_000, 0]) { return Err(135); }
+    if linux::utimes(file_z, Some(&words([1, 2, 3, 999_999]))) != 0 { return Err(136); }
+    if linux::stat(file_z, &mut found) != 0 || found[72..104] != words([1, 2_000, 3, 999_999_000]) { return Err(137); }
+    if linux::futimesat(HERE, file_z, Some(&words([4, 0, 5, 1_000_000]))) != EINVAL { return Err(138); }
+    if linux::futimesat(HERE, file_z, Some(&words([4, 5, 6, 7]))) != 0 { return Err(139); }
+    if linux::stat(file_z, &mut found) != 0 || found[72..104] != words([4, 5_000, 6, 7_000]) { return Err(140); }
+    if linux::utimes(file_z, None) != 0 { return Err(141); }
+
+    // time, against that file's new time and clock_gettime
+    let mut now = [0u8; 16];
+    let mut stored = [0u8; 8];
+    let seconds = linux::time(&mut stored);
+    if linux::clock_gettime(0, &mut now) != 0 || linux::stat(file_z, &mut found) != 0 { return Err(142); }
+    if seconds as u64 != word(&stored, 0) || word(&now, 0) - word(&stored, 0) > 2 { return Err(143); }
+    if word(&now, 0) - word(&found, 88) > 2 { return Err(144); }
+
+    // Calls that only have another number
+    if linux::getpgrp() <= 0 || linux::getpgrp() != linux::getpgid(0) { return Err(145); }
+    if linux::truncate(file_z, 5) != 0 || linux::stat(file_z, &mut found) != 0 || word(&found, 48) != 5 { return Err(146); }
+    if linux::sched_get_priority_max(1) != 99 { return Err(147); }
+    let mut usage = [0u8; 144];
+    if linux::getrusage(0, &mut usage) != 0 || word(&usage, 32) == 0 { return Err(148); } // the most memory it held
+
+    // No semaphore set has this number
+    let mut set = [0xA5u8; 104];
+    if linux::semctl_stat(0x7fff_ffff, 0, 2, &mut set) != EINVAL || set != [0xA5u8; 104] { return Err(149); }
+
+    if linux::unlink(fifo_z) != 0 || linux::unlink(file_z) != 0 || linux::rmdir(dir_z) != 0 { return Err(150); }
+    Ok(())
+}
+
+/// A program starts with SIGPIPE ignored, so this is an error and not its end.
+fn check_closed_pipe() -> Result<(), u8> {
+    let (reader, mut writer) = std::io::pipe().map_err(|_| 151u8)?;
+    drop(reader);
+    match writer.write(b"x") {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        _ => Err(152),
+    }
+}
+
+fn descend(depth: u32) -> u32 {
+    if depth == 0 { 0 } else { descend(depth - 1) / 2 }
+}
+
 #[unconfined]
 fn check_tcp_loopback() -> Result<(), u8> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|_| 90u8)?;
@@ -456,6 +599,22 @@ fn main() -> ExitCode {
         return ExitCode::from(code);
     }
     let _ = writeln!(std::io::stdout(), "[PASS] epoll_event 12 <-> 16 byte layout (epoll_ctl/epoll_wait)");
+
+    if let Err(code) = check_translated_calls() {
+        let _ = writeln!(std::io::stderr(), "FAIL check_translated_calls code={code}");
+        return ExitCode::from(code);
+    }
+    let _ = writeln!(std::io::stdout(), "[PASS] select/getdents/utime/mknod/time + open flags in openat2/pipe2/fcntl");
+
+    if let Err(code) = check_closed_pipe() {
+        let _ = writeln!(std::io::stderr(), "FAIL check_closed_pipe code={code}");
+        return ExitCode::from(code);
+    }
+    // It fits in 8 MiB of x86-64 frames, and the usual limit has to be enough here too.
+    if descend(40_000) != 0 {
+        return ExitCode::from(153);
+    }
+    let _ = writeln!(std::io::stdout(), "[PASS] write to a closed pipe + deep recursion in main");
 
     if let Err(code) = check_tcp_loopback() {
         let _ = writeln!(std::io::stderr(), "FAIL check_tcp_loopback code={code}");
