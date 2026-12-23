@@ -342,7 +342,7 @@ class VendorTests(unittest.TestCase):
 
     def test_a_missing_manifest_is_refused(self):
         _, err = self.vendor(code=1)
-        self.assertIn("--manifest-path has to be a Rattle.json that exists", err)
+        self.assertIn("there is no Rattle.json in this folder", err)
 
     def test_metadata_reads_the_vendored_packages_from_their_folders(self):
         write_program(self.prog, {"http": self.file_entry("http", requires={"core": "0.1.0"}),

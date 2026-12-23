@@ -35,7 +35,7 @@ pub fn pages<R: Route + 'static>() -> Handler {
 pub fn answer<R: Route>(call: &Call) -> Response {
     let request = call.request;
     if request.method != "GET" && request.method != "HEAD" {
-        return Response::text(405, "a page is read with GET").header("allow", "GET, HEAD").expect("a valid field");
+        return with_field(Response::text(405, "a page is read with GET"), "allow", "GET, HEAD");
     }
     let url = match &request.query {
         Some(query) => format!("{}?{query}", request.path),
@@ -44,14 +44,22 @@ pub fn answer<R: Route>(call: &Call) -> Response {
     let location = Location::<R>::parse(&url);
     if matches!(&location, Location::Page(route) if route.redirect().is_some()) {
         return match location.redirected() {
-            Ok(target) => Response::new(302).header("location", &target.url()).expect("a link is a valid field"),
+            Ok(target) => with_field(Response::new(302), "location", &target.url()),
             Err(_) => Response::text(500, "this page's redirects never end"),
         };
     }
     let (status, page) = location.page();
-    let mut response = Response::new(status).header("content-type", HTML).expect("a valid field");
+    let mut response = with_field(Response::new(status), "content-type", HTML);
     response.body = render_document("en", &page).into_bytes();
     response
+}
+
+/// `response` with the header, or a 500 when the field is refused (a value
+/// that came from a route could hold a line break). A page answer never
+/// panics: a program built with Rattle aborts on a panic, so it would end the
+/// whole server.
+fn with_field(response: Response, name: &str, value: &str) -> Response {
+    response.header(name, value).unwrap_or_else(|_| Response::text(500, "internal server error"))
 }
 
 pub mod site;

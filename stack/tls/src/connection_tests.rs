@@ -367,6 +367,7 @@ mod tests {
                 "{chunk}"
             );
             assert_eq!(client.alpn.as_deref(), Some(&b"h2"[..]));
+            assert_eq!(conn.alpn(), Some(&b"h2"[..]), "{chunk}");
             assert_eq!(client.echoed_id, [0xaa; 32], "the session id is echoed");
             assert_eq!(client.types, [2, 8, 11, 15, 20], "the flight, in its order");
             // 20,000 bytes there and back.

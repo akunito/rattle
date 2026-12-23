@@ -8,7 +8,7 @@
 use crate::id;
 use http::request::Request;
 use http::response::Response;
-use json::{encode, Value};
+use json::{quote, Value};
 use server::{Call, Handler};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -178,12 +178,14 @@ where
         };
         session.seq = session.seq.wrapping_add(1);
         match result.patches {
-            Ok(patches) => Step::Send(encode(&Value::Object(vec![
-                ("seq".into(), Value::Number(f64::from(session.seq))),
-                ("stop".into(), Value::Bool(result.control.propagation_stopped())),
-                ("prevent".into(), Value::Bool(result.control.default_prevented())),
-                ("patches".into(), Value::Array(patches.iter().map(ui_web::patch).collect())),
-            ]))),
+            Ok(patches) => {
+                let (stop, prevent) = (result.control.propagation_stopped(), result.control.default_prevented());
+                let mut frame =
+                    format!(r#"{{"seq":{},"stop":{stop},"prevent":{prevent},"patches":"#, session.seq);
+                ui_web::list(&patches, &mut frame, ui_web::patch);
+                frame.push('}');
+                Step::Send(frame)
+            }
             // The tree shown did not change, but the browser's view of it
             // is the one that counts: send it whole.
             Err(_) => Step::Send(tree_frame(None, session)),
@@ -199,13 +201,16 @@ where
 }
 
 fn tree_frame<A: App>(id: Option<&str>, session: &Session<A>) -> String {
-    let mut fields = Vec::new();
+    let mut frame = String::from("{");
     if let Some(id) = id {
-        fields.push(("session".into(), Value::String(id.to_owned())));
+        frame.push_str("\"session\":");
+        quote(id, &mut frame);
+        frame.push(',');
     }
-    fields.push(("seq".into(), Value::Number(f64::from(session.seq))));
-    fields.push(("tree".into(), ui_web::tree(session.runtime.shown())));
-    encode(&Value::Object(fields))
+    frame.push_str(&format!(r#""seq":{},"tree":"#, session.seq));
+    ui_web::tree(session.runtime.shown(), &mut frame);
+    frame.push('}');
+    frame
 }
 
 /// Whether the browser says the page that opened the socket is of

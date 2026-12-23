@@ -21,7 +21,7 @@ fn write(value: &Value, out: &mut String) {
         Value::Number(n) if !n.is_finite() => out.push_str("null"),
         // Rust prints the shortest text that reads back to the same f64.
         Value::Number(n) => write!(out, "{n}").expect("String"),
-        Value::String(s) => string(s, out),
+        Value::String(s) => quote(s, out),
         Value::Array(items) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
@@ -38,7 +38,7 @@ fn write(value: &Value, out: &mut String) {
                 if i > 0 {
                     out.push(',');
                 }
-                string(key, out);
+                quote(key, out);
                 out.push(':');
                 write(item, out);
             }
@@ -47,7 +47,10 @@ fn write(value: &Value, out: &mut String) {
     }
 }
 
-fn string(s: &str, out: &mut String) {
+/// Writes `s` as a JSON string. A program that writes its JSON piece by
+/// piece and has no numbers in it does not carry the number formatting
+/// that `encode` needs, which is most of a small browser app's encoder.
+pub fn quote(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {

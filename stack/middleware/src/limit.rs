@@ -48,6 +48,7 @@
 //! never while a handler runs; when it is full, finding a client to forget
 //! costs one pass over it (at most `max_keys`).
 
+use crate::headers::with_field;
 use crate::Layer;
 use http::response::Response;
 use server::{Call, Handler};
@@ -253,7 +254,7 @@ impl Limit {
                 // Whole seconds, rounded up. `wait` is more than 0, so this is never 0:
                 // "retry at once" would be a lie.
                 let seconds = wait.div_ceil(1_000_000_000);
-                Response::text(429, "too many requests").header("Retry-After", &seconds.to_string()).expect("a valid header")
+                with_field(Response::text(429, "too many requests"), "Retry-After", &seconds.to_string())
             }
         }
     }
@@ -273,8 +274,8 @@ fn client(ip: IpAddr) -> String {
         IpAddr::V6(v6) => match mapped(&v6) {
             Some(v4) => v4.to_string(),
             None => {
-                let s = v6.segments();
-                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+                let [a, b, c, d, ..] = v6.segments();
+                format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
             }
         },
     }
@@ -282,11 +283,9 @@ fn client(ip: IpAddr) -> String {
 
 /// The IPv4 address that `::ffff:a.b.c.d` carries.
 fn mapped(v6: &Ipv6Addr) -> Option<std::net::Ipv4Addr> {
-    let o = v6.octets();
-    if o[..10].iter().all(|&b| b == 0) && o[10] == 0xff && o[11] == 0xff {
-        Some(std::net::Ipv4Addr::new(o[12], o[13], o[14], o[15]))
-    } else {
-        None
+    match v6.octets() {
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, a, b, c, d] => Some(std::net::Ipv4Addr::new(a, b, c, d)),
+        _ => None,
     }
 }
 

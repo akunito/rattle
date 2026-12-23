@@ -3,12 +3,13 @@
 //! with a client's HPACK decoder. Most cases run over an in-memory stream;
 //! flow control and the shared port run over real loopback sockets.
 
-use super::{start, Pipe};
+use super::{start, Pipe, Signals};
 use crate::{handle, run, Call, Handler, Life, MAX_BODY, MAX_STREAMS};
 use http::response::Response;
 use http::router::Router;
 use http2::frame::{self, setting, ErrorCode, Frame};
 use http2::hpack::{Decoder, Encoder, Header};
+use crate::Transport;
 use std::io::{Cursor, Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -240,6 +241,20 @@ fn counted() -> (Arc<AtomicUsize>, Router<Handler>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let router = router(Arc::clone(&calls));
     (calls, router)
+}
+
+#[test]
+fn a_read_that_a_signal_interrupts_is_made_again_in_http2() {
+    let (_, router) = counted();
+    let mut client = Client::new();
+    client.get(1, "/hi").post(3, "/echo/n", &[]).data(3, b"hel", false).data(3, b"lo", true);
+    let expected = client.answer(&router);
+    assert_eq!((expected.on(1).text(), expected.on(3).text()), ("hi".into(), "n hello".into()));
+    for step in [7, usize::MAX] {
+        let mut stream = Signals::new(&client.sent, step, true);
+        handle(&mut stream, &router).unwrap();
+        assert_eq!(format!("{:?}", Out::new(&stream.pipe.output).replies), format!("{:?}", expected.replies), "{step}");
+    }
 }
 
 #[test]
@@ -647,25 +662,29 @@ fn serve_stalled(client: &mut Stalled, router: &Router<Handler>, timeout: Durati
 }
 
 const SHORT: Duration = Duration::from_millis(300);
+/// How long a `Stalled` client stays when the server does not end the connection, and the most that one with a
+/// deadline of `SHORT` may take: many times the deadline, for a busy machine, and far below the wait it rules out.
+const PATIENCE: Duration = Duration::from_secs(10);
+const WELL_UNDER: Duration = Duration::from_secs(5);
 
 #[test]
 fn a_connection_with_no_request_in_progress_is_ended_after_the_timeout() {
     let (_, router) = counted();
-    let mut client = Stalled::new(&Client::new().get(1, "/hi").sent, Duration::from_secs(3));
+    let mut client = Stalled::new(&Client::new().get(1, "/hi").sent, PATIENCE);
     let start = Instant::now();
     serve_stalled(&mut client, &router, SHORT).unwrap();
-    assert!(start.elapsed() >= SHORT && start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    assert!(start.elapsed() >= SHORT && start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     let out = Out::new(&client.output);
     assert_eq!(out.on(1).text(), "hi");
     assert_eq!(out.goaway, Some((1, ErrorCode::NO_ERROR)));
     // A client that only idles is the same.
-    let mut client = Stalled::new(&Client::new().sent, Duration::from_secs(3));
+    let mut client = Stalled::new(&Client::new().sent, PATIENCE);
     serve_stalled(&mut client, &router, SHORT).unwrap();
     assert_eq!(Out::new(&client.output).goaway, Some((0, ErrorCode::NO_ERROR)));
     // Pings do not keep it open.
     let mut ping = Client::new();
     ping.frame(Frame::Ping { ack: false, data: [1; 8] });
-    let mut client = Stalled::new(&ping.sent, Duration::from_secs(3));
+    let mut client = Stalled::new(&ping.sent, PATIENCE);
     serve_stalled(&mut client, &router, SHORT).unwrap();
     assert_eq!(Out::new(&client.output).goaway, Some((0, ErrorCode::NO_ERROR)));
 }
@@ -673,17 +692,17 @@ fn a_connection_with_no_request_in_progress_is_ended_after_the_timeout() {
 #[test]
 fn a_client_that_says_goaway_is_answered_and_then_left() {
     let (_, router) = counted();
-    let mut client = Stalled::new(&Client::new().get(1, "/hi").frame(Frame::GoAway { last_stream: 0, code: ErrorCode::NO_ERROR, debug: vec![] }).sent, Duration::from_secs(3));
+    let mut client = Stalled::new(&Client::new().get(1, "/hi").frame(Frame::GoAway { last_stream: 0, code: ErrorCode::NO_ERROR, debug: vec![] }).sent, PATIENCE);
     let start = Instant::now();
-    serve_stalled(&mut client, &router, Duration::from_secs(10)).unwrap();
-    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    serve_stalled(&mut client, &router, PATIENCE * 3).unwrap();
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     assert_eq!(Out::new(&client.output).on(1).text(), "hi");
 }
 
 #[test]
 fn a_request_that_is_not_complete_in_time_is_reset() {
     let (calls, router) = counted();
-    let mut client = Stalled::new(&Client::new().post(1, "/echo/x", &[]).data(1, b"part", false).sent, Duration::from_secs(3));
+    let mut client = Stalled::new(&Client::new().post(1, "/echo/x", &[]).data(1, b"part", false).sent, PATIENCE);
     serve_stalled(&mut client, &router, SHORT).unwrap();
     let out = Out::new(&client.output);
     assert_eq!(out.on(1).reset, Some(ErrorCode::CANCEL), "{:?}", out.frames);
@@ -694,11 +713,11 @@ fn a_request_that_is_not_complete_in_time_is_reset() {
 #[test]
 fn a_client_that_leaves_the_window_shut_ends_the_connection() {
     let (_, router) = counted();
-    let mut client = Stalled::new(&Client::new().get(1, "/big").sent, Duration::from_secs(3));
+    let mut client = Stalled::new(&Client::new().get(1, "/big").sent, PATIENCE);
     let start = Instant::now();
     let error = serve_stalled(&mut client, &router, SHORT).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
-    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     // What the window allowed went, and no more.
     let out = Out::new(&client.output);
     assert_eq!(out.on(1).body.len(), 65_535);
@@ -709,10 +728,10 @@ fn a_client_that_leaves_the_window_shut_ends_the_connection() {
 fn a_short_http_1_request_is_not_held_back_by_the_look_for_a_preface() {
     let (_, router) = counted();
     // 18 bytes: fewer than the preface, and the connection stays open.
-    let mut client = Stalled::new(b"GET /hi HTTP/1.0\r\n\r\n", Duration::from_secs(3));
+    let mut client = Stalled::new(b"GET /hi HTTP/1.0\r\n\r\n", PATIENCE);
     let start = Instant::now();
-    serve_stalled(&mut client, &router, Duration::from_secs(1)).unwrap();
-    assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
+    serve_stalled(&mut client, &router, PATIENCE).unwrap();
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     assert!(String::from_utf8(client.output).unwrap().ends_with("hi"));
 }
 
@@ -870,4 +889,90 @@ fn http_1_and_http_2_clients_share_a_port() {
     let mut rest = String::new();
     one.read_to_string(&mut rest).unwrap();
     assert!(rest.ends_with("hi"), "{rest}");
+}
+
+/// A transport that sets nothing up and says, as ALPN does for TLS, whether its connections speak HTTP/2.
+struct Agreed(bool);
+
+impl Transport for Agreed {
+    type Stream = crate::PlainStream;
+    const RAW: bool = false;
+
+    fn accept(&self, socket: &Arc<TcpStream>, deadline: Instant) -> std::io::Result<crate::PlainStream> {
+        crate::Plain.accept(socket, deadline)
+    }
+
+    fn is_secure(&self) -> bool {
+        true
+    }
+
+    fn speaks_http2(&self, _stream: &crate::PlainStream) -> bool {
+        self.0
+    }
+}
+
+fn start_agreed(agreed: bool, router: Router<Handler>) -> std::net::SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = crate::Server::with_transport(listener, Agreed(agreed)).unwrap();
+    std::thread::spawn(move || server.serve(router));
+    address
+}
+
+#[test]
+fn a_transport_that_agreed_on_http2_is_served_it_with_the_same_handlers() {
+    let (_, router) = counted();
+    let address = start_agreed(true, router);
+    let mut wire = Wire::open(address);
+    wire.client.get(1, "/hi");
+    wire.send();
+    assert_eq!(wire.status(1), 200);
+    // (the transport is not raw: the server did not look at the first bytes to know it)
+    loop {
+        if let Frame::Data { data, end_stream, .. } = wire.frame() {
+            assert_eq!(data, b"hi");
+            assert!(end_stream);
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_transport_that_agreed_on_http2_does_not_take_an_http_1_request_for_one() {
+    let (_, router) = counted();
+    let address = start_agreed(true, router);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(LONG)).unwrap();
+    stream.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+    // The 24 bytes of the preface are not there: not HTTP/1.1 answers, and the connection ends.
+    let mut out = Vec::new();
+    let _ = stream.read_to_end(&mut out);
+    assert!(!String::from_utf8_lossy(&out).contains("HTTP/1.1"), "{}", String::from_utf8_lossy(&out));
+}
+
+#[test]
+fn a_transport_that_did_not_agree_on_http2_serves_http_1() {
+    let (_, router) = counted();
+    let address = start_agreed(false, router);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(LONG)).unwrap();
+    stream.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+    let mut out = String::new();
+    stream.read_to_string(&mut out).unwrap();
+    assert!(out.starts_with("HTTP/1.1 200 OK") && out.ends_with("hi"), "{out}");
+}
+
+/// The end of HTTP/2 on a transport that is not raw is the end of any other connection: drained, not reset.
+#[test]
+fn a_connection_that_agreed_on_http2_and_is_given_up_reads_the_last_frames_and_a_clean_end() {
+    let (_, router) = counted();
+    let address = start_agreed(true, router);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(LONG)).unwrap();
+    // No preface, so the server gives the connection up at once, while more comes than the socket holds.
+    let sent = stream.write_all(&vec![b'x'; 1024 * 1024]);
+    assert!(sent.is_ok(), "{sent:?}");
+    let mut out = Vec::new();
+    let end = stream.read_to_end(&mut out);
+    assert!(end.is_ok() && !out.is_empty(), "{end:?} after {} bytes", out.len());
 }

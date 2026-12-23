@@ -181,10 +181,13 @@ class ForkTable(unittest.TestCase):
             self.assertTrue(n["label"] and n["short"] and len(n["short"]) <= 16)
         readme = (ft.ROOT / "README.md").read_text(encoding="utf-8")
         block = readme[readme.index(ft.START):readme.index(ft.END)]
-        self.assertIn("](https://github.com/openrattleorg/stats#readme)", block)  # the text table the stats job writes
+        self.assertIn('href="https://github.com/openrattleorg/stats#readme"', block)  # the text table the stats job writes
         self.assertIn("](https://openrattle.org/#forks)", block)
         self.assertNotRegex(re.sub(r"\(https?://[^)]*\)", "", block), r"\d")  # no count, no date: the live table carries both
-        self.assertNotRegex(block, r"<img|!\[|\.svg")  # text: no picture stands in for the table
+        # The table itself stands on the front page, drawn again by the stats job; links alone are not a table.
+        for name in ("forks.svg", "forks-dark.svg"):
+            self.assertIn(f'="https://raw.githubusercontent.com/openrattleorg/stats/main/{name}"', block)
+        self.assertRegex(block, r'<img alt="[^"]{40,}" src=')
         self.assertNotIn("card.svg", readme)
         self.assertNotIn("render_md", (ft.ROOT / ".github/scripts/fork_table.py").read_text(encoding="utf-8"))
 

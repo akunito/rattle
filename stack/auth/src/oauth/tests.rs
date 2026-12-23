@@ -85,6 +85,7 @@ fn the_plain_method_is_never_offered() {
             state: &state(),
             verifier: &v,
             resource: None,
+            nonce: None,
         },
     )
     .unwrap();
@@ -105,6 +106,7 @@ fn the_authorization_url_encodes_every_value() {
             state: &s,
             verifier: &v,
             resource: Some("https://api.example.com/v1?key=a b"),
+            nonce: None,
         },
     )
     .unwrap();
@@ -134,6 +136,7 @@ fn the_authorization_url_refuses_a_bad_endpoint() {
                 state: &s,
                 verifier: &v,
                 resource: None,
+                nonce: None,
             },
         )
     };
@@ -367,7 +370,8 @@ fn a_token_response_is_read_with_its_optional_members() {
         "token_type": "example",
         "expires_in": 3600,
         "refresh_token": "a-refresh-token",
-        "scope": "read"
+        "scope": "read",
+        "id_token": "header.claims.signature"
     }"#;
     let token = parse_token_response(body).unwrap();
     assert_eq!(token.access_token, "an-access-token");
@@ -375,6 +379,7 @@ fn a_token_response_is_read_with_its_optional_members() {
     assert_eq!(token.expires_in, Some(3600));
     assert_eq!(token.refresh_token.as_deref(), Some("a-refresh-token"));
     assert_eq!(token.scope.as_deref(), Some("read"));
+    assert_eq!(token.id_token.as_deref(), Some("header.claims.signature"));
 }
 
 #[test]
@@ -385,6 +390,7 @@ fn a_token_response_with_only_the_required_members() {
     assert_eq!(token.expires_in, None);
     assert_eq!(token.refresh_token, None);
     assert_eq!(token.scope, None);
+    assert_eq!(token.id_token, None);
 }
 
 #[test]
@@ -405,6 +411,7 @@ fn a_token_response_refuses_missing_and_wrongly_typed_members() {
         r#"{"access_token":"a","token_type":"b","expires_in":null}"#,
         r#"{"access_token":"a","token_type":"b","refresh_token":123}"#,
         r#"{"access_token":"a","token_type":"b","scope":true}"#,
+        r#"{"access_token":"a","token_type":"b","id_token":{}}"#,
     ] {
         assert_eq!(parse_token_response(body), Err(ReadRefused::Member), "{body}");
     }
@@ -513,6 +520,7 @@ fn reusing_one_random_buffer_makes_the_state_the_verifier() {
             state: &s,
             verifier: &v,
             resource: None,
+            nonce: None,
         },
     )
     .unwrap();
@@ -548,6 +556,7 @@ fn a_request_refuses_an_over_long_value() {
                 state: &s,
                 verifier: &v,
                 resource: None,
+                nonce: None,
             },
         )
     };
@@ -565,4 +574,43 @@ fn a_request_refuses_an_over_long_value() {
     // The refresh request body.
     assert_eq!(refresh_request_body(&long, "id", None), Err(Refused::TooLong));
     assert_eq!(refresh_request_body("token", &long, None), Err(Refused::TooLong));
+}
+
+#[test]
+fn a_nonce_is_sent_only_when_given() {
+    let (v, s) = (verifier(), state());
+    let nonce = Nonce::new(&[9; 32]).unwrap();
+    let url = |nonce| {
+        let request = AuthorizationRequest {
+            client_id: "client",
+            redirect_uri: "https://client.example.com/cb",
+            scope: Some("openid email"),
+            state: &s,
+            verifier: &v,
+            resource: None,
+            nonce,
+        };
+        authorization_url("https://server.example.com/authorize", &request).unwrap()
+    };
+    assert!(url(Some(&nonce)).ends_with(&format!("&nonce={}", nonce.as_str())));
+    assert!(!url(None).contains("nonce"));
+}
+
+#[test]
+fn a_nonce_refuses_short_and_long_random() {
+    for length in [0, MIN_RANDOM - 1, MAX_RANDOM + 1] {
+        assert!(matches!(Nonce::new(&vec![1; length]), Err(Refused::Random)), "{length}");
+    }
+    assert!(Nonce::new(&[1; MIN_RANDOM]).is_ok());
+    assert!(Nonce::new(&[1; MAX_RANDOM]).is_ok());
+}
+
+#[test]
+fn debug_prints_neither_the_nonce_nor_the_id_token() {
+    let nonce = Nonce::new(&[9; 32]).unwrap();
+    assert_eq!(format!("{nonce:?}"), "Nonce(hidden)");
+    let token =
+        parse_token_response(r#"{"access_token":"a","token_type":"b","id_token":"SEEN.id.token"}"#).unwrap();
+    let shown = format!("{token:?}");
+    assert!(!shown.contains("SEEN") && shown.contains("id_token: \"hidden\""), "{shown}");
 }

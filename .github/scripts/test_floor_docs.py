@@ -56,6 +56,11 @@ class FloorDocs(unittest.TestCase):
         p = floor_docs.check(d, required=("FIXLOG",))
         self.assertEqual(p, ["FIXLOG.yaml: has no 'document: FIXLOG' line"])
 
+    def test_a_retired_document_that_comes_back_is_refused(self):
+        d = tree(GOOD)
+        (d / "AUDIT-LOCK.yaml").write_text("schema: audit-lock\ndocument: AUDIT-LOCK\n")
+        self.assertEqual(floor_docs.check(d, required=()), ["AUDIT-LOCK.yaml: retired; AUDIT.yaml holds its subject"])
+
     def scripts_tree(self, listed):
         d = tree(GOOD)
         (d / ".github" / "scripts").mkdir(parents=True)

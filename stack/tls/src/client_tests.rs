@@ -695,6 +695,7 @@ mod tests {
     fn each_refusal_of_the_verifier_is_its_alert_and_a_yes_is_needed_to_go_on() {
         let table = [
             (CertError::Bad, A::BadCertificate),
+            (CertError::NotForName, A::BadCertificate),
             (CertError::Unsupported, A::UnsupportedCertificate),
             (CertError::Expired, A::CertificateExpired),
             (CertError::UnknownIssuer, A::UnknownCa),
