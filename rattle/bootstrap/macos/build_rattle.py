@@ -316,13 +316,8 @@ def sha256_file(p: Path) -> str:
     return h.hexdigest()
 
 
-def build_rattle_stage(
-    compiler: Path,
-    stage_dir: Path,
-    jobs: int,
-    dylib_source: Path | None = None,
-    skip_existing: bool = False,
-) -> tuple[Path, Path]:
+def compile_rattle(compiler: Path, stage_dir: Path, jobs: int, skip_existing: bool = False) -> tuple[Path, Path]:
+    """Build `rattle` for macOS, and the Rust source of the library that it loads. Any host can do this."""
     crates = compile_graph(compiler, "compiler/cli/rattle", stage_dir, jobs=jobs, skip_existing=skip_existing)
 
     # Generate antt.shims from compiler/antt
@@ -337,12 +332,6 @@ def build_rattle_stage(
     )
     print(f"[shims] generated {shims_file} ({shims_file.stat().st_size:,} bytes)", flush=True)
 
-    stage_dylib = stage_dir / "libantt_facade.dylib"
-    if dylib_source is not None and dylib_source.exists():
-        shutil.copy2(dylib_source, stage_dylib)
-    else:
-        build_facade_dylib(shims_file, stage_dylib)
-
     out_bin = stage_dir / "rattle"
     link_stage(
         compiler,
@@ -352,7 +341,40 @@ def build_rattle_stage(
         out_bin,
         foreign_dylib="@loader_path/libantt_facade.dylib",
     )
+    return out_bin, shims_file
+
+
+def build_rattle_stage(
+    compiler: Path,
+    stage_dir: Path,
+    jobs: int,
+    dylib_source: Path | None = None,
+    skip_existing: bool = False,
+) -> tuple[Path, Path]:
+    out_bin, shims_file = compile_rattle(compiler, stage_dir, jobs, skip_existing)
+    stage_dylib = stage_dir / "libantt_facade.dylib"
+    if dylib_source is not None and dylib_source.exists():
+        shutil.copy2(dylib_source, stage_dylib)
+    else:
+        build_facade_dylib(shims_file, stage_dylib)
     return out_bin, stage_dylib
+
+
+def install_if_same(s3_bin: Path, s4_bin: Path, dylib: Path) -> None:
+    h3 = sha256_file(s3_bin)
+    h4 = sha256_file(s4_bin)
+    print(f"[fixed-point] stage3 sha256 = {h3}", flush=True)
+    print(f"[fixed-point] stage4 sha256 = {h4}", flush=True)
+    if h3 != h4:
+        raise RuntimeError(f"Stage 3 and Stage 4 binaries differ! ({h3} != {h4})")
+    print("[fixed-point] SUCCESS: Stage 3 == Stage 4 BYTE-FOR-BYTE IDENTICAL!", flush=True)
+
+    final_bin = REPO_DIR / "build" / "rattle"
+    final_dylib = REPO_DIR / "build" / "libantt_facade.dylib"
+    shutil.copy2(s4_bin, final_bin)
+    shutil.copy2(dylib, final_dylib)
+    os.chmod(final_bin, 0o755)
+    print(f"[install] installed {final_bin} and {final_dylib}", flush=True)
 
 
 def main() -> None:
@@ -376,6 +398,14 @@ def main() -> None:
     p_self = sub.add_parser("self-host", help="Run Stage 2 -> Stage 3 -> Stage 4 fixed-point self-hosting")
     p_self.add_argument("stage1_bootstrap", type=Path)
     p_self.add_argument("-j", "--jobs", type=int, default=8)
+
+    p_cross = sub.add_parser("cross", help="Build rattle for macOS on any host, without libantt_facade.dylib")
+    p_cross.add_argument("compiler", type=Path)
+    p_cross.add_argument("stage_dir", type=Path)
+    p_cross.add_argument("-j", "--jobs", type=int, default=8)
+
+    p_rep = sub.add_parser("reproduce", help="Let the build/stage3/rattle that `cross` made build itself, and compare")
+    p_rep.add_argument("-j", "--jobs", type=int, default=8)
 
     p_man = sub.add_parser("write-manifest", help="Write a Stage 0 crates.manifest for any crate target")
     p_man.add_argument("crate", help="Target crate (e.g. compiler/cli/bootstrap)")
@@ -413,20 +443,18 @@ def main() -> None:
         print("=== STAGE 4: stage3/rattle -> stage4/rattle ===", flush=True)
         s4_bin, s4_dylib = build_rattle_stage(s3_bin, s4_dir, jobs=args.jobs, dylib_source=s2_dylib)
 
-        h3 = sha256_file(s3_bin)
-        h4 = sha256_file(s4_bin)
-        print(f"[fixed-point] stage3 sha256 = {h3}", flush=True)
-        print(f"[fixed-point] stage4 sha256 = {h4}", flush=True)
-        if h3 != h4:
-            raise RuntimeError(f"Stage 3 and Stage 4 binaries differ! ({h3} != {h4})")
-        print("[fixed-point] SUCCESS: Stage 3 == Stage 4 BYTE-FOR-BYTE IDENTICAL!", flush=True)
-
-        final_bin = REPO_DIR / "build" / "rattle"
-        final_dylib = REPO_DIR / "build" / "libantt_facade.dylib"
-        shutil.copy2(s4_bin, final_bin)
-        shutil.copy2(s4_dylib, final_dylib)
-        os.chmod(final_bin, 0o755)
-        print(f"[install] installed {final_bin} and {final_dylib}", flush=True)
+        install_if_same(s3_bin, s4_bin, s4_dylib)
+    elif args.cmd == "cross":
+        compile_rattle(args.compiler.resolve(), args.stage_dir.resolve(), jobs=args.jobs)
+    elif args.cmd == "reproduce":
+        s3_dir = REPO_DIR / "build" / "stage3"
+        s3_bin, s3_dylib = s3_dir / "rattle", s3_dir / "libantt_facade.dylib"
+        if not s3_dylib.exists():
+            build_facade_dylib(s3_dir / "antt.shims", s3_dylib)
+        s4_bin, s4_dylib = build_rattle_stage(
+            s3_bin, REPO_DIR / "build" / "stage4", jobs=args.jobs, dylib_source=s3_dylib
+        )
+        install_if_same(s3_bin, s4_bin, s4_dylib)
     elif args.cmd == "write-manifest":
         crates = gs.all_crates(args.crate)
         lines = []

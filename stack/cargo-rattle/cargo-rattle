@@ -3709,8 +3709,8 @@ _DOC_LIBRARIES = ("core", "os", "access", "heap", "global", "alloc", "std")  # t
 _DOC_BUILD_SECONDS = 600
 _DOC_RUN_SECONDS = 60
 # A panic aborts a Rattle program with an illegal instruction: the shell says 132 (stack/rattle.sh),
-# and Python says -4, the signal.
-_PANICKED = (132, -4)
+# and Python says -4, the signal. On an arm64 Mac the instruction is a breakpoint: 133 and -5.
+_PANICKED = (132, -4) + ((133, -5) if sys.platform == "darwin" else ())
 
 # The words of a fence's info string that rustdoc understands, and what each one does.
 _FENCE_RUNS = {"rust", "rattle"}  # the code is Rattle (a bare fence is too)
@@ -3725,6 +3725,7 @@ _ITEM_HEAD = re.compile(
 _IMPL_HEAD = re.compile(r"(?:unsafe\s+)?impl\b")
 _NAMES_A_BLOCK = {"mod", "struct", "enum", "union", "trait"}  # their `{` opens a path part
 _MAIN = re.compile(r"\bfn\s+main\s*\(")
+_GIVES_A_RESULT = re.compile(r"\(\(\)\)\s*\Z")  # rustdoc's sign that an example uses `?`
 
 
 class DocBlock:
@@ -3768,6 +3769,27 @@ def _code_without_strings(line, in_block):
     return "".join(out), in_block
 
 
+def _comment_end(line, depth):
+    """Where the block comment that is open `depth` deep ends in `line` (the index after its
+    last `*/`, or None), and how deep it is open at the end of the line. They nest."""
+    for found in re.finditer(r"/\*|\*/", line):
+        depth += 1 if found.group(0) == "/*" else -1
+        if depth == 0:
+            return found.end(), 0
+    return None, depth
+
+
+def _long_comment_lines(lines):
+    """The text of a `/** */` comment, line by line, without the column of stars that may stand
+    before it. The first line, after the `/**`, has an indent of its own."""
+    first, rest = lines[0].lstrip(), lines[1:]
+    stars = {len(t) - len(t.lstrip()) for t in rest if t.strip()}
+    if len(stars) == 1 and all(t.lstrip().startswith("*") for t in rest if t.strip()):
+        rest = [t.lstrip()[1:] for t in rest]
+    indent = min([len(t) - len(t.lstrip()) for t in rest if t.strip()] or [0])
+    return [first] + [t[indent:] for t in rest]
+
+
 def _impl_name(head):
     """The type that an `impl` line is for: `impl<T> Trait for Type<T> {` gives `Type`."""
     rest = head[len("impl"):].lstrip() if head.startswith("impl") else head
@@ -3794,8 +3816,24 @@ def scan_doc_comments(text):
     blocks, modules = [], []
     names, depth, pending, in_block = [], 0, None, False  # names: (depth it opened at, name)
     current, waiting = None, []
+    long, open_comments = None, 0  # a `/** */` or `/*! */` that goes on, as `current` is
     for number, raw in enumerate(text.splitlines(), 1):
         stripped = raw.strip()
+        if (long is None and not in_block and stripped.startswith(("/**", "/*!"))
+                and not stripped.startswith(("/***", "/**/"))):
+            if current is not None:
+                _end_block(current, names, waiting, blocks)
+                current = None
+            long, open_comments = (number, stripped[2] == "!", []), 1
+            raw = raw.lstrip()[3:]
+        if long is not None:
+            end, open_comments = _comment_end(raw, open_comments)
+            long[2].append(raw if end is None else raw[:end - 2])
+            if end is None:
+                continue
+            _end_block((long[0], long[1], _long_comment_lines(long[2])), names, waiting, blocks)
+            long, raw = None, raw[end:]  # what follows the comment is code
+            stripped = raw.strip()
         if not in_block and stripped.startswith(("///", "//!")) and not stripped.startswith("////"):
             inner = stripped.startswith("//!")
             body = raw.lstrip()[3:]
@@ -3919,13 +3957,19 @@ def _unhide(line):
 
 def wrap_example(code):
     """The program for an example: the code, in `fn main() { ... }` unless it has a `main`.
-    `#![...]` and `extern crate` lines go above it, as rustdoc puts them."""
+    `#![...]` and `extern crate` lines go above it, as rustdoc puts them. An example that ends
+    with `(())`, as `Ok::<(), E>(())` does, may use `?`: it is the body of a function that
+    returns that `Result`, and an `Err` is a panic."""
     if _MAIN.search(code):
         return code
     top, rest = [], []
     for line in code.splitlines():
         (top if line.lstrip().startswith(("#![", "extern crate")) else rest).append(line)
-    return "".join(l + "\n" for l in top) + "fn main() {\n" + "".join(l + "\n" for l in rest) + "}\n"
+    before, after = "fn main() {\n", "}\n"
+    if _GIVES_A_RESULT.search(code):
+        before += "fn _inner() -> core::result::Result<(), impl std::fmt::Debug> {\n"
+        after = "}\n_inner().unwrap()\n}\n"
+    return "".join(l + "\n" for l in top) + before + "".join(l + "\n" for l in rest) + after
 
 
 def module_files(root):
@@ -6811,9 +6855,10 @@ def end_with(code, shown):
 #
 # The compiler has no coverage counters, and none are asked of it: its code generators are proved, and
 # counters would change what is proved. So `coverage` marks the source. It copies the package's own
-# crates into target/coverage/marked, puts a call before each statement of the copy, on the same line,
-# and builds that copy as `build` does. A mark that runs for the first time adds its number to a file,
-# at once: an abort or `std::process::exit` loses nothing.
+# crates into target/coverage/marked, puts a call before each statement of the copy, and before the
+# value of each match arm and closure without braces, on the same line, and builds that copy as `build`
+# does. A mark that runs for the first time adds its number to a file, at once: an abort or
+# `std::process::exit` loses nothing.
 
 _COVER_MODULE = "rattle_coverage_marks"
 _COVER_TOKEN = re.compile(r'''
@@ -6883,13 +6928,14 @@ class _Marks:
     """Finds where the statements of one source file start. It follows the compiler's parser
     (rattle/compiler/syntax/src/parser) as far as that needs, and knows no types.
 
-    "places": (offset, line) for each statement; "modules": (folders, name, path) of each "mod x;";
-    "arms" and "constant": how many match arms without braces and "const fn"s have no marks."""
+    "places": [offset, line, end] for each statement, and for the value of a match arm or a closure
+    that has no braces: a mark needs a pair there, and "end" is where it closes (else None).
+    "modules": (folders, name, path) of each "mod x;"; "constant": how many "const fn"s have no marks."""
 
     def __init__(self, text, rust=False):  # "rust": a .rs file, which has no contracts and no antt
         self.text, self.tokens, self.rust = text, [], rust
         self.places, self.modules = [], []
-        self.arms = self.constant = 0
+        self.constant = 0
         self.at, self.inside = 0, []
         self.quiet = 0  # above 0 in code that is read and not marked
         self.scan()
@@ -7168,7 +7214,7 @@ class _Marks:
             return
         self.quiet += left_out
         if not self.quiet:
-            self.places.append((self.tokens[start][2], self.line()))
+            self.places.append([self.tokens[start][2], self.line(), None])
         self.expression((";", "}"), True, True)
         self.quiet -= left_out
         if self.word() == ";":
@@ -7222,7 +7268,7 @@ class _Marks:
                 starts = first
                 continue
             elif word in ("|", "||") and not value:
-                self.closure(word)
+                value = self.closure(word, ends, structs)
             elif word == "::" and self.word(1) == "<":
                 self.next()
                 self.angles()
@@ -7290,17 +7336,51 @@ class _Marks:
             else:
                 self.group()
 
-    def closure(self, word):
+    def closure(self, word, ends, structs):
+        """Read a closure's head, and its value too unless that starts with a brace. True when the
+        value was read."""
         self.next()
         if word == "|":
             self.pattern(("|",))
             self.next()
-        if self.word() == "->" or self.word() in ("requires", "ensures", "ghost") \
-                or (self.word() in _COVER_CLAUSES and (self.kind(1) == "antt" or self.kind(2) == "antt")):
+        if (not self.rust and self.contract()) or self.word() in ("->", "ghost"):
             self.header()
             self.block()
             self.at -= 1  # the block is a value: let its "}" be read as the end of one
             self.tokens[self.at] = ("text", "", self.tokens[self.at][2])
+            return False
+        if self.word() == "{":
+            return False
+        self.value(ends + (",",), structs)
+        return True
+
+    def contract(self):
+        """After a closure's head too, "total_if {" and the like open antt. Only here is it known
+        that a closure stands before them, so their tokens are put right now. True if there are any."""
+        at = self.at
+        while self.tokens[at][1] in _COVER_CLAUSES + ("requires", "ensures"):
+            brace = at + 1
+            while self.tokens[brace][1] == "*" or (self.tokens[brace][0] == "word" and brace < at + 3):
+                brace += 1
+            kind, word, start = self.tokens[brace]
+            if word == "{":
+                end, after = _antt_end(self.text, start), brace
+                while self.tokens[after][2] < end:
+                    after += 1
+                self.tokens[brace:after] = [("antt", "{}", start)]
+            elif kind != "antt":
+                break
+            at = brace + 1
+        return at > self.at
+
+    def value(self, ends, structs, starts=False):
+        """Read the value of an arm or a closure that has no braces, and give it a mark. In braces
+        it means the same: its temporaries are dropped at its end with and without them."""
+        place = [self.tokens[self.at][2], self.line(), None]
+        if not self.quiet:
+            self.places.append(place)
+        self.expression(ends, structs, starts)
+        place[2] = self.tokens[self.at][2]
 
     def match_arms(self):
         self.expect("{")
@@ -7312,9 +7392,10 @@ class _Marks:
                 self.expression(("=>",), True)
             self.next()
             self.quiet += left_out
-            if self.word() not in _COVER_BLOCK_LIKE + ("{",) and not self.quiet:
-                self.arms += 1
-            self.expression((",", "}"), True, True)
+            if self.word() in ("{", "unsafe", "loop", "do"):  # what is in the braces has marks
+                self.expression((",", "}"), True, True)
+            else:
+                self.value((",", "}"), True, True)
             self.quiet -= left_out
             if self.word() == ",":
                 self.next()
@@ -7323,9 +7404,12 @@ class _Marks:
 
 def marked_text(text, places, first):
     """"text" with a mark before each place, numbered from "first". No line moves."""
+    added = [(end, 0, "}") for _, _, end in places if end is not None]
+    for number, (offset, _, end) in enumerate(places, first):
+        added.append((offset, 1, "%scrate::%s::ran(%d); " % ("" if end is None else "{ ", _COVER_MODULE, number)))
     out, last = [], 0
-    for number, (offset, _) in enumerate(places, first):
-        out += [text[last:offset], "crate::%s::ran(%d); " % (_COVER_MODULE, number)]
+    for offset, _, mark in sorted(added):  # where one value ends and another starts, the end is first
+        out += [text[last:offset], mark]
         last = offset
     return "".join(out) + text[last:]
 
@@ -7375,7 +7459,7 @@ class Coverage:
 
     def __init__(self, job, order):
         self.job, self.lines = job, []  # for each mark: (file, line)
-        self.arms = self.constant = 0
+        self.constant = 0
         self.unread = []
         self.record = job.made("ran.txt")
         folder = own_path(job.out / "marked", job.root)
@@ -7404,8 +7488,8 @@ class Coverage:
                 texts[name] = None
                 continue
             texts[name] = marked_text(text, marks.places, len(self.lines) - base)
-            self.lines += [(shown, line) for _, line in marks.places]
-            self.arms, self.constant = self.arms + marks.arms, self.constant + marks.constant
+            self.lines += [(shown, line) for _, line, _ in marks.places]
+            self.constant += marks.constant
             todo += _module_files(root, name, marks, files)
         count = len(self.lines) - base
         if count:  # so the root was read: a file is reached only through it
@@ -7486,7 +7570,7 @@ def cmd_coverage(args):
         print("\ninterrupted", file=sys.stderr)
         sys.exit(_BUILD_INTERRUPTED)
     if program is None:
-        print("help: this was a copy of the package with a mark before each statement. If `cargo rattle "
+        print("help: this was a copy of the package with marks in it. If `cargo rattle "
               "build` succeeds here, the marks are at fault: please report it", file=sys.stderr)
         sys.exit(FAILED)
     job.finish()
@@ -7500,10 +7584,8 @@ def cmd_coverage(args):
             Path(args.lcov).write_text(lcov_text(result, job.project.folder), encoding="utf-8")
         except OSError as e:
             die("cannot write %s: %s" % (args.lcov, e))
-    for count, what in ((marked.arms, "match arms without braces"),
-                        (marked.constant, "`const fn` functions")):
-        if count:
-            print("note: %d %s are not counted" % (count, what), file=sys.stderr)
+    if marked.constant:
+        print("note: %d `const fn` functions are not counted" % marked.constant, file=sys.stderr)
     for where in marked.unread:
         print("warning: %s: no line of this file or of its modules is counted: `coverage` does "
               "not know what stands here" % where, file=sys.stderr)
@@ -8417,8 +8499,8 @@ def main():
     p = sub.add_parser(
         "coverage", help="run a program and show which of its lines ran",
         description="Copy the package's own crates into target/coverage, put a mark before each "
-                    "statement of the copy, build and run it, and print which lines ran. A line "
-                    "counts when a statement starts on it, and it ran when all of those did. "
+                    "statement and match arm of the copy, build and run it, and print which lines ran. A "
+                    "line counts when one of those starts on it, and it ran when all of them did. "
                     "Nothing is proved. Arguments after `--` go to the program, whose exit status is "
                     "this command's.")
     build_flags(p, programs=False)
