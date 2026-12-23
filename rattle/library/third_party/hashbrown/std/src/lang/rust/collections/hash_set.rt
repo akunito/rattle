@@ -59,16 +59,25 @@ impl<K, S> HashSet<K, S> {
         self.0.is_empty()
     }
 
-    pub fn capacity(&self) -> usize {
+    pub fn capacity(&self) -> usize
+        ensures { specs.raw.size self.now.field-0.raw ≤ result }
+    {
         self.0.capacity()
     }
 
-    pub fn iter(&self) -> Iter<'_, K> {
+    pub fn iter(&self) -> Iter<'_, K>
+        ensures { result ≡ specs.counted.firsts (specs.raw.entries self.now.field-0.raw) }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.0.keys()
     }
 
     #[partial]
-    pub fn drain(&mut self) -> Drain<'_, K> {
+    pub fn drain(&mut self) -> Drain<'_, K>
+        ensures entries { result ≡ specs.raw.entries self.old.field-0.raw }
+        ensures empty { specs.raw.IsEmpty self.new.field-0.raw }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.0.drain_firsts()
     }
 
@@ -128,13 +137,28 @@ impl<K, S> HashSet<K, S> {
 }
 
 impl<K: Drop, S> HashSet<K, S> {
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self)
+        ensures { specs.raw.IsEmpty self.new.field-0.raw }
+        ensures drops {
+            specs.vec.All (specs.raw.entries self.old.field-0.raw) (λ entry. K-Drop.dropped entry.0)
+        }
+    {
         self.0.clear();
     }
 
     #[partial]
-    pub fn retain<F: FnMut(&K) -> bool + Unconditional + Drop>(&mut self, mut keep: F) {
-        self.0.retain(|key: &K, _: &mut ()| keep(key));
+    pub fn retain<F: FnMut(&K) -> bool + Unconditional + Drop>(&mut self, mut keep: F)
+        ensures {
+            specs.visiting.InAnyOrder (specs.vec.Retains F-FnMut.post keep)
+              (specs.counted.firsts (specs.raw.entries self.old.field-0.raw))
+                (specs.counted.firsts (specs.raw.entries self.new.field-0.raw))
+        }
+    {
+        self.0.retain(move |key: &K, _value: &mut ()| -> bool
+            ensures { F-FnMut.post keep key result after.keep }
+        {
+            keep(key)
+        });
     }
 
     #[partial]
@@ -297,6 +321,10 @@ impl<K, S: Drop> IntoIterator for HashSet<K, S> {
     type Item = K;
     type IntoIter = IntoIter<K>;
 
+    ghost into_iter_gives = {
+        λ set made. (made ≡ specs.raw.entries set.field-0.raw) × length made < 2 ^ 64
+    };
+
     fn into_iter(self) -> IntoIter<K> {
         let HashSet(map) = self;
         map.into_firsts()
@@ -306,6 +334,12 @@ impl<K, S: Drop> IntoIterator for HashSet<K, S> {
 impl<'a, K, S> IntoIterator for &'a HashSet<K, S> {
     type Item = &'a K;
     type IntoIter = Iter<'a, K>;
+
+    ghost into_iter_gives = {
+        λ set made.
+          (made ≡ specs.counted.firsts (specs.raw.entries set.now.field-0.raw))
+            × length made < 2 ^ 64
+    };
 
     fn into_iter(self) -> Iter<'a, K> {
         self.iter()

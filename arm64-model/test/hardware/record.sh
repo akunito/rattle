@@ -13,7 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 cut -f1-7 cases.tsv > "$work/inputs"
-digest=ea9b7ff0f2d7b219bdd811db96885736eac5c5b6262e7c3fc6c0cd76cacd972d
+digest=efac6d8607d61ea99880d6eec398d44c7f4ee7fda4a345af7d94649eb9bd526d
 (cd "$work" && printf '%s  inputs\n' "$digest" | sha256sum -c -)
 
 gcc -O2 -static -fno-stack-protector -Wall -Wextra -o "$work/record" record.c

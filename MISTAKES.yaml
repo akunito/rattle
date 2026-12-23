@@ -272,6 +272,9 @@ enforcement:
   - test:.github/scripts/test_functionality_checklist.py::test_the_steps_of_a_part_done_row_come_in_two_lists
   - test:.github/scripts/test_support_matrix.py::test_the_published_grid_has_a_count_in_every_cell_and_no_proof_level_codes
   - test:.github/scripts/test_support_matrix.py::test_the_site_table_stays_a_grid_on_a_phone
+  site-grid-text-over-the-next-cell:
+  - test:.github/scripts/test_site_fit.py::test_no_text_leaves_its_table_cell_at_any_width
+  - test:.github/scripts/test_site_fit.py::test_the_rules_that_let_the_text_out_are_seen
   site-grid-turned-into-cards:
   - test:.github/scripts/test_support_matrix.py::test_the_site_table_stays_a_grid_on_a_phone
   site-grid-without-the-features:
@@ -634,6 +637,10 @@ lessons:
     cause: 'After #806 the phone grid still split headers letter by letter (the generic 14px uppercase th rule overrode the small table font), and cells showed bare words and proof-level codes such as A2 instead of how far each one is. Repeated on 22 Dec 2026: a cell about one feature said only "In dev", from a list typed by hand, and browser events that had a test in a browser still said it. The fix then wrote "Roadmap" and "Works today" where a count belonged, and the owner asked for 25/150 and 152/152 there too'
     prevention: Every cell is generated with a count, "N/M features", "N/M checks" or "N/M checkpoints", from FUNCTIONALITY-CHECKLIST.yaml, so M grows as rows are added; a feature that is part done lists its done_steps and open_steps there and its cell counts those, any other feature has two standard checkpoints (three on a UI platform); what is unfinished is in development, never roadmap; proof-level codes stay in the roadmap; on a phone the whole table, headers included, scales with the screen width like a zoomed-out desktop grid
     guards: [.github/scripts/test_support_matrix.py count, code and phone tests in the repo checks job, support_matrix.py --check]
+  site-grid-text-over-the-next-cell:
+    cause: 'On a phone the counts in the UI tables on openrattle.org ran over the next cell (1,417 of 4,435 cells at 390px, 1,151 on a desktop; the owner, 24 Dec 2026). The platform columns forbade line breaks since they held one word (22 Dec), and the next day the cells became "2/3 checkpoints" with nobody looking at the page. The test for phones only searched style.css for words, so it stayed green; it had the name of a check and measured nothing'
+    prevention: A change to how the page looks is measured in a browser, not read from its style sheet. The tables use the automatic layout, where no column is narrower than its longest word, and fit.js shrinks a table that is then too wide
+    guards: [.github/scripts/test_site_fit.py loads the built page in Chrome at eight widths and measures every cell in the repo checks job]
   site-grid-turned-into-cards:
     cause: 'To keep words whole on phones, the support tables on openrattle.org were turned into stacked cards below 900px (4f1e8b281); the owner wants the row-and-column grid, like a spreadsheet, at every width, with small text on phones being fine. Repeated on 22 Dec 2026: each grid was split into two-column tables below 960px and in the README to make the text bigger, which read as bullet lists, and the test was rewritten to demand the split'
     prevention: Keep table.support a grid at every width; on narrow screens shrink the text and padding, never change the table's display, hide its header, or split a grid into several tables; the README gets one drawing per table (readme-table-scrolls-sideways)
