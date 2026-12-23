@@ -11,6 +11,7 @@ or no failure at all fails the control. The checkout is never touched.
     stack/controls.py            # every control
     stack/controls.py http json  # only those crates' controls
     stack/controls.py --shard 2/3  # the second of three parts, which together are all
+    stack/controls.py --list ws  # names the controls, one on each line, and runs none
 
 A control rebuilds only the crates its change can reach. The clean crates
 are built once, and each control takes them from there (test.sh explains how).
@@ -11944,6 +11945,9 @@ def shard(controls, part, parts):
 def main():
     args = sys.argv[1:]
     part, parts = 1, 1
+    listing = "--list" in args
+    if listing:
+        args.remove("--list")
     if "--shard" in args:
         # A bad value stops the run: a part that is never run must not pass.
         at = args.index("--shard")
@@ -11960,6 +11964,10 @@ def main():
             return 2
     wanted = set(args)
     controls = [c for c in CONTROLS if not wanted or c[0] in wanted]
+    if listing:
+        for control in sorted(controls, key=lambda c: c[0]):  # (each crate's in the order of its rows)
+            print(control)
+        return 0
     # (tests ignored on this system: see each test's cfg_attr; a control still runs
     # where only a "?name" is ignored, as its other tests watch it)
     controls = [c for c in controls if not IGNORED.get(sys.platform, set()).intersection(must_fail(c))]
