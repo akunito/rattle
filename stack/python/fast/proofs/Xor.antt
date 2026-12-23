@@ -1,0 +1,92 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The goals of `fast_xor_into`: its loop goes over both slices at once, one byte at a time.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Xor {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.fast.crate.needs {𝓁} as needs
+from Rattle.fast.specs use xor
+from native.List use length, length-append, length-eq-zero_iff
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- One more byte at the end of two lists of one length: its exclusive-or is at the end of theirs.
+pub xor-snoc : (a b : List ℕ) (x y : ℕ)
+    → length a ≡ length b
+    → xor (a ++ [ x ]) (b ++ [ y ]) ≡ xor a b ++ [ bit_xor x y ]
+unfolding xor
+xor-snoc [] [] x y _ = refl
+xor-snoc (p ∷ a) (q ∷ b) x y same = ap (λ l. bit_xor p q ∷ l) (xor-snoc a b x y (omega same))
+xor-snoc [] (q ∷ b) x y same = absurd (omega same)
+xor-snoc (p ∷ a) [] x y same = absurd (omega same)
+
+-- One more byte of `out`, changed with the byte of `other` beside it.
+pub fast_xor_into-loop-byte-preserved : needs.fast_xor_into-loop-byte-preserved-goal
+fast_xor_into-loop-byte-preserved known =
+    let step = rw known.in-Some-next.is at known.next-2.ensures.value in
+    let inv = known.loop-byte.invariant in
+    let x = known.in-Some-next.field-0 in
+    let after = known.borrow-next-2.new in
+    let left = step.0.lower in
+    let right = step.1.lower in
+    let done = inv.0 in
+    let used = inv.1 in
+    let a = x.0.old in
+    let b = x.1.now in
+    let longer_done = length-append done [ a ] in
+    let longer_used = length-append used [ b ] in
+    (done ++ [ a ], used ++ [ b ],
+      inv.2 ∙ ap (λ l. done ++ l) left.0 ∙ sym (append_assoc done [ a ] after.left.rest.old),
+      inv.3 ∙ ap (λ l. used ++ l) right ∙ sym (append_assoc used [ b ] after.right),
+      omega (longer_done, longer_used, inv.4),
+      inv.5
+      ∙ ap (λ l. xor done used ++ l) (left.1 ∙ ap (λ v. v ∷ after.left.rest.new) known.end-byte)
+      ∙ sym (append_assoc (xor done used) [ bit_xor a b ] after.left.rest.new)
+      ∙ ap (λ l. l ++ after.left.rest.new) (sym (xor-snoc done used a b inv.4)))
+
+-- The loop ends with every byte of both slices read, since their lengths are the same.
+pub fast_xor_into-returns-clause-same_length : needs.fast_xor_into-returns-clause-same_length-goal
+fast_xor_into-returns-clause-same_length known same =
+    let T = known.args.out.old in
+    let K = known.args.other.now in
+    let inner = known.loop-byte.invariant in
+    let start = known.zip.result in
+    let it = known.loop-byte.byte-iterator in
+    let step = rw known.in-None.is at known.next-2.ensures.value in
+    let lends = known.iter_mut.ensures.value in
+    let left-is : start.left ≡ known.iter_mut.result = known.zip.ensures.left in
+    let start-old : start.left.rest.old ≡ T = ap (λ l. l.rest.old) left-is ∙ ap (λ r. r.old) lends.0 in
+    let start-new : start.left.rest.new ≡ known.borrow-iter_mut.new =
+      ap (λ l. l.rest.new) left-is ∙ ap (λ r. r.new) lends.0 in
+    let start-right : start.right ≡ K = known.zip.ensures.right ∙ known.iter.ensures.value in
+    let len-t : length T ≡ length inner.0 + length it.left.rest.old =
+      ap length (sym start-old ∙ inner.2) ∙ length-append inner.0 it.left.rest.old in
+    let len-k : length K ≡ length inner.1 + length it.right =
+      ap length (sym start-right ∙ inner.3) ∙ length-append inner.1 it.right in
+    let ends : (it.left.rest.old ≡ []) × (it.left.rest.new ≡ []) × (it.right ≡ []) =
+      elim step [
+        | inl ended ↦
+            let read = ended.0.lower in
+            let no-old : it.left.rest.old ≡ [] = read.0.0 in
+            let short : length it.right ≡ 0 = omega (len-t, len-k, inner.4, same, ap length no-old) in
+            (no-old, read.1.0, (length-eq-zero_iff it.right).0 short)
+        | inr ended ↦
+            let more = ended.1.lower in
+            let no-key : it.right ≡ [] = ended.2.lower.0 in
+            absurd (omega (len-t, len-k, inner.4, same, ap length no-key, ap length more.0))
+      ] in
+    let done : inner.0 ≡ T =
+      sym (append-nil _) ∙ ap (λ l. inner.0 ++ l) (sym ends.0) ∙ sym inner.2 ∙ start-old in
+    let used : inner.1 ≡ K =
+      sym (append-nil _) ∙ ap (λ l. inner.1 ++ l) (sym ends.2) ∙ sym inner.3 ∙ start-right in
+    (refl,
+      sym start-new
+      ∙ inner.5
+      ∙ ap (λ l. xor inner.0 inner.1 ++ l) ends.1
+      ∙ append-nil _
+      ∙ ap (λ l. xor l inner.1) done
+      ∙ ap (λ l. xor T l) used)

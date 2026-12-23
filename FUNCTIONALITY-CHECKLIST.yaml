@@ -2053,9 +2053,9 @@ rows:
     rust: "PyO3, maturin"
     openrattle: "No"
     issue: 302
-    reason: "Designed in rfcs/0075-python-interop.md; needs repr(C)."
-    done_steps: [the written design]
-    open_steps: [C layout for structs, an extension module, a wheel]
+    reason: "stack/python has an example module and makes its wheel, for x86-64 Linux; its C binding is written by hand."
+    done_steps: [the written design, C layout for structs, an example extension module, a wheel that pip installs offline]
+    open_steps: [a generator for the C binding, manylinux wheels, other platforms]
   - id: python-pytorch-ops
     area: compute
     feature: "PyTorch operators written in Rattle (torch.library)"

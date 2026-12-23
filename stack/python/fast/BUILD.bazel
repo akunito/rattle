@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The proof of the example module's functions. `bazel build //:fast` in stack/python/fast checks it.
+rattle_library(
+    name = "fast",
+    srcs = ["src/lib.rt"],
+    root = "src/lib.rt",
+    deps = ["@rattle//library/std"],
+)

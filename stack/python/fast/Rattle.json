@@ -1,0 +1,15 @@
+{
+  "name": "fast",
+  "version": "0.1.0",
+  "crates": {
+    "fast": {
+      "path": ".",
+      "deps": [
+        "std"
+      ],
+      "crate-type": [
+        "staticlib"
+      ]
+    }
+  }
+}

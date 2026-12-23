@@ -1,0 +1,16 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+[project]
+name = "rattle-fast-example"
+version = "0.1.0"
+description = "An example: two functions written in Rattle, as a Python module"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+
+# Read by wheel.py: the crate of Rattle.json, the module that Python imports, and its C binding.
+[tool.rattle]
+crate = "fast"
+module = "fast"
+binding = "binding.c"

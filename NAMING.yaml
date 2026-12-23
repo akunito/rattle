@@ -69,6 +69,7 @@ words:
   - {"word": "primitives", "meaning": "Basic building blocks"}
   - {"word": "proofs", "meaning": "Proofs"}
   - {"word": "pwa", "meaning": "Progressive web app"}
+  - {"word": "python", "meaning": "Python, the language that loads the modules"}
   - {"word": "rattle", "meaning": "Rattle, the language"}
   - {"word": "redis", "meaning": "The Redis key-value server, and clients for its protocol"}
   - {"word": "rpc", "meaning": "Remote procedure calls"}

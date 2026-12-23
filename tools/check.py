@@ -151,6 +151,8 @@ def stack_steps(files):
     if scope["stack_controls"] == "true":
         steps.append(Step("planted stack bugs are caught", PY + ["stack/controls.py", *crates], missing=rustc or bash))
     steps.append(Step("cargo rattle", PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests"], missing=rustc))
+    steps.append(Step("Python wheels", PY + ["-m", "unittest", "discover", "-s", "stack/python/tests"],
+                      missing=None if sys.version_info >= (3, 11) else "wheel.py needs Python 3.11 or later"))
     for test in ("ui-web/test.py", "ui-web/test_lazy.py", "ui-web/test_stream.py", "ui-web/test_work.py",
                  "ui-web/test_motion.py", "ui-web/test_print.py", "ui-web/test_share.py",
                  "ui-primitives/test_touch.py", "ui-primitives/test_rtl.py", "app/test.py"):

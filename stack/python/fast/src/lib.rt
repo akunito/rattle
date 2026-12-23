@@ -1,0 +1,77 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The functions of the example module `fast`. C calls them (binding.c), so each has no `requires`, never
+//! panics, always returns, and says by its result what was wrong with its arguments: RFC 0075, section 1.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::ffi::c_int;
+
+/// The arguments were right.
+pub const DONE: c_int = 0;
+/// Two lengths differ.
+pub const LENGTHS_DIFFER: c_int = 1;
+/// There was no value to work on.
+pub const EMPTY: c_int = 1;
+/// One of the values is not a number.
+pub const NOT_A_NUMBER: c_int = 2;
+
+/// Changes each byte of `out` to its exclusive-or with the byte of `other` at the same place.
+#[unsafe(no_mangle)]
+pub extern "C" fn fast_xor_into(out: &mut [u8], other: &[u8]) -> c_int
+    ensures same_length {
+        length out.old ≡ length other.now → (result ≡ 0) × (out.new ≡ specs.xor out.old other.now)
+    }
+    ensures lengths_differ { length out.old ≢ length other.now → (result ≡ 1) × (out.new ≡ out.old) }
+{
+    if out.len() != other.len() {
+        return LENGTHS_DIFFER;
+    }
+    for (byte, key) in out.iter_mut().zip(other.iter()) {
+        *byte ^= *key;
+    }
+    DONE
+}
+
+/// What `fast_summarize` finds. C sees the same struct, and binding.c checks its size and offsets.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Summary {
+    pub count: u64,
+    pub least: f64,
+    pub greatest: f64,
+    /// The sum from the first value to the last, rounded after each addition.
+    pub total: f64,
+}
+
+/// Writes the number of `values`, the least, the greatest and their sum.
+#[unsafe(no_mangle)]
+pub extern "C" fn fast_summarize(values: &[f64], out: &mut Summary) -> c_int
+    ensures counted { result ≡ 0 → out.new.count ≡ length values.now }
+    ensures empty { length values.now ≡ 0 → result ≡ 1 }
+    ensures refused { result ≢ 0 → out.new ≡ out.old }
+{
+    if values.is_empty() {
+        return EMPTY;
+    }
+    let mut least = values[0];
+    let mut greatest = values[0];
+    let mut total = 0.0;
+    for value in values {
+        let value = *value;
+        if value.is_nan() {
+            return NOT_A_NUMBER;
+        }
+        if value < least {
+            least = value;
+        }
+        if value > greatest {
+            greatest = value;
+        }
+        total += value;
+    }
+    *out = Summary { count: values.len() as u64, least, greatest, total };
+    DONE
+}

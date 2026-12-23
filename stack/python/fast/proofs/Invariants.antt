@@ -1,0 +1,25 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.fast.crate.given use fast_xor_into-given
+from Rattle.fast.specs use xor
+from native.List use length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub fast_xor_into {𝓁} : fast_xor_into-given {𝓁, _}
+fast_xor_into = record {
+  -- The bytes of `out` so far, changed with those of `other`.
+  loop-byte = λ now.
+      let it = now.byte-iterator in
+      let start = now.byte-iterator-initial in
+      (done : List ℕ) × (used : List ℕ)
+      × (start.left.rest.old ≡ done ++ it.left.rest.old)
+      × (start.right ≡ used ++ it.right)
+      × (length done ≡ length used)
+      × (start.left.rest.new ≡ xor done used ++ it.left.rest.new);
+}

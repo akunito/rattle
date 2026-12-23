@@ -25,6 +25,7 @@ on:
       - "rattle/tests/windows/std/compare.py"
       - "rattle/tests/unproved/*.sh"
       - "stack/cargo-rattle/tests/real_compiler.py"
+      - "stack/python/**"
   workflow_dispatch:
 
 permissions:
@@ -144,3 +145,16 @@ jobs:
           set -o pipefail
           python3 -B stack/cargo-rattle/tests/real_compiler.py rattle/build/rattle "$RUNNER_TEMP/cargo-rattle" | tee cargo-rattle.txt
           { echo; echo "cargo rattle, $(tail -n 1 cargo-rattle.txt)."; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ !cancelled() && steps.compiler_state.outcome == 'success' && steps.compiler_state.outputs.cold != 'true' }}
+        with:
+          python-version: "3.13" # with its headers, for the binding
+      # The step above made the compiler package.
+      - name: Load a module written in Rattle into Python
+        if: ${{ !cancelled() && steps.compiler_state.outcome == 'success' && steps.compiler_state.outputs.cold != 'true' }}
+        env:
+          RATTLE_COMPILER: ${{ runner.temp }}/cargo-rattle/package
+        run: |
+          set -o pipefail
+          python3 -B stack/python/tests/test_wheel.py -v RealWheel 2>&1 | tee wheel.txt
+          { echo; echo "Python wheel: $(tail -n 1 wheel.txt)."; } >> "$GITHUB_STEP_SUMMARY"

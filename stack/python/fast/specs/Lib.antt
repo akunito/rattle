@@ -1,0 +1,12 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What src/lib.rt computes, over lists of bytes below 256.
+
+from Prim.Native.Nat use bit_xor, ℕ
+from std.List use List, [], ◌∷◌
+
+-- The exclusive-or of two lists of one length, byte by byte.
+abbrev pub xor : List ℕ → List ℕ → List ℕ
+xor (a ∷ rest_a) (b ∷ rest_b) = bit_xor a b ∷ xor rest_a rest_b
+xor _ _ = []
