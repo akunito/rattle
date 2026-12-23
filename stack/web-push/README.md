@@ -35,7 +35,7 @@ match sender.send(&subscription, &Message { text: &text, keep: 3600, ..Message::
 - **Not a list of subscriptions.** Keep them with the account that is signed in, limit how many one account may have, and delete what is `Gone`.
 - **Not a queue.** `send` waits for the answer and tries once. Send from a background task, not while a person waits.
 - **Not secret about everything.** The push service sees when a message is sent, how long it is, its topic and its urgency. Do not write a password or a code into one: it is shown on a locked screen.
-- **Not for every push service yet.** `client` speaks TLS 1.3 with ChaCha20-Poly1305 only, so a service without it cannot be reached.
+- **Not for every push service yet.** `client` speaks TLS 1.3 only, with ChaCha20-Poly1305 or AES-128-GCM, so a service that has neither cannot be reached.
 - **Not for apps outside a browser.** A phone's own push system for native apps is another thing.
 - **Tested, not proved, and with no outside review.** No real push service has been called.
 
