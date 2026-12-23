@@ -126,10 +126,19 @@ CONTROLS = [
     # A gate whose branch lost its pull request runs on.
     (Q, '.split("@")[0] not in BRANCH_GATES:', '.split("@")[0]:',
      "test_ci_queue", "test_a_branch_without_an_open_pull_request_runs_nothing"),
-    # A cancelled run of main counts as the newest verdict.
-    (Q, 'if not on_main(run, repo) or run.get("conclusion") in ("cancelled", "skipped"):',
-        'if not on_main(run, repo):',
-     "test_ci_queue", "test_cancelled_runs_tested_nothing"),
+    # A push to main is judged from a commit whose run was red, so what broke there is not run again.
+    (Q, 'return sha if said == "green" else None', 'return sha',
+     "test_ci_queue", ("test_the_newest_finished_run_decides", "test_only_runs_of_main_in_this_repo_count",
+                       "test_passed_base_and_the_merge_bot_agree")),
+    # A lesson's guard is a workflow file that exists, whatever step went from it.
+    ("scripts/mistakes.py", "return None if name in named else", "return None if named else",
+     "test_mistakes", "test_a_workflow_ref_names_a_step_or_a_job_that_is_there"),
+    # The merge bot looks at a pull request's own tree, not at what the merge would make.
+    ("scripts/automerge_bot.py", 'tree = G.merge_result("origin/main", head, ROOT)', 'tree = head',
+     "test_automerge_bot", "test_two_changes_that_only_break_together_are_held"),
+    # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
+    ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
+     "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
     # The sweep force-cancels every run it cancelled, runs of main included.
     (Q, "forced = {run_id for run_id, _, force in todo if force is True}",
         "forced = {run_id for run_id, _, _ in todo}",
