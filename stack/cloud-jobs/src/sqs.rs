@@ -37,6 +37,8 @@ pub enum Error {
     BadQueue(&'static str),
     /// The queue would not take this job. Says why. Nothing was sent.
     BadJob(&'static str),
+    /// The role of this container gave no keys. Nothing was sent.
+    Role(object_store::role::Error),
     /// The queue refused: the status, and its word for it if there is one.
     Service(u16, String),
     /// No answer. A job may have been sent.
@@ -51,6 +53,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::BadQueue(why) | Error::BadJob(why) => f.write_str(why),
+            Error::Role(error) => error.fmt(f),
             Error::Service(status, word) => write!(f, "the queue answered {status} {word}"),
             Error::Connection(error) => write!(f, "no answer: {error:?}"),
             Error::Unreadable => f.write_str("the answer cannot be read"),
@@ -65,6 +68,7 @@ impl From<aws::Error> for Error {
     fn from(error: aws::Error) -> Error {
         match error {
             aws::Error::BadAddress(why) | aws::Error::BadKey(why) => Error::BadQueue(why),
+            aws::Error::Role(error) => Error::Role(error),
             aws::Error::Refused(status, word) => Error::Service(status, word),
             aws::Error::Connection(error) => Error::Connection(error),
             aws::Error::Unreadable => Error::Unreadable,

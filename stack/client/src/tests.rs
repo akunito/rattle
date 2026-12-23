@@ -56,6 +56,16 @@ fn urls_split_into_host_port_and_target() {
 }
 
 #[test]
+fn only_tls_and_this_machine_are_private() {
+    for private in ["https://example.org/", "https://192.0.2.1/", "http://localhost/", "http://LocalHost:81/", "http://127.0.0.1/", "http://127.8.8.8/", "http://[::1]:81/"] {
+        assert!(url(private).is_private(), "{private}");
+    }
+    for open in ["http://example.org/", "http://localhost.example.org/", "http://127.0.0.1.example.org/", "http://notlocalhost/", "http://192.168.0.1/", "http://0.0.0.0/", "http://[::]/", "http://[::ffff:192.0.2.1]/"] {
+        assert!(!url(open).is_private(), "{open}");
+    }
+}
+
+#[test]
 fn urls_that_are_not_http_or_https_are_refused() {
     let bad = [
         "ftp://example.com/",
