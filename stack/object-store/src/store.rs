@@ -20,7 +20,7 @@
 
 use crate::encode::{encode_path, encode_query, encode_segment};
 use crate::error::{Error, ServerError};
-use crate::sigv4::{self, Credentials, Date};
+use crate::sigv4::{self, Credentials, Date, Header};
 use client::request::Request;
 use client::url::Url;
 use client::{Options, Response, Roots};
@@ -141,19 +141,20 @@ impl Store {
         &self,
         method: &str,
         path: &str,
+        headers: &[Header],
         body: &[u8],
         date: &Date,
     ) -> Result<Response, Error> {
         check_date(date)?;
         let (url_text, authority) = self.parse_url(path)?;
         let credentials = self.config.credentials.current().map_err(Error::Keys)?;
-        let token = credentials.token_header();
+        let headers: Vec<Header> = headers.iter().cloned().chain(credentials.token_header()).collect();
         let signed = sigv4::sign(
             &credentials,
             method,
             path,
             "",
-            token.as_slice(),
+            &headers,
             body,
             date,
             &self.config.region,
@@ -167,11 +168,12 @@ impl Store {
             .header("x-amz-content-sha256", &signed.content_sha256)
             .map_err(|_| Error::BadHeader("x-amz-content-sha256"))?
             .header("Authorization", &signed.authorization)
-            .map_err(|_| Error::BadHeader("Authorization"))?;
-        if let Some(token) = &token {
-            request = request.header(&token.name, &token.value).map_err(|_| Error::BadHeader("x-amz-security-token"))?;
+            .map_err(|_| Error::BadHeader("Authorization"))?
+            .body(body);
+        for header in &headers {
+            request = request.header(&header.name, &header.value).map_err(|_| Error::BadHeader("a name that is not one to set"))?;
         }
-        let response = client::send(&request.body(body), &self.options).map_err(|e| match e {
+        let response = client::send(&request, &self.options).map_err(|e| match e {
             client::Error::BadUrl(_) => Error::Client("the URL is not valid"),
             client::Error::BadRequest(_) => Error::Client("the request is not valid"),
             client::Error::Connect(_) => Error::Client("could not connect"),
@@ -191,17 +193,28 @@ impl Store {
     /// GET an object. Returns the body.
     pub fn get(&self, key: &str, date: &Date) -> Result<Vec<u8>, Error> {
         let path = self.object_path(key)?;
-        let response = self.send_signed("GET", &path, b"", date)?;
+        let response = self.send_signed("GET", &path, &[], b"", date)?;
         Ok(response.body)
     }
 
     /// PUT an object. `body` is the object content.
     pub fn put(&self, key: &str, body: &[u8], date: &Date) -> Result<(), Error> {
+        self.put_with(key, body, &[], date)
+    }
+
+    /// PUT an object with `headers` that the store keeps and sends with the
+    /// object, such as `Content-Type`, `Cache-Control` or `x-amz-meta-note`.
+    /// Each is signed. One that this client writes itself, one named twice,
+    /// and a value that a server could read as another one (a control byte, a
+    /// byte outside ASCII, two spaces in a row) are refused before anything is
+    /// sent.
+    pub fn put_with(&self, key: &str, body: &[u8], headers: &[Header], date: &Date) -> Result<(), Error> {
+        let headers = checked_headers(headers)?;
         if body.len() > MAX_BODY {
             return Err(Error::TooLarge("the object body"));
         }
         let path = self.object_path(key)?;
-        self.send_signed("PUT", &path, body, date)?;
+        self.send_signed("PUT", &path, &headers, body, date)?;
         Ok(())
     }
 
@@ -209,14 +222,14 @@ impl Store {
     /// `ETag`).
     pub fn head(&self, key: &str, date: &Date) -> Result<Vec<(String, String)>, Error> {
         let path = self.object_path(key)?;
-        let response = self.send_signed("HEAD", &path, b"", date)?;
+        let response = self.send_signed("HEAD", &path, &[], b"", date)?;
         Ok(response.headers)
     }
 
     /// DELETE an object.
     pub fn delete(&self, key: &str, date: &Date) -> Result<(), Error> {
         let path = self.object_path(key)?;
-        self.send_signed("DELETE", &path, b"", date)?;
+        self.send_signed("DELETE", &path, &[], b"", date)?;
         Ok(())
     }
 
@@ -245,6 +258,26 @@ impl Store {
         let query = encode_query(&params);
         Ok(format!("{url}?{query}"))
     }
+}
+
+/// The headers as they are signed and sent: names in lower case, values trimmed.
+fn checked_headers(headers: &[Header]) -> Result<Vec<Header>, Error> {
+    let mut checked: Vec<Header> = Vec::with_capacity(headers.len());
+    for header in headers {
+        let header = Header::new(&header.name, &header.value);
+        if ["authorization", "x-amz-date", "x-amz-content-sha256", "x-amz-security-token"].contains(&header.name.as_str()) {
+            return Err(Error::BadHeader("a name that is not one to set"));
+        }
+        if checked.iter().any(|other| other.name == header.name) {
+            return Err(Error::BadHeader("a name that is there twice"));
+        }
+        // SigV4 signs a run of spaces as one space, so two could be signed as another value than the one sent.
+        if !header.value.bytes().all(|b| (b' '..=b'~').contains(&b)) || header.value.contains("  ") {
+            return Err(Error::BadHeader("a value that is not plain ASCII with single spaces"));
+        }
+        checked.push(header);
+    }
+    Ok(checked)
 }
 
 /// Refuses a date that does not exist, before it is signed and sent.
