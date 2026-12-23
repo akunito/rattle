@@ -97,6 +97,9 @@ stack/test.sh ui-web
 python3 -B stack/controls.py ui-web
 python3 -B stack/ui-web/test.py
 python3 -B stack/ui-web/test_lazy.py
+python3 -B stack/ui-web/test_work.py
+python3 -B stack/ui-web/test_motion.py
+python3 -B stack/ui-web/test_print.py
 ```
 
 The [native tests](src/tests.rs) check both frame shapes, dispatch and teardown.
@@ -238,6 +241,105 @@ Android shows notifications only through a service worker, which this does not
 have, so `show` answers `Failed` there. [The device example](examples/device.rs)
 has a button for each call. `test.py` runs it against stand-ins for the two
 browser objects.
+
+## Print
+
+`print::page("printed")` opens the browser's print dialog after the event, so
+the paper has what the handler changed. `print::part("printed", "bill")`
+prints only the element with the id `bill`: from its place in the page, with
+its styles, on as many sheets as it needs, also if it scrolls in a frame on
+the screen. `js::Answer::read` gives `Done` when the dialog is closed; a
+browser does not say whether the person printed. It gives `Failed` if the
+page has no such part.
+
+How the paper looks stays with your `@media print` styles. A frame that
+scrolls inside the part is not opened. Text that stands directly in an
+element around the part leaves an empty line. A page in a sandboxed frame
+without `allow-modals` cannot print, and gets no answer.
+[The print example](examples/print.rs) does both. `test_print.py` checks the
+sheets that Chrome or Chromium makes.
+
+## Share and vibrate
+
+```rust
+use ui_web::share::{self, Shared};
+use ui_web::vibrate;
+
+share::share("shared", &Shared { title: Some("News"), url: Some("/news"), ..Shared::default() })?;
+vibrate::pattern("shaken", &[200, 100, 200])?; // moves, rests, moves; in milliseconds
+```
+
+`share` opens the system's share sheet; call it from a click, or the browser
+refuses. `share::Outcome::read` says what became of it: `Shared`,
+`Dismissed`, `Refused`, `Failed` with a reason, or `Unsupported` in a
+browser with no share sheet, where a button that copies the link does the
+job. Files cannot be shared yet.
+
+`vibrate::Outcome::read` gives `Accepted`, `Refused` (until the person has
+touched the page) or `Unsupported`. A computer with no motor may well say
+`Accepted`, so never tell something by vibration alone.
+`vibrate::stop("shaken")` ends a pattern.
+[The share example](examples/share.rs) does both; `test_share.py` tries each
+answer in Chrome or Chromium.
+
+## Heavy work in a browser worker
+
+A handler that computes for a second holds up typing, scrolling and
+animations for that second. [`workers`](src/workers.rs) runs a function off the
+page's thread instead. Listen with `data-on-<channel>`:
+
+```rust,ignore
+fn count_words(text: &str) -> String { /* ... */ }
+
+workers::start("words", count_words, &text)?;
+// Later, in on_event for the channel:
+match Outcome::read(detail) {
+    Some(Outcome::Done(count)) => state.count = count,
+    Some(Outcome::Cancelled | Outcome::Failed(_)) | None => {}
+}
+```
+
+The page hands its compiled module to [`work.js`](work.js):
+
+```js
+import {mount} from "./ui.js";
+import {workers} from "./work.js";
+const module = await WebAssembly.compileStreaming(fetch("app.wasm"));
+mount(host, new WebAssembly.Instance(module).exports, {work: workers(module)});
+```
+
+The function takes text and gives text, JSON for instance. It runs in an
+instance of its own with its own memory: it sees no signal, no DOM and no
+`static` the page has set. A panic there is a `Failed` answer and the page goes on.
+`cancel` ends the work at any point. New work on the same channel, or the end of the
+app, ends it without an answer. Each start makes a worker and an instance, which takes
+some milliseconds, so keep short work on the page. A Content Security
+Policy needs `worker-src blob:`. [The heavy example](examples/heavy.rs) runs the
+same function both ways. `test_work.py` checks in Chrome or Chromium that the page
+draws a frame at least every 50 ms during two seconds of work.
+
+## Move things from code
+
+`frames::start("frame")` sends one event before each time the browser
+draws, and `frames::read` turns it into the `Frame` that a
+`ui_state::motion::Motion` takes. What the app shows for it is on the screen
+in that same frame. Stop the frames when nothing moves:
+
+```rust
+if let Some(frame) = frames::read(detail)
+    && !state.place.advance(frame)
+{
+    frames::stop("frame")?;
+}
+```
+
+Each frame also says whether the person asks for less motion
+(`prefers-reduced-motion`), and then the motion ends at once, also in the
+middle of its way. Each frame runs the handler and draws the view again, so
+a change that needs no code, such as a fade on hover, is better a CSS
+transition. [The motion example](examples/motion.rs) moves a box by a spring
+and shakes it by keyframes. `test_motion.py` checks in Chrome or Chromium
+what is drawn in each frame.
 
 ## Log to the console
 

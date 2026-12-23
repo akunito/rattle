@@ -14,6 +14,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | `src/i18n.rs` | Pure translation catalogs: locale selection, fallback, message-key fallback and value interpolation |
 | `src/i18n/plural.rs` | Plural forms: which of a language's forms goes with a number, and the message for it |
 | `src/i18n/choose.rs` | The catalog's locale for a user's list of languages |
+| `src/i18n/direction.rs` | `TextDirection`: whether a locale is written from left to right or from right to left |
 | `src/format.rs` | Formatter: lays out every `markup!` in a Rust file, leaving what it cannot read as written |
 | `src/lint.rs` | Hook rules and server-only references: reports unsafe hook calls and calls to server-marked functions from unmarked callers |
 | `src/main.rs` | The `ui` command: HTML to `markup!` (default), `ui fmt` (format a Rust file) and `ui lint FILE...` (hook and server-only rules) |
@@ -46,6 +47,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | Every language's plural forms agree with another implementation of CLDR's rules, for whole and decimal numbers | `plural::every_language_agrees_with_the_reference_on_every_number` |
 | A count's message has the form of its language, or else that language's `other`, before the fallback locale is asked | `plural::a_catalog_finds_the_form_that_the_language_uses` |
 | A user gets the first of their languages that the catalog has | `plural::a_user_gets_the_first_of_their_languages_that_the_catalog_has` |
+| A locale's direction comes from its script, or else its language, and never from its settings | `direction::a_locale_runs_by_its_script_and_else_by_its_language`, `direction::settings_in_a_locale_are_no_script` |
 | Unknown tags, bad or repeated attributes, unknown entities, stray and unclosed tags are flagged; the rest is kept | `html::unsupported_parts_are_flagged_and_the_rest_is_kept` |
 | A messy file formats to the frozen expected layout | `format::golden_files_format_to_their_expected_layout` |
 | The editor extension formats and translates with the real `ui` program, and leaves a file alone that changed meanwhile | `editor::the_extension_formats_and_translates_with_the_real_program` |
@@ -423,6 +425,26 @@ the page shows. The forms are for counts, not for "1st, 2nd". `choose` takes
 the user's languages with the best first, as a browser's
 `navigator.languages` has them. In a browser,
 [`ui_web::languages()`](../ui-web/README.md#the-users-languages) gives that list.
+
+### Right to left
+
+`TextDirection::of` says which way a locale is written, for the `dir`
+attribute of the page or of a part in another language:
+
+```rust
+use ui::i18n::TextDirection;
+
+assert_eq!(TextDirection::of("ar-EG").as_str(), "rtl");
+assert_eq!(TextDirection::of("ur-Latn").as_str(), "ltr");
+```
+
+With `dir` set, the browser puts lines, rows and columns the other way round.
+In the stylesheet, name sides by the text and not by the screen:
+`margin-inline-start`, `inset-inline-end`, `text-align: start`. A language
+that is written in several scripts, such as Punjabi, needs the script in its
+locale (`pa-Arab`) unless it is the usual one.
+[ui-primitives](../ui-primitives/README.md#right-to-left) shows what to do with
+arrow keys and pointers.
 
 ## Local component registry
 

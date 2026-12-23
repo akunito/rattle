@@ -302,7 +302,8 @@ function customNames(value, found) {
 // a page whose Content Security Policy forbids `unsafe-eval` cannot run them.
 // What the app logs (`ui_state::devtools::log`) goes to the console, or to
 // `log(level, source, message)` when given.
-export function mount(host, app, {hydrate, report, emit, log} = {}) {
+// `work` is `workers(module)` from `work.js`, for an app with heavy work.
+export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
     if (active.has(host) || active.has(app)) throw new Error("already mounted");
     const encoder = new TextEncoder();
     const decoder = new TextDecoder("utf-8", {fatal: true});
@@ -528,6 +529,10 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
         const channel = {
             signal: end.signal,
             send: message => answer({message: message ?? null}),
+            work(index, input) {
+                if (!work) throw new Error("mount was given no `work`");
+                return work(index, input, end.signal);
+            },
             get onmessage() { return receive; },
             set onmessage(handler) {
                 receive = handler;
