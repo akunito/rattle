@@ -2463,7 +2463,7 @@ CONTROLS = [
     ("deploy", "deploy/src/cloudflare.rs",
      "size.1 >= app.memory_mb",
      "size.1 > app.memory_mb",
-     "cloudflare_gets_the_smallest_size_that_has_the_memory"),
+     ("cloudflare_gets_the_smallest_size_that_has_the_memory", "cloudflare_gets_the_container_its_durable_object_and_the_worker")),
     ("deploy", "deploy/src/cloudflare.rs",
      "    if app.min != 0 {",
      "    if app.min > 1 {",
