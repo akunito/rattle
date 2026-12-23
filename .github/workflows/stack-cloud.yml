@@ -1,7 +1,7 @@
 # The stack's cloud lane (#70): builds the notes example's container on
 # free GitHub-hosted runners, x86-64 and arm64, and runs the smoke test
 # against it. Nothing is pushed to a registry. It also lets OpenTofu read the
-# setup that `deploy` writes for Google Cloud; that asks no cloud either.
+# setups that `deploy` writes for AWS and Google Cloud; that asks no cloud either.
 name: stack cloud
 
 on:
@@ -69,7 +69,7 @@ jobs:
           echo "$PWD" >> "$GITHUB_PATH"
       - name: Build the program that writes them, and test it
         run: STACK_OUT="$RUNNER_TEMP/out" stack/test.sh deploy
-      - name: OpenTofu reads the setup for Google Cloud
+      - name: OpenTofu reads the setups for AWS and Google Cloud
         run: stack/deploy/validate.sh "$RUNNER_TEMP/out/deploy"
 
   container:

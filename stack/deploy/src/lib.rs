@@ -7,9 +7,10 @@
 //! `fly.toml` (`fly`), a Cloud Run service (`cloud_run`), an Amazon ECS
 //! template (`ecs`), an Oracle Cloud container instance
 //! (`container_instances`), a Kubernetes Deployment with its Service
-//! (`kubernetes`), and a whole setup on Google Cloud with a database and a
-//! bucket (`google_setup`). Never absorbs: building or pushing the image (`cloud/Containerfile`), calling a host's API, or
-//! secrets (the host keeps them; a file here never holds one).
+//! (`kubernetes`), and a whole setup with a database and a bucket on AWS
+//! (`aws_setup`) and on Google Cloud (`google_setup`). Never absorbs: building or pushing the image
+//! (`cloud/Containerfile`), calling a host's API, or secrets (the host keeps
+//! them; a file here never holds one).
 //!
 //! The properties it keeps, tested in `tests.rs`: each file names the
 //! app's image, port and health path, and runs it as a non-root user on a
@@ -20,12 +21,14 @@
 //! the same app always gives the same bytes.
 
 mod app;
+pub mod aws_setup;
 pub mod cloud_run;
 pub mod container_instances;
 pub mod ecs;
 pub mod fly;
 pub mod google_setup;
 pub mod kubernetes;
+mod template;
 
 pub use app::{App, DeployError};
 

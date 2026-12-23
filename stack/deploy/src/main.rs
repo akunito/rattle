@@ -1,15 +1,15 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 //! `deploy HOST NAME IMAGE`: writes the deploy file for HOST (`fly`,
-//! `cloud-run`, `ecs`, `container-instances`, `kubernetes` or `google-setup`) to
-//! standard output.
+//! `cloud-run`, `ecs`, `container-instances`, `kubernetes`, `aws-setup` or
+//! `google-setup`) to standard output.
 
-use deploy::{cloud_run, container_instances, ecs, fly, google_setup, kubernetes, App};
+use deploy::{aws_setup, cloud_run, container_instances, ecs, fly, google_setup, kubernetes, App, DeployError};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [host, name, image] = args.as_slice() else {
-        eprintln!("usage: deploy fly|cloud-run|ecs|container-instances|kubernetes|google-setup NAME IMAGE");
+        eprintln!("usage: deploy fly|cloud-run|ecs|container-instances|kubernetes|aws-setup|google-setup NAME IMAGE");
         std::process::exit(2);
     };
     let app = match App::new(name, image) {
@@ -26,18 +26,21 @@ fn main() {
         "ecs" => ecs::template_yaml(&app).expect("the default app fits"),
         "container-instances" => container_instances::instance_json(&app).expect("the default app fits"),
         "kubernetes" => kubernetes::manifest_yaml(&app),
-        // Its names are shorter than an app's may be.
-        "google-setup" => match google_setup::main_tf(&app) {
-            Ok(text) => text,
-            Err(e) => {
-                eprintln!("deploy: {e:?}");
-                std::process::exit(2);
-            }
-        },
+        // Their names are shorter than an app's may be.
+        "aws-setup" => written(aws_setup::main_tf(&app)),
+        "google-setup" => written(google_setup::main_tf(&app)),
         _ => {
             eprintln!("deploy: unknown host {host}");
             std::process::exit(2);
         }
     };
     print!("{text}");
+}
+
+/// The text, or the reason why there is none and the end of the program.
+fn written(text: Result<String, DeployError>) -> String {
+    text.unwrap_or_else(|e| {
+        eprintln!("deploy: {e:?}");
+        std::process::exit(2);
+    })
 }
