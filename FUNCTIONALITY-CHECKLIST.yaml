@@ -3595,37 +3595,57 @@ rows:
     area: frontend
     feature: "Progress bar"
     rust: "Rust UI libraries: progress component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/progress.rs]
+    test_file: stack/ui-primitives/src/tests/progress.rs
+    test_name: the_tree_has_a_named_progressbar_with_its_range_and_value
+    achieved_at: 2026-12-23
   - id: ui-spinner
     area: frontend
     feature: "Loading spinner and skeleton"
     rust: "Rust UI libraries: skeleton component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/loading.rs]
+    test_file: stack/ui-primitives/src/tests/loading.rs
+    test_name: a_skeleton_announces_loading_with_one_hidden_line_for_each
+    achieved_at: 2026-12-23
   - id: ui-avatar-badge
     area: frontend
     feature: "Avatar and badge"
     rust: "Rust UI libraries: avatar component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/avatar.rs, stack/ui-primitives/src/badge.rs]
+    test_file: stack/ui-primitives/src/tests/avatar.rs
+    test_name: an_avatar_shows_the_image_and_falls_back_to_initials_when_it_fails
+    achieved_at: 2026-12-23
   - id: ui-breadcrumb
     area: frontend
     feature: "Breadcrumb"
     rust: "Rust UI libraries: breadcrumb component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/breadcrumb.rs]
+    test_file: stack/ui-primitives/src/tests/breadcrumb.rs
+    test_name: the_tree_is_a_named_navigation_with_the_current_page_last
+    achieved_at: 2026-12-23
   - id: ui-pagination
     area: frontend
     feature: "Pagination"
     rust: "Rust UI libraries: pagination component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/pagination.rs]
+    test_file: stack/ui-primitives/src/tests/pagination.rs
+    test_name: the_tree_is_a_named_navigation_with_the_current_page_marked
+    achieved_at: 2026-12-23
   - id: ui-navigation-menu
     area: frontend
     feature: "Navigation menu and sidebar"
