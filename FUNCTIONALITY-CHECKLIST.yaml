@@ -304,6 +304,14 @@ rows:
     test_name: "index out of bounds: the len is 2 but the index is 2"
     reason: "Indexing a slice or Vec out of bounds, and Vec insert, remove, swap_remove and split_off past the end, panic with Rust's words and both numbers. A slice range out of bounds still prints the shorter message shared with str."
     achieved_at: 2026-12-21
+  - id: compiler-separate-units
+    area: compiler
+    feature: "Compile only the parts of a crate that changed"
+    rust: "rustc's incremental compilation, codegen units"
+    openrattle: "Yes"
+    origin: upstream
+    evidence: [rattle/compiler/backend/codegen/src/separate.rt, rattle/tests/unproved/run.sh, .github/workflows/rattle-programs.yml]
+    achieved_at: 2026-12-23
   - id: compiler-stack-overflow-message
     area: compiler
     feature: "A stack overflow prints a message instead of a bare trap"
@@ -572,9 +580,14 @@ rows:
     area: tooling
     feature: "Tests, examples, benches and several programs in one package"
     rust: "tests/, examples/, benches/, src/bin/"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1366
-    reason: "cargo rattle test runs the rattle_test targets of a module; it does not look for these folders."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md]
+    test_file: stack/cargo-rattle/tests/test_package_targets.py
+    test_name: test_bin_and_example_each_start_the_right_program
+    reason: "A file of tests/ is a program with a main, not a set of #[test] functions; Bazel's rattle_test runs those. CI runs this against a stand-in for the compiler, not the real one."
+    achieved_at: 2026-12-23
   - id: tool-docs-generator
     area: tooling
     feature: "API docs generated from doc comments"
@@ -782,9 +795,9 @@ rows:
     rust: "Rust UI libraries: desktop renderers"
     openrattle: "No"
     issue: 261
-    reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows and Linux are missing."
-    done_steps: [macOS - a native window, macOS - a test drives a real window]
-    open_steps: [Windows - a native window, Windows - a test drives a real window, Linux - a native window, Linux - a test drives a real window]
+    reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows has the window too, without menus, shortcuts, pictures and the calls that change a window (stack/ui-desktop/README.md), and stack/ui-desktop/click.py clicks in a real one. Linux is missing."
+    done_steps: [macOS - a native window, macOS - a test drives a real window, Windows - a native window, Windows - a test drives a real window]
+    open_steps: [Linux - a native window, Linux - a test drives a real window]
   - id: ui-mobile-renderer
     area: frontend
     feature: "A mobile renderer for iOS and Android"
@@ -1617,6 +1630,27 @@ rows:
     issue: 276
     reason: "Layers, CORS and gzip are here; logging is stack/log as a layer. Timeouts are the server's per-read and per-write TIMEOUT: a handler cannot be cut off without unsafe (stack/middleware/README.md)."
     achieved_at: 2026-12-20
+  - id: server-rate-limit
+    area: backend
+    feature: "Limit how many requests a client may make"
+    rust: "tower_governor, tower's RateLimit"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/middleware/src/limit.rs]
+    test_file: stack/middleware/src/limit/tests.rs
+    test_name: a_burst_passes_and_the_next_is_refused_with_the_time_to_wait
+    reason: "Counted in one process: two servers behind one address each allow the whole rate."
+    achieved_at: 2026-12-23
+  - id: server-csrf
+    area: backend
+    feature: "Refuse requests that another site makes with a user's cookies"
+    rust: "tower-http's csrf layer, axum_csrf"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/middleware/src/csrf.rs]
+    test_file: stack/middleware/src/csrf/tests.rs
+    test_name: cross_site_same_site_and_unknown_values_are_refused
+    achieved_at: 2026-12-23
   - id: server-cookies-sessions
     area: backend
     feature: "Cookies and signed sessions"
@@ -2042,6 +2076,16 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/tests/language/forms/plain/main.rt, rattle/tests/language/global_paths]
+  - id: lang-rs-editions
+    area: language
+    feature: "Editions 2015, 2018 and 2021 for .rs files"
+    rust: "edition in Cargo.toml, rustc --edition"
+    openrattle: "No"
+    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel]
+    issue: 1500
+    reason: "An older edition changes only when temporaries are dropped (rattle/tests/dialect/README.md, Older editions); its paths, preludes and closures follow 2024."
+    done_steps: [the drop order of temporaries with a test program that CI runs]
+    open_steps: [the other differences between editions]
   - id: lang-type-aliases
     area: language
     feature: "Type aliases"
@@ -2731,6 +2775,14 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/library/std/src/net/tcp.rt, rattle/library/std/src/net/udp.rt]
+  - id: lib-net-unix-sockets
+    area: library
+    feature: "Unix domain sockets: streams, listeners and datagrams"
+    rust: "std::os::unix::net"
+    openrattle: "Yes"
+    origin: upstream
+    evidence: [rattle/library/std/src/os/unix/net.rt, rattle/tests/library/net/unix_sockets.rs, .github/workflows/rattle-programs.yml]
+    achieved_at: 2026-12-23
   - id: lib-fs-directories-metadata
     area: library
     feature: "Directories, metadata, permissions, symlinks and canonical paths"
@@ -2752,6 +2804,14 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/library/std/src/signal.rt]
+  - id: lib-backtrace
+    area: library
+    feature: "Backtraces that name the calls that led to a point"
+    rust: "std::backtrace::Backtrace"
+    openrattle: "No"
+    evidence: [rattle/library/std/src/backtrace.rt]
+    issue: 1494
+    reason: "Only the types exist, so that an error that carries one compiles. A backtrace has no frames, since nothing can walk the stack."
   - id: lib-alloc-layout
     area: library
     feature: "Layouts and raw allocation"
@@ -4043,7 +4103,9 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 1433
-    reason: "No action or command publishes an app yet."
+    reason: "stack/app/release.yml publishes built files and their SHA-256 sums as a release and stops when a file or a sum is missing; stack/app/release_test.py runs it with a stand-in for gh. It stays No until a run in a test repository is linked."
+    done_steps: [an example workflow that writes and checks the sums, a test of its steps with a stand-in for gh]
+    open_steps: [a run in a test repository]
   - id: compute-launch-intel
     area: compute
     feature: "Intel: load a kernel, copy memory and launch it"
@@ -4182,7 +4244,9 @@ rows:
     rust: "Rust GPU and Python crates"
     openrattle: "No"
     issue: 1446
-    reason: "Not built yet."
+    reason: "Partial: the ptx-host example runs one 2-D convolution through cuDNN from a Rust host. Rattle-side and other chip makers' neural libraries are still open."
+    done_steps: [NVIDIA - one 2-D convolution through cuDNN from a Rust host]
+    open_steps: [NVIDIA - the same from Rattle code, Other chips - the same for the other makers]
   - id: compute-reductions
     area: compute
     feature: "Reductions: one result from a whole array"

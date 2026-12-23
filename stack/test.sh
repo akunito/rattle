@@ -108,6 +108,12 @@ if [ -f http/specs.py ] && [ -d ../rattle/examples/http ] && command -v python3 
   python3 -B http/specs.py
 fi
 
+# The example release workflow of app does what app/README.md says (app/release_test.py).
+# Only in a whole run: the controls, which name crates, never change it.
+if [ $# -eq 0 ] && [ -z "${STACK_BUILD_ONLY:-}" ] && [ -f app/release_test.py ] && command -v python3 > /dev/null; then
+  python3 -B app/release_test.py
+fi
+
 out=${STACK_OUT:-$(mktemp -d)}
 mkdir -p "$out"
 want=" $* "
