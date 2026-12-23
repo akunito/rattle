@@ -281,13 +281,18 @@ pub fn contents() -> Vec<u8> {
 pub struct Aside {
     page: Option<Page>,
     logged: Vec<devtools::Record>,
+    calls: workers::Calls,
 }
 
 /// Runs `next` in the place of the app that runs now, and gives that one back. A program with several windows
 /// (`ui-desktop`) runs one app for each, and puts it in place while it answers that window. Not from a handler:
 /// the app that runs cannot be set aside while it is handling an event.
 pub fn exchange(next: Aside) -> Aside {
-    Aside { page: PAGE.replace(next.page), logged: console::exchange(next.logged) }
+    Aside {
+        page: PAGE.replace(next.page),
+        logged: console::exchange(next.logged),
+        calls: workers::exchange(next.calls),
+    }
 }
 
 // A malformed request returns zero. For a runaway dispatch, the host
@@ -297,7 +302,12 @@ pub extern "C" fn ui_event() -> usize {
     PAGE.with_borrow_mut(|slot| {
         let Some(page) = slot else { return 0 };
         let Page { dispatch, bytes, gestures } = page;
-        let mut run = |path: &[usize], event: Event<'_>| script::in_page_event(|| dispatch(path, event));
+        let mut run = |path: &[usize], event: Event<'_>| {
+            if let Event::Custom { name, detail } = event {
+                workers::arrived(name, detail);
+            }
+            script::in_page_event(|| dispatch(path, event))
+        };
         let result = match touch::read(bytes) {
             // Most contacts complete no gesture, and nothing runs.
             Some((path, contact)) => Some(match gestures.contact(contact) {

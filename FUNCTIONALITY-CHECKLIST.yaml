@@ -3035,7 +3035,7 @@ rows:
     test_file: stack/ui-web/test_work.py
     test_name: run
     achieved_at: 2026-12-23
-    reason: "A function runs in a worker while the page draws a frame at least every 50 ms; stack/ui-web/test_work.py runs it in Chrome."
+    reason: "A function runs in a worker while the page draws a frame at least every 50 ms, and answers with an event or as a future; stack/ui-web/test_work.py runs it in Chrome."
   - id: ui-islands
     area: frontend
     feature: "Islands: only the interactive parts of a page are shipped and hydrated"
