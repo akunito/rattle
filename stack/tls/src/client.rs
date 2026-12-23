@@ -1,7 +1,7 @@
-//! The client side of one TLS 1.3 connection (RFC 9846) with `TLS_CHACHA20_POLY1305_SHA256`, X25519 and P-256 key
-//! exchange, as a state machine: bytes in, bytes out, application data both ways. No socket, no clock, no randomness of
-//! its own: the caller gives bytes and a [`Random`], and the certificate is judged by a [`CertVerifier`] that the
-//! caller must pass in.
+//! The client side of one TLS 1.3 connection (RFC 9846) with `TLS_CHACHA20_POLY1305_SHA256`,
+//! `TLS_AES_128_GCM_SHA256` or `TLS_AES_256_GCM_SHA384`, X25519 and P-256 key exchange, as a state machine: bytes in,
+//! bytes out, application data both ways. No socket, no clock, no randomness of its own: the caller gives bytes and a
+//! [`Random`], and the certificate is judged by a [`CertVerifier`] that the caller must pass in.
 //!
 //! **This client does not check certificate chains.** It reads the chain and the `CertificateVerify` and hands
 //! them, with the name that the caller asked for, to the [`CertVerifier`]; it connects only if that says yes.
@@ -16,11 +16,12 @@
 //!
 //! # What is offered, and what is missing
 //!
-//! One suite, `TLS_CHACHA20_POLY1305_SHA256`, and two groups: X25519 and secp256r1 (P-256), in that order of
-//! preference. AES-128-GCM is not used here yet, so it is not offered (RFC 9846 section 9.1 asks for it in a
-//! general client; this one is not that yet). The ClientHello has `server_name` (not for an IP address, RFC 6066
-//! section 3), `supported_versions` (1.3 only), `supported_groups`, `key_share`, `signature_algorithms` (what the
-//! verifier says it can check) and `ALPN` if names were given; no PSK, no 0-RTT, no client certificate, no
+//! Three suites, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384`, and two
+//! groups: X25519 and secp256r1 (P-256), both in that order of preference. `suite` says why ChaCha20 comes first, and
+//! `ClientConfig::suites` offers fewer or another order. The ClientHello has `server_name` (not for an IP address,
+//! RFC 6066 section 3), `supported_versions` (1.3 only), `supported_groups`, `key_share`, `signature_algorithms`
+//! (what the verifier says it can check in a `CertificateVerify`), `signature_algorithms_cert` (what it can check on
+//! a certificate, if it says so) and `ALPN` if names were given; no PSK, no 0-RTT, no client certificate, no
 //! compression.
 //!
 //! **Both groups get a key share in the first hello** (section 4.3.8, 4.2.8 of RFC 8446, allows as many shares as
@@ -62,7 +63,8 @@
 //! | any | any other alert, protected or not | `Failed` with that alert; none is sent back |
 //!
 //! The verifier's refusals become alerts as `CertError::alert` says (sections 6.2 and 4.4.2.4). A server that
-//! chooses a suite, a group or a signature scheme that was not offered is `illegal_parameter` (sections 4.1.3,
+//! chooses a suite, a group or a signature scheme that was not offered is `illegal_parameter`, and so is one
+//! whose ServerHello names another suite than its HelloRetryRequest did (sections 4.1.3, 4.1.4,
 //! 4.2.8 and 4.4.3).
 //!
 //! # Bounds
@@ -91,10 +93,11 @@ use crate::handshake::{self, Message, types as handshake_types};
 use crate::quic::Layer;
 use crate::reader::Writer;
 use crate::recordlayer::{Event, RecordLayer};
-use crate::schedule::{EarlySecret, HandshakeSecret, TrafficSecret, Transcript};
+use crate::schedule::{EarlySecret, HandshakeSecret, Hash, TrafficSecret, Transcript};
 use crate::server::{self, ServerHello, ServerKeyShare};
+use crate::suite::Suite;
 
-/// The suite that is offered.
+/// The suite that is offered first.
 pub const CIPHER_SUITE: u16 = 0x1303;
 /// X25519, the group of preference.
 pub const GROUP: u16 = 0x001d;
@@ -213,6 +216,13 @@ pub trait CertVerifier: Send + Sync {
     /// The signature schemes that `verify` can check, in the order of preference: they go into
     /// `signature_algorithms`, and a `CertificateVerify` with another scheme is refused before `verify` runs.
     fn schemes(&self) -> &[u16];
+    /// The schemes that `verify` can check on the certificates of the chain, for `signature_algorithms_cert`. They
+    /// differ from `schemes`: TLS 1.3 takes no PKCS#1 v1.5 signature in a `CertificateVerify`, and most chains have
+    /// them. If the list is empty (as here), the extension is not sent, and by RFC 8446 section 4.2.3 `schemes`
+    /// then speaks for the certificates too, so that a strict server may end the handshake.
+    fn certificate_schemes(&self) -> &[u16] {
+        &[]
+    }
     /// Both the chain (to a root, for the name) and the signature over `presented.signed`: neither is done
     /// anywhere else.
     fn verify(&self, presented: &Presented<'_>) -> std::result::Result<(), CertError>;
@@ -223,6 +233,9 @@ pub struct ClientConfig {
     pub server_name: ServerName,
     /// The protocol names to offer, preferred first. Empty: no ALPN extension.
     pub alpn: Vec<Vec<u8>>,
+    /// The cipher suites to offer, preferred first: every one of this crate unless the caller takes some away. The
+    /// server chooses, and one of this crate has an order of its own. An empty list starts no connection.
+    pub suites: Vec<Suite>,
     pub verifier: Box<dyn CertVerifier>,
     pub limits: Limits,
     /// Send no key share, so that the server must send a HelloRetryRequest.
@@ -231,7 +244,14 @@ pub struct ClientConfig {
 
 impl ClientConfig {
     pub fn new(server_name: ServerName, verifier: Box<dyn CertVerifier>) -> ClientConfig {
-        ClientConfig { server_name, alpn: Vec::new(), verifier, limits: Limits::default(), ask_for_retry: false }
+        ClientConfig {
+            server_name,
+            alpn: Vec::new(),
+            suites: Suite::preferred().to_vec(),
+            verifier,
+            limits: Limits::default(),
+            ask_for_retry: false,
+        }
     }
 }
 
@@ -269,14 +289,15 @@ pub struct ClientConnection {
     random: Box<dyn Random>,
     pub(crate) layer: Layer,
     state: State,
-    transcript: Transcript,
+    /// (from the message that names the suite, and so the hash function: a retry request or the ServerHello)
+    transcript: Option<Transcript>,
     queue: VecDeque<u8>,
     ignored: usize,
     // What the first hello said.
     hello: Vec<u8>,
     hello_random: [u8; 32],
     session_id: Vec<u8>,
-    /// The suites that were offered.
+    /// The suites that a ServerHello may name: those that were offered, and after a HelloRetryRequest only its own.
     suites: Vec<u16>,
     /// The private key of each share that was sent, and its group.
     shares: Vec<([u8; 32], u16)>,
@@ -350,6 +371,10 @@ fn write_hello(
         shares.iter().map(|(group, key)| KeyShareEntry { group: *group, key_exchange: &key[..] }).collect();
     data.push((types::KEY_SHARE, extension::write_key_share_client(&entries)?));
     data.push((types::SIGNATURE_ALGORITHMS, extension::write_u16_list(config.verifier.schemes())?));
+    if !config.verifier.certificate_schemes().is_empty() {
+        let list = extension::write_u16_list(config.verifier.certificate_schemes())?;
+        data.push((types::SIGNATURE_ALGORITHMS_CERT, list));
+    }
     if !config.alpn.is_empty() {
         let names: Vec<&[u8]> = config.alpn.iter().map(|n| &n[..]).collect();
         data.push((types::ALPN, extension::write_alpn(&names)?));
@@ -369,7 +394,9 @@ fn write_hello(
         Ok(())
     })?;
     w.vec(2, 2, |w| {
-        w.u16(CIPHER_SUITE);
+        for suite in &config.suites {
+            w.u16(suite.id());
+        }
         Ok(())
     })?;
     w.vec(1, 1, |w| {
@@ -415,7 +442,8 @@ impl ClientConnection {
         }
         let hello = write_hello(&config, layer.our_params(), &hello_random, &session_id, &public, None)
             .map_err(|e| StartError::BadConfig(e.reason()))?;
-        Ok(ClientConnection::start(config, random, layer, hello, hello_random, session_id, shares, vec![CIPHER_SUITE]))
+        let suites = config.suites.iter().map(|suite| suite.id()).collect();
+        Ok(ClientConnection::start(config, random, layer, hello, hello_random, session_id, shares, suites))
     }
 
     fn start(
@@ -430,16 +458,13 @@ impl ClientConnection {
     ) -> ClientConnection {
         // The server may answer with the dummy change_cipher_spec of Appendix E.4 at any point of the handshake.
         layer.set_ccs_window(true);
-        let mut transcript = Transcript::new();
-        // (a hello that this function made, or the test's: both are whole messages)
-        let _ = transcript.add(&hello);
         let _ = layer.write_handshake(&hello);
         ClientConnection {
             config,
             random,
             layer,
             state: State::WaitServerHello,
-            transcript,
+            transcript: None,
             queue: VecDeque::new(),
             ignored: 0,
             hello,
@@ -542,6 +567,9 @@ impl ClientConnection {
                     return Err(self.fail(error));
                 }
             }
+            if let Err(error) = self.keep_record_limit(n.div_ceil(MAX_RECORD) as u64) {
+                return Err(self.fail(error));
+            }
             if let Err(error) = self.layer.write_data(&data[..n]) {
                 return Err(self.fail(error));
             }
@@ -572,6 +600,11 @@ impl ClientConnection {
     /// The application protocol that the server chose, once the handshake is done: as `ServerConnection::alpn`.
     pub fn alpn(&self) -> Option<&[u8]> {
         if self.state == State::Connected { self.alpn.as_deref() } else { None }
+    }
+
+    /// The cipher suite of the connection, once the handshake is done.
+    pub fn cipher_suite(&self) -> Option<Suite> {
+        (self.state == State::Connected).then(|| self.layer.suite())
     }
 
     pub fn status(&self) -> Status {
@@ -653,7 +686,12 @@ impl ClientConnection {
     }
 
     fn add(&mut self, message: &Message) -> Result<()> {
-        self.transcript.add(message.as_bytes()).map_err(|_| internal("the transcript refused a message"))
+        let transcript = self.transcript.as_mut().ok_or_else(|| internal("no transcript"))?;
+        transcript.add(message.as_bytes()).map_err(|_| internal("the transcript refused a message"))
+    }
+
+    fn transcript_hash(&self) -> Result<Hash> {
+        self.transcript.as_ref().map(Transcript::hash).ok_or_else(|| internal("no transcript"))
     }
 
     fn on_server_hello(&mut self, message: &Message) -> Result<()> {
@@ -666,10 +704,12 @@ impl ClientConnection {
             return Err(Error::illegal("the session id is not echoed"));
         }
         if !self.suites.contains(&hello.cipher_suite) {
-            return Err(Error::illegal("the server chose a cipher suite that was not offered"));
+            let reason = "the server chose a cipher suite that was not offered, or not that of its retry request";
+            return Err(Error::illegal(reason));
         }
+        let suite = Suite::from_id(hello.cipher_suite).ok_or_else(|| internal("a suite that this client lacks"))?;
         if hello.is_hello_retry_request() {
-            return self.on_retry(message, &hello);
+            return self.on_retry(message, &hello, suite);
         }
         if hello.pre_shared_key.is_some() {
             return Err(Error::new(AlertDescription::UnsupportedExtension, "a pre_shared_key that was not offered"));
@@ -696,10 +736,18 @@ impl ClientConnection {
                 .map_err(|_| Error::illegal("the X25519 result is all zeros"))?
         };
         self.shares.clear();
+        // Until now the hash function was not known. After a retry request the transcript is there, and with the same
+        // suite: it was the only one allowed.
+        if self.transcript.is_none() {
+            let mut transcript = Transcript::new(suite.hash());
+            transcript.add(&self.hello).map_err(|_| internal("the transcript refused a ClientHello"))?;
+            self.transcript = Some(transcript);
+        }
         self.add(message)?;
-        let handshake = EarlySecret::without_psk().into_handshake(&shared);
-        let hash = self.transcript.hash();
+        let handshake = EarlySecret::without_psk(suite.hash()).into_handshake(&shared);
+        let hash = self.transcript_hash()?;
         let (client, server) = (handshake.client_traffic(&hash), handshake.server_traffic(&hash));
+        self.layer.set_suite(suite);
         self.layer.set_read_keys(&server)?;
         self.layer.prepare_write_keys(&client);
         self.flight = Some(Flight { handshake, client, server });
@@ -707,7 +755,7 @@ impl ClientConnection {
         Ok(())
     }
 
-    fn on_retry(&mut self, message: &Message, request: &ServerHello<'_>) -> Result<()> {
+    fn on_retry(&mut self, message: &Message, request: &ServerHello<'_>, suite: Suite) -> Result<()> {
         if self.retried {
             return Err(unexpected("a second HelloRetryRequest"));
         }
@@ -724,8 +772,8 @@ impl ClientConnection {
         } else if request.cookie.is_none() {
             return Err(Error::illegal("a HelloRetryRequest that asks for nothing"));
         }
-        let mut transcript =
-            Transcript::after_retry_of(&self.hello).map_err(|_| internal("the transcript refused a ClientHello"))?;
+        let mut transcript = Transcript::after_retry_of(suite.hash(), &self.hello)
+            .map_err(|_| internal("the transcript refused a ClientHello"))?;
         transcript.add(message.as_bytes()).map_err(|_| internal("the transcript refused a HelloRetryRequest"))?;
         // The share of the second hello: one, for the group asked for (section 4.3.8). A request with only a
         // cookie keeps the shares that were sent.
@@ -737,11 +785,13 @@ impl ClientConnection {
         for (secret, group) in &self.shares {
             shares.push((*group, public_value(secret, *group)?));
         }
-        let params = self.layer.our_params();
-        let second = write_hello(&self.config, params, &self.hello_random, &self.session_id, &shares, request.cookie)?;
+        let (params, random, id) = (self.layer.our_params(), &self.hello_random, &self.session_id);
+        let second = write_hello(&self.config, params, random, id, &shares, request.cookie)?;
         transcript.add(&second).map_err(|_| internal("the transcript refused a ClientHello"))?;
         self.layer.write_handshake(&second)?;
-        self.transcript = transcript;
+        self.transcript = Some(transcript);
+        // Section 4.1.4: the ServerHello that follows must name the same suite.
+        self.suites = vec![request.cipher_suite];
         self.retried = true;
         Ok(())
     }
@@ -816,7 +866,7 @@ impl ClientConnection {
         if !config.verifier.schemes().contains(&scheme) {
             return Err(Error::illegal("a signature scheme that was not offered"));
         }
-        let signed = server::certificate_verify_input(true, &self.transcript.hash());
+        let signed = server::certificate_verify_input(true, &self.transcript_hash()?);
         let chain: Vec<&[u8]> = self.chain.iter().map(|c| &c[..]).collect();
         let presented = Presented { chain: &chain, name: &config.server_name, scheme, signature, signed: &signed };
         config.verifier.verify(&presented).map_err(|refused| Error::new(refused.alert(), refused.reason()))?;
@@ -827,12 +877,13 @@ impl ClientConnection {
 
     fn on_finished(&mut self, message: &Message) -> Result<()> {
         let Some(flight) = self.flight.take() else { return Err(internal("no handshake secrets")) };
-        let given = server::parse_finished(message.body(), crate::schedule::HASH_LEN)?;
-        if !flight.server.finished_key().verify(&self.transcript.hash(), given) {
+        let hash = self.transcript_hash()?;
+        let given = server::parse_finished(message.body(), hash.len())?;
+        if !flight.server.finished_key().verify(&hash, given) {
             return Err(Error::new(AlertDescription::DecryptError, "the server's Finished does not check out"));
         }
         self.add(message)?;
-        let hash = self.transcript.hash();
+        let hash = self.transcript_hash()?;
         let main = flight.handshake.into_main();
         let (application_client, application_server) = (main.client_traffic(&hash), main.server_traffic(&hash));
         let finished = server::write_finished(&flight.client.finished_key().verify_data(&hash))?;
@@ -869,6 +920,19 @@ impl ClientConnection {
         self.read_secret = Some(next);
         if request == 1 {
             self.owe_update = true;
+        }
+        Ok(())
+    }
+
+    /// Section 5.5: one key protects only so many records of a cipher. Before `records` more would pass that, a
+    /// `KeyUpdate` goes out; if there can be none (the epoch is at its limit), the connection ends.
+    fn keep_record_limit(&mut self, records: u64) -> Result<()> {
+        let limit = self.layer.suite().record_limit();
+        if self.sent_records.saturating_add(records) > limit {
+            self.send_update()?;
+        }
+        if self.sent_records.saturating_add(records) > limit {
+            return Err(internal("the write key has protected all that it may"));
         }
         Ok(())
     }
@@ -973,7 +1037,11 @@ pub(crate) mod harness {
         conn.write_epoch = epoch;
     }
 
-    pub(crate) fn secrets(conn: &ClientConnection) -> Option<([u8; 32], [u8; 32])> {
-        Some((conn.write_secret.as_ref()?.bytes(), conn.read_secret.as_ref()?.bytes()))
+    pub(crate) fn set_sent_records(conn: &mut ClientConnection, records: u64) {
+        conn.sent_records = records;
+    }
+
+    pub(crate) fn secrets(conn: &ClientConnection) -> Option<(Vec<u8>, Vec<u8>)> {
+        Some((conn.write_secret.as_ref()?.bytes().to_vec(), conn.read_secret.as_ref()?.bytes().to_vec()))
     }
 }

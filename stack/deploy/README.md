@@ -1,6 +1,6 @@
 # deploy
 
-Deploy files for common container hosts, written from one description of the app: Fly.io's `fly.toml`, a Cloud Run service, an Amazon ECS template, an Oracle Cloud container instance, Cloudflare Containers with the Worker in front, and a Kubernetes Deployment with its Service. Pair it with the image from [`cloud`](../cloud/README.md). Tracking: [#286](https://github.com/openrattleorg/rattle/issues/286).
+Deploy files for common container hosts, written from one description of the app: Fly.io's `fly.toml`, a Cloud Run service, an Amazon ECS template, an Oracle Cloud container instance, Cloudflare Containers with the Worker in front, and a Kubernetes Deployment with its Service. It also writes a whole setup on AWS or Google Cloud, with a database and a bucket. Pair it with the image from [`cloud`](../cloud/README.md). Tracking: [#286](https://github.com/openrattleorg/rattle/issues/286).
 
 ```sh
 stack/test.sh deploy                       # builds $STACK_OUT/deploy too
@@ -10,6 +10,8 @@ $STACK_OUT/deploy ecs notes ghcr.io/you/notes:1.0 > template.yaml && aws cloudfo
 $STACK_OUT/deploy container-instances notes ghcr.io/you/notes:1.0 > instance.json && oci container-instances container-instance create --from-json file://instance.json --compartment-id COMPARTMENT --availability-domain DOMAIN --vnics '[{"subnetId": "SUBNET"}]' --region eu-frankfurt-1
 $STACK_OUT/deploy cloudflare-containers notes registry.cloudflare.com/ACCOUNT/notes@sha256:DIGEST > wrangler.json && $STACK_OUT/deploy cloudflare-containers-worker notes registry.cloudflare.com/ACCOUNT/notes@sha256:DIGEST > index.js && npx wrangler deploy
 $STACK_OUT/deploy kubernetes notes ghcr.io/you/notes:1.0 | kubectl apply -f -
+$STACK_OUT/deploy aws-setup notes ghcr.io/you/notes:1.0 > main.tf && tofu init && tofu apply -var region=eu-central-1
+$STACK_OUT/deploy google-setup notes ghcr.io/you/notes:1.0 > main.tf && tofu init && tofu apply -var project=PROJECT -var region=europe-west4
 ```
 
 From code, set more than the defaults (port 8080, `/health`, 256 MB, one to three instances):
@@ -55,6 +57,60 @@ The files use the way of scheduling that Cloudflare calls `durable_object`, sinc
 | A name, image, path or region that could break out of its place is refused | Nothing from a caller can add a key to the file |
 | Every name, image, path and region is written in double quotes | YAML would read a bare `true`, `null` or `12345` as a boolean, null or number, and refuse a bare `-` or `x:` |
 
+## A whole setup on Google Cloud
+
+`google_setup::main_tf` writes one file for [OpenTofu](https://opentofu.org) or Terraform. It makes everything that a site with a database needs, in one project:
+
+| Part | How it is set |
+|---|---|
+| The app on Cloud Run | Open to everybody, with the memory, port, health path and instances of the `App`. It runs as an account of its own |
+| PostgreSQL 17 on Cloud SQL | No public address, TLS only, daily backups and point-in-time recovery |
+| A bucket | It can't be made public. Only the app's account reads and writes it |
+| A network | It joins the app and the database |
+
+**There is no password.** The app signs in to the database and the bucket with a token of its account, which Google gives out on the machine itself. So neither the file nor the state that the tool keeps holds a secret. The app finds its way through these variables:
+
+| Variable | What |
+|---|---|
+| `DATABASE_HOST`, `DATABASE_SERVER_NAME` | The address to connect to, and the name that its certificate has to carry |
+| `DATABASE_ROOTS` | The certificates to trust for it, as PEM |
+| `DATABASE_NAME`, `DATABASE_USER` | Take a token of the account as the password |
+| `BUCKET` | The bucket's name |
+
+- **It has not made a real setup yet.** CI lets OpenTofu check every resource and argument against Google's provider (`validate.sh`), which asks no cloud. If you run it, please say in [#1423](https://github.com/openrattleorg/rattle/issues/1423) what happened.
+- It costs money from the first minute, the database most of all. `-var database_tier=...` chooses a smaller or a larger machine; the default has one processor and 3.75 GB.
+- `tofu destroy` stops at the database and at a bucket that holds something. To delete them, turn off both protections of the database first and empty the bucket.
+- The account may do everything in the app's own database, since the app makes its tables itself. The database holds nothing else.
+- A name has at most 23 characters here, and the app at most 4 GB of memory. More is refused.
+- The state of the tool stays on your disk. Put it in a [backend](https://opentofu.org/docs/language/settings/backends/configuration/) when more than one person works on the setup.
+
+## A whole setup on AWS
+
+`aws_setup::main_tf` writes the same for AWS, in one region of an account:
+
+| Part | How it is set |
+|---|---|
+| The app on Amazon ECS | An Express service on Fargate as above, behind a load balancer with an HTTPS address. At least one instance always runs |
+| PostgreSQL 17 on Amazon RDS | No public address, encrypted, TLS only, daily backups that are kept for a week. Only the app gets in |
+| A bucket | It can't be made public |
+| A network | The app's part reaches the internet, the database's part doesn't |
+| A role for the app | It may use this bucket and read this password, and nothing else |
+
+**The password is in neither the file nor the state.** AWS makes it, keeps it in Secrets Manager and changes it every week. The variables are those of Google Cloud, with these differences:
+
+| Variable | What |
+|---|---|
+| `DATABASE_HOST` | A name, which the certificate carries. So there is no `DATABASE_SERVER_NAME` |
+| `DATABASE_PASSWORD_SECRET` | The name of the secret with the password. Read it from Secrets Manager for each new connection, since it changes |
+| `AWS_REGION` | The region, for signing requests |
+
+- **It has not made a real setup yet** either. The same check runs in CI.
+- **The app gets its role's keys with one call**, `Credentials::of_task_role(None)` of [`object-store`](../object-store/README.md): it finds the address that ECS sets, and renews the keys. Its `Store` and `secret_store::aws` sign with them. This has never run on ECS.
+- It costs money from the first minute. `-var database_class=...` chooses another machine for the database; the default is the smallest.
+- `tofu destroy` stops at the database and at a bucket that holds something. Even without its protection, the database leaves a last snapshot behind.
+- A name has at most 44 characters here and no two `-` in a row, and the app at most 60 GB of memory.
+- Only regions of the commercial cloud work.
+
 No file here ever holds a secret. Keep secrets in the host (`fly secrets`, Secret Manager, `wrangler secret put`, a Kubernetes Secret).
 
 ## Run the tests
@@ -62,6 +118,7 @@ No file here ever holds a secret. Keep secrets in the host (`fly secrets`, Secre
 ```sh
 stack/test.sh deploy
 WORKERD=/path/to/workerd DEPLOY=$STACK_OUT/deploy python3 stack/deploy/worker_test.py
+stack/deploy/validate.sh $STACK_OUT/deploy   # needs OpenTofu
 ```
 
 The second one runs the Worker for Cloudflare in `workerd`, Cloudflare's own runtime, which comes with `wrangler`. A stand-in takes the place of the container. CI has no `workerd`, so it does not run there.

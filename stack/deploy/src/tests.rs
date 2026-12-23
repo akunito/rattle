@@ -1,6 +1,6 @@
 //! Each host's file, refused values and stable output.
 
-use crate::{cloud_run, cloudflare, container_instances, ecs, fly, kubernetes, App, DeployError};
+use crate::{aws_setup, cloud_run, cloudflare, container_instances, ecs, fly, google_setup, kubernetes, App, DeployError};
 
 fn notes() -> App {
     App::new("notes", "ghcr.io/openrattleorg/notes:1.0").unwrap()
@@ -338,4 +338,169 @@ fn an_image_that_cloudflare_cannot_start_is_refused() {
     ] {
         assert_eq!(write(&image), Err(DeployError::BadImage(image.clone())), "{image}");
     }
+}
+
+#[test]
+fn a_google_setup_keeps_the_database_and_the_bucket_private() {
+    let tf = google_setup::main_tf(&notes()).unwrap();
+    for line in [
+        "ipv4_enabled    = false",
+        "ssl_mode        = \"ENCRYPTED_ONLY\"",
+        "server_ca_mode  = \"GOOGLE_MANAGED_CAS_CA\"",
+        "public_access_prevention    = \"enforced\"",
+        "uniform_bucket_level_access = true",
+    ] {
+        assert!(tf.contains(line), "missing {line}");
+    }
+}
+
+#[test]
+fn a_google_setup_keeps_its_data_when_it_is_taken_down() {
+    let tf = google_setup::main_tf(&notes()).unwrap();
+    for line in ["  deletion_protection = true\n", "deletion_protection_enabled = true", "force_destroy               = false", "deletion_policy = \"ABANDON\""] {
+        assert!(tf.contains(line), "missing {line}");
+    }
+}
+
+/// The server signs in as its account. A password or a key would also stay in
+/// the tool's state file.
+#[test]
+fn a_google_setup_has_no_secret() {
+    let tf = google_setup::main_tf(&notes()).unwrap();
+    assert!(tf.contains("type           = \"CLOUD_IAM_SERVICE_ACCOUNT\""));
+    for line in tf.lines().filter(|line| !line.trim_start().starts_with('#')) {
+        for word in ["password", "secret", "service_account_key", "sensitive"] {
+            assert!(!line.contains(word), "{line}");
+        }
+    }
+}
+
+#[test]
+fn a_google_setup_runs_the_app_as_it_was_described() {
+    let app = notes().port(9000).unwrap().health("/ready").unwrap().instances(0, 5).unwrap().memory_mb(512).unwrap();
+    let tf = google_setup::main_tf(&app).unwrap();
+    for line in [
+        "image = \"ghcr.io/openrattleorg/notes:1.0\"\n",
+        "container_port = 9000\n",
+        "min_instance_count = 0\n",
+        "max_instance_count = 5\n",
+        "memory = \"512Mi\"\n",
+        "account_id   = \"notes-server\"\n",
+        "name                        = \"${var.project}-notes-files\"\n",
+    ] {
+        assert!(tf.contains(line), "missing {line}");
+    }
+    assert_eq!(tf.matches("path = \"/ready\"\n").count(), 2);
+}
+
+/// An image may hold an `@`, so it can look like a mark of the template.
+#[test]
+fn a_value_that_looks_like_a_mark_stays_as_it_is() {
+    let app = App::new("notes", "x@NAME@y@PORT@z").unwrap();
+    let tf = google_setup::main_tf(&app).unwrap();
+    assert!(tf.contains("image = \"x@NAME@y@PORT@z\"\n"));
+    assert!(!tf.replace("x@NAME@y@PORT@z", "").contains('@'));
+}
+
+#[test]
+fn google_gets_only_names_and_memory_that_fit() {
+    let named = |n: usize| google_setup::main_tf(&App::new(&"a".repeat(n), "x").unwrap());
+    assert!(named(23).is_ok());
+    assert_eq!(named(24), Err(DeployError::BadName("a".repeat(24))));
+    let with = |mb: u32| google_setup::main_tf(&notes().memory_mb(mb).unwrap());
+    assert!(with(1).unwrap().contains("memory = \"128Mi\""));
+    assert!(with(4096).unwrap().contains("memory = \"4096Mi\""));
+    assert_eq!(with(4097), Err(DeployError::BadNumber("memory")));
+}
+
+/// The block of a setup that starts with `head`, to the brace that ends it.
+fn block<'a>(tf: &'a str, head: &str) -> &'a str {
+    let start = tf.find(head).unwrap_or_else(|| panic!("missing {head}"));
+    let rest = &tf[start..];
+    &rest[..rest.find("\n}\n").unwrap()]
+}
+
+#[test]
+fn an_aws_setup_keeps_the_database_and_the_bucket_private() {
+    let tf = aws_setup::main_tf(&notes()).unwrap();
+    let database = block(&tf, "resource \"aws_db_instance\"");
+    for line in ["publicly_accessible         = false", "storage_encrypted           = true", "= [aws_security_group.database.id]"] {
+        assert!(database.contains(line), "missing {line}");
+    }
+    assert!(block(&tf, "resource \"aws_db_parameter_group\"").contains("name  = \"rds.force_ssl\"\n    value = \"1\""));
+    let group = block(&tf, "resource \"aws_security_group\" \"database\"");
+    assert!(group.contains("security_groups = [aws_security_group.server.id]"));
+    assert!(!group.contains("cidr_blocks"), "{group}");
+    // Only the server's part of the network leads to the internet.
+    assert!(block(&tf, "resource \"aws_route_table_association\"").contains("aws_subnet.server[count.index].id"));
+    assert_eq!(tf.matches("resource \"aws_route_table_association\"").count(), 1);
+    let bucket = block(&tf, "resource \"aws_s3_bucket_public_access_block\"");
+    assert_eq!(bucket.matches("= true").count(), 4, "{bucket}");
+}
+
+#[test]
+fn an_aws_setup_keeps_its_data_when_it_is_taken_down() {
+    let tf = aws_setup::main_tf(&notes()).unwrap();
+    for line in ["deletion_protection         = true", "skip_final_snapshot         = false", "force_destroy = false"] {
+        assert!(tf.contains(line), "missing {line}");
+    }
+}
+
+/// AWS makes the password and keeps it. The file, and so the tool's state, only
+/// has the name of the place.
+#[test]
+fn an_aws_setup_has_no_secret() {
+    let tf = aws_setup::main_tf(&notes()).unwrap();
+    assert!(tf.contains("  manage_master_user_password = true\n"));
+    for line in tf.lines().filter(|line| !line.trim_start().starts_with('#')) {
+        for word in [" password ", "password_wo", "secret_string", "aws_iam_access_key", "random_password"] {
+            assert!(!line.contains(word), "{line}");
+        }
+    }
+}
+
+/// Everything that the server's role may do is about its own bucket and its own
+/// password.
+#[test]
+fn an_aws_server_may_use_only_its_own_bucket_and_password() {
+    let tf = aws_setup::main_tf(&notes()).unwrap();
+    let policy = block(&tf, "resource \"aws_iam_role_policy\" \"server\"");
+    let of = |key: &str| policy.lines().filter_map(|line| line.trim().strip_prefix(key)).map(|v| v.trim_start_matches([' ', '='])).collect::<Vec<_>>();
+    assert_eq!(of("Action"), ["[\"s3:GetObject\", \"s3:PutObject\", \"s3:DeleteObject\"]", "\"s3:ListBucket\"", "\"secretsmanager:GetSecretValue\""]);
+    assert_eq!(
+        of("Resource"),
+        ["\"${aws_s3_bucket.files.arn}/*\"", "aws_s3_bucket.files.arn", "aws_db_instance.main.master_user_secret[0].secret_arn"]
+    );
+}
+
+#[test]
+fn an_aws_setup_runs_the_app_as_it_was_described() {
+    let app = App::new("notes", "x@NAME@y@PORT@z").unwrap();
+    let app = app.port(9000).unwrap().health("/ready").unwrap().instances(0, 5).unwrap().memory_mb(1500).unwrap();
+    let tf = aws_setup::main_tf(&app).unwrap();
+    for line in [
+        "image          = \"x@NAME@y@PORT@z\"\n",
+        "container_port = 9000\n",
+        "name  = \"PORT\"\n      value = \"9000\"\n",
+        "health_check_path       = \"/ready\"\n",
+        "min_task_count            = 1\n",
+        "max_task_count            = 5\n",
+        "cpu                     = \"256\"\n  memory                  = \"2048\"\n",
+        "bucket        = \"${data.aws_caller_identity.current.account_id}-notes-files\"\n",
+    ] {
+        assert!(tf.contains(line), "missing {line}");
+    }
+    assert!(!tf.replace("x@NAME@y@PORT@z", "").contains('@'));
+}
+
+#[test]
+fn aws_gets_only_names_and_memory_that_fit() {
+    let named = |name: &str| aws_setup::main_tf(&App::new(name, "x").unwrap());
+    assert!(named(&"a".repeat(44)).is_ok());
+    for name in ["a".repeat(45), "a--b".to_string()] {
+        assert_eq!(named(&name), Err(DeployError::BadName(name)));
+    }
+    let with = |mb: u32| aws_setup::main_tf(&notes().memory_mb(mb).unwrap());
+    assert!(with(61440).is_ok());
+    assert_eq!(with(61441), Err(DeployError::BadNumber("memory")));
 }
