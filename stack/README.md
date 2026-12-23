@@ -127,7 +127,14 @@ builds only those crates and the ones they use.
 
 On Windows, `stack\test.ps1` does what `test.sh` does with rustc (MSVC target): it reads the crate list from `test.sh`, so there is one list, and takes the same crate names. `STACK_KEEP_GOING=1` goes on after a failure with the crates that do not use the one that failed, and lists all failures at the end. It runs `http/heads.py` only if `python` is on the path, and it has no `STACK_REUSE`, so `controls.py` (which needs `test.sh`) stays on Linux and macOS. The one test that needs Node.js (`rpc`, a form with a file) fails without it, as on Linux. What differs on Windows is handled in the test or the crate: a client's answer that the peer's reset discards (`client`), `SystemTime` that starts in 1601 and counts in 100 ns (`log`), a link that needs a privilege (`assets`), and random bytes (`crypto`).
 
-`stack/rattle.sh PACKAGE` does the same with Rattle in place of rustc. The stack is plain Rust that Rattle takes as it is, so a crate that rustc builds and Rattle refuses, or a test that passes with one and fails with the other, is a fault in the stack, in Rattle's `std` or in the compiler. Pass the absolute path to the folder containing `rattle` and its built `std/` (Linux x86-64). The script changes to `stack/` before it checks that path. Every build is `--unproved`, so nothing it prints is a theorem. Each test runs in a process of its own, as `rattle_test` runs it, and `notes` is started and asked for `/health`.
+`stack/rattle.sh PACKAGE` does the same with Rattle in place of rustc. The stack is plain Rust that Rattle takes as it is, so a crate that rustc builds and Rattle refuses, or a test that passes with one and fails with the other, is a fault in the stack, in Rattle's `std` or in the compiler. Pass the absolute path to the folder containing `rattle` and its built `std/` (x86-64 Linux, or a Mac with Apple silicon). The script changes to `stack/` before it checks that path. Every build is `--unproved`, so nothing it prints is a theorem. Each test runs in a process of its own, as `rattle_test` runs it, and `notes` is started and asked for `/health`.
+
+On a Mac the package comes from the compiler that you built there ([how](../rattle/bootstrap/macos/README.md)), and rustc is not needed for either step. Run these from the root of the repository; the programs are ARM64 programs for macOS:
+
+```sh
+stack/rattle-std.sh build/rattle rattle "$PWD/build/stack-package"
+stack/rattle.sh "$PWD/build/stack-package"
+```
 
 What does not pass yet is listed at the top of the script, each entry with its reason, and the list has to stay true both ways: a failure that is not listed fails the script, and so does a listed crate or test that now passes. Whoever fixes one deletes its line.
 
