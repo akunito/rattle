@@ -71,6 +71,11 @@ fn settings(address: &str) -> Settings {
     Settings { interval: LONG, retry: Duration::from_millis(1), ..Settings::new(address, "shop") }
 }
 
+/// Sends metrics all the time. Each takes a connection of its own, and more of them would use up the ports of the machine.
+fn often(address: &str) -> Settings {
+    Settings { interval: Duration::from_millis(20), ..settings(address) }
+}
+
 /// What was dropped: logs, traces, metrics.
 fn dropped(registry: &Registry) -> [u64; 3] {
     let text = registry.render();
@@ -191,10 +196,11 @@ fn what_never_arrives_is_counted() {
 fn tries(answers: &'static [(u16, &'static str)], wanted: usize) -> (usize, [u64; 3]) {
     let (address, got) = collector(answers);
     let registry = Registry::new();
-    let exporter = Exporter::start(Settings { interval: Duration::from_millis(1), ..settings(&address) }, &registry).unwrap();
+    let exporter = Exporter::start(often(&address), &registry).unwrap();
     Sink::new(exporter.copy(io::sink())).write_line(r#"{"time":"2026-12-23T09:30:00.125Z","level":"info","msg":"a"}"#);
     let is_log = |got: &Got| got.path == "/v1/logs";
-    let logs = got.iter().filter(is_log).take(wanted).count();
+    let start = Instant::now();
+    let logs = got.iter().take_while(|_| start.elapsed() < LONG).filter(is_log).take(wanted).count();
     // The end would cut a next try short.
     let start = Instant::now();
     while answers[answers.len() - 1].0 != 200 && dropped(&registry)[0] == 0 && start.elapsed() < Duration::from_secs(10) {
@@ -270,7 +276,7 @@ fn an_answer_over_the_limit_is_not_tried_again() {
 fn the_service_says_how_long_to_wait() {
     let (address, got) = collector(&[(429, ""), (200, "")]);
     let registry = Registry::new();
-    let exporter = Exporter::start(Settings { interval: Duration::from_millis(1), ..settings(&address) }, &registry).unwrap();
+    let exporter = Exporter::start(often(&address), &registry).unwrap();
     // Metrics go out all the time, but not now.
     got.recv_timeout(LONG).unwrap();
     Sink::new(exporter.copy(io::sink())).write_line(r#"{"time":"2026-12-23T09:30:00.125Z","level":"info","msg":"a"}"#);
