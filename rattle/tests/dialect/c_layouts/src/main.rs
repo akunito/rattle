@@ -119,7 +119,7 @@ struct Outer {
     next: *const u8,
 }
 
-#[repr(packed)]
+#[repr(C, packed)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Inner(u16, u64);
 

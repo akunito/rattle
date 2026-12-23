@@ -1,0 +1,43 @@
+error: this may not be aligned, since its struct is `packed`, so copy it to a variable first, or take a `&raw` pointer
+  --> packed_fields.rs:16:5
+   |
+16 |     &it.length
+   |     ^^^^^^^^^^
+
+error: this may not be aligned, since its struct is `packed`, so copy it to a variable first, or take a `&raw` pointer
+  --> packed_fields.rs:20:19
+   |
+20 |     let _length = &mut it.length;
+   |                   ^^^^^^^^^^^^^^
+
+error: this may not be aligned, since its struct is `packed`, so copy it to a variable first, or take a `&raw` pointer
+  --> packed_fields.rs:24:18
+   |
+24 |     let _first = &it.point.1;
+   |                  ^^^^^^^^^^^
+
+error: this may not be aligned, since its struct is `packed`, so copy it to a variable first, or take a `&raw` pointer
+  --> packed_fields.rs:28:5
+   |
+28 |     it.length.clone()
+   |     ^^^^^^^^^
+
+error: this may not be aligned, since its struct is `packed`, so change a copy of the whole field, and assign that
+  --> packed_fields.rs:32:5
+   |
+32 |     it.point.1 = 5;
+   |     ^^^^^^^^^^
+
+error: this field may not be aligned, since its struct is `packed`, so read it by name instead, as in `value.field`
+  --> packed_fields.rs:36:9
+   |
+36 |     let Record { kind: _, length, point: _ } = it;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: this field may not be aligned, since its struct is `packed`, so read it by name instead, as in `value.field`
+  --> packed_fields.rs:42:23
+   |
+42 |     Record { kind: _, length, point: _ } = it;
+   |                       ^^^^^^
+
+found 7 errors
