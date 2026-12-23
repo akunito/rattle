@@ -4587,7 +4587,7 @@ rows:
     openrattle: "No"
     issue: 1435
     reason: "Saves go to the hidden folder that Drive has for the app with the rules for conflicts that cloud-save has. It has never run against the real Google and Google's web API only reads the saves of Play Games."
-    done_steps: [saves in the app folder of Google Drive tested against recorded answers]
+    done_steps: [saves in the app folder of Google Drive tested against a stand-in written from the documentation]
     open_steps: [a run against the real Google Drive, saves in Play Games on Android]
   - id: cloud-save-apple
     area: cloud
@@ -4628,7 +4628,7 @@ rows:
     openrattle: "No"
     issue: 1435
     reason: "Scores and achievements go to Play Games over Google's web API and what was done offline is sent later. It has never run against the real Google."
-    done_steps: [scores and achievements and boards over the web API tested against recorded answers, what was done offline is sent later and counts once]
+    done_steps: [scores and achievements and boards over the web API tested against a stand-in written from the documentation, what was done offline is sent later and counts once]
     open_steps: [a run against the real Play Games]
   - id: games-apple
     area: cloud
