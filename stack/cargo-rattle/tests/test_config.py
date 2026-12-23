@@ -7,6 +7,7 @@ and that `--submit` never sends the package of another registry to the public in
 Run: python3 -m unittest discover -s tests -v
 """
 
+import json
 import os
 import tempfile
 import unittest
@@ -143,6 +144,44 @@ class ConfigTests(unittest.TestCase):
     def test_an_alias_of_no_command_is_the_usual_error(self):
         self.config(self.dir, '[alias]\na = "nothing"\n')
         self.assertIn("nothing", self.run_in("a", code=2)[1])
+
+    def test_an_alias_of_a_project_stays_in_the_project(self):
+        kept = self.top / "kept"
+        kept.mkdir()
+        (self.dir / "Rattle.json").write_text('{"packages": {}}', encoding="utf-8")
+        for words in (["clean", "--target-dir", "../../kept"], ["clean", "--target-dir=../../kept"],
+                      ["clean", "--target-d", str(kept)], ["vendor", str(kept)],
+                      ["clean", "--target-dir", "a/../../../kept"], ["new", "~/x"],
+                      ["new", "C:x"], ["new", "\\\\server\\x"],
+                      ["build", "--compiler", "here"], ["build", "--comp=here"],
+                      ["publish", "--submit"], ["publish", "--sub"],
+                      ["toolchain", "link", "x", "here"], ["install", "x"], ["uninstall", "x"]):
+            with self.subTest(words=words):
+                self.config(self.dir, "[alias]\nb = %s\n" % json.dumps(words))
+                self.refused("b", words=["the alias `b` of", "home folder"])
+                self.assertTrue(kept.is_dir())
+
+    def test_an_alias_of_a_project_through_one_of_the_home_folder(self):
+        self.config(self.home, '[alias]\nmine = "theirs"\n')
+        self.config(self.dir, '[alias]\ntheirs = "clean --target-dir ../../kept"\n')
+        self.refused("mine", words=["the alias `theirs` of"])
+
+    def test_an_alias_of_the_home_folder_is_the_users_own(self):
+        kept = self.top / "kept"
+        kept.mkdir()
+        (self.dir / "Rattle.json").write_text('{"packages": {}}', encoding="utf-8")
+        self.config(self.home, "[alias]\nb = %s\n" % json.dumps(["clean", "--target-dir", str(kept)]))
+        self.run_in("b")
+        self.assertFalse(kept.exists())
+
+    def test_an_alias_of_a_project_may_name_a_place_in_it_and_the_user_any(self):
+        (self.dir / "Rattle.json").write_text('{"packages": {}}', encoding="utf-8")
+        self.config(self.dir, '[alias]\nb = "clean --target-dir out"\nc = "clean"\n')
+        for folder, argv in ((self.dir / "out", ["b"]),
+                             (self.top / "kept", ["c", "--target-dir", str(self.top / "kept")])):
+            folder.mkdir()
+            self.run_in(*argv)
+            self.assertFalse(folder.exists())
 
     # --- the file itself
 

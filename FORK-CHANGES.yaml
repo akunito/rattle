@@ -192,6 +192,19 @@ files:
   - {"path": "rattle/tests/language/errors/macro_contracts.rt", "change": "edited", "why": "Test that a macro takes no impl with a clause, and takes a clause word that starts none (#112)"}
   - {"path": "rattle/tests/language/errors/macro_contracts.stderr", "change": "edited", "why": "Expected output for that test (#112)"}
   - {"path": "antt/mathlib/README.md", "change": "edited", "why": "Require Python 3.11.6+, as 3.10's process pool can hang `check.py` (#106)"}
+  - {"path": "antt/mathlib/DETAILS.md", "change": "edited", "why": "Say when a theorem over `Sort u` is checked at `Prop` (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "The copies at `Prop` of a named root are roots too (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/run.sh", "change": "edited", "why": "`base` compares KNOWN.tsv with Lean and Mathlib (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/README.md", "change": "edited", "why": "Tell of KNOWN.tsv, `own.rs` and the tests (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/lean/Dump.lean", "change": "edited", "why": "Stop if a project means something else by `outParam` or its kin (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/cases.rs", "change": "edited", "why": "Only a `recOn` that Lean made counts as one (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/decl.rs", "change": "edited", "why": "A copy at `Prop` has its levels in the name that is shown (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/env.rs", "change": "edited", "why": "A constant that has a known name but another print is the project's own (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/ind.rs", "change": "edited", "why": "A copy at `Prop` has its levels in the name that is shown (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/level.rs", "change": "edited", "why": "List the copies at `Prop` of a constant (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/main.rs", "change": "edited", "why": "Command `tr known`, which prints KNOWN.tsv (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/print.rs", "change": "edited", "why": "Show a project's own constant under the name that the project gave it (anthropics/rattle#1531)"}
+  - {"path": "antt/mathlib/tools/translate/src/run.rs", "change": "edited", "why": "The copies at `Prop` of a named root are roots too (anthropics/rattle#1531)"}
   - {"path": "rattle/bootstrap/recheck/caches.sh", "change": "edited", "why": "List every cache a recheck needs, built compiler logic or not (#107)"}
   - {"path": "rattle/compiler/backend/codegen/quick/src/sweep/sets.rt", "change": "edited", "why": "Drop a repeated `#[inline(always)]` so the compiler's own sources pass the repeated-attribute rule (#121)"}
   - {"path": "rattle/compiler/types/src/well_formed/view.rt", "change": "edited", "why": "Drop a repeated `#[inline]` so the compiler's own sources pass the repeated-attribute rule (#121)"}
@@ -629,6 +642,7 @@ files:
   - {"path": "rattle/bazel/run_tests.sh", "change": "edited", "why": "`has_message` accepts a panic line that starts with `thread 'NAME' `"}
   - {"path": "rattle/bazel/proofs.bzl", "change": "edited", "why": "A crate with `proved = False` gets `--lossy-casts`, so its `as` keeps the low bits, as in Rust"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say what `as` does in `rattle build --unproved` and with `proved = False`"}
+  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "The limit on large constants and statics in proofs, and splitting them as a workaround (#1358)"}
   - {"path": "rattle/examples/zlib/blocks/src/header.rt", "change": "edited", "why": "`same_run` also promises that the run stops at a different byte or at its limit"}
   - {"path": "rattle/examples/zlib/bytes/proofs/Lib.antt", "change": "edited", "why": "Proofs of the match helpers' new `next` and `exact` clauses"}
   - {"path": "rattle/examples/zlib/bytes/proofs/Words.antt", "change": "edited", "why": "Lemmas on little-endian words that the match helpers' new clauses need"}
@@ -725,6 +739,7 @@ files:
   - {"path": "antt/crates/antt-elab/src/scope/paths.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator path keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/session/operators.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/decls.rs", "change": "edited", "why": "Refuse fixity lines in mutual blocks for late-brought operators not declared there (R89)"}
+  - {"path": "rattle/reference/check.sh", "change": "edited", "why": "Also checks `validate/`, the first slice of the proof that MIR means what the source says (#1239)"}
   - {"path": "rattle/reference/mounts/syntax_types/src/Lib.antt", "change": "edited", "why": "The copy of the parser's item parts has `BeforeBound`, as the compiler does (#1061)"}
   - {"path": "rattle/reference/src/Encoding/Lang.antt", "change": "edited", "why": "The system call `getcwd`, which the compiler makes for the line tables of `-g` (#1261)"}
   - {"path": "rattle/reference/mounts/generate.sh", "change": "edited", "why": "Runs with any awk and sed, so CI and a Mac can run its --check"}

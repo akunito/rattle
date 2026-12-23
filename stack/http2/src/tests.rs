@@ -1150,3 +1150,26 @@ fn responses_fit_the_clients_frame_size_and_windows() {
     conn.go_away();
     assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::NO_ERROR, 1)]);
 }
+
+/// A client may allow any table size. The server keeps to the default one, so that what it holds for a connection
+/// does not grow with the client's setting; a decoder that allows no more than the default reads what it sends.
+#[test]
+fn a_large_table_setting_does_not_make_the_server_keep_a_large_table() {
+    let mut conn = Connection::new(Config::default()).unwrap();
+    let mut client = frame::PREFACE.to_vec();
+    frame::encode(&Frame::Settings { ack: false, params: vec![(setting::HEADER_TABLE_SIZE, u32::MAX)] }, &mut client);
+    let block = vec![0x82, 0x86, 0x84];
+    frame::encode(&Frame::Headers { stream: 1, end_stream: true, end_headers: true, priority: None, block }, &mut client);
+    conn.recv(&client);
+    conn.take_output();
+    let fields: Vec<Header> = (0..200).map(|i| Header::new(format!("x-{i}").as_bytes(), &[b'v'; 100])).collect();
+    conn.send_headers(1, &fields, true).unwrap();
+    let mut block = Vec::new();
+    for f in frames_of(&conn.take_output()) {
+        if let Frame::Headers { block: part, .. } | Frame::Continuation { block: part, .. } = f {
+            block.extend(part);
+        }
+    }
+    let mut decoder = Decoder::new(4096, 1 << 20);
+    assert_eq!(decoder.decode(&block).as_deref(), Ok(&fields[..]));
+}

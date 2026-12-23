@@ -245,8 +245,8 @@ pub(crate) fn is_token(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
-/// `Host = uri-host [ ":" port ]`, as `check_host` reads it.
-fn is_host_value(value: &[u8]) -> bool {
+/// `Host = uri-host [ ":" port ]`, as `check_host` reads it. Public for `server`, which holds HTTP/2 to the same rule.
+pub fn is_host_value(value: &[u8]) -> bool {
     let is_name = |b: &u8| b.is_ascii_alphanumeric() || b"-._~".contains(b);
     let is_address = |b: &u8| b.is_ascii_hexdigit() || *b == b':' || *b == b'.';
     // `[:digits]` or nothing; the port may be empty (`port = *DIGIT`).

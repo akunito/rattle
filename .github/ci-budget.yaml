@@ -81,6 +81,7 @@ workflows:
   x86-run.yml: light
   pr-closed.yml: light
   automerge.yml: no-pr
+  bootstrap.yml: no-pr
   ci-report.yml: no-pr
   ci-sweep.yml: no-pr
   claim.yml: no-pr
