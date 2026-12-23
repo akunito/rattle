@@ -1,16 +1,16 @@
 - Start date: 2026-12-20
-- RFC PR: (fill in after opening)
+- RFC PR: #554
 - Tracking issue: [#405](https://github.com/openrattleorg/rattle/issues/405)
 
 # Summary
 
-Give `cargo rattle` ([rfcs/0000-packages.md](0000-packages.md)) a place to find packages: an **index**, which is a Git repository with one append-only JSON Lines file per package, read over plain HTTPS. `cargo rattle publish` opens a pull request on it, and a bot that never runs code from the package merges it when a validator passes. A version never changes and can only be yanked. A static **website** built from the index has search, versions and a page per package. The index and the bot live in one GitHub repository, the website is built from it by Cloudflare Pages, and no copies of archives are kept for now.
+Give `cargo rattle` ([rfcs/0157-packages.md](0157-packages.md)) a place to find packages: an **index**, which is a Git repository with one append-only JSON Lines file per package, read over plain HTTPS. `cargo rattle publish` opens a pull request on it, and a bot that never runs code from the package merges it when a validator passes. A version never changes and can only be yanked. A static **website** built from the index has search, versions and a page per package. The index and the bot live in one GitHub repository, the website is built from it by Cloudflare Pages, and no copies of archives are kept for now.
 
 The index is used when you write `Rattle.json`, never when you build. A build still reads only that file and checks the archive's SHA-256. A mark on the website is a statement by whoever runs the site, not a proof on your machine: only your own build proves anything.
 
 # Motivation
 
-[`rfcs/0000-packages.md`](0000-packages.md#finding-packages) leaves "find the URL yourself" as the first step and names an index as the fifth. Since then [`rattle/bazel/crates.bzl`](../rattle/bazel/crates.bzl) has learned to take a package from a `url` and its `sha256`, and [`stack/cargo-rattle`](../stack/cargo-rattle/README.md) (#513 and #520, by Zdgsd) has `cargo rattle pack`, `add URL` and `proof-status`. Its README says: "`cargo rattle add` takes a URL because there is no index yet (that is issue #405's job)."
+[`rfcs/0157-packages.md`](0157-packages.md#finding-packages) leaves "find the URL yourself" as the first step and names an index as the fifth. Since then [`rattle/bazel/crates.bzl`](../rattle/bazel/crates.bzl) has learned to take a package from a `url` and its `sha256`, and [`stack/cargo-rattle`](../stack/cargo-rattle/README.md) (#513 and #520, by Zdgsd) has `cargo rattle pack`, `add URL` and `proof-status`. Its README says: "`cargo rattle add` takes a URL because there is no index yet (that is issue #405's job)."
 
 Missing is the answer to "where is `http`, and which versions exist?" Issue #405 asked the maintainers three questions (where the index lives, which address the website has, whether to keep copies). They answered on 2026-12-20, and "Unresolved questions" has their words. Zdgsd asked on #405 whether an entry carries one release or the version list. This RFC says the version list, each with its URL and hash.
 
@@ -69,7 +69,7 @@ While there are no copies (section 3), `mirrors` stays empty and `add` writes no
 
 ## Publishing
 
-Run `cargo rattle pack`, upload the archive as a release asset of your repository (not GitHub's generated archive for a tag, see [the RFC for packages](0000-packages.md#prior-art)), then:
+Run `cargo rattle pack`, upload the archive as a release asset of your repository (not GitHub's generated archive for a tag, see [the RFC for packages](0157-packages.md#prior-art)), then:
 
 ```
 cargo rattle publish https://github.com/someone/http/releases/download/v0.1.1/http-0.1.1.zip
@@ -146,7 +146,7 @@ A record is at most 4 KiB, a file at most 1 MiB. Readers ignore unknown keys and
 {"t":"version","vers":"0.2.0","url":"https://github.com/someone/ascii/releases/download/v0.2.0/ascii-0.2.0.zip","sha256":"7a1f4a36887973c1b60d45013062733e5ecc44c3695ed37e1a500fb7b6dede26","size":9120,"crates":["ascii"],"requires":{},"description":"ASCII text helpers","license":"Apache-2.0"}
 ```
 
-`add http` drops 0.1.0, chooses 0.1.1, fetches `packages/as/ascii.json` for `requires`, and takes the least version that meets every requirement ([minimal version selection](0000-packages.md#versions)), with no archive and no solver.
+`add http` drops 0.1.0, chooses 0.1.1, fetches `packages/as/ascii.json` for `requires`, and takes the least version that meets every requirement ([minimal version selection](0157-packages.md#versions)), with no archive and no solver.
 
 ### Reading it
 
@@ -325,7 +325,7 @@ Each step is one pull request (or a few), has its own tests, and is useful alone
 # Alternatives
 
 - **A server with a database,** as crates.io has: tokens, counts, a search API, but it must be run, secured, paid for, and can be down.
-- **No index (`cargo rattle add URL`),** which is where Zig is ([prior art](0000-packages.md#prior-art)) and where `cargo rattle` is today. Nobody can find anything. It stays possible: a lock never needs the index.
+- **No index (`cargo rattle add URL`),** which is where Zig is ([prior art](0157-packages.md#prior-art)) and where `cargo rattle` is today. Nobody can find anything. It stays possible: a lock never needs the index.
 - **Doing nothing:** users copy URLs and hashes by hand.
 - **A Bazel registry,** declined by the RFC for packages (it brings Bazel code that runs). **Git tags of the author's repository,** as `rattle-pm` does. No central place for a name, no owner of a name, and a tag can move. A hash covers that for one program, not the first user.
 - **Mutable lines,** as on crates.io: a yank is an edit. Appends give the prefix rule for free.
