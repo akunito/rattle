@@ -237,7 +237,8 @@ Besides [what both dialects lack](../../docs/REFERENCE.md#what-is-missing), it r
 - **An impl's own `fold`,** or any other method that its trait has as `final`.
 - **`get_unchecked_mut`, `map_unchecked` and `new_unchecked` on a `Pin`.** Mark the field `pin`.
 - **A constant that depends on a generic parameter,** unless it only forwards one, or a bound's constant. So `const MASK: usize = N - 1`, `const ZERO: Self` in a generic impl and `const { MaybeUninit::<T>::uninit() }` have to be functions.
-- **`union`, and a raw pointer to a `[T]`.**
+- **A raw pointer to a `[T]`.**
+- **A pattern for a `union`,** a constant or a `static` that holds one, and one that a C function takes or returns by value. So is a `union` with two fields of different types that take room, if the size of either isn't known where it is declared: a type parameter, a `Cell`, an `Option` or a `NonNull`. A borrow of a field doesn't count as one of the union.
 - **A `$s:stmt` that is empty or has an attribute,** or a `let` or an expression with no `;`, `,` or bracket after it. That includes `{ $s }` for a `let`, `$($s)*` over calls with braces, and a passed-on `$s + 1`. Nor can it start with a `$p:path` and a brace, or with an empty `$v:vis` before an expression, and `$s;` doesn't make its type `()`.
 - **Passing one dialect's `dyn A` as the other's.**
 - **A header that needs a `Box<dyn Fn(&T)>` to be `Fn`,** as an impl of a subtrait for it does. A pointer to a `dyn` that binds lifetimes is a closure only in a body.
@@ -260,7 +261,7 @@ Besides [what both dialects lack](../../docs/REFERENCE.md#what-is-missing), it r
 - **Some patterns on an element of an array or a slice.** If one has several variables, and borrows any mutably, it borrows all that it matches mutably. So after `let (ref mut a, b, _) = all[0]`, `all[0].2` can't be read while `a` is in use. For an immutable array of `&mut`, match on `&mut *all[0]`.
 - **A constant at the root with a variant's name,** such as `E` beside `Dir::E`, in a proved build, unless it is an integer, a `bool`, a `char` or an array of them. So is one with a struct's or an enum's name, even a struct in another module, unless it follows that type and isn't such a number. A private one is refused only if some file has a word like `always`, `requires` or `spec`, even in a comment.
 - **An upcast of a `Weak<dyn A>`.** An `Rc` or an `Arc` of a `dyn` has one, and takes `self` in one, with no verdict.
-- **Some `TypeId`s.** `T: 'static` doesn't imply `T: Any`, and a function pointer, a closure or a pointer to a `dyn` that binds lifetimes or has one trait twice isn't `Any`. If `N: Send`, then `dyn N` and `dyn N + Send` are one type.
+- **Some `TypeId`s.** `T: 'static` doesn't imply `T: Any`, and a function pointer, an `async` block, a generic function's closure or a pointer to a `dyn` that binds lifetimes or has one trait twice isn't `Any`. A function's name has one id in each function that uses it, and another in the next. If `N: Send`, then `dyn N` and `dyn N + Send` are one type.
 - **`type_name` with no bound.** It needs `T: Any`, is only in `std`, and has its own text.
 
 A boxed array's `into_iter` gives a `Vec`'s iterator, and not an array's.

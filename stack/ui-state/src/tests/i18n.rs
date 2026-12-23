@@ -157,3 +157,11 @@ fn an_app_renders_translations_and_fallbacks_when_locale_changes() {
         assert_eq!(render_to_string(app.shown()), expected, "event {event}");
     }
 }
+
+#[test]
+fn the_direction_follows_the_locale() {
+    let mut messages = Translations::new(catalog(), "en");
+    assert_eq!(messages.direction().as_str(), "ltr");
+    messages.set_locale("ar_EG");
+    assert_eq!(messages.direction().as_str(), "rtl");
+}

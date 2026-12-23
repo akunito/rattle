@@ -75,7 +75,7 @@ impl Kind {
     pub(crate) fn of(written: &ItemKind<'_>) -> Kind {
         match written {
             ItemKind::Function(_) => Kind::Function,
-            ItemKind::Struct(_) | ItemKind::Enum(_) => Kind::Type,
+            ItemKind::Struct(_) | ItemKind::Union(_) | ItemKind::Enum(_) => Kind::Type,
             ItemKind::Trait(_) => Kind::Trait,
             ItemKind::Impl(_) => Kind::Impl,
             ItemKind::Static { .. } => Kind::Static,
@@ -339,7 +339,7 @@ impl<'a, 's> Collector<'a, 's> {
             ItemKind::Const { name, .. } | ItemKind::Static { name, .. } => {
                 (name, &[Namespace::Values])
             }
-            ItemKind::Struct(it) => (it.name(), &[Namespace::Types]),
+            ItemKind::Struct(it) | ItemKind::Union(it) => (it.name(), &[Namespace::Types]),
             ItemKind::Enum(it) => (it.name(), &[Namespace::Types]),
             ItemKind::Trait(it) => (it.name(), &[Namespace::Types]),
             ItemKind::TypeAlias { name, .. } => (name, &[Namespace::Types]),

@@ -14,6 +14,18 @@ let api = Api::new("dynamodb", "application/x-amz-json-1.0", "eu-central-1", Key
 let answer = api.call("DynamoDB_20120810.GetItem", &asked)?;
 ```
 
+## Keys
+
+- `Keys::from_env()` reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+  `AWS_SESSION_TOKEN`, as AWS Lambda sets them.
+- `Keys::of(Credentials::of_task_role(None)?)` are the keys of the role that a
+  container on ECS or EKS runs as. They are
+  [replaced before they run out](../object-store/README.md#the-role-of-a-container-on-aws),
+  for all clones at once: make one `Credentials` and give a clone to each client,
+  also to `object-store` and `secret-store`. When there are none, a call gives
+  `Error::Role` and sends nothing.
+- `Keys::new` takes any others.
+
 ## The properties it keeps
 
 Tested in `src/tests.rs`:
@@ -31,7 +43,5 @@ Tested in `src/tests.rs`:
 
 - A call is sent once. Whether a second try does harm is for the caller to
   know.
-- Keys come from the caller or from `AWS_ACCESS_KEY_ID`,
-  `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, as on AWS Lambda. The
-  addresses where a container or a virtual machine gets its keys are not
-  asked, and temporary keys are not renewed.
+- Temporary keys that the caller or the environment gives are not renewed, and
+  the address where a virtual machine gets its keys is not asked.
