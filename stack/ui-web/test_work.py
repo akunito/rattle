@@ -117,6 +117,31 @@ try {
     check(open === 1, "one worker runs: " + open);
     unmount();
     check(open === 0, "the end of the app ends its worker: " + open);
+
+    // The same as a future, kept in an action.
+    const action = await WebAssembly.compileStreaming(fetch("action.wasm"));
+    unmount = mount(host, new WebAssembly.Instance(action).exports, {work: workers(action)});
+    const settled = async () => {
+        while (answer() === "Pending") await frame();
+        return answer();
+    };
+    press("long");
+    await frame();
+    check(answer() === "Pending" && open === 1, "the action waits: " + answer());
+    press("short");
+    check(await settled() === "1000 rounds gave 499500", "the last work answers: " + answer());
+    check(open === 0, "the replaced work has ended: " + open);
+    press("wrong");
+    check((await settled()).startsWith("Failed(Failed("), "a panic fails the action: " + answer());
+    press("long");
+    await frame();
+    check(open === 1, "it works again: " + open);
+    press("leave");
+    await frame();
+    check(open === 0 && answer() === "Idle", "dropping the action ends its worker: " + open + answer());
+    press("short");
+    check(await settled() === "1000 rounds gave 499500", "and the channel is free: " + answer());
+    unmount();
     const times = [took, gap, blocked.gap].map(Math.round);
     const body = `passed: ${times[0]} ms of work, longest frame ${times[1]} ms; on the page ${times[2]} ms`;
     await fetch("result", {method: "POST", body});
@@ -135,6 +160,12 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
 
+    def end_headers(self):
+        # The strictest policy that the docs say an app with workers can have.
+        self.send_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; worker-src blob:; "
+                         "script-src 'self' 'unsafe-inline' 'unsafe-eval'")
+        super().end_headers()
+
     def log_message(self, *_):
         pass
 
@@ -143,6 +174,7 @@ def run(directory):
     site = directory / "site"
     site.mkdir()
     build(HERE / "examples/heavy.rs", site / "heavy.wasm")
+    build(HERE / "examples/heavy_action.rs", site / "action.wasm")
     if os.fsencode(HERE.parent) in (site / "heavy.wasm").read_bytes():
         raise SystemExit("heavy.wasm includes the local checkout path")
     shutil.copyfile(HERE / "src/ui.js", site / "ui.js")
@@ -169,5 +201,5 @@ def run(directory):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as work:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         run(Path(work))

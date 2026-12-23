@@ -24,7 +24,7 @@ thread_local! {
 }
 
 /// Why a script or a message was not queued.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScriptError {
     /// A channel is named as an event is (`emit::is_event_name`), and not
     /// as one of the events the renderer delivers typed (`DELIVERED`), so

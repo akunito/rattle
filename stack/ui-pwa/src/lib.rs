@@ -31,6 +31,9 @@ use json::Value;
 pub const WORKER: &str = "sw.js";
 /// The manifest's file name in the site's folder.
 pub const MANIFEST: &str = "manifest.webmanifest";
+/// The page a link of one of the app's schemes opens, relative to the
+/// manifest. The browser puts the link, percent-encoded, where `%s` is.
+pub const OPEN: &str = "./open?link=%s";
 /// Every cache the worker makes starts with this, so it deletes no other.
 pub const CACHE_PREFIX: &str = "ui-pwa-";
 
@@ -82,6 +85,15 @@ pub struct Manifest {
     pub theme_color: Option<String>,
     pub background_color: Option<String>,
     pub icons: Vec<Icon>,
+    /// Whether a link that opens the installed app goes to its open window,
+    /// which hears of it through `ui_web::opened`. Otherwise the browser
+    /// chooses, and may open a second window.
+    pub one_window: bool,
+    /// The app's own schemes, such as `web+notes` for `web+notes://blog/42`:
+    /// `web+` and then lowercase letters. The browser may ask the person
+    /// first, and then opens `OPEN` with the link in it, which
+    /// `ui_state::app_links` takes out again.
+    pub schemes: Vec<String>,
 }
 
 impl Manifest {
@@ -97,6 +109,8 @@ impl Manifest {
             theme_color: None,
             background_color: None,
             icons: Vec::new(),
+            one_window: false,
+            schemes: Vec::new(),
         }
     }
 
@@ -130,8 +144,25 @@ impl Manifest {
                 .collect();
             entries.push(("icons".to_owned(), Value::Array(icons)));
         }
+        if self.one_window {
+            let mode = ("client_mode".to_owned(), text("focus-existing"));
+            entries.push(("launch_handler".to_owned(), Value::Object(vec![mode])));
+        }
+        if !self.schemes.is_empty() {
+            let handler = |scheme: &String| {
+                Value::Object(vec![("protocol".to_owned(), text(scheme)), ("url".to_owned(), text(OPEN))])
+            };
+            let handlers = self.schemes.iter().map(handler).collect();
+            entries.push(("protocol_handlers".to_owned(), Value::Array(handlers)));
+        }
         json::encode(&Value::Object(entries))
     }
+}
+
+/// Whether a browser lets a site make up `scheme`. It would drop another one
+/// from the manifest without a word.
+fn own_scheme(scheme: &str) -> bool {
+    scheme.strip_prefix("web+").is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
 /// Why nothing was written.
@@ -146,6 +177,8 @@ pub enum PwaError {
     BadPath { path: String },
     /// The same path listed twice.
     Twice { path: String },
+    /// A scheme that is not `web+` and then lowercase letters.
+    BadScheme { scheme: String },
     /// A listed file could not be read.
     Read { path: String, error: String },
     /// A file could not be written.
@@ -225,6 +258,9 @@ self.addEventListener(\"fetch\", (event) => {{\n\
 pub fn write(dir: &Path, manifest: &Manifest, shell: &str, files: &[&str]) -> Result<Vec<PathBuf>, PwaError> {
     if files.is_empty() {
         return Err(PwaError::NoFiles);
+    }
+    if let Some(scheme) = manifest.schemes.iter().find(|scheme| !own_scheme(scheme)) {
+        return Err(PwaError::BadScheme { scheme: scheme.clone() });
     }
     let manifest_text = manifest.to_json();
     // The manifest is cached too, listed or not, and the bytes that are written here are part of the version.

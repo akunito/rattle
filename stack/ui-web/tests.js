@@ -286,6 +286,20 @@ function hydrate_and_click(host, wasm) {
     check(rejected && broken.firstChild === old, "invalid snapshot leaves the server view visible");
 }
 
+function a_page_keeps_what_only_the_server_could_work_out(page, host, wasm) {
+    const text = at => at.querySelector("output").textContent + " " + at.querySelector("button").textContent;
+    check(text(page) === "323 cents 0", "the server's page: " + text(page));
+    const report = (_, why) => { throw new Error(why); };
+    const stop = mount(page, new WebAssembly.Instance(wasm).exports, {hydrate, report});
+    page.querySelector("button").click();
+    check(text(page) === "323 cents 1", "the app goes on with the server's price: " + text(page));
+    stop();
+    // Started without the server's page, the app has no price, since its Wasm can't work one out.
+    const detach = mount(host, new WebAssembly.Instance(wasm).exports);
+    check(text(host) === "ask us 0", "the app without a server: " + text(host));
+    detach();
+}
+
 function hydrate_joined_text(host, wasm) {
     const button = host.querySelector("button");
     const title = host.querySelector("h1");
@@ -897,12 +911,18 @@ function the_app_speaks_the_browsers_languages(wasm) {
         }
         speak(["en"]);
         const stop = mount(host, new WebAssembly.Instance(wasm).exports);
-        const paragraph = host.firstElementChild;
+        const paragraph = host.firstElementChild, field = paragraph.querySelector("input");
+        field.focus();
+        field.value = "Ada";
+        field.dispatchEvent(new Event("input", {bubbles: true}));
+        field.setSelectionRange(1, 2);
         speak(["de", "en"]);
-        check(shown() === "en Good morning", "nothing changes before the browser says so: " + shown());
+        check(shown() === "en Good morning, Ada", "nothing changes before the browser says so: " + shown());
         window.dispatchEvent(new Event("languagechange"));
-        check(shown() === "de Guten Morgen", "the app followed the change: " + shown());
-        check(host.firstElementChild === paragraph, "the change kept the element");
+        check(shown() === "de Guten Morgen, Ada", "the app followed the change and kept the name: " + shown());
+        check(host.firstElementChild === paragraph && paragraph.querySelector("input") === field, "the change kept the elements");
+        check(field.ariaLabel === "Ihr Name" && field.value === "Ada", "the field has a new label and the text typed");
+        check(document.activeElement === field && field.selectionStart === 1 && field.selectionEnd === 2, "the field kept the cursor");
         stop();
         window.dispatchEvent(new Event("languagechange"));
         check(host.childNodes.length === 0, "a stopped app hears nothing");

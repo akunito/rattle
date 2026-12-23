@@ -18,6 +18,7 @@ rust_names:
   - {"ours": "`crates.bzl`", "rust": "(none)", "what": "The Bazel extension that fetches packages"}
   - {"ours": "`std`", "rust": "`std`", "what": "The standard library"}
 words:
+  - {"word": "ai", "meaning": "Artificial intelligence, as in an AI model"}
   - {"word": "antt", "meaning": "AnTT, the upstream checker of Rattle proofs"}
   - {"word": "app", "meaning": "An application"}
   - {"word": "assets", "meaning": "Static files an app serves"}
@@ -59,14 +60,17 @@ words:
   - {"word": "metrics", "meaning": "Metrics"}
   - {"word": "middleware", "meaning": "Layers around request handlers"}
   - {"word": "migrate", "meaning": "Schema migrations (the word sqlx and Diesel use for the command)"}
+  - {"word": "models", "meaning": "AI models, which answer a prompt"}
   - {"word": "no", "meaning": "Not, as in `no-panic` (no panic)"}
   - {"word": "notes", "meaning": "The example notes app"}
   - {"word": "panic", "meaning": "A panic, the abort of a program"}
   - {"word": "object", "meaning": "An object in object storage, a named piece of data"}
   - {"word": "store", "meaning": "A place that keeps data, as in Rust's object_store crate"}
   - {"word": "openid", "meaning": "OpenID Connect, the standard for signing in through another provider"}
+  - {"word": "passkeys", "meaning": "Passkeys, the keys that WebAuthn signs in with instead of a password"}
   - {"word": "postgres", "meaning": "PostgreSQL"}
   - {"word": "primitives", "meaning": "Basic building blocks"}
+  - {"word": "registry", "meaning": "A place that packages or components are fetched from, as in Cargo"}
   - {"word": "proofs", "meaning": "Proofs"}
   - {"word": "pwa", "meaning": "Progressive web app"}
   - {"word": "rattle", "meaning": "Rattle, the language"}

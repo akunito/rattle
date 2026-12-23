@@ -27,6 +27,7 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | [`src/shortcuts.rs`](src/shortcuts.rs) | `Shortcut` and `ShortcutRegistry`: register key/modifier combinations, report conflicts with the registered priority, simulate triggers and unregister, with no OS API |
 | [`src/router.rs`](src/router.rs) | Typed routes, links, redirects and in-memory history |
 | [`src/links.rs`](src/links.rs) | Links that navigate inside the app, and the clicks left to the browser |
+| [`src/app_links.rs`](src/app_links.rs) | Links from outside that open the app, and the ones it refuses |
 | [`src/layouts.rs`](src/layouts.rs) | Nested layouts with an outlet for the page, kept mounted between pages that share them |
 | `src/files.rs` | `FileInfo` for a dropped or picked file, `FileSource` to read it in chunks that must add up to the size announced, `read_all`/`read_text` with a limit, `accepts` for `accept` lists, and `MemoryFiles` for tests |
 | `src/transfer.rs` | `Transfer`: the data and files a drag carries and the effects it allows; `source` finds the `draggable` element and its `data-drag-*` data, `target` the nearest `data-drop-accept` zone that takes it |
@@ -55,6 +56,8 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | A removed item's handles read nothing, even after a new item takes its key | `stores::a_removed_item_never_comes_back_through_an_old_handle` |
 | A child reads its nearest provider, and switching scopes moves the signal subscription | `descendants_read_the_nearest_provider_of_each_type`, `changing_context_moves_the_effect_subscription` |
 | A locale change wakes only the signal readers that subscribed; numeric-reader wake/reread is tested | `i18n::locale_reads_subscribe_and_wake_only_their_readers`, `i18n::locale_is_normalized_at_entry` |
+| A message with values, counted or not, follows the locale and wakes only the readers that subscribed | `i18n::filled_messages_follow_the_locale_and_wake_their_readers` |
+| A change of language keeps the app's other state and patches only texts and attributes | `i18n::a_change_of_language_keeps_the_apps_state_and_its_elements` |
 | An app runtime renders translated text after locale messages using untracked reads, not component subscriptions | `i18n::an_app_renders_translations_and_fallbacks_when_locale_changes` |
 | A write wakes every reader of that signal once, in the order they first read it, and no one else | `signals_wake_exactly_their_readers_in_order`, against a plain model over 400 generated runs |
 | A handle to a dropped signal never reads the value that took its slot | `a_dropped_handle_never_reads_the_value_that_reused_its_slot` |
@@ -87,6 +90,7 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | Going between two pages under one layout keeps the layout mounted, and its nodes: every patch is inside the outlet | `going_between_two_pages_under_one_layout_keeps_the_layout_mounted` |
 | A layout's name at another depth is another layout | `a_layout_of_the_same_name_at_another_depth_is_another_layout` |
 | Pages and error pages sit in their layouts; a layout without exactly one outlet is a 500 | `pages_and_error_pages_sit_in_their_layouts_and_a_layout_needs_one_outlet` |
+| A link from outside opens its route, and another site's, a malformed or an unknown one changes nothing | `app_links::a_link_to_the_apps_site_or_scheme_goes_to_its_route`, `app_links::another_site_or_scheme_is_refused`, `app_links::a_link_no_route_knows_changes_nothing` |
 | A redirect loop changes nothing; a chain of `MAX_REDIRECTS` arrives | `a_redirect_loop_goes_nowhere_but_a_long_chain_arrives` |
 | Bad links leave history intact and a new branch replaces forward entries | `a_shadowed_or_unrepresentable_link_does_not_change_history`, `a_new_branch_replaces_only_the_forward_entries` |
 | A headless screen, built only from the patches, is the app's view after every click, typing and removal | `testing::the_screen_after_every_action_is_the_view_reached_by_patches` |
@@ -603,11 +607,17 @@ covers only that Runtime/HTML path. The tests
 level, not component integration.
 
 `plural` and `read_plural` give the form of a counted message that the current
-locale uses, and `choose_locale` changes to the first of the user's languages
+locale uses. `format` and `format_plural` also fill the message's
+placeholders, and `read_format` and `read_format_plural` subscribe as well.
+`choose_locale` changes to the first of the user's languages
 that the catalog has, and `direction` says which way it is written, for the
 page's `dir`; [ui's README](../ui/README.md#plural-forms-and-the-users-languages)
 has the rules. In a browser, [`ui_web::languages()`](../ui-web/README.md#the-users-languages)
 gives that list.
+
+The locale is state like any other: a change of it redraws the texts and leaves
+the rest of the app's state, and every element, where they are
+(`a_change_of_language_keeps_the_apps_state_and_its_elements`).
 
 ## Props, callbacks and pure children
 
@@ -973,6 +983,32 @@ the current one. A route redirects by returning another from
 goes into history. More than `MAX_REDIRECTS` (8) hops is a loop, which is
 `BadLink` and changes nothing. On the server, `ui-server` answers a
 redirecting route with 302 to the same place.
+
+### Links that open the app
+
+A link in an email or another app can open yours. `AppLinks` names the
+app's own sites and schemes, and `history.open(&links, address)` goes to the
+route an address names, as a new entry:
+
+```rust
+let links = AppLinks { hosts: &["example.org"], schemes: &["notes"] };
+history.open(&links, "https://example.org/blog/42")?;
+history.open(&links, "notes://blog/42")?; // the same page
+assert_eq!(history.open(&links, "https://example.org@evil.test/"), Err(Refused::Foreign));
+assert_eq!(history.open(&links, "https://example.org/nowhere"), Err(Refused::Unknown));
+```
+
+A site matches whole and over `https` only: no subdomain, port, user name or
+password. A refused address changes nothing. Anyone can write a link, so a
+page it opens may show something, and must ask before it changes, sends or
+deletes anything. [`ui-web`](../ui-web/README.md#links-that-open-the-app)
+hands the browser's addresses over.
+
+A browser opens an installed site for a link of its own scheme at
+`/open?link=` with the link in it, once its
+[manifest](../ui-pwa/README.md) names the scheme. `AppLinks` takes the link
+out and checks it like any other. With anything but a link of the app's
+schemes in it, `/open` is a page like the rest.
 
 ### Scroll position
 
