@@ -20,6 +20,8 @@ on:
       - "rattle/compiler/backend/windows/**"
       - "rattle/library/os/src/windows/**"
       - "rattle/library/**.windows.rt"
+  push:
+    branches: [windows-runs-trial]
   workflow_dispatch:
 
 permissions:
