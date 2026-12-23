@@ -85,6 +85,34 @@ theorem ldrThenStr :
       (fun s => (readReg s 0 == 0xDEADBEEFCAFEBABE)
         && (s.mem 0x20 == some 0xDEADBEEFCAFEBABE) && (s.pc == 12)) = true := by decide
 
+-- Tagged user addresses are looked up without their top byte; the base keeps
+-- its tag. X1 = 0x2a00300000001000, so LDR X0, [X1] reads 0x300000001000.
+theorem ldrDropsBaseTag :
+    check (runN 1 ((writeReg (initSt 0) 1 0x2A00300000001000)
+        |> withMem 0x300000001000 0xDEADBEEFCAFEBABE
+        |> withCode 0 (encode (.ldr 0 1 0))))
+      (fun s => readReg s 0 == 0xDEADBEEFCAFEBABE
+        && readReg s 1 == 0x2A00300000001000) = true := by decide
+
+theorem strDropsBaseTag :
+    check (runN 1 ((writeReg (writeReg (initSt 0) 1 0x2A00300000001000) 2 0x123456789ABCDEF0)
+        |> withCode 0 (encode (.str 2 1 0))))
+      (fun s => s.mem 0x300000001000 == some 0x123456789ABCDEF0
+        && readReg s 1 == 0x2A00300000001000) = true := by decide
+
+-- With bit 55 set the address is not a user address and its bits stay.
+theorem ldrKeepsKernelAddress :
+    check (runN 1 ((writeReg (initSt 0) 1 0x2A80300000001000)
+        |> withMem 0x2A80300000001000 7 |> withMem 0x0080300000001000 9
+        |> withCode 0 (encode (.ldr 0 1 0))))
+      (fun s => readReg s 0 == 7) = true := by decide
+
+theorem strKeepsKernelAddress :
+    check (runN 1 ((writeReg (writeReg (initSt 0) 1 0x2A80300000001000) 2 7)
+        |> withMem 0x0080300000001000 9 |> withCode 0 (encode (.str 2 1 0))))
+      (fun s => s.mem 0x2A80300000001000 == some 7
+        && s.mem 0x0080300000001000 == some 9) = true := by decide
+
 -- LDR X2, [X1, #800] from an unmapped address reads as zero (this cut's
 -- stated choice; no faults are modelled yet).
 def s5 : State :=

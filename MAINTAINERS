@@ -116,6 +116,9 @@ S:	Odd fixes
 L:	A-antt
 F:	/antt/crates/antt-elab/
 F:	/antt/crates/antt-native/
+F:	/antt/crates/antt-appendvec/
+F:	/antt/crates/antt-process-sys/
+F:	/antt/crates/antt-values/
 
 ANTT TOOLS, LIBRARY AND DOCS
 S:	Orphan

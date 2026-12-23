@@ -35,11 +35,12 @@ captures the result, including the target PC for a taken branch.
 
 ## What the comparison covers
 
-The 37 rows are independent. There are 22 integer cases, seven branches and
-eight aligned 64-bit loads and stores, including pairs and base writeback.
+The 40 rows are independent. There are 22 integer cases, seven branches and
+eleven aligned 64-bit loads and stores, including pairs and base writeback.
 They were recorded again on 23 December 2026 on Apple Silicon running
-AArch64 Linux in a virtual machine (Linux 6.8.0-117-generic, GCC 13.3.0).
-Both recordings matched. This is a finite hardware comparison on one CPU family.
+AArch64 Linux in a virtual machine (Linux 6.8.0-117-generic, GCC 13.3.0 for
+the first 37 rows and GCC 14.2.0 for the three tagged memory rows). Both
+recordings matched. This is a finite hardware comparison on one CPU family.
 
 The ten tab-separated fields are the recorder's text format:
 
@@ -63,13 +64,13 @@ Faults, system calls and unaligned accesses are outside this set.
 ## Source and scope
 
 [The recorder and original samples](https://github.com/parasxos/rattle-arm64/tree/d2b5618580957cf53fb0bb60079857e06c39df39/rattle/compiler/backend/aarch64/model/tests/vectors)
-are under Apache-2.0. `record.c` is unchanged. The rows other than the two
-`control-tagged-` ones retain their IDs and
-the first ten fields from `sample/integer.tsv`, `sample/control.tsv` and
+are under Apache-2.0. `record.c` is unchanged. The rows other than the
+`control-tagged-` and `memory-tagged-` ones retain their IDs and the first
+ten fields from `sample/integer.tsv`, `sample/control.tsv` and
 `sample/memory.tsv`. The headers and empty note column were removed.
 No Sail specification or code is used.
 
-## Tagged branch targets
+## Tagged addresses
 
 `control-tagged-0` and `control-tagged-1` were written for this set. Each
 runs `ret` with a tag in the top byte of its register. Linux turns on the
@@ -78,7 +79,13 @@ top byte while the register keeps its tag. `registerTarget` in
 `A64/Exec.lean` does the same. The replay compares PCs exactly, without
 masking the top byte.
 
-A target with bit 55 set is not a user address. The recorder reported a
-segmentation fault with the PC unchanged for `0x2a80200000000808`; faults are
-outside this set, so `retKeepsKernelAddress` in `Execute.lean` states that
-case instead of a row.
+`memory-tagged-0`, `memory-tagged-1` and `memory-tagged-2` run a load, a
+store and a post-index store pair through a tagged base. Linux reads and
+writes the untagged address, and the base keeps its tag after writeback.
+They were recorded on 23 December 2026 in an AArch64 Linux container
+(Linux 6.8.0-117-generic, GCC 14.2.0); both recordings matched.
+
+An address with bit 55 set is not a user address. The recorder reported a
+segmentation fault with the PC unchanged for `0x2a80200000000808`, and faults
+are outside this set, so `retKeepsKernelAddress`, `ldrKeepsKernelAddress` and
+`strKeepsKernelAddress` in `Execute.lean` state that case instead of a row.
