@@ -44,6 +44,10 @@ enforcement:
   changed-skill-model-name:
   - gate:.github/scripts/skill_models.py
   - test:.github/scripts/test_skill_models.py::test_renamed_model_is_caught
+  check-that-no-job-runs:
+  - gate:win-model/win-user/docs/check_lists.py
+  - gate:.github/scripts/rattle_refs.py
+  - test:.github/scripts/test_redtest_checklist.py::test_every_module_has_a_check
   checklist-stored-its-own-totals:
   - test:.github/scripts/test_functionality_checklist.py::test_the_real_file_stores_no_totals
   - test:.github/scripts/test_functionality_checklist.py::test_two_pull_requests_that_each_finish_a_row_merge_without_a_conflict
@@ -371,6 +375,10 @@ lessons:
     cause: 'Dropping Mythos from PR review, #172 also rewrote the Mythos line in skills/optimize/SKILL.md, a model the owner set for that skill'
     prevention: A change to how PRs are reviewed touches only review wording and land-pr; the skills' Mythos steps stay word for word
     guards: [.github/scripts/skill_models.py in the repo checks job and tools/maintainer/land-pr.sh]
+  check-that-no-job-runs:
+    cause: win-model's check_lists.py compares the Windows model with the functions the compiler lets a program call, but no job ran it, so three functions were added with no word in the model and it failed on main unseen until 23 Dec 2026; eight modules had no check at all (#1373)
+    prevention: A script that checks something is a step of a job in the same change that adds it; a module that no check names fails test_redtest_checklist.py
+    guards: [check_lists.py and rattle_refs.py in the repo checks job, models.yml, test_redtest_checklist.py]
   checklist-stored-its-own-totals:
     cause: 'FUNCTIONALITY-CHECKLIST.yaml kept its own totals in meta (row_count and one count per state), and its checker failed unless they equalled the rows. So every pull request that added a row or finished one rewrote the same eight lines, and any two such pull requests conflicted there: 6 of the 48 conflicting pull requests on 22 Dec 2026.'
     prevention: 'A file that many pull requests edit holds no value computed from the rest of it. The checker now refuses stored totals and prints them on request (--count).'
