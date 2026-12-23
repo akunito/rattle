@@ -109,7 +109,7 @@ def read_files(number, policy, head_sha=None):
         if head_sha is not None and git("rev-parse", ref).stdout.strip() != head_sha:
             log(f"  #{number}: head moved during the read; judged next run")
             return None
-        return G.collect("origin/main", ref, max_files=policy["max_files"])
+        return G.collect("origin/main", ref, max_files=policy["max_files"], max_bytes=policy["max_file_bytes"])
     except (subprocess.CalledProcessError, ValueError, UnicodeDecodeError) as e:
         log(f"  #{number}: unreadable ({e})")
         return None

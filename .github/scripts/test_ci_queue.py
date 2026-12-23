@@ -596,6 +596,16 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.move("antt/a.rs", "docs/a.rs")
         self.assertEqual(self.outputs(passed=base), {"antt": "true", "stack": "false"})
 
+    def test_a_name_that_git_quotes_still_counts(self):
+        for name in ("antt/caf\u00e9.rs", 'antt/a "b".rs', "antt/a\nb.rs"):
+            with self.subTest(name):
+                base = self.git("rev-parse", "HEAD")
+                head = self.commit({name: "2"})
+                self.assertEqual(self.outputs(passed=base), {"antt": "true", "stack": "false"})
+                self.git("checkout", "-q", "-B", "topic", head)
+                self.assertEqual(self.outputs("pull_request", "7/merge", base=base, head=head)["antt"], "true")
+                self.git("checkout", "-q", "main")
+
     def test_main_runs_every_control(self):
         self.commit({"stack/c/y.rs": "2"})
         self.assertEqual(self.outputs(passed=self.first), {"antt": "false", "stack": "true"})

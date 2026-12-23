@@ -15,6 +15,9 @@ Two kinds of rule:
     A line that really holds no secret can say so with `not-a-secret`;
     that marker never silences a provider pattern.
 
+A merge commit is read as what it adds to what git itself makes of its two
+sides. The contents of a binary file are not read, only its name.
+
 A file whose name is a key or an environment file (.env, .dev.vars, *.pem,
 id_ed25519, credentials.json, ...) may not be added at all.
 
@@ -57,6 +60,9 @@ KEY_FILES = {".dev.vars", ".netrc", ".pypirc", "credentials.json", "service-acco
              "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
 KEY_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk", ".tfvars", ".asc")
 ENV_OK = (".example", ".sample", ".template")
+
+HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+BINARY = "Binary files /dev/null and "
 
 
 def entropy(s):
@@ -103,42 +109,63 @@ def file_find(path):
     return None
 
 
+ESCAPE = re.compile(rb"\\([0-7]{3}|.)", re.S)
+LETTERS = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r"}
+
+
+def unquoted(name):
+    """The path in a header line of a patch, which git may quote or end with a tab."""
+    name = name.removesuffix("\t")
+    if len(name) > 1 and name[0] == name[-1] == '"':
+        raw = ESCAPE.sub(lambda m: bytes([int(m[1], 8) & 255]) if len(m[1]) == 3 else LETTERS.get(m[1], m[1]),
+                         name[1:-1].encode("utf-8"))
+        name = raw.decode("utf-8", "replace")
+    return name.removeprefix("b/")
+
+
 def scan_patch(patch):
-    """[(commit, path, line, rule)] for a `git log -p`/`git diff` text with -U0."""
+    """[(commit, path, line, rule)] for a `git log -p`/`git diff` text with -U0.
+
+    The numbers in a hunk's header say how many lines it has, so no added line
+    is ever read as a header, whatever it says.
+    """
     out = []
-    commit, path, new, lineno = "", None, False, 0
-    for raw in patch.splitlines():
-        if raw.startswith("commit:"):
-            commit = raw[7:15]
-        elif raw.startswith("diff --git "):
-            path, new = None, False
-        elif raw.startswith("new file mode"):
-            new = True
-        elif raw.startswith("+++ "):
-            path = raw[6:] if raw.startswith("+++ b/") else None
-            if path and new and (why := file_find(path)):
-                out.append((commit, path, 0, why))
-        elif raw.startswith("@@") and path:
-            m = re.search(r"\+(\d+)", raw)
-            lineno = int(m.group(1)) if m else 0
-        elif raw.startswith("+") and path:
+    commit, path, new, lineno, removed, added = "", "", False, 0, 0, 0
+    for raw in patch.split("\n"):
+        if added and raw.startswith("+"):
             for rule in line_finds(raw[1:]):
                 out.append((commit, path, lineno, rule))
             lineno += 1
+            added -= 1
+        elif removed and raw.startswith("-"):
+            removed -= 1
+        elif raw.startswith("commit:"):
+            commit = raw[7:15]
+        elif raw.startswith("diff --git "):
+            new = False
+        elif raw.startswith("new file mode"):
+            new = True
+        elif raw.startswith(("+++ ", BINARY)):
+            path = unquoted(raw[4:] if raw.startswith("+++ ") else raw.removeprefix(BINARY).removesuffix(" differ"))
+            if new and (why := file_find(path)):
+                out.append((commit, path, 0, why))
+        elif m := HUNK.match(raw):
+            removed, lineno, added = int(m[1] or 1), int(m[2]), int(m[3] or 1)
     return out
 
 
 def git(*args):
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace").stdout
+    # Bytes, since reading as text would make a carriage return inside a line start a new one.
+    return subprocess.run(["git", *args], check=True, capture_output=True).stdout.decode("utf-8", "replace")
 
 
 def main(argv):
-    base = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", "--diff-filter=AM"]
+    base = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", "--diff-filter=AMT",
+            "--src-prefix=a/", "--dst-prefix=b/"]
     if argv == ["--staged"]:
         patch = git("diff", "--cached", *base)
     elif len(argv) == 2:
-        patch = git("log", "-p", "--reverse", "--format=commit:%H", *base, f"{argv[0]}..{argv[1]}")
+        patch = git("log", "-p", "--remerge-diff", "--reverse", "--format=commit:%H", *base, f"{argv[0]}..{argv[1]}")
     else:
         print(__doc__, file=sys.stderr)
         return 2

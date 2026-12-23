@@ -91,7 +91,8 @@ class Repo:
                 self.write(path, text)
         git(self.dir, "add", "-A")
         git(self.dir, "commit", "-qm", "pr", "--allow-empty")
-        files = G.collect("main", "pr", cwd=self.dir, max_files=POLICY["max_files"])
+        files = G.collect("main", "pr", cwd=self.dir, max_files=POLICY["max_files"],
+                          max_bytes=POLICY["max_file_bytes"])
         git(self.dir, "checkout", "-q", "main")
         return files
 
@@ -239,6 +240,13 @@ class Gate(unittest.TestCase):
         text = "".join(f"line {i}\n" for i in range(POLICY["max_changed_lines"] + 1))
         self.held("size", edits={"docs/big.md": text})
 
+    def test_a_huge_file_is_held_without_being_read(self):
+        big = b"x\n" * (POLICY["max_file_bytes"] // 2 + 1)
+        files = self.repo.change({"docs/big.md": big, "docs/small.md": "a\n"})
+        self.assertEqual({f["path"]: f["data"] for f in files}, {"docs/big.md": None, "docs/small.md": b"a\n"})
+        self.assertEqual({f["path"]: f["huge"] for f in files}, {"docs/big.md": True, "docs/small.md": False})
+        self.held("size", files=files)
+
     def test_too_many_commits_is_held(self):
         self.held("size", edits={"docs/a.md": "a\n"}, pr={"commits": POLICY["max_commits"] + 1})
 
@@ -316,6 +324,21 @@ class Gate(unittest.TestCase):
 
     def test_known_link_host_is_fine(self):
         self.assertEqual(self.judge({"docs/a.md": "See https://openrattle.org/docs\n"}), ("auto", []))
+
+    def test_a_new_link_host_written_another_way_is_held(self):
+        for link in ("HTTPS://spam.example/x", "https:///spam.example/x", "https:\\\\spam.example", "[x](//spam.example/x)",
+                     "https://openrattle.org@spam.example/", "www.spam.example", "WWW.spam.example", "https://späm.example/",
+                     "https://spam。example/", "https://sp%61m.example/", "https://spam/x"):
+            with self.subTest(link):
+                verdict, reasons = self.judge({"docs/a.md": f"See {link}\n"})
+                self.assertEqual(verdict, "hold")
+                self.assertIn("link", reasons)
+
+    def test_what_only_looks_like_a_link_is_no_host(self):
+        for line in ("x // a comment", "x //comment", "//compiler/cli:antt", "file:///etc/hosts", "a//b", "// www", "/// docs",
+                     "https://{host}/x"):
+            self.assertEqual(G.link_hosts(line), set(), line)
+        self.assertEqual(G.link_hosts("https://OpenRattle.org./x"), {"openrattle.org"})
 
     def test_axiom_is_held(self):
         for line in ("axiom cheat : False", "  pub axiom x : T", "theorem t : P := sorry",

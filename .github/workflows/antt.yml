@@ -90,11 +90,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -o pipefail
           everything() {
             { echo antt=true; echo mac=true; echo stack=true; } >> "$GITHUB_OUTPUT"
             python3 -B .github/scripts/stack_scope.py --all < /dev/null >> "$GITHUB_OUTPUT"
             exit 0
           }
+          # -z: without it git writes a name such as antt/café.rt in quotes, and
+          # no pattern below knows it. One name a line; a line break in one is a ?.
+          names() { git diff --name-only --no-renames -z "$1" "$2" | tr '\n\0' '?\n'; }
           touches() { if grep -qE "$1" <<< "$files"; then echo true; else echo false; fi; }
           if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then
             # A run on main is judged by what main changed since the commit
@@ -105,7 +109,7 @@ jobs:
             # must still count. After a red run, or with none, run everything.
             BASE=$(python3 -B .github/scripts/ci_queue.py passed-base antt.yml) || everything
             git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null || everything
-            files=$(git diff --name-only --no-renames "$BASE" HEAD); tree=HEAD
+            files=$(names "$BASE" HEAD); tree=HEAD
           else
             # A run dispatched on a branch other than main (the auto-merge bot's
             # checklist PR, upstream-sync) is judged by what it changes from main.
@@ -118,7 +122,7 @@ jobs:
             # merge base and, with two, can hide files. A conflict runs everything.
             # --no-renames: a moved file counts at its old path too.
             tree=$(git merge-tree --write-tree --no-messages "$BASE" "$HEAD") || everything
-            files=$(git diff --name-only --no-renames "$BASE" "$tree")
+            files=$(names "$BASE" "$tree")
           fi
           # GitHub is short of Macs for hours at a time, so one is asked for only
           # when antt/ changed, or what the Mac job does (not when it starts).

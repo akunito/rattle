@@ -75,10 +75,26 @@ CONTROLS = [
     ("scripts/stack_scope.py", "rows_of(old) ^ rows_of(new)}", "rows_of(old) - rows_of(new)}",
      "test_stack_scope", "test_only_the_crates_of_changed_controls_count"),
     # A file moved out of a crate counts only at its new path, so the old crate's controls are skipped.
-    (ANTT, 'files=$(git diff --name-only --no-renames "$BASE" "$tree")', 'files=$(git diff --name-only "$BASE" "$tree")',
-     "test_ci_queue", "test_a_file_moved_out_of_a_crate_still_counts_there"),
-    (ANTT, 'files=$(git diff --name-only --no-renames "$BASE" HEAD)', 'files=$(git diff --name-only "$BASE" HEAD)',
-     "test_ci_queue", "test_a_file_moved_out_of_antt_on_main_still_counts_there"),
+    (ANTT, 'files=$(names "$BASE" "$tree")', 'files=$(git diff --name-only "$BASE" "$tree")',
+     "test_ci_queue", ("test_a_file_moved_out_of_a_crate_still_counts_there", "test_a_name_that_git_quotes_still_counts")),
+    (ANTT, 'files=$(names "$BASE" HEAD)', 'files=$(git diff --name-only "$BASE" HEAD)',
+     "test_ci_queue", ("test_a_file_moved_out_of_antt_on_main_still_counts_there", "test_a_name_that_git_quotes_still_counts")),
+    # A name with an accent comes in quotes, and no pattern knows it: the change is not tested.
+    (ANTT, """--no-renames -z "$1" "$2" | tr '\\n\\0' '?\\n'""", '--no-renames "$1" "$2"',
+     "test_ci_queue", "test_a_name_that_git_quotes_still_counts"),
+    # The secret scan forgets which file it is in, or never sees the line.
+    ("scripts/no_secrets.py", "path = unquoted(raw[4:]", "path = str(raw[4:]", "test_no_secrets", "test_a_key_in_a_file_whose_name_git_quotes_is_refused"),
+    ("scripts/no_secrets.py", 'if added and raw.startswith("+"):', 'if added and raw[:4] != "+++ " and raw[0] == "+":',
+     "test_no_secrets", "test_a_key_under_a_line_that_looks_like_a_header_is_refused"),
+    ("scripts/no_secrets.py", 'patch.split("\\n")', "patch.splitlines()", "test_no_secrets", "test_a_key_after_a_carriage_return_inside_a_line_is_refused"),
+    ("scripts/no_secrets.py", 'raw.startswith(("+++ ", BINARY))', 'raw.startswith("+++ ")', "test_no_secrets", "test_a_binary_key_file_is_refused"),
+    ("scripts/no_secrets.py", '"-p", "--remerge-diff",', '"-p",', "test_no_secrets", "test_a_key_that_only_a_merge_commit_adds_is_refused"),
+    ("scripts/no_secrets.py", "--diff-filter=AMT", "--diff-filter=AM", "test_no_secrets", "test_a_link_that_becomes_a_file_with_a_key_is_refused"),
+    # A link in another form is not read as one, so the merge bot lands it.
+    (G, 'r"(?i)(https?:)[/', 'r"(https?:)[/', "test_automerge_gate", "test_a_new_link_host_written_another_way_is_held"),
+    (G, 'for part in {rest, rest.rpartition("@")[2]}:', "for part in {rest}:", "test_automerge_gate", "test_a_new_link_host_written_another_way_is_held"),
+    # A huge file is read before its size is known, and a few of them fill the runner's memory.
+    (G, 'if not f["huge"]:', "if True:", "test_automerge_gate", "test_a_huge_file_is_held_without_being_read"),
     # The code that runs the controls no longer counts, so a runner that catches nothing passes unseen.
     ("scripts/stack_scope.py", "if without_controls(old) != without_controls(new):", "if False:",
      "test_stack_scope", "test_a_change_to_the_runner_beside_a_new_control_runs_everything"),
@@ -371,6 +387,8 @@ def main(argv):
         rel, _, _, module, test = control
         fails, errors = run(control)
         want = set(test) if isinstance(test, tuple) else {test}
+        if not want:
+            raise SystemExit(f"ci-controls: a control on {rel} names no test, so it would pass when nothing fails; name the test")
         if fails == want and not errors:
             print(f"caught  {module}.{names(test)}")
             continue

@@ -120,6 +120,10 @@ enforcement:
   generated-file-held-file-counts:
   - test:.github/scripts/test_redtest_checklist.py::test_a_new_file_in_an_existing_module_changes_nothing
   - test:.github/scripts/test_redtest_checklist.py::test_the_committed_file_holds_no_file_count
+  git-quoted-name-missed:
+  - test:.github/scripts/test_no_secrets.py::test_a_key_in_a_file_whose_name_git_quotes_is_refused
+  - test:.github/scripts/test_ci_queue.py::test_a_name_that_git_quotes_still_counts
+  - gate:.github/scripts/ci_controls.py
   guard-is-a-file-that-exists:
   - gate:.github/scripts/mistakes.py
   - test:.github/scripts/test_mistakes.py::test_a_workflow_ref_names_a_step_or_a_job_that_is_there
@@ -489,6 +493,10 @@ lessons:
     cause: 'REDTEST-CHECKLIST.yaml is generated and held the number of tracked files, of files in each class, harness and module; every pull request that added one file changed those lines, so 31 of 76 open pull requests conflicted in this file at once, 287 commits in three days only regenerated it, and main''s own copy was stale between landings (measured 22 Dec 2026)'
     prevention: 'A generated file that is committed holds only what a reviewer must see change: here the modules and which checks cover them. Anything that changes with every added file is printed on request (redtest_checklist.py --inventory), never committed'
     guards: [test_redtest_checklist.py Stable tests in the repo checks job]
+  git-quoted-name-missed:
+    cause: git writes a path with an accent, a quote, a tab or a line break in double quotes with backslash codes. The scripts that ask which files changed, and the scan for keys, compared that text with plain paths, so such a file started none of its jobs and a key in it went unseen (a contributor found it by reading, 23 Dec 2026)
+    prevention: Ask git for names with -z and split at the zero byte; where a patch has to be read, take the quotes off the name (unquoted in no_secrets.py) and count the lines of each hunk, so no added line is taken for a header
+    guards: [test_no_secrets.py, test_ci_queue.py, ci_controls.py controls on antt.yml and no_secrets.py]
   guard-is-a-file-that-exists:
     cause: A lesson could name a workflow file as its guard, and the check passed as long as the file existed; two lessons had nothing else, and two named antt.yml though their step had moved to landing.yml
     prevention: A workflow guard names its step or job (workflow:PATH::NAME), and mistakes.py refuses a name that is not there

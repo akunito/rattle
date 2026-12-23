@@ -111,6 +111,58 @@ class History(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn(".env  environment file", r.stdout)
 
+    def refused(self, what, *args):
+        r = self.run_gate(*(args or (self.base, "HEAD")))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(what, r.stdout)
+
+    def test_a_key_in_a_file_whose_name_git_quotes_is_refused(self):
+        for name in ("caf\u00e9.sh", 'say "hi".sh', "two words.txt", "back\\slash.sh"):
+            with self.subTest(name):
+                self.commit(name, f"CLOUDFLARE_API_TOKEN={CF}\n")
+                self.refused(f"{name}:1  secret assigned a literal", "HEAD~1", "HEAD")
+        self.commit("caf\u00e9.pem", "x\n")
+        self.refused("caf\u00e9.pem", "HEAD~1", "HEAD")
+
+    def test_a_key_under_a_line_that_looks_like_a_header_is_refused(self):
+        for n, line in enumerate(("++ /dev/null", "++ b/other.sh", "@@ -1 +1,0 @@", "diff --git a/x b/x")):
+            with self.subTest(line):
+                self.commit(f"{n}.sh", f"{line}\nCLOUDFLARE_API_TOKEN={CF}\n")
+                self.refused(f"{n}.sh:2  secret assigned a literal", "HEAD~1", "HEAD")
+
+    def test_a_key_after_a_carriage_return_inside_a_line_is_refused(self):
+        self.commit("a.txt", f"x\r CLOUDFLARE_API_TOKEN={CF}\n")
+        self.refused("a.txt:1  secret assigned a literal")
+
+    def test_a_binary_key_file_is_refused(self):
+        self.commit("cert.p12", "\0\1\2")
+        self.refused("cert.p12")
+
+    def test_a_key_that_only_a_merge_commit_adds_is_refused(self):
+        git(self.dir, "checkout", "-q", "-b", "topic")
+        self.commit("b.txt", "b\n")
+        git(self.dir, "checkout", "-q", "main")
+        self.commit("c.txt", "c\n")
+        git(self.dir, "merge", "-q", "--no-commit", "--no-ff", "topic")
+        self.assertEqual(self.run_gate(self.base, "HEAD").returncode, 0)
+        self.commit("b.txt", f"b\nCLOUDFLARE_API_TOKEN={CF}\n")
+        self.assertEqual(len(git(self.dir, "rev-list", "--parents", "-1", "HEAD").split()), 3)
+        self.refused("b.txt:2  secret assigned a literal")
+
+    def test_a_link_that_becomes_a_file_with_a_key_is_refused(self):
+        (self.dir / "l.txt").symlink_to("a.txt")
+        git(self.dir, "add", "-A")
+        git(self.dir, "commit", "-qm", "link")
+        (self.dir / "l.txt").unlink()
+        self.commit("l.txt", f"CLOUDFLARE_API_TOKEN={CF}\n")
+        self.refused("l.txt:1  secret assigned a literal")
+
+    def test_the_settings_of_the_machine_change_nothing(self):
+        git(self.dir, "config", "diff.mnemonicPrefix", "true")
+        git(self.dir, "config", "diff.noprefix", "true")
+        self.commit("b/a.txt", f"CLOUDFLARE_API_TOKEN={CF}\n")
+        self.refused("b/a.txt:1  secret assigned a literal")
+
     def test_staged_mode_reads_the_index(self):
         (self.dir / "k.txt").write_text(FAKE["AWS access key"] + "\n")
         git(self.dir, "add", "k.txt")

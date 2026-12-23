@@ -17,7 +17,7 @@ join in (controls.py: that crate; test.sh: that crate and its dependents). Any
 other change to a shared file in stack/ runs everything, and so does every run
 on main. cargo-rattle/ and stack/README.md are read by no control.
 
-    git diff --name-only BASE HEAD | stack_scope.py [--all] [--base BASE]
+    git diff --name-only -z BASE HEAD | tr '\\n\\0' '?\\n' | stack_scope.py [--all] [--base BASE]
 prints three lines for $GITHUB_OUTPUT:
     stack_crates=NAMES     space separated; empty means every crate
     stack_controls=true    false when no control is in scope (the tests still run)

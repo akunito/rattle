@@ -53,8 +53,8 @@ def main(argv):
         print("build=true")
         return 0
     rev = tree.stdout.split()[0]
-    files = subprocess.run(["git", "diff", "--name-only", base, rev], capture_output=True, text=True,
-                           check=True).stdout.split()
+    files = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", base, rev], capture_output=True, text=True,
+                           check=True).stdout.split("\0")
     diff = subprocess.run(["git", "diff", "-U0", base, rev, "--", "antt/"], capture_output=True, text=True,
                           check=True).stdout
     print(f"build={'true' if needed(event, labels, files, diff) else 'false'}")

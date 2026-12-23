@@ -248,7 +248,7 @@ def main(argv):
     if not base or tree.returncode:
         print("check: your branch does not merge cleanly into main; merge main into it first", file=sys.stderr)
         return 1
-    files = [f for f in git("diff", "--name-only", "--no-renames", main_ref, tree.stdout.split()[0]).stdout.splitlines() if f]
+    files = [f for f in git("diff", "--name-only", "--no-renames", "-z", main_ref, tree.stdout.split()[0]).stdout.split("\0") if f]
     steps = steps_for(files, base, fetch(UPSTREAM, "refs/check/upstream"), args.quick)
     if args.list:
         for step in steps:

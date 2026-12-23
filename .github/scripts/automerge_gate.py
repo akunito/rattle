@@ -87,6 +87,12 @@ RECONCILE_FILE = "REDTEST-CHECKLIST.yaml"
 GENERATED = {RECONCILE_FILE}
 
 LINK = re.compile(r"https?://([A-Za-z0-9.-]+)")
+# What a browser would open, however it is written: any case, more slashes,
+# a name before an @, no scheme (//host), or only www. in front.
+OPENS = re.compile(r"(?i)(https?:)[/\\]{2,}|(?<![\w./\\])(?<!file:)/[/\\]+|(?<![\w./@-])(?=www\.)")
+HOST = re.compile(r"(?:[^\s\"'`<>(){}\[\]|,;:$*&=+!/\\?#@%]|%[0-9A-Fa-f]{2})*")
+DOTTED = re.compile(r"(?i)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\.?")
+ODD_DOT = re.compile(r"[^\x00-\x7f].*[.\u3002\uff0e\uff61]|[.\u3002\uff0e\uff61].*[^\x00-\x7f]|\u3002|\uff0e|\uff61|%")
 OPAQUE = re.compile(r"[A-Za-z0-9+/=_-]{120,}")
 AXIOM = re.compile(r"^\s*(pub\s+)?axiom\b|\"axioms\"|--unproved|\bsorry\b")
 MAX_LINE = 500
@@ -269,7 +275,7 @@ def merge_result(base, head, cwd=ROOT):
     return _git(["merge-tree", "--write-tree", "--no-messages", base, head], cwd).split()[0].decode("ascii")
 
 
-def collect(base, head, cwd=ROOT, max_files=None):
+def collect(base, head, cwd=ROOT, max_files=None, max_bytes=None):
     """What merging head into base changes, file by file, read as data.
 
     Returns a list of dicts: path, status, old_mode, new_mode, data (bytes or
@@ -292,13 +298,26 @@ def collect(base, head, cwd=ROOT, max_files=None):
     if max_files is not None and len(files) > max_files:
         return files  # too many to read: `size` holds it without reading blobs
     for f in files:
-        f["data"] = _blob(f["new_sha"], f["new_mode"], cwd)
-        f["old"] = _blob(f["old_sha"], f["old_mode"], cwd)
+        f["data"] = f["old"] = None
+        # Ask how large it is before reading it: a few huge files fill the runner's memory.
+        f["huge"] = max_bytes is not None and max(
+            _size(f["new_sha"], f["new_mode"], cwd), _size(f["old_sha"], f["old_mode"], cwd)) > max_bytes
+        if not f["huge"]:
+            f["data"] = _blob(f["new_sha"], f["new_mode"], cwd)
+            f["old"] = _blob(f["old_sha"], f["old_mode"], cwd)
     return files
 
 
+def _is_blob(sha, mode):
+    return set(sha) != {"0"} and mode in ("100644", "100755", "120000")
+
+
+def _size(sha, mode, cwd):
+    return int(_git(["cat-file", "-s", sha], cwd)) if _is_blob(sha, mode) else 0
+
+
 def _blob(sha, mode, cwd):
-    if set(sha) == {"0"} or mode not in ("100644", "100755", "120000"):
+    if not _is_blob(sha, mode):
         return None
     return _git(["cat-file", "blob", sha], cwd)
 
@@ -346,6 +365,23 @@ def changed_line_count(f):
     old = f["old"].decode("utf-8", "replace") if f.get("old") is not None else ""
     a, b = collections.Counter(_lines(new)), collections.Counter(_lines(old))
     return sum((a - b).values()) + sum((b - a).values())
+
+
+def link_hosts(line):
+    """Every host that a link in this line opens, in lower case.
+
+    A host in other letters, or with %-codes, comes back as it is written, so
+    it equals no known one. Without a scheme only a name with a dot counts:
+    `// text` is a comment and `//folder:name` a build label.
+    """
+    out = set()
+    for m in OPENS.finditer(line):
+        rest = re.split(r"[\s/\\?#]", line[m.end():], maxsplit=1)[0]
+        for part in {rest, rest.rpartition("@")[2]}:
+            host = HOST.match(part)[0].lower()
+            if host.strip(".") and (m[1] or DOTTED.fullmatch(host) or ODD_DOT.search(host)):
+                out.add(host.rstrip("."))
+    return out
 
 
 def _is_build_file(path):
@@ -433,9 +469,10 @@ def file_reasons(f, ctx):
         out.add("build-file")
     data = f.get("data")
     f["text"] = None
+    if f.get("huge"):
+        out.add("size")
+        return out
     if data is not None:
-        if len(data) > policy["max_file_bytes"]:
-            out.add("size")
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
@@ -456,9 +493,8 @@ def file_reasons(f, ctx):
             out.add("non-ascii")
         if path not in GENERATED and ((not is_md and len(line) > MAX_LINE) or OPAQUE.search(line)):
             out.add("opaque")
-        for m in LINK.finditer(line):
-            if m.group(1).lower().rstrip(".") not in ctx["known_hosts"]:
-                out.add("link")
+        if link_hosts(line) - ctx["known_hosts"]:
+            out.add("link")
         if not is_md and AXIOM.search(line):
             out.add("axiom")
     return out
