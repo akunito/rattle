@@ -19,6 +19,7 @@ use std::thread::JoinHandle;
 mod account;
 mod apple;
 mod certificates;
+mod desktop;
 mod known;
 mod steam;
 
@@ -41,7 +42,7 @@ struct Behaviour {
     shows: Vec<(u8, &'static str)>,
     /// Put in each key, with `{at}` for the provider's address.
     key_members: &'static str,
-    /// Whether this is the app's secret, for the provider at this address.
+    /// Whether this is the app's secret, for the provider at this address; empty when the app shows none.
     secret: fn(&str, &str) -> bool,
     /// The scope that the app has to ask for.
     scope: &'static str,
@@ -110,7 +111,7 @@ fn json(status: u16, text: &str) -> Response {
 
 /// Whether the request shows the app's id, and its secret in one of the two places.
 fn is_the_app(authorization: Option<&str>, body: &str, secret: impl Fn(&str) -> bool) -> bool {
-    let shown = authorization == Some(BASIC) || field(body, "client_secret").is_some_and(|shown| secret(&shown));
+    let shown = authorization == Some(BASIC) || secret(&field(body, "client_secret").unwrap_or_default());
     shown && field(body, "client_id").as_deref() == Some(CLIENT)
 }
 
@@ -306,10 +307,15 @@ impl Provider {
 
     /// The person agrees on the provider's page: the query that their browser takes back to the app.
     fn agree(&self, address: &str) -> String {
+        self.agree_to(address, BACK)
+    }
+
+    /// The same for an app that takes the person back at `back`.
+    fn agree_to(&self, address: &str, back: &str) -> String {
         let query = address.strip_prefix(&format!("{}/authorize?", self.inside.issuer)).expect(address);
         let ask = |name: &str| field(query, name).unwrap_or_else(|| panic!("no {name} in {query}"));
         assert_eq!((ask("response_type"), ask("client_id"), ask("scope")), ("code".into(), CLIENT.into(), lock(&self.inside.behaviour).scope.into()));
-        assert_eq!((ask("code_challenge_method"), ask("redirect_uri")), ("S256".into(), BACK.into()));
+        assert_eq!((ask("code_challenge_method"), ask("redirect_uri")), ("S256".into(), back.into()));
         let code = format!("code-{}", self.inside.codes.fetch_add(1, Ordering::SeqCst));
         let given = Given { code: code.clone(), challenge: ask("code_challenge"), redirect_uri: ask("redirect_uri"), nonce: field(query, "nonce").unwrap_or_default() };
         // Only an ID token has a place for it.

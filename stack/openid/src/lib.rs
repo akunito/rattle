@@ -4,6 +4,7 @@
 //! `openid`: signs people in at any OpenID Connect provider, from the button to a checked ID token
 //! (OpenID Connect Core 1.0, section 3.1: the authorization code flow, always with PKCE). See issue #1408.
 //! `AccountSignIn` does the same at GitHub and Discord, which have no ID token and tell who it is themselves (#1411).
+//! `DesktopSignIn` does it from an app on the person's own computer, through the system's browser (#1413).
 //! `SteamSignIn` signs people in at Steam, which speaks the older OpenID 2.0, and `SteamApi` checks a game's session
 //! ticket and reads a player's name (#1412).
 //!
@@ -39,6 +40,8 @@
 //! - A name that came through the browser, as Apple's does, fills a gap at most. An address that came so is not read.
 //! - A provider without an ID token is asked who holds the access token, and only one that this server got for its own
 //!   code. An answer without a usable id signs nobody in.
+//! - A desktop app listens on 127.0.0.1 only, for one sign-in at a time, and only an answer with that sign-in's state
+//!   ends the wait.
 //! - An answer from Steam names somebody only when Steam itself, asked by this server, confirmed it (`auth::steam`).
 //! - A renewal always leaves the refresh token to use next: the new one, or the old one when none came.
 //! - The client secret, Steam's web API key, the code, the tokens and the tickets are in no error and in no `Debug`, and neither is a profile.
@@ -58,6 +61,7 @@ use waiting::{Pending, Waiting};
 
 mod account;
 mod apple;
+mod desktop;
 mod known;
 mod profile;
 mod steam;
@@ -65,6 +69,7 @@ mod waiting;
 
 pub use account::{Account, AccountSignIn};
 pub use apple::AppleKey;
+pub use desktop::{DesktopSignIn, Started};
 pub use known::{Tenant, TokenIssuer};
 pub use profile::Profile;
 pub use steam::{SteamApi, SteamSignIn};
@@ -170,6 +175,11 @@ pub enum Error {
     Profile,
     /// The provider's document names no address for this.
     NotOffered,
+    /// A desktop app could not open its port on this computer: `AddrInUse` when another program, or another sign-in,
+    /// has the one that is registered.
+    NoPort(std::io::ErrorKind),
+    /// The person has not come back to the desktop app yet.
+    NobodyCame,
     /// An answer about somebody at Steam was refused, or Steam did not confirm it.
     Steam(auth::steam::Refused),
 }
@@ -255,7 +265,12 @@ impl SignIn {
     ///
     /// Start the app's own session for the account of `id`, with a new session id, and send the browser on.
     pub fn finish(&self, request: &http::request::Request, body: &[u8], now: u64) -> Result<SignedIn, Error> {
-        let Back { token, nonce, unsigned } = self.flow.finish(request, body, now)?;
+        self.who(self.flow.finish(request, body, now)?, now)
+    }
+
+    /// Who came back, by the ID token.
+    fn who(&self, back: Back, now: u64) -> Result<SignedIn, Error> {
+        let Back { token, nonce, unsigned } = back;
         let text = token.id_token.as_deref().ok_or(Error::NoIdToken)?;
         let id = self.check(text, &nonce, now)?;
         Ok(SignedIn { id, token, unsigned })
@@ -349,13 +364,22 @@ impl SignIn {
 impl Flow {
     fn start(&self, request: &http::request::Request, now: u64) -> Result<http::response::Response, Error> {
         let browser = browser_for(request, self.app.cookie())?;
+        let (address, state, kept) = self.begin(&self.app.redirect_uri)?;
+        let same_site = if self.app.comes_back_in_a_form() { SameSite::None } else { SameSite::Lax };
+        let cookie = SetCookie::new(self.app.cookie(), &browser).max_age(LIFETIME).same_site(same_site);
+        self.waiting.put(Pending { browser, state, kept, started: now }, now);
+        sent_to(&address, cookie)
+    }
+
+    /// Makes a sign-in that comes back to `redirect_uri`: the provider's address for it, and what to keep until then.
+    fn begin(&self, redirect_uri: &str) -> Result<(String, State, Kept), Error> {
         // Three buffers: the state is in the address, and must say nothing about the other two.
         let verifier = Verifier::new(&random()?).map_err(Error::Request)?;
         let state = State::new(&random()?).map_err(Error::Request)?;
         let nonce = Nonce::new(&random()?).map_err(Error::Request)?;
         let asked = AuthorizationRequest {
             client_id: &self.app.client_id,
-            redirect_uri: &self.app.redirect_uri,
+            redirect_uri,
             scope: Some(&self.app.scope),
             state: &state,
             verifier: &verifier,
@@ -364,10 +388,7 @@ impl Flow {
             extra: self.app.extra,
         };
         let address = oauth::authorization_url(&self.document.authorization_endpoint, &asked).map_err(Error::Request)?;
-        let same_site = if self.app.comes_back_in_a_form() { SameSite::None } else { SameSite::Lax };
-        let cookie = SetCookie::new(self.app.cookie(), &browser).max_age(LIFETIME).same_site(same_site);
-        self.waiting.put(Pending { browser, state, kept: Kept { verifier, nonce }, started: now }, now);
-        sent_to(&address, cookie)
+        Ok((address, state, Kept { verifier, nonce }))
     }
 
     fn finish(&self, request: &http::request::Request, body: &[u8], now: u64) -> Result<Back, Error> {
@@ -378,19 +399,24 @@ impl Flow {
             .zip(state_of(query))
             .and_then(|(browser, state)| self.waiting.take(&browser, &state, now))
             .ok_or(Error::NotStarted)?;
+        self.back(query, &pending.state, pending.kept, &self.app.redirect_uri, now)
+    }
+
+    /// Reads what the person came back to `redirect_uri` with, and changes the code for tokens.
+    fn back(&self, query: &str, state: &State, kept: Kept, redirect_uri: &str, now: u64) -> Result<Back, Error> {
         let issuer = self.document.iss_parameter.then_some(self.document.issuer.as_str());
-        let code = match oauth::check_redirect(query, &pending.state, issuer).map_err(Error::Redirect)? {
+        let code = match oauth::check_redirect(query, state, issuer).map_err(Error::Redirect)? {
             RedirectResult::Code(code) => code,
             RedirectResult::Error { error, .. } => return Err(Error::Denied(error)),
         };
-        let token = self.change(&code, &pending.kept.verifier, now)?;
-        let name = oauth::redirect_parameter(query, "user").filter(|_| form).and_then(|user| apple::name(&user));
-        Ok(Back { token, nonce: pending.kept.nonce, unsigned: Profile { name, email: None, email_verified: None } })
+        let token = self.change(&code, &kept.verifier, redirect_uri, now)?;
+        let name = oauth::redirect_parameter(query, "user").filter(|_| self.app.comes_back_in_a_form()).and_then(|user| apple::name(&user));
+        Ok(Back { token, nonce: kept.nonce, unsigned: Profile { name, email: None, email_verified: None } })
     }
 
     /// Changes the code for tokens at the token endpoint.
-    fn change(&self, code: &str, verifier: &Verifier, now: u64) -> Result<Token, Error> {
-        self.tokens(now, |secret| oauth::code_request_body(code, &self.app.client_id, &self.app.redirect_uri, verifier, secret))
+    fn change(&self, code: &str, verifier: &Verifier, redirect_uri: &str, now: u64) -> Result<Token, Error> {
+        self.tokens(now, |secret| oauth::code_request_body(code, &self.app.client_id, redirect_uri, verifier, secret))
     }
 
     fn renew(&self, refresh_token: &str, now: u64) -> Result<Token, Error> {

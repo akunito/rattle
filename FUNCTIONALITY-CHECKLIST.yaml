@@ -4413,16 +4413,22 @@ rows:
     area: cloud
     feature: "Sign in from an app through the system's browser"
     rust: "oauth2, openidconnect"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1413
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/openid/src/desktop.rs]
+    test_file: stack/openid/src/tests/desktop.rs
+    test_name: only_an_answer_with_the_state_ends_the_wait
+    achieved_at: 2026-12-23
   - id: signin-apps-google
     area: cloud
     feature: "Sign in with Google from an app"
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1413
-    reason: "No client yet."
+    reason: "stack/openid does it with Google's settings and published document against a provider on loopback; nobody has signed in with a real Google account yet."
+    done_steps: [the settings of a Google desktop client, a sign-in against a stand-in]
+    open_steps: [a sign-in with a real Google account]
   - id: signin-apps-apple
     area: cloud
     feature: "Sign in with Apple from an app, with the system's own sheet"

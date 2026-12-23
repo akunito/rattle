@@ -1,6 +1,6 @@
 # openid
 
-Sign in with any OpenID Connect provider, from the button to a checked ID token (OpenID Connect Core 1.0, the authorization code flow with PKCE), and with GitHub, Discord and Steam. Tracking: [#1408](https://github.com/openrattleorg/rattle/issues/1408), [#1412](https://github.com/openrattleorg/rattle/issues/1412). The checks are [`auth`](../auth/README.md)'s; this crate makes the requests over https with [`client`](../client/README.md), keeps what a sign-in needs until the person comes back, and ties it to their browser.
+Sign in with any OpenID Connect provider, from the button to a checked ID token (OpenID Connect Core 1.0, the authorization code flow with PKCE), and with GitHub, Discord and Steam, for websites and for apps on the person's own computer. Tracking: [#1408](https://github.com/openrattleorg/rattle/issues/1408), [#1412](https://github.com/openrattleorg/rattle/issues/1412), [#1413](https://github.com/openrattleorg/rattle/issues/1413). The checks are [`auth`](../auth/README.md)'s; this crate makes the requests over https with [`client`](../client/README.md), keeps what a sign-in needs until the person comes back, and ties it to their browser.
 
 ```rust
 let sign_in = openid::SignIn::connect(app, roots, now)?;  // once, at start: reads the provider's document and keys
@@ -102,6 +102,36 @@ let name = steam.name(player.id)?;                         // None when Steam te
 - **The id is the account.** A name can change at any time and two players can have the same one.
 - The web API key goes in a header, never in an address. A publisher's key belongs on a server only.
 
+## A desktop app
+
+An app on the person's own computer has no website to come back to. It opens a port on that computer for the length of one sign-in, and sends the person to the provider in the system's own browser, as RFC 8252 asks:
+
+```rust
+let app = App { client_secret: Secret::None, redirect_uri: "http://127.0.0.1/back".into(), ..app };
+let sign_in = DesktopSignIn::connect(app, roots, now)?;    // once: reads the provider's document and keys
+
+let mut started = sign_in.start(now)?;                     // a free port is open now
+open_in_browser(started.address());                        // yours to write; never a web view of the app
+let person = loop {
+    match started.finish(Duration::from_millis(200)) {     // the same SignedIn as on a website
+        Err(Error::NobodyCame) if !gave_up() => continue,
+        other => break other?,
+    }
+};
+```
+
+| Provider | What to register | What to give |
+|---|---|---|
+| Google | A client of the type "Desktop app" | `App::google(client_id, client_secret, "http://127.0.0.1/back")` |
+| A provider that allows any port on loopback | `http://127.0.0.1/back`, for an app without a secret | `Secret::None` and the same address |
+| A provider that compares the whole address | `http://127.0.0.1:7777/back`, with a port of your choice | `Secret::None` and the same address |
+
+- **There is no secret in an app.** Whoever has the app can read it, so PKCE does the work. Google gives a desktop client a "secret" and asks for it; it protects nothing, and Google's page says that it is not treated as one.
+- **Only the answer with this sign-in's state ends the wait.** Every page in the browser can send a request to the port. One without the state, or by another name than `127.0.0.1` and the port, gets a 400, and the app goes on waiting.
+- **The port is closed** when the person came back, and when `started` is dropped. With a registered port, a second sign-in at the same time is `Error::NoPort`.
+- **Opening the browser is the app's part**, since Rattle's standard library cannot start a program yet. When no browser opens, show the address.
+- **Not here:** GitHub and Discord from an app, Apple's own sheet, and phones, where an app link takes the place of the port.
+
 ## What it keeps
 
 - **Only https, only to who it should be.** The provider's certificate has to lead to `roots`. An answer that redirects is an error, never followed.
@@ -119,4 +149,4 @@ let name = steam.name(player.id)?;                         // None when Steam te
 - **Not a store for tokens.** Keep the refresh token yourself, and renew once at a time for each person: a provider that sees an old one again may end them all.
 - **One server's memory.** The sign-ins that wait are kept in memory: with several servers, send a browser back to the one it started at. A restart ends the sign-ins that were under way; the person tries again.
 - **Not a way to reach an account by e-mail address.** Find it by issuer and subject together. An address can change hands.
-- **Tested, not proved, and with no outside review.** `stack/test.sh openid` runs whole sign-ins against a provider on loopback that speaks TLS and checks what it is sent. The documents of Google, GitLab.com, Microsoft and Apple were read from the real addresses on 23 December 2026, and GitHub's and Discord's answers in the tests follow the examples on their pages, but nobody has signed in with a real account yet. For Steam the tests ask a stand-in on loopback that was written from the documentation, and Steam itself was never asked. Its page on session tickets shows no example answer, so the names of the fields in that answer come from what other clients read. `stack/controls.py openid` plants a bug in each guard and requires that its test fails.
+- **Tested, not proved, and with no outside review.** `stack/test.sh openid` runs whole sign-ins against a provider on loopback that speaks TLS and checks what it is sent. The documents of Google, GitLab.com, Microsoft and Apple were read from the real addresses on 23 December 2026, and GitHub's and Discord's answers in the tests follow the examples on their pages, but nobody has signed in with a real account yet, from a website or from an app. For Steam the tests ask a stand-in on loopback that was written from the documentation, and Steam itself was never asked. Its page on session tickets shows no example answer, so the names of the fields in that answer come from what other clients read. `stack/controls.py openid` plants a bug in each guard and requires that its test fails.
