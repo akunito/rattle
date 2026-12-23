@@ -1,6 +1,7 @@
 - Start date: 2026-12-22
 - RFC PR: (fill in after opening)
 - Tracking issue: #1152
+- Status: the design is accepted. Of the two designs in the [amendment](#amendment-what-has-to-change-below-std), design B is decided. Nothing is built yet
 
 # Summary
 
@@ -86,7 +87,7 @@ In this repository, step 2 reaches one proved program outside `std`: `rattle/tes
 
 # Soundness and the trusted base
 
-Nothing new should be trusted. The table is ordinary Rattle code, and its contracts are proved like those of the rest of `std`. The definition of `changed` is part of what a reader of a contract has to understand, but a mistake in it makes a contract say something unwanted, not a false proof pass.
+*This paragraph is incomplete: see the [amendment](#amendment-what-has-to-change-below-std).* Nothing new should be trusted. The table is ordinary Rattle code, and its contracts are proved like those of the rest of `std`. The definition of `changed` is part of what a reader of a contract has to understand, but a mistake in it makes a contract say something unwanted, not a false proof pass.
 
 The risk is in the other direction: adding `set_var` *without* changing the readers. Then either their proofs fail, which is the good case, or someone marks them as assumed, and the two contracts contradict each other. Steps 1 and 2 come first so that this state never exists.
 
@@ -125,6 +126,85 @@ Can wait for the implementation:
 3. The names `HasNow`, `Change` and `changed`.
 4. Whether foreign code linked into a program should see the changes through C's `environ`. This RFC says no. That would leave the functions `unsafe` only to match Rust.
 
+# Amendment: what has to change below `std`
+
+**Decided 23 Dec 2026: design B.** Before anything is built, the first question under [What is still open](#what-is-still-open) has to be answered: can an `#[unconfined]` function carry the mark without a clause? If it can't, this decision is looked at again.
+
+Nothing here is built or proved. The text below is the proposal of 2026-12-22. It comes from reading the definitions, and what follows from them is marked as expected where no proof was tried.
+
+The accepted text says that nothing new should be trusted and that the table is ordinary Rattle code. That misses two things. Without a change under `rattle/logic`, the contracts above can't be proved.
+
+## The two gaps
+
+**The list has no name that a clause can know.** `executable_proofs` in `rattle/logic/contracts/src/Main.antt` sets up two ghost names at launch. Name 0 is the log of system calls, and only `main` gets it. Name 1 is what the program started with, and `tracks_ends` fixes it for the whole run. The hypothesis about statics gets name 1's fixed value and the bytes of the statics, but no name that it could still write to. `std` could allocate a name at the first `set_var`, but then no clause knows its number. A reader could promise "some list of changes", and nothing would tie the lists of two calls together or say that there were none.
+
+**Nothing says that a program makes no changes.** The natural rule is that only an `#[unconfined]` function may call `set_var`. Being unconfined is `Granted usual_permissions`, defined in `rattle/logic/triples/src/Memory.antt`: exits are final for the program's guarantee, and every system call is free in it. A stored formula can hold that fact (`has_permissions`, which `File` uses), but there is no formula or clause for its opposite. So a confined `main` that reads a variable can't rule out that some other code had the permission and changed the variable. That is the step that `rattle/tests/programs/inputs/variable` needs.
+
+## Design A: the accepted list, with its trusted changes named
+
+| File under `rattle/logic` | Change |
+|---|---|
+| `contracts/src/Proofs/Start.antt` | A third name, `tracks 2 nil ∗ tracks 2 nil`, set up like the first two |
+| `contracts/src/Link.antt` | `Proofs.starts` hands it on |
+| `contracts/src/Main.antt` | `ExecutableProof.statics` receives it, so that the invariant of `std`'s table can own the end of the chain |
+| `descriptions/src/Io/Started.antt` | Name 1 also holds a mark: this program may change its environment |
+| `descriptions/src/Linking/Main.antt` | `main`'s `requires` says whether the mark is there. It is there exactly when `main` is unconfined |
+| `descriptions/src/Io/` | The chain, `changed` and `HasNow`, as in step 1 above |
+
+`Machine`, `Granted`, `Guarantees` and `IsAdequate` stay as they are. `set_var` and `remove_var` require the mark, and the table's invariant is "no changes, or the program has the mark".
+
+Whoever builds the list of statics has to give the new name to exactly one of them, and to drop it when the program doesn't link `std`'s table. How the link picks that static is not worked out here.
+
+## Design B: only the mark
+
+This leaves the launch theorem and the machine model alone. There is no third name and no chain, so of the table above only the two rows for `Started.antt` and `Linking/Main.antt` remain, with the proofs and the launcher code that name `started_with`. `Executable` already takes `started` as a parameter, so `Main.antt` needs no edit.
+
+The contracts, in words:
+
+- `set_var` and `remove_var` require the mark. They promise nothing about later reads.
+- `var` and the other readers promise what they promise today, *if the program doesn't have the mark*. If it has, they promise nothing about the value.
+
+At run time both functions work as in Rust, with the same table in `std`. Its invariant is "empty, or the program has the mark".
+
+What B gives up: no contract can say that `var` returns what `set_var` has set. Tests show it, proofs don't. A gives that only to a caller that can rule out changes by other threads. And because an unconfined `main` "can promise nothing" (REFERENCE.md), A's extra facts can reach contracts of functions inside such a program, but never the claim about the whole program.
+
+## Why no false statement can get through
+
+- The claim about a program is about its MIR and its trace, not about ghost names. `IsAdequate` is a theorem that AnTT checks again after either change. Its statement stays the same, so a mistake in the new names or the mark makes a proof fail.
+- In A, the third name only adds to what the launch has to supply. If the launch couldn't supply it, `executable_proofs` would no longer check.
+- The mark is a fixed part of name 1's value. No code can add it during a run. `set_var` can't be called without it, so in a program without it the table stays empty, and the readers' condition is proved from the invariant and not assumed.
+- If the launch set the mark wrongly, `main`'s `requires` would not follow from `started`, and the link's proof would fail.
+
+One part does need a reader's eye, because no proof can judge it: `Started.antt` is part of how a claim is written down. `arguments_in` and `environment_in` have to give the same values as now, with and without the mark. The lemma `in_a_claim` in `rattle/logic/statements/src/Io/Started.antt` already states that and has to be proved for both cases.
+
+## A program that never changes its environment
+
+- A confined `main` has no mark. The text of its contract and its claim stay word for word the same, including `variable`'s.
+- Its proof gets one more step, expected to be small: `main`'s `requires` says that there is no mark, and that meets the condition in `var_bytes`' contract.
+- A *function* that promises something about `environment this-call.ends` after calling a reader has to require "no mark" too, or carry the condition into its own promise. This is the real cost, and code outside this repository pays it as well. Both designs have it.
+- An unconfined `main` has the mark even if it never calls `set_var`, because the mark follows from `main`'s attribute and not from a search through its code. Its functions lose today's promise about `var`.
+
+## What is still open
+
+Between an unconfined `main` and `set_var`, each function has to pass the mark on. Written as a clause, that would stop ported Rust code, which has no clauses. The contract of an `#[unconfined]` function should therefore include the mark by itself (`rattle/logic/descriptions/src/Function.antt`, where `permissions_if` is). Not checked: whether every place that calls an unconfined function has the mark at hand. `File` stores the permission alone, and closures and trait methods may too. This should be the first thing to try, because if it fails, neither design serves ported code.
+
+## Other ways
+
+| Design | Why not |
+|---|---|
+| Link the mark to `Granted` with a new field in `Machine` | Solves the open point for certain, but changes the machine model that every proof is stated over |
+| A formula that says "not granted" | Smaller than that, but each reader's clause still needs something to name |
+| Readers promise "some list of changes" and no more, with a second reader for the starting environment | No change below `std`, but `variable` can't keep its promise through `var_bytes` |
+| Only `Command::env` for started programs | Sound today, but a program that calls `set_var` still can't be ported |
+
+## Recommendation
+
+Build B, starting with the open point. It makes ported programs run, keeps every claim about a confined program, and leaves the launch theorem alone. A contains B's mark, so the list can be added later if someone needs to prove what `var` returns after `set_var`.
+
+What the decision for B means: steps 1 to 3 above become the mark, the readers' condition, and the table. The chain, `changed` and `HasNow` wait. No contract can say that `var` returns what `set_var` has set until someone adds A's list on top.
+
 # Revisions
 
 - 2026-12-22: first draft.
+- 2026-12-22: proposed amendment: the changes that the design needs under `rattle/logic`, and a smaller design without the list.
+- 2026-12-23: decided for the smaller design, B.

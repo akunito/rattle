@@ -19,49 +19,74 @@
 #   STACK_DIRTY=FOLDER   the folder that holds the change
 # A crate named on the command line must be rebuilt: when the change can't
 # reach it, the run fails instead of testing the clean code.
+#
+# Crypto is built with -C opt-level=1: its tests (and those of every crate
+# that calls it) spend most of their time in the cipher and hash loops, and
+# an unoptimized build runs them several times slower. Debug assertions and
+# overflow checks stay on, so a wrong shift or a wrapped add still panics.
+# That is for a test run only: with STACK_RUSTFLAGS set (the release image of
+# stack/cloud/Containerfile does), crypto is built with those flags alone, as
+# every other crate is. test.ps1 builds crypto unoptimized; the speed-up is
+# for this script.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 # folder:crate_name:dependencies (comma separated crate names), in build order
 CRATES=(
+  "no-panic:no_panic:"
   "foreign:foreign:"
   "ui:ui:"
   "ui-state:ui_state:ui"
   "ui-primitives:ui_primitives:ui"
+  "ui-terminal:ui_terminal:ui,ui_state"
   "http:http:"
   "http2:http2:"
-  "ws:ws:http"
+  "compress:compress:"
+  "ws:ws:http,compress"
   "json:json:"
+  "csv:csv:"
+  "toml:toml:"
   "ui-web:ui_web:ui,ui_state,json"
+  "ui-desktop:ui_desktop:foreign,ui,ui_state,json,ui_web,compress"
   "crypto:crypto:foreign"
+  "uuid:uuid:crypto"
   "tls:tls:crypto"
-  "x509:x509:"
+  "x509:x509:crypto,tls"
   "http3:http3:crypto,http2"
   "ui-pwa:ui_pwa:json,crypto"
-  "assets:assets:json,crypto"
-  "compress:compress:"
+  "image:image:compress"
+  "assets:assets:json,crypto,image"
   "datetime:datetime:"
   "jobs:jobs:datetime"
   "runtime:runtime:"
   "server:server:http,http2,runtime"
-  "https:https:http,crypto,tls,server"
-  "metrics:metrics:http,server"
-  "client:client:http,ws,server"
-  "middleware:middleware:http,server,compress"
+  "https:https:http,crypto,tls,server,ws"
+  "metrics:metrics:http,server,no_panic"
+  "client:client:http,ws,server,tls,x509,crypto"
+  "middleware:middleware:http,server,compress,no_panic"
+  "object-store:object_store:crypto,client"
   "log:log:http,json,server,datetime"
-  "files:files:http,server,datetime"
-  "app:app:http,json,crypto,assets,server,datetime,files"
+  "files:files:http,server,datetime,no_panic"
+  "app:app:http,json,crypto,assets,server,datetime,files,compress"
   "docs:docs:"
-  "session:session:http,crypto,server"
-  "postgres:postgres:crypto"
+  "bindgen:bindgen:"
+  "lsp:lsp:json"
+  "session:session:http,crypto,server,no_panic"
+  "postgres:postgres:crypto,tls,x509"
+  "redis:redis:"
+  "mail:mail:"
   "db:db:"
-  "auth:auth:http,json,crypto,session"
-  "notes:notes:ui,http,json,server,crypto,session,db,auth,middleware,https"
+  "migrate:migrate:crypto,postgres,db"
+  "auth:auth:http,json,crypto,session,no_panic"
+  "notes:notes:ui,http,json,server,crypto,session,db,auth,middleware,https,no_panic"
   "rpc:rpc:http,json,ws,server,client,session"
-  "ui-server:ui_server:ui,ui_state,http,server,client"
+  "ui-server:ui_server:ui,ui_state,http,server,client,no_panic"
   "ui-live:ui_live:ui,ui_state,ui_web,json,http,ws,server,client"
   "deploy:deploy:"
+  "cbindgen:cbindgen:"
   "serverless:serverless:http,json,server,client"
+  "gpu-core:gpu_core:"
+  "gpu:gpu:gpu_core"
 )
 
 # A typo must not report success without running any tests. Check the
@@ -75,6 +100,11 @@ for crate in "$@"; do
   printf 'test.sh: unknown crate %q\n' "$crate" >&2
   exit 2
 done
+
+# The grammar that the proof of stack/http uses must be the one of rattle/examples/http (http/specs.py).
+if [ -f http/specs.py ] && [ -d ../rattle/examples/http ] && command -v python3 > /dev/null; then
+  python3 -B http/specs.py
+fi
 
 out=${STACK_OUT:-$(mktemp -d)}
 mkdir -p "$out"
@@ -114,6 +144,12 @@ for spec in "${CRATES[@]}"; do
   fi
   # STACK_RUSTFLAGS adds flags, e.g. "-C opt-level=3" for a release build.
   flags=(--edition 2024 -D warnings -L "$out" ${externs[@]+"${externs[@]}"} ${STACK_RUSTFLAGS:-})
+  # Crypto's own flags only when the caller gave none: rustc takes the last of
+  # two equal -C options, so adding them after the caller's would turn a
+  # release build into opt-level 1 with debug assertions.
+  if [ "$name" = crypto ] && [ -z "${STACK_RUSTFLAGS:-}" ]; then
+    flags+=(-C opt-level=1 -C debug-assertions=on)
+  fi
   if [ -n "$stale" ]; then
     rustc "${flags[@]}" --crate-type rlib --crate-name "$name" "$folder/src/lib.rs" -o "$out/lib$name.rlib"
   else

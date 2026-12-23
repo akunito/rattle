@@ -570,6 +570,105 @@ function logs_reach_the_console(host, wasm) {
 
 // ui_web::js: a fetch the app awaits, a page timer that calls back into
 // it, and a call with JSON arguments, each answer read on the Rust side.
+// Chrome without a window shows no notification and asks nobody, so stand-ins
+// take the browser's part. They have the shapes of the real objects.
+async function notifications_and_places_reach_the_app(wasm) {
+    const real = globalThis.Notification;
+    const notes = [];
+    class Note {
+        static permission = "default";
+        static async requestPermission() { return Note.permission = "granted"; }
+        constructor(title, options) {
+            Object.assign(this, {title, options});
+            notes.push(this);
+        }
+        close() { this.onclose(); }
+    }
+    const watches = new Map();
+    let asked, next = 1;
+    // As in a browser, the fields are getters that JSON does not see.
+    const place = latitude => ({
+        coords: Object.create({latitude, longitude: 5, accuracy: 1, altitude: null, heading: NaN, speed: null}),
+        timestamp: 9,
+    });
+    const geolocation = {
+        getCurrentPosition(done, fail, options) { asked = {done, fail, options}; },
+        watchPosition(done, fail) { watches.set(next, {done, fail}); return next++; },
+        clearWatch(id) { watches.delete(id); },
+    };
+    Object.defineProperty(navigator, "geolocation", {value: geolocation, configurable: true});
+    const host = document.createElement("section");
+    document.body.append(host);
+    const unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    const log = () => Array.from(host.querySelectorAll("li"), li => li.textContent);
+    let seen = 0;
+    const press = async name => {
+        host.querySelector("#" + name).click();
+        await new Promise(done => setTimeout(done, 5));
+    };
+    const says = async (line, message) => {
+        for (let i = 0; i < 200 && log().length <= seen; i++) await new Promise(done => setTimeout(done, 5));
+        check(log()[seen++] === line, message + ": " + log());
+    };
+    try {
+        globalThis.Notification = undefined;
+        await press("ask");
+        await says("Permission(Unsupported)", "a browser without notifications says so");
+        await press("show");
+        await says("Permission(Unsupported)", "and shows none");
+        globalThis.Notification = Note;
+        await press("show");
+        await says("Permission(NotAsked)", "nothing is shown before the person agrees");
+        check(!notes.length, "no notification was made");
+        await press("ask");
+        await says("Permission(Granted)", "the person's answer reaches the app");
+        await press("show");
+        const [note] = notes;
+        check(note.title === "Tea is ready" && JSON.stringify(note.options) === '{"body":"It has steeped for 3 minutes."}', "the notification has its text");
+        note.onshow();
+        await says("Shown", "it was shown");
+        note.onclick();
+        await says("Clicked", "a click on it reaches the app");
+        await press("close");
+        await says("Closed", "the app takes it away");
+        await press("show");
+        notes[1].onerror();
+        await says('Failed("the system did not show it")', "a failure reaches the app");
+
+        await press("locate");
+        check(asked.options.timeout === 5000 && asked.options.maximumAge === 0, "the options reach the browser");
+        asked.done(place(52));
+        await says("At 52 5", "the place reaches the app");
+        await press("locate");
+        asked.fail({code: 3});
+        await says("TimedOut", "and so does the lack of one");
+        await press("watch");
+        watches.get(1).done(place(1));
+        await says("At 1 5", "a watch sends a place");
+        watches.get(1).fail({code: 2});
+        await says("Unavailable", "goes on when there is none");
+        watches.get(1).done(place(2));
+        await says("At 2 5", "and sends the next");
+        await press("stop");
+        await says("Stopped", "until the app stops it");
+        check(!watches.size, "the device stops measuring");
+        await press("watch");
+        watches.get(2).fail({code: 1});
+        await says("Denied", "a refusal ends a watch");
+        check(!watches.size, "and the measuring");
+        await press("watch");
+        await press("watch");
+        check(watches.size === 1 && watches.has(4), "a new watch takes the place of the old one");
+        unmount();
+        check(!watches.size, "the end of the app ends its watch");
+        check(log().length === 0, "and its view");
+    } finally {
+        globalThis.Notification = real;
+        delete navigator.geolocation;
+        host.remove();
+    }
+}
+
 async function rust_calls_javascript_and_hears_back(wasm) {
     const host = document.createElement("section");
     document.body.append(host);
@@ -595,4 +694,220 @@ async function rust_calls_javascript_and_hears_back(wasm) {
     check(log()[6] === "max failed Cannot", "a missing function fails with its reason: " + log());
     unmount();
     host.remove();
+}
+
+// Every standard event reaches the app with its typed data: the example
+// logs each one as Rust prints it, for the field and the form around it.
+async function every_standard_event_reaches_the_app(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    const unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    const log = () => Array.from(host.querySelectorAll("li"), li => li.textContent);
+    const field = host.querySelector("input");
+    const paragraph = host.querySelector("p");
+    field.value = "hé🦊llo";
+    field.setSelectionRange(1, 4); // UTF-16 units; the app gets characters.
+    Object.assign(field, {currentTime: 1.5, duration: Infinity, volume: 0.5, playbackRate: 2, muted: true, paused: false});
+    for (const [name, value] of [["scrollTop", 12], ["scrollLeft", 3]]) Object.defineProperty(field, name, {value});
+
+    const mods = "modifiers: Modifiers { shift: false, ctrl: true, alt: false, meta: false }";
+    const place = {clientX: 1, clientY: 2, ctrlKey: true};
+    const carried = new DataTransfer();
+    carried.setData("text/plain", "hi");
+    carried.items.add(new File(["1234567"], "a.txt", {type: "text/csv", lastModified: 5}));
+    const file = 'FileInfo { id: 1, name: "a.txt", size: 7, mime: "text/csv", modified_ms: Some(5) }';
+    const finger = new Touch({identifier: 4, target: field, clientX: 1, clientY: 2, radiusX: 3, radiusY: 5, force: 0.5});
+    const point = "TouchPoint { id: 4, x: 1.0, y: 2.0, radius_x: 3.0, radius_y: 5.0, force: 0.5 }";
+    // Each family: how the page makes the event, and what the app prints.
+    // `-` does not bubble, and `^` is the form's own: a browser stops one
+    // that comes from a field.
+    const table = [
+        ["click:", (t, o) => new MouseEvent(t, {...o, ...place}), () => "Click { x: 1, y: 2 }"],
+        ["input:", (t, o) => new InputEvent(t, o), () => 'Input { value: "hé🦊llo" }'],
+        ["^submit:", (t, o) => new Event(t, o), () => "Submit"],
+        ["keydown:", (t, o) => new KeyboardEvent(t, {...o, key: "É"}), () => 'KeyDown { key: "É" }'],
+        ["pointerdown:Down pointerup:Up pointermove:Move pointerover:Over pointerout:Out -pointerenter:Enter -pointerleave:Leave pointercancel:Cancel gotpointercapture:GotCapture lostpointercapture:LostCapture",
+            (t, o) => new PointerEvent(t, {...o, ...place, pointerId: 9, pointerType: "pen", isPrimary: true, buttons: 1, pressure: 0.25, width: 3, height: 4}),
+            kind => `Pointer(${kind}, Pointer { id: 9, kind: Pen, primary: true, x: 1.0, y: 2.0, buttons: 1, pressure: 0.25, width: 3.0, height: 4.0, ${mods} })`],
+        ["dblclick:DoubleClick auxclick:AuxClick contextmenu:ContextMenu mousedown:Down mouseup:Up mousemove:Move mouseover:Over mouseout:Out -mouseenter:Enter -mouseleave:Leave",
+            (t, o) => new MouseEvent(t, {...o, ...place, button: 2, buttons: 2}),
+            // Chrome gives a button only where one was pressed or let go.
+            kind => `Mouse(${kind}, Mouse { x: 1.0, y: 2.0, button: ${/Move|Over|Out|Enter|Leave/.test(kind) ? 0 : 2}, buttons: 2, ${mods} })`],
+        ["touchstart:Start touchmove:Move touchend:End touchcancel:Cancel",
+            (t, o) => new TouchEvent(t, {...o, ctrlKey: true, touches: [], changedTouches: [finger]}),
+            kind => `Touch(${kind}, Touch { touches: [], changed: [${point}], ${mods} })`],
+        ["wheel:", (t, o) => new WheelEvent(t, {...o, ...place, deltaX: 1, deltaY: -2.5, deltaMode: 1}),
+            () => `Wheel(Wheel { dx: 1.0, dy: -2.5, dz: 0.0, mode: Line, x: 1.0, y: 2.0, ${mods} })`],
+        ["keyup:Up", (t, o) => new KeyboardEvent(t, {...o, key: "É", code: "KeyE", ctrlKey: true, isComposing: true}),
+            kind => `Key(${kind}, Key { key: "É", code: "KeyE", repeat: false, composing: true, ${mods} })`],
+        ["-focus:Focus -blur:Blur focusin:In focusout:Out", (t, o) => new FocusEvent(t, o), kind => `Focus(${kind})`],
+        ["copy:Copy cut:Cut", (t, o) => new ClipboardEvent(t, o), kind => `Clipboard(${kind}, Clipboard { text: Some("é🦊") })`],
+        ["paste:Paste", (t, o) => new ClipboardEvent(t, {...o, clipboardData: carried}),
+            kind => `Clipboard(${kind}, Clipboard { text: Some("hi") })`],
+        ["dragstart:Start drag:Drag dragend:End dragenter:Enter dragover:Over dragleave:Leave drop:Drop",
+            (t, o) => new DragEvent(t, {...o, ...place, dataTransfer: carried}),
+            kind => `Drag(${kind}, Drag { x: 1.0, y: 2.0, transfer: Transfer { items: [("text/plain", "hi")], files: [${file}], allowed: [] }, ${mods} })`],
+        ["-play:Play -playing:Playing -pause:Pause -ended:Ended -timeupdate:TimeUpdate -durationchange:DurationChange -volumechange:VolumeChange -ratechange:RateChange -seeking:Seeking -seeked:Seeked -waiting:Waiting -canplay:CanPlay -canplaythrough:CanPlayThrough -loadstart:LoadStart -loadeddata:LoadedData -loadedmetadata:LoadedMetadata -progress:Progress -stalled:Stalled -suspend:Suspend -emptied:Emptied -abort:Abort -error:Error",
+            (t, o) => new Event(t, o),
+            kind => `Media(${kind}, Media { current_time: 1.5, duration: inf, volume: 0.5, rate: 2.0, muted: true, paused: false, ended: false })`],
+        ["animationstart:Start animationend:End animationiteration:Iteration animationcancel:Cancel",
+            (t, o) => new AnimationEvent(t, {...o, animationName: "spin", elapsedTime: 0.5, pseudoElement: "::before"}),
+            kind => `Animation(${kind}, Animation { name: "spin", elapsed: 0.5, pseudo: "::before" })`],
+        ["transitionrun:Run transitionstart:Start transitionend:End transitioncancel:Cancel",
+            (t, o) => new TransitionEvent(t, {...o, propertyName: "opacity", elapsedTime: 0.5}),
+            kind => `Transition(${kind}, Transition { property: "opacity", elapsed: 0.5, pseudo: "" })`],
+        ["-scroll:Scroll -scrollend:End", (t, o) => new Event(t, o),
+            kind => `Scroll(${kind}, ScrollPosition { top: 12.0, left: 3.0 })`],
+        ["selectstart:Start select:Select selectionchange:Change", (t, o) => new Event(t, o),
+            kind => `Selection(${kind}, Selection { start: 1, end: 3, text: "é🦊" })`],
+        ["change:Change beforeinput:BeforeInput -invalid:Invalid", (t, o) => new Event(t, o),
+            kind => `Form(${kind}, Form { value: "hé🦊llo", files: [] })`],
+        ["^reset:Reset", (t, o) => new Event(t, o), kind => `Form(${kind}, Form { value: "", files: [] })`],
+    ];
+    const sent = [];
+    for (const [names, make, print] of table) {
+        for (const pair of names.split(" ")) {
+            const bubbles = !pair.startsWith("-");
+            const [type, kind] = pair.replace(/^[-^]/, "").split(":");
+            const own = pair.startsWith("^");
+            sent.push(type);
+            const before = log().length;
+            const event = make(type, {bubbles, cancelable: true});
+            (own ? field.form : field).dispatchEvent(event);
+            const want = (own ? ["form "] : bubbles ? ["field ", "form "] : ["field "]).map(who => who + print(kind));
+            check(JSON.stringify(log().slice(before)) === JSON.stringify(want), type + " arrived as " + log().slice(before));
+            check(event.defaultPrevented === (type === "wheel"), type + ": only the wheel's default is prevented");
+        }
+    }
+    const listened = field.getAttributeNames().map(name => name.replace("data-on-", ""));
+    check(listened.length === 83 && listened.sort().join() === sent.sort().join(), "the table has every name once");
+
+    // An event a script made with no data still arrives.
+    const last = () => log().at(-1);
+    field.dispatchEvent(new Event("pointerdown"));
+    check(last().includes("Pointer { id: 0, kind: Mouse, primary: false, x: 0.0"), "a bare event is all zeros: " + last());
+    // A component's own event keeps its detail, whatever its name.
+    field.dispatchEvent(new CustomEvent("change", {detail: {a: 1}}));
+    check(last() === 'form Custom { name: "change", detail: "{\\"a\\":1}" }', "a custom change is custom: " + last());
+    // The elements inside hear an event that bubbles before the app does.
+    let earlier = -1;
+    const count = log().length;
+    field.addEventListener("mousedown", () => earlier = log().length, {once: true});
+    field.dispatchEvent(new MouseEvent("mousedown", {bubbles: true}));
+    check(earlier === count && log().length === count + 2, "the field's own listener ran first");
+    // Selecting text starts at the text itself.
+    paragraph.firstChild.dispatchEvent(new Event("selectstart", {bubbles: true}));
+    check(last().startsWith("form Selection(Start"), "a text node's event: " + last());
+    // Only the document hears of a selection outside a field.
+    field.blur();
+    document.getSelection().selectAllChildren(paragraph);
+    const wanted = 'form Selection(Change, Selection { start: 0, end: 10, text: "some words" })';
+    for (let i = 0; i < 200 && !log().includes(wanted); i++) await new Promise(done => setTimeout(done, 5));
+    check(log().includes(wanted), "the page's selection arrived: " + last());
+    document.getSelection().removeAllRanges();
+    unmount();
+    host.remove();
+}
+
+async function fingers_make_gestures(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    const unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    const pad = host.querySelector("p");
+    const [one, two] = host.querySelectorAll("button");
+    const wait = ms => new Promise(done => setTimeout(done, ms));
+    let seen = 0;
+    const news = () => {
+        const all = Array.from(host.querySelectorAll("li"), li => li.textContent);
+        return all.slice(seen, seen = all.length).join("; ");
+    };
+    const send = (target, type, x = 0, y = 0, pointerId = 1, pointerType = "touch") =>
+        target.dispatchEvent(new PointerEvent("pointer" + type, {bubbles: true, clientX: x, clientY: y, pointerId, pointerType}));
+    const tap = (target, kind) => {
+        send(target, "down", 3, 4, 1, kind);
+        send(target, "up", 3, 4, 1, kind);
+    };
+
+    tap(pad);
+    check(news() === "pad Tap at 3,4", "a tap");
+    tap(pad, "pen");
+    check(news() === "pad Tap at 3,4; pad DoubleTap at 3,4", "a double tap, by pen");
+    tap(pad, "mouse");
+    check(news() === "", "a mouse makes no gesture");
+    // Two keys pressed in a row, and one pressed twice.
+    tap(one);
+    tap(two);
+    tap(two);
+    check(news() === "one Tap at 3,4; two Tap at 3,4; two Tap at 3,4; two DoubleTap at 3,4", "keys");
+
+    // The finger lifts over something else. The element it touched hears.
+    send(pad, "down", 100, 100);
+    send(document.body, "move", 60, 100);
+    send(document.body, "up", 40, 100);
+    check(news() === "pad Swipe Left; outside Swipe Left", "a swipe, which bubbles");
+
+    send(pad, "down", 0, 0, 1);
+    send(one, "down", 100, 0, 2);
+    send(one, "move", 200, 0, 2);
+    send(one, "cancel", 0, 0, 2);
+    send(pad, "up", 0, 0, 1);
+    check(news() === "pad Pinch x2 ended=false; pad Pinch x2 ended=true", "a pinch that is taken over");
+
+    send(pad, "down", 5, 6);
+    await wait(600);
+    check(news() === "pad LongPress at 5,6", "a press is heard while the finger is down");
+    send(pad, "up", 5, 6);
+    check(news() === "", "and is no tap");
+
+    // The press removes what was pressed, and the finger is still down.
+    const note = host.querySelector("aside");
+    send(note, "down");
+    await wait(600);
+    check(news() === "note LongPress at 0,0" && !note.isConnected, "the note went");
+    send(document.body, "up");
+    tap(pad);
+    check(news() === "pad Tap at 3,4", "the next touch counts");
+
+    // Nothing is sent for a touch no gesture listener is asked about.
+    send(host.querySelector("ol"), "down");
+    send(host.querySelector("ol"), "up");
+    send(pad, "down");
+    unmount();
+    await wait(600);
+    send(document.body, "up");
+    check(host.childNodes.length === 0, "a stopped app hears no more");
+    host.remove();
+}
+
+// The browser's list is there for the first frame, and a change of it
+// reaches the running app. The lists stand in for the browser's setting.
+function the_app_speaks_the_browsers_languages(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    const speak = list => Object.defineProperty(navigator, "languages", {value: list, configurable: true});
+    const shown = () => host.firstElementChild.lang + " " + host.textContent;
+    try {
+        for (const [list, expected] of [
+            [["fr", "pl-PL", "en"], "pl Dzień dobry"], [["de-AT"], "de Guten Morgen"], [[], "en Good morning"],
+        ]) {
+            speak(list);
+            const stop = mount(host, new WebAssembly.Instance(wasm).exports);
+            check(shown() === expected, "the first frame for " + list + ": " + shown());
+            stop();
+        }
+        speak(["en"]);
+        const stop = mount(host, new WebAssembly.Instance(wasm).exports);
+        const paragraph = host.firstElementChild;
+        speak(["de", "en"]);
+        check(shown() === "en Good morning", "nothing changes before the browser says so: " + shown());
+        window.dispatchEvent(new Event("languagechange"));
+        check(shown() === "de Guten Morgen", "the app followed the change: " + shown());
+        check(host.firstElementChild === paragraph, "the change kept the element");
+        stop();
+        window.dispatchEvent(new Event("languagechange"));
+        check(host.childNodes.length === 0, "a stopped app hears nothing");
+    } finally {
+        delete navigator.languages;
+        host.remove();
+    }
 }

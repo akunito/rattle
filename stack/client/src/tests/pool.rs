@@ -3,7 +3,7 @@
 
 use crate::pool::{normalize_host, Clock, Limits, Pool};
 use crate::request::Request;
-use crate::{Error, Options};
+use crate::{Error, Options, CONTINUE_WAIT};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -1234,4 +1234,125 @@ fn bytes_after_a_head_without_a_body_are_not_pooled() {
     assert_eq!(r2.body, b"yo");
     let (connections, _) = server.join().unwrap();
     assert_eq!(connections, 2, "the second request needed a fresh connection");
+}
+
+fn expecting_post(url: &str) -> Request {
+    post(url).expect_continue()
+}
+
+/// Reads the head of one request, one byte at a time, and says how long its
+/// body is.
+fn read_head_only(stream: &mut TcpStream) -> (Vec<u8>, usize) {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let text = String::from_utf8_lossy(&head).to_lowercase();
+    let length = text.split("content-length: ").nth(1).map_or(0, |t| t.split("\r\n").next().unwrap().trim().parse().unwrap());
+    (head, length)
+}
+
+#[test]
+fn a_request_that_expects_100_continue_goes_back_to_the_pool_after_its_body_was_sent() {
+    let (listener, address) = bind();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_nodelay(true).unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
+        let (head, length) = read_head_only(&mut stream);
+        assert!(String::from_utf8_lossy(&head).contains("Expect: 100-continue\r\n"));
+        assert!(!String::from_utf8_lossy(&head).contains("Connection: close"), "a pooled request leaves the connection open");
+        stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+        let mut body = vec![0u8; length];
+        stream.read_exact(&mut body).unwrap();
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi").unwrap();
+        // The second request must come on this same connection.
+        let second = read_request(&mut stream).map(|r| String::from_utf8_lossy(&r).to_string());
+        if second.is_some() {
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nyo").unwrap();
+        }
+        (body, second.is_some())
+    });
+    let pool = Pool::new(Limits::default());
+    let url = format!("http://{address}/");
+    let r1 = pool.send(&expecting_post(&url), &options()).unwrap();
+    assert_eq!(r1.body, b"hi");
+    assert_eq!(pool.len(), 1, "the body was sent and the answer read whole: pooled");
+    let r2 = pool.send(&get(&url), &options()).unwrap();
+    assert_eq!(r2.body, b"yo");
+    let (body, reused) = server.join().unwrap();
+    assert_eq!(body, b"data");
+    assert!(reused, "the second request came on the same connection");
+}
+
+#[test]
+fn a_final_status_instead_of_100_is_not_pooled_because_the_body_was_never_sent() {
+    // The server answers without `Connection: close` and keeps the
+    // connection open, as a keep-alive server may. It still waits for the
+    // body that the client withheld, so a later request on that connection
+    // would be taken for the body. 401 is refused by the rule for error
+    // answers to a request with a body as well; 204 only by this one.
+    for (status, reason) in [(401, "Unauthorized"), (204, "No Content")] {
+        let (listener, address) = bind();
+        let server = std::thread::spawn(move || {
+            let (mut stream1, _) = listener.accept().unwrap();
+            stream1.set_nodelay(true).unwrap();
+            stream1.set_read_timeout(Some(Duration::from_millis(700))).unwrap();
+            let (_, _) = read_head_only(&mut stream1);
+            let answer = if status == 204 { format!("HTTP/1.1 204 {reason}\r\n\r\n") } else { format!("HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\n\r\n") };
+            stream1.write_all(answer.as_bytes()).unwrap();
+            // If the client reuses this connection, a request arrives here.
+            if read_request(&mut stream1).is_some() {
+                return "reused";
+            }
+            let (mut stream2, _) = listener.accept().unwrap();
+            stream2.set_nodelay(true).unwrap();
+            let _ = read_request(&mut stream2).unwrap();
+            stream2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nyo").unwrap();
+            "fresh"
+        });
+        let pool = Pool::new(Limits::default());
+        let url = format!("http://{address}/");
+        let r1 = pool.send(&expecting_post(&url), &options()).unwrap();
+        assert_eq!(r1.status, status);
+        assert_eq!(pool.len(), 0, "{status}: the body was withheld, so the connection is dropped");
+        let r2 = pool.send(&get(&url), &options()).unwrap();
+        assert_eq!(r2.body, b"yo");
+        assert_eq!(server.join().unwrap(), "fresh", "{status}");
+    }
+}
+
+#[test]
+fn a_late_100_continue_after_the_wait_does_not_spoil_the_pooled_connection() {
+    // The server is slower than `CONTINUE_WAIT`: the client sends the body
+    // anyway, and the `100 Continue` that comes afterward is skipped as an
+    // interim answer. It must not stay in the socket, and the connection
+    // may be reused.
+    let (listener, address) = bind();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_nodelay(true).unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(2000))).unwrap();
+        let (_, length) = read_head_only(&mut stream);
+        std::thread::sleep(CONTINUE_WAIT + Duration::from_millis(300));
+        stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+        let mut body = vec![0u8; length];
+        stream.read_exact(&mut body).unwrap();
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi").unwrap();
+        let second = read_request(&mut stream).is_some();
+        if second {
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nyo").unwrap();
+        }
+        second
+    });
+    let pool = Pool::new(Limits::default());
+    let url = format!("http://{address}/");
+    let r1 = pool.send(&expecting_post(&url), &options()).unwrap();
+    assert_eq!(r1.body, b"hi");
+    assert_eq!(pool.len(), 1);
+    let r2 = pool.send(&get(&url), &options()).unwrap();
+    assert_eq!(r2.body, b"yo");
+    assert!(server.join().unwrap(), "the second request came on the same connection");
 }

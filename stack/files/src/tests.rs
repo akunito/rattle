@@ -993,3 +993,22 @@ fn field_of<'a>(response: &'a Response, name: &str) -> Option<&'a str> {
 
 mod location;
 mod redirect;
+
+#[test]
+fn no_part_of_the_file_server_can_panic_by_construction() {
+    // A program built with Rattle aborts on a panic, so a path or a conditional field that a client sent must not have a way to one.
+    for (file, source) in [
+        ("condition.rs", include_str!("condition.rs")),
+        ("date.rs", include_str!("date.rs")),
+        ("lib.rs", include_str!("lib.rs")),
+        ("location.rs", include_str!("location.rs")),
+        ("mime.rs", include_str!("mime.rs")),
+        ("path.rs", include_str!("path.rs")),
+        ("plan.rs", include_str!("plan.rs")),
+        ("range.rs", include_str!("range.rs")),
+        ("serve.rs", include_str!("serve.rs")),
+    ] {
+        let found = no_panic::sites(source);
+        assert!(found.is_empty(), "{file} can panic here: {found:?}");
+    }
+}

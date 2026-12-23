@@ -8,10 +8,15 @@ import contextlib
 import datetime as dt
 import io
 import json
+import os
+import re
 import sys
 import tempfile
+import textwrap
 import unittest
+from unittest import mock
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import automerge_gate as G  # noqa: E402
@@ -21,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 LIMITS, KINDS = S.load_budget(S.BUDGET.read_text(encoding="utf-8"))
 L = dict(LIMITS, pr_runs=3, contributor_runs=1, author_runs=2, long_jobs=1, long_jobs_idle=2,
-         max_attempts=5, max_starts=6, enforce_after_minutes=10, stall_hours=6)
+         max_attempts=5, max_waits=5, max_starts=6, enforce_after_minutes=10, stall_hours=6)
 NOW = dt.datetime(2026, 12, 22, 12, 0, tzinfo=dt.timezone.utc)
 
 
@@ -107,12 +112,30 @@ class AdmitStep(Quiet):
                      "GITHUB_RUN_ID": "9", "GITHUB_ACTOR": "ann", "GITHUB_TRIGGERING_ACTOR": "ann"}, **kw)
 
     def full(self, path, *a, **k):
+        if "/jobs" in path:
+            return {"jobs": [{"name": "stack", "status": "in_progress", "labels": ["ubuntu-latest"]}]}
         return {"workflow_runs": [run(n, "bob") for n in range(1, 1 + LIMITS["pr_runs"])]}
 
     def test_a_full_line_fails_the_step(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(S.admit_main(self.env(tmp), self.full), 1)
             self.assertEqual(S.admit_main(self.env(tmp), lambda *a, **k: {"workflow_runs": []}), 0)
+
+    def test_runs_that_only_wait_for_a_mac_take_no_slot(self):
+        mac = {"name": "release build (macOS arm64)", "status": "queued", "labels": ["macos-latest"]}
+        linux = {"name": "stack", "status": "queued", "labels": ["ubuntu-latest"]}
+        ci_ok = {"name": "ci-ok", "status": "queued", "labels": ["ubuntu-latest"]}
+        over = dict(linux, status="completed")
+        self.assertTrue(S.only_waits_for_a_mac([mac, over, ci_ok]))
+        for jobs in ([], [over], [mac, linux], [dict(mac, status="in_progress")]):
+            self.assertFalse(S.only_waits_for_a_mac(jobs), jobs)
+        busy = S.in_the_way([run(1), run(2), done(3, "success")], {1: [mac], 2: [mac, linux]}.get)
+        self.assertEqual([r["id"] for r in busy], [2, 3])
+
+        def macs(path, *a, **k):
+            return {"jobs": [mac]} if "/jobs" in path else self.full(path)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(S.admit_main(self.env(tmp), macs), 0)
 
     def test_a_run_the_pump_started_is_let_in(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -145,10 +168,26 @@ class Pump(unittest.TestCase):
     def test_a_run_that_waits_is_told_from_one_that_failed(self):
         self.assertEqual(S.why_stopped(DEFERRED), "deferred")
         self.assertEqual(S.why_stopped(FAILED), "real")
+        self.assertEqual(S.why_stopped([{"name": "x", "conclusion": "failure", "steps": [
+            {"name": S.BOX_STEP, "conclusion": "failure"}]}]), "box")
         self.assertEqual(S.why_stopped(NO_MACHINE), "no-machine")
         timed_out = [dict(NO_MACHINE[0], runner_name="r", steps=[{}]), NO_MACHINE[1]]
         self.assertEqual(S.why_stopped(timed_out), "real")
         self.assertEqual(S.why_stopped(NO_MACHINE + FAILED), "real")
+
+    def test_a_run_held_by_the_box_starts_once_the_description_is_right(self):
+        import pr_box
+        from unittest import mock
+        said = {"body": "", "created_at": "2026-12-24T00:00:00Z", "user": {"type": "User", "login": "x"},
+                "commits": ["0123456789ab" + "c" * 28], "files": ["stack/a.rs"], "started_by": []}
+        with mock.patch.object(pr_box, "read", lambda repo, number: said):
+            self.assertFalse(S.box_open("o/r", 7))
+            said["body"] = pr_box.receipt("0123456789ab") + "\n- [x] No LLM was used."
+            self.assertTrue(S.box_open("o/r", 7))
+            said["files"] = ["tools/x.sh"]
+            self.assertFalse(S.box_open("o/r", 7))
+        with mock.patch.object(pr_box, "read", mock.Mock(side_effect=ValueError)), mock.patch.object(S, "log"):
+            self.assertFalse(S.box_open("o/r", 7))
 
     def test_the_waiting_runs_are_the_newest_at_each_open_head(self):
         runs = [done(1, "failure", sha="a"), done(2, "cancelled", sha="b"), done(3, "success", sha="c"),
@@ -156,7 +195,7 @@ class Pump(unittest.TestCase):
                 done(7, "failure", sha="g", attempt=5), done(8, "failure", sha="h"), done(9, "failure", sha="i")]
         prs = [pr(1, "a"), pr(2, "b"), pr(3, "c"), pr(4, "d"), pr(6, "new-head"), pr(7, "g"),
                pr(8, "h", draft=True), pr(9, "i", labels=["Hold"])]
-        self.assertEqual([c["pr"] for c in S.waiting(prs, runs, L)], [1, 2])
+        self.assertEqual([c["pr"] for c in S.waiting(prs, runs, L)], [1, 2, 9])
 
     def test_people_who_are_not_maintainers_go_first(self):
         cands = S.waiting([pr(1, "a", "OWNER"), pr(2, "b", "MEMBER"), pr(3, "c"), pr(4, "d", "NONE")],
@@ -192,6 +231,40 @@ class Pump(unittest.TestCase):
         # No more job lists are read than the budget allows.
         self.assertEqual(self.fair(S.waiting(prs, runs, L), [], confirm=confirm, reads=2), [2])
 
+    def started(self, conflicting=(), refused=()):
+        """The pull requests whose tests one pass of the pump asks GitHub to start; two slots are free."""
+        prs = [pr(n, f"s{n}", "MEMBER") for n in (1, 2, 3)]
+        runs = [done(1, "failure", who="us", sha="s1", age=90), done(2, "failure", who="flo", sha="s2", age=80),
+                done(3, "failure", who="kay", sha="s3", age=70), run(4, "ann")]
+        on_main = dict(run(9, event="push"), head_branch="main", head_repository={"full_name": "o/r"})
+        asked = []
+
+        def api(path, *args, check=True):
+            if "-X" in args:
+                asked.append(int(path.split("/")[-2]))
+                return None if asked[-1] in refused else {}
+            if "/pulls/" in path:
+                return {"mergeable": int(path.split("/")[-1]) not in conflicting}
+            if "/pulls?" in path:
+                return prs
+            if "/jobs?" in path:
+                return {"jobs": DEFERRED}
+            if "branch=main" in path:
+                return {"workflow_runs": [on_main]}
+            return {"workflow_runs": runs if S.TESTS in path and path.endswith("&page=1") else []}
+
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(S, "load_budget", lambda text: (L, KINDS)):
+            S.pump("o/r", False, now=NOW, api=api)
+        return asked
+
+    def test_a_run_github_refuses_to_start_takes_no_slot(self):
+        self.assertEqual(self.started(), [1, 2])
+        self.assertEqual(self.started(refused=[1]), [1, 2, 3])
+
+    def test_a_pull_request_with_conflicts_takes_no_slot(self):
+        # GitHub may answer 201 for it and start nothing, so it would stay first in line for ever.
+        self.assertEqual(self.started(conflicting=[1]), [2, 3])
+
     def lanes(self, prs, tests, long_runs, tests_wait=False):
         return [c["pr"] for c in S.lanes(prs, tests, long_runs, tests_wait, L)]
 
@@ -204,6 +277,19 @@ class Pump(unittest.TestCase):
         # One that already ran is not run again, whatever it said.
         for said in ("success", "failure"):
             self.assertEqual(self.lanes(prs, tests, [done(11, said, sha="a")]), [])
+
+    def test_the_hold_label_stops_merging_and_nothing_else(self):
+        # The label says "do not merge yet". The tests and the landing gate still run, so the pull request
+        # is ready when the label comes off; a draft is what asks for no machine.
+        prs = [pr(1, "a", labels=["hold"]), pr(2, "b", labels=["Hold"]), pr(3, "c", draft=True, labels=["hold"])]
+        tests = [done(1, "cancelled", sha="a"), done(2, "success", sha="b"), done(3, "cancelled", sha="c")]
+        self.assertEqual([c["pr"] for c in S.waiting(prs, tests, L)], [1])
+        long_runs = [done(12, "skipped", sha="b"), done(13, "skipped", sha="c")]
+        passed = [done(2, "success", sha="b"), done(3, "success", sha="c")]
+        self.assertEqual(self.lanes(prs, passed, long_runs), [2])
+        # It is still no stall: nobody expects a labelled pull request to merge.
+        green = [done(2, "success", sha="b", age=7 * 60)]
+        self.assertEqual(S.stalled(prs, green, NOW - dt.timedelta(hours=7), NOW, L), [])
 
     def test_one_long_job_while_tests_wait(self):
         prs = [pr(n, f"s{n}") for n in (1, 2, 3)]
@@ -284,6 +370,56 @@ class Alarm(Quiet):
         self.merged = 8 * 60
         S.watch("o/r", True, NOW, api)
         self.assertEqual([p for p, a in calls if "-X" in a], [])
+
+
+class Broken(unittest.TestCase):
+    """A workflow that fails every time it runs is said aloud, once a day."""
+
+    @staticmethod
+    def run_of(path, event, conclusion):
+        return {"path": f".github/workflows/{path}", "event": event, "conclusion": conclusion}
+
+    def test_a_workflow_that_failed_every_time_is_named(self):
+        r = self.run_of
+        runs = ([r("welcome.yml", "issues", "failure")] * 3 + [r("welcome.yml", "issues", "cancelled")] * 5
+                + [r("welcome.yml", "schedule", "success")] * 40       # the other event passes: no excuse
+                + [r("antt.yml", "pull_request", "failure")] * 30      # a wrong change, not a broken workflow
+                + [r("nightly.yml", "schedule", "failure")] * 2        # too few to say
+                + [r("sweep.yml", "schedule", "failure")] * 9 + [r("sweep.yml", "schedule", "success")])
+        self.assertEqual(S.broken(runs, L), [(".github/workflows/welcome.yml", "issues", 3)])
+        self.assertIn("`.github/workflows/welcome.yml` on `issues`: 3 failed runs", S.broken_text(S.broken(runs, L)))
+        self.assertIsNone(S.broken_text([]))
+
+    def test_the_report_opens_and_closes_the_issue(self):
+        calls = []
+
+        def api(path, *args, check=True):
+            calls.append((path, args))
+            if "status=failure" in path:
+                return {"workflow_runs": [self.run_of("welcome.yml", "issues", "failure")] * 4
+                        + [self.run_of("sweep.yml", "schedule", "failure")] * 4}
+            if "/actions/workflows/sweep.yml/runs?status=success&event=schedule" in path:
+                return {"workflow_runs": [self.run_of("sweep.yml", "schedule", "success")]}
+            if "/actions/workflows/welcome.yml/runs?status=success&event=issues" in path:
+                return {"workflow_runs": self.passed}
+            if path.startswith("repos/o/r/issues?"):
+                return [{"number": 77, "title": S.BROKEN_TITLE}] if self.passed else []
+            return {}
+        self.passed = []
+        S.report("o/r", False, NOW, api)
+        made = [a for p, a in calls if p == "repos/o/r/issues" and f"title={S.BROKEN_TITLE}" in a]
+        self.assertEqual(len(made), 1)
+        self.assertIn("welcome.yml", " ".join(made[0]))
+        self.assertNotIn("sweep.yml", " ".join(made[0]))
+        calls.clear()
+        self.passed = [self.run_of("welcome.yml", "issues", "success")]
+        S.report("o/r", False, NOW, api)
+        self.assertIn(("repos/o/r/issues/77", ("-X", "PATCH", "-f", "state=closed")), calls)
+
+    def test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours(self):
+        text = (WF / "welcome.yml").read_text(encoding="utf-8")
+        self.assertIn("  group: welcome-${{ github.event_name }}-${{ github.event.issue.number }}\n", text)
+        self.assertNotIn("uses:", S.job_blocks(text)["issue"])
 
 
 class Report(unittest.TestCase):
@@ -394,10 +530,11 @@ class Budget(unittest.TestCase):
             "x.yml: job `repo` does not need `changes`, so it starts before a slot is free"])
 
     def test_a_matrix_takes_two_machines_at_once(self):
-        for worse in ("", "      max-parallel: 6\n"):
+        for worse in ("", f"      max-parallel: {LIMITS['matrix_parallel'] + 1}\n"):
             wide = GOOD_TESTS.replace("      max-parallel: 2\n", worse)
             self.assertEqual(self.problems(wide, "tests"), [
-                "x.yml: the matrix of job `stack` needs `max-parallel` of at most 2, or one push takes "
+                "x.yml: the matrix of job `stack` needs `max-parallel` of at most "
+                f"{LIMITS['matrix_parallel']}, or one push takes "
                 "a machine for every part at once"])
 
     def test_a_long_job_cannot_hide_in_the_tests(self):
@@ -454,13 +591,36 @@ class Wiring(unittest.TestCase):
         self.assertIn("      actions: read", changes)
         self.assertEqual(KINDS["antt.yml"], "tests")
 
-    def test_the_required_check_reports_a_run_that_waits_as_not_passed(self):
-        # `changes` failed and the rest skipped: ci-ok must still run and fail,
-        # never skip (a skipped required check reads as passed).
+    def test_the_required_check_accepts_only_success_and_skipped(self):
         ci_ok = self.job("antt.yml", "ci-ok")
+        # A skipped required check reads as passed, so it must always run.
         self.assertIn("    if: always()\n", ci_ok)
         self.assertIn("changes", S.job_needs(ci_ok))
-        self.assertIn("""grep -qE '"(failure|cancelled)"'""", ci_ok)
+        self.assertIn("        shell: python\n", ci_ok)
+        self.assertIn("RESULTS: ${{ toJSON(needs.*.result) }}", ci_ok)
+        script = compile(textwrap.dedent(ci_ok.split("        run: |\n", 1)[1]), "ci-ok", "exec")
+        cases = (
+            ('["success", "success", "success", "success"]', True),
+            ('["success", "skipped", "skipped", "success"]', True),
+            ('["failure", "skipped", "skipped", "skipped"]', False),  # `changes` denied a slot
+            ('["success", "abandoned", "skipped", "success"]', False),
+            ('["success", "cancelled", "skipped", "success"]', False),
+            ('["success", null, "skipped", "success"]', False),
+            ('[]', False),
+            ('{"macos": "success"}', False),
+            ('invalid JSON', False),
+        )
+        for results, accepted in cases:
+            with self.subTest(results=results), mock.patch.dict(os.environ, RESULTS=results), contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    exec(script, {})
+                except SystemExit as error:
+                    self.assertFalse(accepted)
+                    self.assertNotIn(error.code, (None, 0))
+                except json.JSONDecodeError:
+                    self.assertFalse(accepted)
+                else:
+                    self.assertTrue(accepted)
 
     def test_the_landing_gate_is_the_long_job_the_bot_waits_for(self):
         landing = self.job("landing.yml", "landing")
@@ -484,6 +644,17 @@ class Wiring(unittest.TestCase):
 
     def test_the_repo_checks_run_the_budget_check(self):
         self.assertIn("python3 -B .github/scripts/ci_slots.py check\n", self.job("antt.yml", "repo"))
+
+    def test_only_the_budget_says_how_many_runners_there_are(self):
+        # Four files still said 20 after GitHub raised the limit to 40: a number
+        # written in two places is wrong in one of them sooner or later.
+        places = [ROOT / "GC.yaml", *WF.glob("*.yml"),
+                  *(p for p in (ROOT / ".github/scripts").glob("*.py") if not p.name.startswith("test_"))]
+        self.assertGreater(len(places), 20)
+        for path in places:
+            found = re.findall(r"\b\d+\s+(?:free |hosted |shared )?(?:runners|CI machines)\b",
+                               path.read_text(encoding="utf-8"))
+            self.assertEqual(found, [], f"{path.name} states a number of runners; .github/ci-budget.yaml is the one place")
 
     def test_the_report_is_written_daily_from_main(self):
         text = (WF / "ci-report.yml").read_text(encoding="utf-8")

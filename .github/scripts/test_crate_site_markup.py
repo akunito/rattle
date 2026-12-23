@@ -12,7 +12,6 @@ ALLOWED_ATTRS = set("""class href rel id src alt width height lang charset name 
 data-home http-equiv aria-label aria-labelledby for hidden role placeholder defer action method autocomplete autocapitalize
 spellcheck maxlength tabindex""".split())
 RELATIVE = re.compile(r"[A-Za-z0-9._/#-]*")
-FONT_LINKS = ("https://fonts.googleapis.com", "https://fonts.gstatic.com")
 BIDI = re.compile("[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
 
@@ -83,9 +82,8 @@ class Scan(HTMLParser):
                 self.problems.append("a link that is neither https:// nor a path of the site: %r" % href[:60])
         if tag == "link":
             href = values.get("href") or ""
-            if not href.startswith(FONT_LINKS):
-                self.refs.append(href)
-            if not (href.startswith(FONT_LINKS) or RELATIVE.fullmatch(href)):
+            self.refs.append(href)
+            if not RELATIVE.fullmatch(href):
                 self.problems.append("a <link> to %r" % href[:60])
         if tag == "img":
             self.refs.append(values.get("src") or "")

@@ -22,6 +22,7 @@ mod i18n;
 mod keyed;
 mod layouts;
 mod lifecycle;
+mod gestures;
 mod links;
 mod mapped;
 mod mounted;

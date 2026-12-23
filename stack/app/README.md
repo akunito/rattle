@@ -1,8 +1,9 @@
 # app
 
-The `app` command creates, serves and bundles a web app (issue #264). It
+The `app` command creates, serves and bundles a web app (issue #264), and
+packages a desktop program as a macOS app or a Linux `.deb` or `.rpm` (issue #355). It
 uses `files` to serve, `server` for the socket and `assets` for the hashed
-names. Standard library only.
+names, and `compress` and `crypto` for a Linux package. Standard library only.
 
 ```
 app new shop                # writes shop/: index.html, assets/, README.md
@@ -10,6 +11,11 @@ app serve shop              # http://127.0.0.1:8000/ while you change it
 app serve shop --port 9000
 app bundle shop             # writes shop/dist/ to put on a host
 app bundle shop --out site
+app package target/shop --dmg   # writes dist/Shop.app and dist/Shop-1.0.dmg
+app package target/shop --deb   # writes dist/com.example.shop_1.0_amd64.deb
+app package target/shop --rpm   # writes dist/com.example.shop-1.0-1.x86_64.rpm
+app completions zsh         # the script that completes all this in a shell
+app doctor                  # looks for the tools a build with ui needs
 ```
 
 An app's folder has its pages at the top (`index.html` and any other
@@ -33,11 +39,131 @@ An app's folder has its pages at the top (`index.html` and any other
   page that names a missing asset stops the bundle before any page is
   written. The bundle expects the site at the root of its host, as the
   import map names `/assets/`.
+- `completions bash|zsh|fish` prints a script (issue #1161) that completes the
+  commands, their options, folders and the shells' names. For bash, add
+  `eval "$(app completions bash)"` to `~/.bashrc`. For zsh, add
+  `eval "$(app completions zsh)"` to `~/.zshrc` after `compinit`. For fish,
+  write it to `~/.config/fish/completions/app.fish`.
+- `doctor` looks for what an app written with `ui` needs to be compiled to
+  WebAssembly: rustc, a linker, rustc's WebAssembly library and Python. It
+  compiles two empty programs to be sure, in a temporary folder it deletes.
+  Under each missing tool is the way to get it; it installs nothing itself.
+  Chrome, which only the browser tests use, may be missing. The exit status
+  is 1 when a needed tool is missing. An app of plain pages needs none of
+  them. `doctor` itself has to be built with rustc: a program built with
+  Rattle can't start others yet, and says so.
+
+## A macOS app
+
+`app package PROGRAM` makes a program you have built into an app that opens from
+Finder. It reads `app.json` (or `--config FILE`), whose paths are from the folder
+it is in:
+
+```json
+{
+  "name": "Shop",
+  "id": "com.example.shop",
+  "version": "1.0",
+  "icon": "icon.png",
+  "resources": "files",
+  "macos": "13.0",
+  "copyright": "Copyright 2026 Example"
+}
+```
+
+The first three are required. The icon is a square PNG of 128, 256, 512 or 1024
+pixels; the files of `resources` go into `Contents/Resources`, which the program
+finds beside its own folder (`../Resources`); `macos` is the oldest version it
+runs on, 11.0 if not given. A key it does not know is an error.
+
+Two more keys declare a permission, each with the reason that macOS shows when it asks
+the user:
+
+| Key | What it adds to the app |
+|---|---|
+| `camera` | `NSCameraUsageDescription`, and the camera entitlement in the signature |
+| `microphone` | `NSMicrophoneUsageDescription`, and the audio input entitlement |
+
+Without the key macOS does not ask: it ends a program that tries. A component asks and
+looks at the answer with [`ui_desktop::native`](../ui-desktop/README.md). A `.deb` or
+`.rpm` has no such permissions, so there the two keys do nothing.
+
+| Option | What |
+|---|---|
+| `--out OUT` | The folder to write into, `dist` if not given |
+| `--dmg` | Also a compressed disk image, the app beside a link to Applications |
+| `--sign IDENTITY` | Signs with this identity of your keychain, with the hardened runtime and a timestamp. Without it the app is signed for no one (ad hoc): it runs on your Mac, and others are warned |
+
+The app is made beside its place and moved there once it is whole and its
+signature checks, so a failure leaves the earlier app. Only an app with the same
+`id` is ever replaced. A link among the resources is refused.
+
+It does not send the app to Apple to be notarised, which others' Macs ask for
+before they open it without a warning, and it does not build the program or join two
+into one for both kinds of Mac (`lipo` does). On Linux and Windows it writes the
+app unsigned and refuses `--sign` and `--dmg`.
+
+## A Linux package
+
+`app package PROGRAM --deb` makes a package that Debian, Ubuntu and the systems made
+from them install. It works on any system, runs no other tool and downloads
+nothing. It reads the same `app.json`, with two more keys that a `.deb` needs and
+one it may have:
+
+```json
+{
+  "maintainer": "Example <shop@example.com>",
+  "description": "Sells tea",
+  "depends": "libc6 (>= 2.34), libssl3"
+}
+```
+
+`depends` names the Debian packages your program needs; `app` does not look for them,
+so without the key the package asks for none. The processor (amd64, arm64, riscv64,
+i386 or armhf) is read from the program, which has to be built for Linux.
+
+| Where | What |
+|---|---|
+| `/usr/lib/ID/bin/PROGRAM` | The program, with a link to it in `/usr/bin` |
+| `/usr/lib/ID/Resources/` | The files of `resources`: `../Resources` from the program's own folder, as on macOS |
+| `/usr/share/applications/` | Its entry in the desktop's menu |
+| `/usr/share/icons/`, `/usr/share/pixmaps/` | Its icon, as it is |
+
+A program started through the link finds its own folder with
+`std::env::current_exe`, which gives the real path on Linux.
+
+The package's name is the `id` in lowercase. No script runs when it is installed or
+removed. The same input gives the same bytes: every file has the date 1 January 2000
+and belongs to root. The package is not signed; a package archive signs its list of
+packages, not each one.
+
+`app package PROGRAM --rpm` makes the same package for Fedora, openSUSE and the
+systems made from them. It asks for `description` and `license`, and the needs have
+their own key, since these systems name their packages differently:
+
+```json
+{
+  "description": "Sells tea",
+  "license": "Apache-2.0",
+  "requires": "glibc >= 2.34, openssl-libs"
+}
+```
+
+One `app.json` can have the keys of both. The files lie in the same places. Of the
+folders the package owns only `/usr/lib/ID` and `/usr/share/doc/ID`, as the others
+are the system's. The processor is x86_64, aarch64, riscv64, i686 or armv7hl, and the
+release is always 1. `rpm` from version 4.14 checks the package's SHA-256 digests; there is no MD5
+or SHA-1 one for older versions. The package is not signed, so a system set
+to install only signed packages refuses it.
+
+Windows, Android and iOS packages are still to come.
 
 ## Library API
 
 The public modules declared in [`src/lib.rs`](src/lib.rs) are
-[`args`](src/args.rs), [`page`](src/page.rs), [`run`](src/run.rs),
+[`args`](src/args.rs), [`complete`](src/complete.rs), [`deb`](src/deb.rs),
+[`doctor`](src/doctor.rs), [`package`](src/package.rs), [`page`](src/page.rs),
+[`rpm`](src/rpm.rs), [`run`](src/run.rs),
 [`template`](src/template.rs), and [`watch`](src/watch.rs). The CLI is one
 caller; these modules can also be used directly. A small pure starting point
 is `args::parse`/`Command` and `template::valid_name`:
@@ -64,3 +190,7 @@ In a real browser: `python3 -B stack/app/test.py` serves a new app to
 headless Chrome, clicks its counter, then edits the page's text (the counter
 keeps its clicks, nothing reloads), its style sheet (swapped in place) and
 its shape (the page reloads).
+On a Mac: `python3 -B stack/app/package.py` packages a program, asks `codesign`,
+`plutil` and `sips` about the app, and runs it from its mounted disk image.
+With `ar` and each `tar` of this machine: `python3 -B stack/app/deb.py` makes a `.deb`
+and reads it back; with `file` and `bsdtar`, `python3 -B stack/app/rpm.py` does so for a `.rpm`. On Debian and Ubuntu a test also has `dpkg-deb` unpack one and runs it, and on a Linux with `rpm` another asks it about a `.rpm`.

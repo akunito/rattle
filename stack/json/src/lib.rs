@@ -1,8 +1,10 @@
 //! `json`: JSON values, read and written, for the Rattle back end.
 //! See issue #69 (B3).
 //!
-//! Owns: `Value`, `decode`, `encode`, and `wire`: a program's own types
-//! as JSON (`Wire`, `record!`, `to_string`, `from_str`). Pure: no I/O.
+//! Owns: `Value`, `decode`, `encode`, `wire` (a program's own types as
+//! JSON: `Wire`, `record!`, `to_string`, `from_str`), `pointer` (JSON Pointer,
+//! RFC 6901), `patch` (JSON Patch, RFC 6902) and `schema` (a subset of JSON
+//! Schema draft 2020-12). Pure: no I/O.
 //! The properties it keeps, tested in `tests.rs`: `decode(encode(v)) == v`
 //! for every value with finite numbers; `decode` accepts exactly RFC 8259
 //! JSON (no trailing commas, no leading zeros, no lone surrogates, nothing
@@ -10,15 +12,25 @@
 //! body cannot exhaust the stack; object keys keep their order, and a
 //! repeated key is refused rather than silently picking one.
 //!
+//! `pointer` and `patch` are tested in their own `tests.rs` files.
+//! `patch::operations` reads a patch document into operations, and
+//! `patch::apply` bounds the document it builds (`MAX_SIZE` nodes,
+//! `MAX_BYTES` bytes of strings and keys, `MAX_DEPTH` deep, before and
+//! after every operation, and before a value is copied) and names the
+//! operation that failed.
+//!
 //! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
 //! them today; contracts come when a file is renamed to `.rt`.
 
 mod decode;
 mod encode;
+pub mod patch;
+pub mod pointer;
+pub mod schema;
 pub mod wire;
 
 pub use decode::{decode, Refused, MAX_DEPTH};
-pub use encode::encode;
+pub use encode::{encode, quote};
 pub use wire::{from_str, to_string, Mismatch, Unreadable, Wire};
 
 #[derive(Clone, Debug, PartialEq)]

@@ -1,4 +1,4 @@
-# Cancels the workflow runs nobody waits for, so the queue for the 20 free
+# Cancels the workflow runs nobody waits for, so the queue for the free
 # runners cannot grow without end (#793). GC.yaml is the policy and
 # .github/scripts/ci_queue.py the collector; it cancels runs of a closed pull request or of a commit that is no longer a
 # pull request's head, runs on main that have not started while a newer one

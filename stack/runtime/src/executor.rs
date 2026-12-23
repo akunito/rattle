@@ -251,13 +251,18 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         let wait = if shared.has_ready() {
             Some(std::time::Duration::ZERO)
         } else {
-            core.timers.borrow_mut().next().map(|at| at.saturating_duration_since(Instant::now()))
+            time_left(core.timers.borrow_mut().next(), Instant::now())
         };
         let woken = core.reactor.borrow_mut().wait(wait, &shared.notify);
         for waker in woken {
             waker.wake();
         }
     }
+}
+
+/// How long the reactor may wait: exactly until the next deadline, or without end when there is none.
+pub(crate) fn time_left(next: Option<Instant>, now: Instant) -> Option<std::time::Duration> {
+    next.map(|at| at.saturating_duration_since(now))
 }
 
 struct Guard(Rc<Core>);

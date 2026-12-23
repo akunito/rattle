@@ -4,8 +4,8 @@
 //!                                  cannot carry is listed on standard error
 //!     ui fmt < page.rs > page.rs   every `markup!` in a Rust file laid out;
 //!                                  invocations left as written are listed
-//!     ui lint [FILE...]            hook calls that break the hook order, one
-//!                                  `path:line:column:` line each (standard
+//!     ui lint [FILE...]            hook and server-only reference findings,
+//!                                  one `path:line:column:` line each (standard
 //!                                  input without files); exit 1 if any
 //!     ui component-registry list REGISTRY
 //!     ui component-registry add REGISTRY NAME PROJECT

@@ -45,8 +45,14 @@ pub enum Error {
     Protocol(&'static str),
     /// A message or a result is over its limit. The connection is unusable afterwards.
     TooLarge(&'static str),
+    /// TLS was asked for and the server does not do it (it answered `N` to `SSLRequest`, or an error). Nothing
+    /// was sent but the request, and the client did not fall back to plain text.
+    NoTls,
+    /// The secure channel failed: the certificate was refused (the name, the chain, the time, the signature),
+    /// the server sent an alert, or the connection was cut without `close_notify`.
+    Tls(tls::stream::Error),
     /// The server wants something this client does not do (a clear-text or
-    /// MD5 password, COPY, ...). The text says what and why.
+    /// MD5 password, a binary COPY, COPY BOTH, ...). The text says what and why.
     Unsupported(&'static str),
     /// Signing in failed on our side: no password, no usable method, a bad
     /// nonce, too many iterations, or a server that cannot prove it knows
@@ -89,6 +95,8 @@ impl fmt::Display for Error {
             Error::Io(k) => write!(f, "connection failed: {k}"),
             Error::Protocol(w) => write!(f, "protocol error: {w}"),
             Error::TooLarge(w) => write!(f, "too large: {w}"),
+            Error::NoTls => f.write_str("the server does not do TLS, and the client does not go on without it"),
+            Error::Tls(e) => e.fmt(f),
             Error::Unsupported(w) => write!(f, "not supported: {w}"),
             Error::Auth(w) => write!(f, "sign-in failed: {w}"),
             Error::Server(e) => e.fmt(f),
