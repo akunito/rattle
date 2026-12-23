@@ -168,7 +168,11 @@ fn may_be_item(text: &[u8]) -> bool {
         Const | Enum | Fn | Ghost | Impl | Mod | Static | Struct | Trait | TypeKeyword | Use => {
             true
         }
-        _ => text.starts_with("macro_rules".as_bytes()) || text.starts_with("asm".as_bytes()),
+        _ => {
+            text.starts_with("macro_rules".as_bytes())
+                || text.starts_with("asm".as_bytes())
+                || text.starts_with("union".as_bytes())
+        }
     }
 }
 
