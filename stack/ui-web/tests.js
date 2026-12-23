@@ -925,3 +925,45 @@ function the_app_speaks_the_browsers_languages(wasm) {
         host.remove();
     }
 }
+
+async function a_waiting_handler_leaves_the_page_live(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    let unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    const status = () => host.querySelector("output").textContent;
+    const click = n => host.querySelectorAll("button")[n].click();
+    const settled = async was => {
+        for (let i = 0; i < 200 && status() === was; i++) await new Promise(done => setTimeout(done, 5));
+    };
+    let answer, refuse;
+    globalThis.laterUrl = () => new Promise((pass, fail) => { answer = pass; refuse = fail; });
+    const asked = async () => {
+        answer = null;
+        for (let i = 0; i < 200 && !answer; i++) await new Promise(done => setTimeout(done, 5));
+        check(answer, "the page was not asked for a URL");
+    };
+    click(0);
+    check(status() === "loading", "the wait is not shown: " + status());
+    await asked();
+    click(1);
+    check(host.textContent.includes("Count 1") && status() === "loading", "an event during the wait: " + host.textContent);
+    answer("data:text/plain,hello%20later");
+    await settled("loading");
+    check(status() === "200 hello later", "two awaits in a row: " + status());
+    click(0);
+    await asked();
+    refuse(new Error("no luck"));
+    await settled("loading");
+    check(status() === 'Failed("no luck")', "a rejected promise: " + status());
+    // An answer after the app is gone reaches nothing, its successor included.
+    click(0);
+    await asked();
+    unmount();
+    unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    answer("data:text/plain,stale");
+    await new Promise(done => setTimeout(done, 20));
+    check(status() === "", "a late answer arrived: " + status());
+    unmount();
+    delete globalThis.laterUrl;
+    host.remove();
+}

@@ -1,6 +1,6 @@
 # Rattle on macOS (Apple Silicon `arm64`)
 
-Complete, 100% native, **self-hosted Apple Silicon (`aarch64-apple-darwin`)** community port of Anthropic's **Rattle** compiler, formal **AnTT** prover, Aeneas-verified `proved` kernel, and direct ARM64 + Mach-O 64-bit codegen backend.
+Complete, 100% native, **self-hosted Apple Silicon (`aarch64-apple-darwin`)** community port of Anthropic's **Rattle** compiler, formal **AnTT** prover, AnTT's slow `proved` kernel ([verified through Aeneas by its authors](../../../antt/README.md#trusted-base), not by this port), and a direct ARM64 + Mach-O 64-bit codegen backend.
 
 Every ARM64 Mach-O binary emitted by `rattle` itself (`rattle build`, `rattle verdict`, `rattle arm64-link`, and Stages 2–4 of the compiler) is built and ad-hoc signed directly inside Rattle's own pure-Rattle backend — with **zero C compiler, zero system `ld`, and zero external `codesign` subprocesses**. External Xcode Command Line Tools (`install_name_tool` / `codesign`) are only needed once when building `libantt_facade.dylib` with Cargo (or when signing the initial Stage 0 AnTT bootstrap binary from scratch).
 
@@ -10,6 +10,8 @@ Every ARM64 Mach-O binary emitted by `rattle` itself (`rattle build`, `rattle ve
 ## Optimized Builds
 
 Pass `-O3 --whole-program --no-fallback` with `--target arm64-macos` or `--target aarch64-linux` for optimized programs. The compiler then runs Rattle's MIR passes before native code generation. At every level, the ARM64 emitter uses direct calls, promotes private stack slots to registers, reuses floating-point results and folds redundant branches. Contributed by [bthnmrgz](https://github.com/bthnmrgz). Like the rest of the ARM64 backend, these passes are not formally verified.
+
+A crate that is given already compiled (`NAME=DIR/NAME.rti`) needs its `.rti`, `.rtc` and `.rtb` files beside each other for both ARM64 targets. `rattle bodies` writes the `.rtb`. It is needed at every level, `-O3` included, because the ARM64 backend makes code from a crate's MIR and doesn't read the object files (`.rto`, `.rts`) of other levels.
 
 ```sh
 # Run the native code generation tests with a compiler
@@ -114,10 +116,14 @@ mkdir -p build/ray_tracer
 | **ARM64 Linux Target (`--target aarch64-linux`)** | Cross-compiled | Static-PIE ELF with no libc, ARMv8.0-A baseline (Raspberry Pi, AWS Graviton), contributed by [Daniel Morris](https://github.com/danieljohnmorris). A program with foreign functions is linked to the system's C library instead: see [the ARM64 Linux folder](../linux-arm64/README.md). |
 | **Pure-Rattle ARM64 Mach-O Backend ([`compiler/backend/arm64/`](../../compiler/backend/arm64/))** | Native `arm64` | 10 `#![never_panics]` modules (`arm64.rt`, `buf.rt`, `data.rt`, `darwin.rt`, `emit.rt`, `lib.rt`, `macho.rt`, `ops.rt`, `runtime.rt`, `sha256.rt`): direct AArch64 ISA encoding, 8–128-bit & wide/carrying/saturating/atomic/SIMD/float ops, 95 `libSystem.B.dylib` imports, Darwin AAPCS64 FFI adapters, deterministic 16 KiB Mach-O + `LC_DYLD_CHAINED_FIXUPS` + `LC_UUID` + embedded SHA-256 ad-hoc `LC_CODE_SIGNATURE` (`CS_ADHOC \| CS_LINKER_SIGNED`). |
 | **Embedded AnTT Formal Prover (`build/libantt_facade.dylib`)** | Native `arm64` | Native `aarch64-apple-darwin` dynamic library exporting all 141 `_rattle_shim_*` symbols (`@loader_path/libantt_facade.dylib`). Checks all 42 formal AnTT logic libraries in ~5s, proves contracts/theorems in <1s, rejects false contracts with counterexamples, and writes signed Mach-O or ELF programs via `verdict`. An ARM64 verdict covers the program at the MIR level; no theorem covers the ARM64 code made from it, and `verdict` prints a note that says so. |
-| **Standalone AnTT & Aeneas `proved` Kernel (`antt/`)** | Native `arm64` | Builds and runs on macOS with no change from this port. [`raw.rs`](../../../antt/kernels/proved/store/src/raw.rs) already translates Linux's `mmap` flags and `madvise` advice for macOS, and pages it gives back read as zero. |
-| **Stage 0 Formal Backend (`RattleMacOS`, [`src/`](src/))** | Verified | 19 pure-AnTT modules + 19 machine-checked formal theorems ([`src/Proofs.antt`](src/Proofs.antt)), checked by `antt check` in the self-test and rechecked by `antt-core --kernel proved` through `rattle-macos verify` (no axioms are used). |
+| **Standalone AnTT & its `proved` Kernel (`antt/`)** | Native `arm64` | Builds and runs on macOS with no change from this port. [`raw.rs`](../../../antt/kernels/proved/store/src/raw.rs) already translates Linux's `mmap` flags and `madvise` advice for macOS, and pages it gives back read as zero. |
+| **Stage 0 Formal Backend (`RattleMacOS`, [`src/`](src/))** | Not verified as a whole | 19 pure-AnTT modules. The 19 theorems in [`src/Proofs.antt`](src/Proofs.antt) are small facts: the sizes of some code sequences, the encodings of seven instructions, that inverting a condition twice gives it back, and the page layout of the Mach-O file, some of it for one sample. None says that the code made from a program is right. `antt check` checks them in the self-test, and `rattle-macos verify` rechecks one with `antt-core --kernel proved` (no axioms are used). |
 
 > **Other monorepo component (`x86-model/`):** The repository's third top-level directory, [`x86-model/`](../../../x86-model/README.md) (the Lean 4 formal x86-64 processor and Linux process model used by upstream x86-64 proofs — not used by the ARM64 macOS backend), also builds natively on Apple Silicon with Lean 4.33.1 (`lake build` on `@x86`, `@x86-user`, and `@x86-demo`).
+
+### System calls and `std`
+
+Rattle's runtime names 309 Linux system calls ([`calls.rt`](../../compiler/backend/runtime/src/calls.rt)). On a Mac, 141 of them reach `libSystem` through [`darwin.rt`](../../compiler/backend/arm64/src/darwin.rt). The others are listed in [`unmapped_calls.txt`](unmapped_calls.txt), and each of them returns "Function not implemented" (`ENOSYS`). A program that uses one still builds. These parts of `std` don't work on a Mac yet: signal descriptors (`std::signal`), and in `std::os::linux` `io_uring`, `fork`, `execve`, `wait4` and mapping a file into memory.
 
 ## Quick Usage
 
@@ -164,7 +170,7 @@ mkdir -p build/ray_tracer
 ### Full Bootstrap (Stage 0 → Stage 1 → Stage 2 → Stage 3 == Stage 4)
 
 ```sh
-# 1. Build native macOS AnTT (`antt` and `antt-core`, which runs the Aeneas-verified `proved` kernel)
+# 1. Build native macOS AnTT (`antt` and `antt-core`, which runs the slow `proved` kernel)
 cargo build --release --manifest-path antt/Cargo.toml
 
 # 2. Generate AnTT mounts and computed Rattle compiler sources
@@ -191,4 +197,4 @@ python3 rattle/bootstrap/macos/build_rattle.py self-host build/stage1/bootstrap 
   * `__TEXT`: Mach-O header (`LC_UUID`, `LC_BUILD_VERSION`, `LC_MAIN` 32 MiB stack, `LC_LOAD_DYLIB`s, `LC_DYLD_CHAINED_FIXUPS`, `LC_CODE_SIGNATURE`) + `Pointers` + `Rodata` + `Text`
   * `__DATA`: 16 KiB `__got` (`DYLD_CHAINED_PTR_64_OFFSET`) + `Data` + zerofill `Bss` / `Tables` / `ThreadLocals`
   * `__LINKEDIT`: chained fixups + empty exports trie + strtab + pure-Rattle SHA-256 ad-hoc `LC_CODE_SIGNATURE`
-* **Darwin Runtime & Syscalls ([`darwin.rt`](../../compiler/backend/arm64/src/darwin.rt), [`runtime.rt`](../../compiler/backend/arm64/src/runtime.rt))**: Maps Rattle's Linux syscall intrinsics (`read`, `write`, `openat`, `fstat`, `newfstatat`, `statx`, `getdents64`, `mmap`/`munmap`/`mremap`, `clock_gettime`, `futex` → `os_sync_wait_on_address`/`os_sync_wake_by_address_*`, `clone` → `pthread_create`, etc.) directly onto `libSystem.B.dylib` with full struct/flag/errno translation.
+* **Darwin Runtime & Syscalls ([`darwin.rt`](../../compiler/backend/arm64/src/darwin.rt), [`runtime.rt`](../../compiler/backend/arm64/src/runtime.rt))**: Maps Rattle's Linux syscall intrinsics (`read`, `write`, `openat`, `fstat`, `newfstatat`, `statx`, `getdents64`, `mmap`/`munmap`/`mremap`, `clock_gettime`, `futex` → `os_sync_wait_on_address`/`os_sync_wake_by_address_*`, `clone` → `pthread_create`, etc.) onto `libSystem.B.dylib`, and translates structs, flags and errors. [Not every call is mapped](#system-calls-and-std).

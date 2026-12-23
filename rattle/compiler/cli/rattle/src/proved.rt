@@ -41,7 +41,6 @@ pub fn write_executable(
         Target::X86_64Linux | Target::X86_64Windows => None,
     };
     if let Some(os) = arm64_os {
-        ids.with_own()?;
         let hints = bodies::read_all(&arguments.bodies, verdict.limits())?;
         let program = Program {
             crates: verdict.crates(),
@@ -52,6 +51,7 @@ pub fn write_executable(
             runtime: config,
         };
         let image = arm64_image(os, arguments, program, None, pool)?;
+        ids.with_own()?;
         note_unproved_code()?;
         return disk::write_executable_bytes(arguments.output, &image);
     }
