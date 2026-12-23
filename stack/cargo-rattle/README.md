@@ -1356,6 +1356,11 @@ requirement, `--offline`, every way that `--locked` can disagree, and `vendor --
 the `(*)` mark, a cycle, the leaf for a missing manifest, and both charsets. `tests/fixtures/` holds copies of the index's
 first files (see `NOTE.txt` there).
 
+Bugs planted on purpose show that these tests notice: `.github/scripts/ci_controls.py` puts each one into a copy
+of this folder and needs exactly the tests that its row names to fail.
+`python3 -B .github/scripts/ci_controls.py --only stack/cargo-rattle/` runs those of `cargo rattle` alone, and
+`tools/check.py` does when this folder changed.
+
 ## Status
 
 v0.1.0. `add` takes a URL or a name from the index (`add NAME[@VERSION]`),
