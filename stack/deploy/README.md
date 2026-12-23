@@ -87,7 +87,7 @@ On Amazon ECS and Oracle Cloud the region is a flag of the command, so `region` 
 | `AWS_REGION` | The region, for signing requests |
 
 - **It has not made a real setup yet** either. The same check runs in CI.
-- **The app has to fetch its role's keys itself.** ECS gives them out on the machine, at the address in `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`. No crate here does that yet.
+- **The app gets its role's keys with one call**, `Credentials::of_task_role(None)` of [`object-store`](../object-store/README.md): it finds the address that ECS sets, and renews the keys. Its `Store` and `secret_store::aws` sign with them. This has never run on ECS.
 - It costs money from the first minute. `-var database_class=...` chooses another machine for the database; the default is the smallest.
 - `tofu destroy` stops at the database and at a bucket that holds something. Even without its protection, the database leaves a last snapshot behind.
 - A name has at most 44 characters here and no two `-` in a row, and the app at most 60 GB of memory.
