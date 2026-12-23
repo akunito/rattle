@@ -2,7 +2,7 @@
 
 Accessible primitive components for the Rattle UI library, tracked in [#327](https://github.com/openrattleorg/rattle/issues/327). It builds on [`ui`](../ui/README.md), and takes its calendar arithmetic from [`datetime`](../datetime/README.md).
 
-Each component is a plain state value with a `key` method for the keyboard and a view that builds an element tree with the roles, states and relations a screen reader needs. There is no styling: every part carries `data-part` (what it is) and `data-state` (`open`, `closed`, `on`, `off`, `active` ...) for any stylesheet to hook. The views are element trees, so every renderer shows them. Moving focus belongs to the renderer: a key method returns a `Reply` saying where focus goes (`Target::Trigger` or `Target::Item(n)`) and what was chosen.
+Each component is a plain state value, with a `key` method for the keyboard on the ones that are operated (the read-only ones have none), and a view that builds an element tree with the roles, states and relations a screen reader needs. There is no styling: every part carries `data-part` (what it is) and `data-state` (`open`, `closed`, `on`, `off`, `active` ...) for any stylesheet to hook. The views are element trees, so every renderer shows them. Moving focus belongs to the renderer: a key method returns a `Reply` saying where focus goes (`Target::Trigger` or `Target::Item(n)`) and what was chosen.
 
 | File | Owns |
 |---|---|
@@ -36,6 +36,13 @@ Each component is a plain state value with a `key` method for the keyboard and a
 | [`src/data_table.rs`](src/data_table.rs) | A table whose column names sort up, down and not at all, with a filter under each; equal rows keep their order, empty cells come last |
 | [`src/tree_view.rs`](src/tree_view.rs) | Names inside names: Right opens or goes in, Left closes or goes out, a letter finds a visible name |
 | [`src/toast.rs`](src/toast.rs) | Toasts in a polite region, errors in an assertive one, closing on time, by button or by Escape |
+| [`src/rich_text.rs`](src/rich_text.rs) | A rich text editor's document, caret and undo: bold, italic, links, headings and lists; pasted HTML keeps only those |
+| [`src/progress.rs`](src/progress.rs) | A read-only progress bar: a value in a range, or no value while it is indeterminate |
+| [`src/loading.rs`](src/loading.rs) | A spinner and a skeleton: announced waits that take no focus |
+| [`src/avatar.rs`](src/avatar.rs) | An avatar: the image, or the name's initials when it fails |
+| [`src/badge.rs`](src/badge.rs) | A badge: a count that caps at its maximum and hides at zero |
+| [`src/breadcrumb.rs`](src/breadcrumb.rs) | A breadcrumb: the trail ending in the current page, with decorative separators |
+| [`src/pagination.rs`](src/pagination.rs) | Pagination: page numbers with gaps, and Previous/Next that stop at the ends |
 | [`src/roving.rs`](src/roving.rs) | The shared arrow, Home/End and typeahead model, skipping disabled items |
 | [`src/key.rs`](src/key.rs) | `Key`, read from the platform's key names |
 | `src/tests.rs` and [`src/tests/`](src/tests/) | Keyboard and accessibility-tree tests, one file per component |
@@ -72,6 +79,32 @@ The components hold state and markup; the app passes them what happened. For tho
 | Carousel | Pointer and focus going in and out, the time that passed (`tick`), whether the user asks for less motion, and clicks: `press_play`, `previous`, `next`, `show` |
 | Tree view | A click on a name (`click`) or beside it, where the stylesheet draws the open or closed mark (`toggle`) |
 
+## Rich text
+
+A `RichText` holds the text of an editor as lines (paragraphs, three sizes of heading, items of two kinds of list) with bold, italic and links in them. The renderer tells it what the person does, with places as a line and a number of characters:
+
+```rust
+use ui_primitives::rich_text::{Kind, Link, Place, RichText};
+
+let mut editor = RichText::default();
+editor.insert("Read this");
+editor.select(Place::new(0, 5), Place::new(0, 9));
+editor.toggle_bold();
+editor.set_link(Link::new("https://example.com"));
+assert_eq!(Link::new("javascript:alert(1)"), None); // it leads nowhere safe
+editor.select(Place::new(0, 9), Place::new(0, 9));
+editor.split();
+editor.set_kind(Kind::Bullet);
+editor.paste("<b onclick='x()'>one</b><script>x()</script>");
+assert_eq!(editor.document().text(), "Read this\none");
+editor.undo();
+assert_eq!(editor.document().text(), "Read this\n");
+```
+
+HTML never becomes elements. A paste is read into the document, which has no room for a script, a handler or a style; the view is built from the document alone. The same reader opens a saved text: keep `document().view()` rendered with `ui::render::render_to_string`, and `RichText::from_html` gives the same document again. Undo goes back a word at a time, up to 200 steps; what an input method puts in at once is a step of its own. A place that no longer exists becomes the nearest one.
+
+In a browser, [`ui_web::editable`](../ui-web/README.md#rich-text) sends what the person does to `apply` and puts the caret back. [The example](examples/rich_text.rs) is a note with a toolbar.
+
 ## Right to left
 
 In a page from right to left, "on" is to the left. The components count from where lines start and take `Key::Right` as the way on, so the app turns what comes from the keyboard and the pointer, once, before it passes it on:
@@ -97,3 +130,5 @@ A browser counts `scrollLeft` down from zero there: pass its absolute value to `
 `python3 -B stack/ui-primitives/test_touch.py` builds [the touch example](examples/touch.rs) for the browser and touches it in a phone-sized Chrome or Chromium: a long press opens the menu and its lift chooses nothing, the scroll area follows the finger and flings while the page stays still, and a pull from the top loads again. Set `CHROME` to pick the browser. The example also shows how an app puts its listeners on the parts of a component.
 
 `python3 -B stack/ui-primitives/test_rtl.py` does the same with [the page in English and Arabic](examples/rtl.rs): with real keys and a mouse, tabs, a divider and a scroll bar must go the way the arrow or the mouse goes, in both directions.
+
+`python3 -B stack/ui-primitives/test_rich_text.py` writes in [the note](examples/rich_text.rs): real keys, a drop of hostile HTML, and an input method. After each step the page must show the HTML that the document gives. A paste is handed to the page by the test, because the real clipboard is the person's.

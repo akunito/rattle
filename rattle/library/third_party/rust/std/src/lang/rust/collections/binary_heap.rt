@@ -60,8 +60,16 @@ impl<T> BinaryHeap<T> {
         self.0.try_reserve(additional)
     }
 
+    pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), AllocError> {
+        self.0.try_reserve_exact(additional)
+    }
+
     pub fn shrink_to_fit(&mut self) {
         self.0.shrink_to_fit();
+    }
+
+    pub fn shrink_to(&mut self, capacity: usize) {
+        self.0.shrink_to(capacity);
     }
 
     pub fn as_slice(&self) -> &[T] {
