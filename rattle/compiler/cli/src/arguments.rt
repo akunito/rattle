@@ -57,8 +57,8 @@ options:
   --lossy-casts CRATE       make `as` keep the low bits of a number that doesn't fit in that crate's
                             `.rt` files, as it does in `.rs` files and always in build; a step that
                             makes or checks a proof refuses it
-  --edition CRATE/YEAR      the edition of that crate's `.rs` files; before 2024, some temporaries
-                            end later, and nothing else changes
+  --edition CRATE/YEAR      the edition of that crate's `.rs` files; an older one
+                            changes captures, temporaries, the prelude and `into_iter`
   --env CRATE/NAME=VALUE    what `env!(\"NAME\")` gives in that crate
   --interface FILE          the interface of a dependency
   --codegen-interface FILE  the codegen interface of a dependency
@@ -88,6 +88,8 @@ options:
   --trial                   report what is unproved, and write no theorem; the full step can still
                             fail after it, as on an asm fn's bytes
   --no-callees              with --trial and --only, leave the functions that those use unproved
+  --weak-contracts          warn of an `ensures` that antt proves holds of any result, and of a
+                            `requires` that it proves no arguments meet; the verdict is the same
   --records FILE            the .contracts.records of each crate below, even indirectly, which make a
                             trial over its cache faster
   --unproved-module MODULE  prove only as much of it as the other modules use
@@ -236,6 +238,7 @@ pub struct Arguments<'a> {
     pub is_sliced: bool,
     pub is_trial: bool,
     pub skips_callees: bool,
+    pub warns_of_weak_contracts: bool,
     pub writes_mir: bool,
     pub refuses_fallback: bool,
     asks_for_notes: bool,
@@ -304,6 +307,7 @@ impl<'a> Arguments<'a> {
             profile: None,
             is_trial: false,
             skips_callees: false,
+            warns_of_weak_contracts: false,
             writes_mir: false,
             refuses_fallback: false,
             asks_for_notes: false,
@@ -366,6 +370,8 @@ impl<'a> Arguments<'a> {
                 arguments.is_trial = true;
             } else if word.as_str() == "--no-callees" {
                 arguments.skips_callees = true;
+            } else if word.as_str() == "--weak-contracts" {
+                arguments.warns_of_weak_contracts = true;
             } else if word.as_str() == "--no-fallback" {
                 arguments.refuses_fallback = true;
             } else if let Some((_, value)) = words.next() {
@@ -410,6 +416,15 @@ impl<'a> Arguments<'a> {
         arguments.check_mir()?;
         if arguments.is_trial && !matches!(arguments.step, Step::Theorem) {
             return Err(String::from("error: only the `theorem` step takes `--trial`"));
+        }
+        if arguments.warns_of_weak_contracts && !matches!(arguments.step, Step::Theorem) {
+            return Err(String::from(
+                "error: only the `theorem` step takes `--weak-contracts`",
+            ));
+        }
+        if arguments.warns_of_weak_contracts && arguments.is_trial {
+            // A trial's theorem exports none of the contracts that the questions read.
+            return Err(String::from("error: `--weak-contracts` needs a whole theorem, not `--trial`"));
         }
         if arguments.skips_callees && (!arguments.is_trial || arguments.only.is_empty()) {
             return Err(String::from("error: `--no-callees` needs `--trial` and `--only`"));

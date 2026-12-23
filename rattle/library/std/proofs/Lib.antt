@@ -15,6 +15,7 @@ pub mod Joining
 pub mod Laws
 pub mod Splicing
 pub mod Text
+pub mod Utf16
 pub from Rattle.std.crate.proofs.Collections.Rows.Holding {𝓁} use
     in_rows as collections-btree_map-row-impl-default_tactic
 pub from Rattle.std.crate.proofs.Agreeing {𝓁} use
@@ -164,6 +165,14 @@ pub from Rattle.std.crate.proofs.Collections.HeapFacts {𝓁} use
     collections-binary_heap-BinaryHeap-facts-by_hand
 pub from Rattle.std.crate.proofs.Collections.Deque.Facts {𝓁} use
     collections-vec_deque-VecDeque-facts-by_hand
+pub from Rattle.std.crate.proofs.Utf16 {𝓁} use
+    string-byte_order-units_of-loop-byte-preserved, string-byte_order-units_of-returns,
+    string-decoding-impl-String-from_utf16-loop-decoded-init,
+    string-decoding-impl-String-from_utf16-loop-decoded-preserved,
+    string-decoding-impl-String-from_utf16-returns,
+    string-decoding-impl-String-from_utf16_lossy-loop-decoded-init,
+    string-decoding-impl-String-from_utf16_lossy-loop-decoded-preserved,
+    string-decoding-impl-String-from_utf16_lossy-returns
 pub from Rattle.std.crate.proofs.Text.Facts {𝓁} use string-String-facts-by_hand
 pub from Rattle.std.crate.proofs.System.Fs.Strings {𝓁} use
     fs-path-impl-Terminated-of-loop-rest-preserved,
