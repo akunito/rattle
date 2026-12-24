@@ -66,6 +66,15 @@ class Port(unittest.TestCase):
                      f"**Absent**: {absent} of them", f"one of the other {refused} isn't built"):
             self.assertIn(text, readme)
 
+    def test_the_given_compiler_is_asked_for_by_the_name_it_is_left_under(self):
+        workflow = lambda name: (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")  # noqa: E731
+        left = re.findall(r"uses: actions/upload-artifact@.*\n +with:\n +name: (\S+)\n", workflow("last-compiler.yml"))
+        asked = re.findall(r'gh run download "\$run" --name (\S+) ', workflow("macos.yml"))
+        self.assertEqual(len(left), 1)
+        self.assertEqual(asked, left)
+        # Only a push to main builds through last-compiler.yml; a build from source leaves another name.
+        self.assertIn("gh run list --workflow bootstrap.yml --branch main --event push --status success", workflow("macos.yml"))
+
 
 if __name__ == "__main__":
     unittest.main()
