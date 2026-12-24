@@ -46,7 +46,7 @@ CONTROLS = [
      "a_partial_frame_waits_and_the_reserved_bit_is_ignored"),
     ("src/frame.rs",
      "    if pad as usize > body.len() {", "    if pad as usize > body.len() + 1 {",
-     "padding_is_stripped_and_padding_too_long_is_refused"),
+     "!padding_is_stripped_and_padding_too_long_is_refused"),
     ("src/frame.rs",
      "if payload.len() % 6 != 0 {", "if payload.len() % 2 != 0 {",
      "wrong_sizes_are_frame_size_errors"),

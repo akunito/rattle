@@ -62,6 +62,16 @@ def run_cargo_rattle(*argv, by_cargo=True):
     return code, out.getvalue(), err.getvalue()
 
 
+@contextlib.contextmanager
+def no_compiler_around():
+    """No variable, folder of PATH or folder of a downloaded package supplies a compiler here, whoever runs this."""
+    with tempfile.TemporaryDirectory() as home, unittest.mock.patch.object(Path, "home", return_value=Path(home)), \
+            unittest.mock.patch.dict(os.environ, {"PATH": ""}):
+        for name in ("RATTLE_COMPILER", "RATTLE_STD"):
+            os.environ.pop(name, None)
+        yield
+
+
 def _cwd(folder: Path):
     """os.chdir for tests; returns a context manager that restores the cwd."""
     @contextlib.contextmanager

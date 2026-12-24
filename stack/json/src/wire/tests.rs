@@ -35,6 +35,21 @@ crate::record! {
     pub struct OptionalValue { pub value: Option<Value> }
 }
 
+crate::record! {
+    #[derive(Debug, PartialEq)]
+    pub struct RawFields {
+        pub r#type: String,
+        pub r#ref: Option<String>,
+        pub name: String,
+    }
+}
+
+crate::record! {
+    #[derive(Debug, PartialEq)]
+    #[allow(non_camel_case_types)]
+    pub enum RawVariant { r#match }
+}
+
 fn pin() -> Pin {
     Pin { label: "Elm".into(), at: (1.5, -2.0), count: 3, note: None, kind: Kind::Park }
 }
@@ -84,6 +99,25 @@ fn records_read_back_only_their_own_shape() {
     assert!(u64::from_value(&n(9_007_199_254_740_994.0)).is_err(), "an integer past 2^53 was rounded");
     assert!(i32::from_value(&n(0.5)).is_err());
     assert_eq!(Option::<u8>::from_value(&Value::Null), Ok(None));
+}
+
+#[test]
+fn raw_identifiers_write_and_read_plain_json_names() {
+    let raw = RawFields { r#type: "article".into(), r#ref: Some("source".into()), name: "Elm".into() };
+    let text = to_string(&raw);
+    assert_eq!(text, r#"{"type":"article","ref":"source","name":"Elm"}"#);
+    assert_eq!(from_str::<RawFields>(&text), Ok(raw));
+
+    let short = RawFields { r#type: "article".into(), r#ref: None, name: "Elm".into() };
+    assert_eq!(from_str::<RawFields>(r#"{"type":"article","name":"Elm"}"#), Ok(short));
+    assert!(from_str::<RawFields>(r#"{"r#type":"article","name":"Elm"}"#).is_err());
+
+    assert_eq!(to_string(&RawVariant::r#match), r#""match""#);
+    assert_eq!(from_str::<RawVariant>(r#""match""#), Ok(RawVariant::r#match));
+    assert_eq!(
+        from_str::<RawVariant>(r#""r#match""#),
+        Err(Unreadable::Shape(Mismatch("not a variant of RawVariant"))),
+    );
 }
 
 #[test]

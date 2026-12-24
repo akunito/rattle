@@ -446,6 +446,10 @@ class JudgesWhatTheTestsSaid(unittest.TestCase):
         said = self.panic("tests::reads", "ws/src/engine.rs:2") + "\nnote: panic did not contain expected string"
         self.assertEqual(self.judge("reads", ("tests::reads", said)), (True, ""))
 
+    def test_a_name_starts_after_the_last_test_module(self):
+        for test in ("tests::reads", "wire_tests::reads", "wire_tests::tests::reads", "tests::wire_tests::reads"):
+            self.assertEqual(self.judge("reads", (test, self.panic(test, "ws/src/tests.rs:1"))), (True, ""), test)
+
     def test_a_mark_for_a_crash_that_does_not_come_is_refused(self):
         caught, said = self.judge("!reads", ("tests::reads", self.panic("tests::reads", "ws/src/tests.rs:1")))
         self.assertFalse(caught)

@@ -25,6 +25,7 @@ fn check_known(attribute: Attribute<'_>) -> Outcome<()> {
         | "keyed_by"
         | "inline"
         | "intrinsic"
+        | "kernel"
         | "lang"
         | "linear"
         | "link_name"
@@ -149,7 +150,7 @@ pub(crate) fn check_on_item(attribute: Attribute<'_>, kind: Kind, derives: bool)
         "default_in_dyn" => kind == Kind::Trait,
         "derived" | "long_tuples" => return check_mark(attribute, kind == Kind::Impl),
         "default" | "link_name" | "rust_name" | "rust_path" => false,
-        "track_caller" => return check_mark(attribute, kind == Kind::Function),
+        "kernel" | "track_caller" => return check_mark(attribute, kind == Kind::Function),
         "never_panics" | "partial" | "total" | "unconfined" => {
             return check_mark(attribute, kind == Kind::Function || derives);
         }
