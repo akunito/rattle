@@ -61,6 +61,7 @@ CHECKS = (
     Check("the Windows model's functions", (*PY, "win-model/win-user/docs/check_lists.py")),
     Check("CODEOWNERS matches MAINTAINERS", script("codeowners.py", "--check")),
     Check("names follow Rust", script("naming.py", "--check")),
+    Check("American spelling in antt", (*PY, "antt/tools/american/american.py", "--check")),
     Check("workflow time limits", script("workflow_limits.py", "--check")),
     Check("CI budget", script("ci_slots.py", "check")),
     Check("project YAML templates", script("project_yaml.py", "--check")),

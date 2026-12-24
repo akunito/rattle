@@ -33,6 +33,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$reviewed" ] || { echo "land-pr: read the PR's diff first, then pass --reviewed SHA" >&2; exit 2; }
+# Runs a command that has nothing to say, unless it fails: then all it said is shown.
+quiet() {
+  local said
+  said=$("$@" 2>&1) || { printf 'land-pr: this failed: %s\n%s\n' "$*" "$said" >&2; return 1; }
+}
 repo=openrattleorg/rattle
 top=$(git rev-parse --show-toplevel); cd "$top"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "land-pr: the checkout has changes; commit or stash them" >&2; exit 1; }
@@ -101,7 +106,7 @@ def keep_both(m):
 s = re.sub(r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", keep_both, s, flags=re.S)
 open(p, "w", encoding="utf-8").write(s)
 PY
-    python3 -B .github/scripts/fork_changes.py --tidy >/dev/null
+    quiet python3 -B .github/scripts/fork_changes.py --tidy
     git add FORK-CHANGES.yaml
   fi
   if printf '%s\n' "$conflicted" | grep -qxF MISTAKES.yaml; then
@@ -110,19 +115,18 @@ PY
   fi
   if printf '%s\n' "$conflicted" | grep -qxF REDTEST-CHECKLIST.yaml; then
     git checkout -q --theirs REDTEST-CHECKLIST.yaml
-    python3 -B .github/scripts/redtest_checklist.py >/dev/null
+    quiet python3 -B .github/scripts/redtest_checklist.py
     git add REDTEST-CHECKLIST.yaml
   fi
   git commit -q --no-edit
 fi
 
-python3 -B .github/scripts/redtest_checklist.py >/dev/null
+quiet python3 -B .github/scripts/redtest_checklist.py
 if ! git diff --quiet REDTEST-CHECKLIST.yaml; then
   git commit -q -m "REDTEST-CHECKLIST.yaml: regenerate for #$pr" -m "No-lesson: routine reconcile when landing a PR" REDTEST-CHECKLIST.yaml
 fi
 
 python3 -B .github/scripts/tree_checks.py --base origin/main --upstream refs/upstream/main
-[ ! -f antt/tools/american/american.py ] || python3 -B antt/tools/american/american.py --check >/dev/null
 
 head=$(git rev-parse HEAD)
 if [ "$head" != "$before" ]; then

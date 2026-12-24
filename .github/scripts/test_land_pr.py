@@ -20,7 +20,7 @@ class Order(unittest.TestCase):
         text = LAND.read_text(encoding="utf-8")
         check = text.index('"$reviewed^{commit}"')
         switch = text.index('git switch -q "land-$pr"')
-        runs = [m.start() for m in re.finditer(r"^\s*(python3|bash|sh|tools/|\./|\.github/)", text, re.M)
+        runs = [m.start() for m in re.finditer(r"^\s*(quiet|python3|bash|sh|tools/|\./|\.github/)", text, re.M)
                 if m.start() > switch]
         self.assertTrue(runs)
         self.assertLess(check, min(runs))
@@ -185,6 +185,15 @@ class Landing(unittest.TestCase):
         self.assertEqual(out.returncode, 1, out.stderr)
         self.assertIn("is not merged", out.stderr)
         self.assertEqual(self.git("branch", "--list", "land-*"), "")
+
+    def test_a_step_that_fails_says_why(self):
+        """A check with its output thrown away stopped #1618 without a word (MISTAKES: check-whose-words-were-thrown-away)."""
+        self.assertEqual(re.findall(r"(?m)^.*python3.*/dev/null.*$", LAND.read_text(encoding="utf-8")), [])
+        self.put(".github/scripts/redtest_checklist.py", "import sys\nprint('row 3 is wrong')\nsys.exit('and row 4')\n")
+        self.commit("main")
+        self.git("push", "-q", "origin", "main")
+        out = self.land(green="all")[0].stderr
+        self.assertIn("land-pr: this failed: python3 -B .github/scripts/redtest_checklist.py\nrow 3 is wrong\nand row 4\n", out)
 
     def both_change(self, path, base, mine, yours):
         """The pull request and main each change path, which the commit before both already has."""

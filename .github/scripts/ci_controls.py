@@ -239,6 +239,13 @@ CONTROLS = [
     ("scripts/tree_checks.py", '    Check("names follow Rust", script("naming.py", "--check")),\n', "",
      "test_tree_checks.OneList.test_a_lesson_that_names_the_step_has_its_program_in_the_list",
      "test_a_lesson_that_names_the_step_has_its_program_in_the_list"),
+    # The spelling is checked only when a pull request lands, as before #1618.
+    ("scripts/tree_checks.py", '    Check("American spelling in antt", (*PY, "antt/tools/american/american.py", "--check")),\n', "",
+     "test_tree_checks.OneList.test_a_lesson_that_names_the_step_has_its_program_in_the_list",
+     "test_a_lesson_that_names_the_step_has_its_program_in_the_list"),
+    # A step of the landing fails and nobody hears what it said.
+    ("../tools/maintainer/land-pr.sh", ' "$*" "$said" >&2; return 1; }', ' "$*" "" >&2; return 1; }',
+     "test_land_pr.Landing.test_a_step_that_fails_says_why", "test_a_step_that_fails_says_why"),
     # The landing asks nothing when main moved while it waited for the checks.
     ("../tools/maintainer/land-pr.sh", 'if [ "$(git rev-parse origin/main)" != "$main_before" ] &&', "if false &&",
      "test_land_pr.Landing.test_main_that_moved_while_the_checks_ran_is_checked_with_the_pull_request",
