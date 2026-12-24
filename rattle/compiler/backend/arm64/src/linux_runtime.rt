@@ -323,8 +323,6 @@ pub fn emit_wake() -> CodeBuf {
 pub fn emit_spawn() -> CodeBuf {
     // ABI: X0=entry_desc, X1=arg, X2=stack_size -> X0=1 (ok) or 0 (fail)
     let mut b = CodeBuf::new();
-    let have_stack = b.new_label();
-    let min_stack_ok = b.new_label();
     let skip_tls = b.new_label();
     let child_entry = b.new_label();
     let no_tls_free = b.new_label();
@@ -346,26 +344,8 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(mov_reg(X20, X1)); // arg
     b.emit(mov_reg(X21, X2)); // requested stack_size
 
-    // Default stack = 8 MiB, min = 2 MiB, max = 16 TiB, so that rounding up can't wrap.
-    // Rounded up to 64 KiB + 64 KiB guard page.
-    b.cbnz(X21, have_stack);
-    b.load_imm(X21, 0x80_0000);
-    b.bind(have_stack);
-    b.load_imm(X9, 0x0000_1000_0000_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hi, fail_early);
-    b.load_imm(X9, 0x20_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hs, min_stack_ok);
-    b.emit(mov_reg(X21, X9));
-    b.bind(min_stack_ok);
-
-    b.load_imm(X9, GUARD_BYTES.wrapping_sub(1));
-    b.emit(add_reg(X21, X21, X9));
-    b.load_imm(X9, !(GUARD_BYTES.wrapping_sub(1)));
-    b.emit(and_reg(X21, X21, X9));
-    b.load_imm(X9, GUARD_BYTES);
-    b.emit(add_reg(X22, X21, X9)); // X22 = total_size (usable + 64 KiB guard)
+    runtime::emit_stack_size(&mut b, X21, fail_early);
+    b.emit(mov_reg(X22, X21)); // X22 = total_size, whose lowest 64 KiB are the guard
 
     // mmap stack
     b.emit(movz(X0, 0, 0));
@@ -467,8 +447,8 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(add_imm(SP, SP, 64));
     b.emit(movz(FP, 0, 0));
     b.emit(movz(LR, 0, 0));
-    // LIMIT_REG = stack_base + 192 KiB (64 KiB guard + 128 KiB stack overflow check margin)
-    b.load_imm(X9, 0x3_0000);
+    // LIMIT_REG = stack_base + STACK_MARGIN, which has the guard
+    b.load_imm(X9, runtime::STACK_MARGIN);
     b.emit(add_reg(LIMIT_REG, X22, X9));
 
     // Invoke *(entry_desc - 8)(arg)
@@ -1284,8 +1264,6 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     let mut b = CodeBuf::new();
     let fail_early = b.new_label();
     let skip_tls = b.new_label();
-    let have_stack = b.new_label();
-    let min_stack_ok = b.new_label();
     let attr_fail = b.new_label();
     let create_fail = b.new_label();
     let fail_no_tls_free = b.new_label();
@@ -1339,23 +1317,7 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     b.emit(sub_reg(X24, X23, X9));
 
     b.bind(skip_tls);
-    // Default stack = 8 MiB, min = 2 MiB, max = 16 TiB (prevents 64 KiB rounding wrap to 0),
-    // rounded up to 64 KiB.
-    b.cbnz(X21, have_stack);
-    b.load_imm(X21, 0x80_0000);
-    b.bind(have_stack);
-    b.load_imm(X9, 0x0000_1000_0000_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hi, create_fail);
-    b.load_imm(X9, 0x20_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hs, min_stack_ok);
-    b.emit(mov_reg(X21, X9));
-    b.bind(min_stack_ok);
-    b.load_imm(X9, GUARD_BYTES.wrapping_sub(1));
-    b.emit(add_reg(X21, X21, X9));
-    b.load_imm(X9, !(GUARD_BYTES.wrapping_sub(1)));
-    b.emit(and_reg(X21, X21, X9));
+    runtime::emit_stack_size(&mut b, X21, create_fail);
 
     // Fill launch block: [0]=entry_desc, [8]=arg, [16]=BASE_REG, [24]=tls_delta, [32]=tls_base, [40]=tls_size, [48]=stack_size
     b.emit(str_uoff(Width::B64, X19, X22, 0));
@@ -1444,8 +1406,8 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     b.emit(movz(X1, 4096, 0));
     emit_svc(&mut b, SYS_MUNMAP);
 
-    // Compute LIMIT_REG = SP - (stack_size - 256 KiB), clamped at 0
-    b.load_imm(X10, 0x4_0000);
+    // Compute LIMIT_REG = SP - (stack_size - STACK_MARGIN), clamped at 0
+    b.load_imm(X10, runtime::STACK_MARGIN);
     b.emit(sub_reg(X9, X23, X10));
     b.emit(mov_sp(X10, SP));
     b.emit(movz(LIMIT_REG, 0, 0));

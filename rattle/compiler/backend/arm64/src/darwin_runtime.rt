@@ -213,7 +213,6 @@ pub fn emit_spawn() -> CodeBuf {
     let fail_early = b.new_label();
     let skip_tls = b.new_label();
     let tls_ok = b.new_label();
-    let have_stack = b.new_label();
     let create_fail = b.new_label();
     let ret_spawn = b.new_label();
     let trampoline = b.new_label();
@@ -278,25 +277,7 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(add_imm(X0, SP, 64));
     b.call_import(IMP_PTHREAD_ATTR_INIT);
 
-    // Default stack = 8 MiB, min = 2 MiB, max = 16 TiB, so that rounding up can't wrap.
-    b.emit(cmp_imm(X21, 0));
-    b.b_cond(Cond::Ne, have_stack);
-    b.load_imm(X21, 0x80_0000);
-    b.bind(have_stack);
-    b.load_imm(X9, 0x0000_1000_0000_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hi, create_fail);
-    let min_stack_ok = b.new_label();
-    b.load_imm(X9, 0x20_0000);
-    b.emit(cmp_reg(X21, X9));
-    b.b_cond(Cond::Hs, min_stack_ok);
-    b.emit(mov_reg(X21, X9));
-    b.bind(min_stack_ok);
-    // Round stack size up to 16 KiB Apple Silicon page multiple!
-    b.load_imm(X9, 16383);
-    b.emit(add_reg(X21, X21, X9));
-    b.load_imm(X9, !16383u64);
-    b.emit(and_reg(X21, X21, X9));
+    runtime::emit_stack_size(&mut b, X21, create_fail);
     b.emit(str_uoff(Width::B64, X21, X22, 6));
 
     b.emit(add_imm(X0, SP, 64));
@@ -346,9 +327,9 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(ldr_uoff(Width::B64, TLS_REG, X19, 3));
     b.emit(ldr_uoff(Width::B64, X20, X19, 4));
     b.emit(ldr_uoff(Width::B64, X21, X19, 5));
-    // Compute LimitReg = SP - (stack_size - 256 KiB)
+    // Compute LimitReg = SP - (stack_size - STACK_MARGIN)
     b.emit(ldr_uoff(Width::B64, X9, X19, 6));
-    b.load_imm(X10, 0x4_0000); // 256 KiB guard margin
+    b.load_imm(X10, runtime::STACK_MARGIN);
     b.emit(sub_reg(X9, X9, X10));
     b.emit(sub_sp_reg(LIMIT_REG, SP, X9));
 

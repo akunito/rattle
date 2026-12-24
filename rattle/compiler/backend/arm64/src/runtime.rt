@@ -13,6 +13,10 @@ pub(crate) const MAIN: ItemKey = ItemKey { kind: KIND_FUNCTION, id: 0, extra: 0 
 /// The number of the signal that writing to a pipe with no reader raises, on Linux and macOS.
 pub(crate) const SIGPIPE: u32 = 13;
 
+/// The room at the end of a thread's stack that is not for its calls: the runtime's own, a guard, and what a
+/// foreign function that the program calls may need.
+pub(crate) const STACK_MARGIN: u64 = 0x4_0000;
+
 /// The size and alignment of a runtime item that is memory, not code.
 pub(crate) fn cell(id: u64) -> Option<(u64, u64)> {
     match id {
@@ -34,6 +38,29 @@ pub(crate) fn emit_overflow() -> CodeBuf {
     let mut b = CodeBuf::new();
     b.emit(brk(2));
     b
+}
+
+/// Makes the stack size in `size` that a thread asks for, all of which is for its calls, the size of its
+/// stack: 0 means 8 MiB, and less than 2 MiB means that. It goes to `refused` for more than 16 TiB, so that
+/// rounding up can't wrap. The stack also has `STACK_MARGIN`, and whole pages of each system.
+pub(crate) fn emit_stack_size(b: &mut CodeBuf, size: u32, refused: usize) {
+    let asked = b.new_label();
+    let enough = b.new_label();
+    b.cbnz(size, asked);
+    b.load_imm(size, 0x80_0000);
+    b.bind(asked);
+    b.load_imm(X9, 0x0000_1000_0000_0000);
+    b.emit(cmp_reg(size, X9));
+    b.b_cond(Cond::Hi, refused);
+    b.load_imm(X9, 0x20_0000);
+    b.emit(cmp_reg(size, X9));
+    b.b_cond(Cond::Hs, enough);
+    b.emit(mov_reg(size, X9));
+    b.bind(enough);
+    b.load_imm(X9, STACK_MARGIN.wrapping_add(0xFFFF));
+    b.emit(add_reg(size, size, X9));
+    b.load_imm(X9, !0xFFFF);
+    b.emit(and_reg(size, size, X9));
 }
 
 /// Finds where the image is. It has to be the first code of the routine that starts the program.
