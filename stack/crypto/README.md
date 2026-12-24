@@ -540,7 +540,7 @@ Cloud. Our TLS never signs with RSA. For a key of your own choice take `p256`.
 - **A wrong signature is never given out**: it could give the key away, so each is checked with the
   public key first. A key whose private exponent does not fit is refused when it is read.
 - **Slow on purpose:** the primes are not used, which would be about three times faster.
-- **Tests.** `testdata/rsa_sign.txt` (made by `make_rsa_sign_vectors.py`) has keys of 2048, 2050, 3072
+- **Tests.** `src/testdata/rsa_sign.txt` (made by `make_rsa_sign_vectors.py`) has keys of 2048, 2050, 3072
   and 4096 bits and OpenSSL's signatures under the three hashes. Ours are the same bytes. The product is
   compared with that of `rsa` for moduli at both ends of 2048 bits.
 

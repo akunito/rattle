@@ -38,7 +38,7 @@ No global state and no macros: the caller makes a `Logger` and passes it. `Reque
 
 Random ids: `stack/` has no random source yet ([#242](https://github.com/openrattleorg/rattle/issues/242)). `Requests::new` takes an `IdSource`, which is any `Fn(&mut [u8])`.
 
-Not here: an exporter (OpenTelemetry's protocol, OTLP, is out of scope), `tracestate` (neither read nor written), a decision to sample, log rotation, sampling, and a global logger.
+Not here: an exporter (see [`telemetry`](../telemetry/README.md)), `tracestate` (neither read nor written), a decision to sample, log rotation, sampling, and a global logger.
 
 ```sh
 stack/test.sh log

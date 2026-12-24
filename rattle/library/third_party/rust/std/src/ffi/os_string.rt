@@ -81,7 +81,9 @@ impl<'a> RefOsStr<'a> {
     }
 
     /// Each sequence that isn't UTF-8 becomes U+FFFD.
-    pub fn to_string_lossy(self) -> CowStr<'a> {
+    pub fn to_string_lossy(self) -> CowStr<'a>
+        ensures valid { specs.utf8.IsUtf8 self.bytes.now → specs.contents result ≡ self.bytes.now }
+    {
         String::from_utf8_lossy(self.bytes)
     }
 

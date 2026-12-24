@@ -56,6 +56,16 @@ fn urls_split_into_host_port_and_target() {
 }
 
 #[test]
+fn only_tls_and_this_machine_are_private() {
+    for private in ["https://example.org/", "https://192.0.2.1/", "http://localhost/", "http://LocalHost:81/", "http://127.0.0.1/", "http://127.8.8.8/", "http://[::1]:81/"] {
+        assert!(url(private).is_private(), "{private}");
+    }
+    for open in ["http://example.org/", "http://localhost.example.org/", "http://127.0.0.1.example.org/", "http://notlocalhost/", "http://192.168.0.1/", "http://0.0.0.0/", "http://[::]/", "http://[::ffff:192.0.2.1]/"] {
+        assert!(!url(open).is_private(), "{open}");
+    }
+}
+
+#[test]
 fn urls_that_are_not_http_or_https_are_refused() {
     let bad = [
         "ftp://example.com/",
@@ -755,17 +765,16 @@ fn an_answer_sent_before_the_body_was_read_still_counts() {
 
 #[test]
 fn refusals_timeouts_and_a_trickling_peer_are_told_apart() {
-    // Nothing listens: bind, note the port, close.
-    let (listener, address) = bind();
-    drop(listener);
-    assert!(matches!(send(&get(&format!("http://{address}/")), &options()), Err(Error::Connect(_))));
+    // Nobody listens at port 1, and the system hands it to no other test. (A URL cannot have port 0.)
+    let nobody = "http://127.0.0.1:1/";
+    assert!(matches!(send(&get(nobody), &options()), Err(Error::Connect(_))));
     // An https URL is read; whether it may be used depends on `Options.tls` (see `tests/tls.rs`).
     assert!(Request::new("GET", "https://h/").is_ok());
     assert!(matches!(Request::new("GET", "http://u@h/"), Err(Error::BadUrl(_))));
     assert!(matches!(get("http://h/").header("Host", "x"), Err(Error::BadRequest(_))));
 
     let endless = Options { timeout: Duration::MAX, ..options() };
-    assert!(matches!(send(&get(&format!("http://{address}/")), &endless), Err(Error::BadRequest(_))));
+    assert!(matches!(send(&get(nobody), &endless), Err(Error::BadRequest(_))));
 
     let quick = Options { timeout: Duration::from_millis(300), ..options() };
     // Accepts and says nothing until the caller has given up.
