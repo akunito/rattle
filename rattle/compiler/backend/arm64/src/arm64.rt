@@ -30,6 +30,16 @@ impl Width {
         }
     }
 
+    /// The width whose number, as `bits` gives it, is in the two highest bits of a load or a store.
+    pub fn of_access(word: u32) -> Width {
+        match word >> 30 {
+            0 => Width::B8,
+            1 => Width::B16,
+            2 => Width::B32,
+            _ => Width::B64,
+        }
+    }
+
     pub fn from_bytes(n: u64) -> Width {
         if n <= 1 {
             Width::B8
@@ -39,6 +49,36 @@ impl Width {
             Width::B32
         } else {
             Width::B64
+        }
+    }
+}
+
+/// Where a word names a register.
+#[derive(Clone, Copy)]
+pub enum RegisterField {
+    /// Bits 0 to 4: the result, or what a store writes.
+    D,
+    /// Bits 5 to 9: the first operand, or a base address.
+    N,
+    /// Bits 16 to 20: the second operand.
+    M,
+}
+
+impl RegisterField {
+    pub fn get(self, word: u32) -> u32 {
+        match self {
+            RegisterField::D => word & 31,
+            RegisterField::N => (word >> 5) & 31,
+            RegisterField::M => (word >> 16) & 31,
+        }
+    }
+
+    /// `word` with `reg` in this field.
+    pub fn set(self, word: u32, reg: u32) -> u32 {
+        match self {
+            RegisterField::D => (word & !31u32) | reg,
+            RegisterField::N => (word & !(31u32 << 5)) | (reg << 5),
+            RegisterField::M => (word & !(31u32 << 16)) | (reg << 16),
         }
     }
 }
@@ -149,7 +189,8 @@ fn signed_field(bits: u32, v: i64) -> Option<u32> {
     if v < end.wrapping_neg() || v >= end {
         return None;
     }
-    Some((v as u32) & 1u32.wrapping_shl(bits).wrapping_sub(1))
+    let low = 1u64.wrapping_shl(bits).wrapping_sub(1);
+    u32::try_from(v.cast_unsigned() & low).ok()
 }
 
 fn rd_rn(rd: u32, rn: u32) -> u32 {

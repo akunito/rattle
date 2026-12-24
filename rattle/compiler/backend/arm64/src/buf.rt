@@ -4,6 +4,7 @@
 //! Fast single-pass ARM64 instruction buffer with O(1) labels, link-time fixups, and memory helpers.
 
 use crate::arm64::*;
+use crate::bytes::distance;
 
 mod copies;
 mod promote;
@@ -87,6 +88,17 @@ struct BranchPatch {
     word_idx: usize,
     label: usize,
     kind: BranchKind,
+}
+
+/// `off` as the field of an instruction that counts in units of `w`, or `None` if the field can't hold it.
+fn scaled(w: Width, off: i64) -> Option<u32> {
+    let off = u64::try_from(off).ok()?;
+    let units = u32::try_from(off.checked_shr(w.bits())?).ok()?;
+    if units < 4096 && u64::from(units).wrapping_mul(w.bytes()) == off {
+        Some(units)
+    } else {
+        None
+    }
 }
 
 /// Only a mistake in the generator can ask for one of these.
@@ -298,7 +310,10 @@ impl CodeBuf {
             self.malformed(NOWHERE);
             return;
         };
-        let delta_words = (target_idx as i64).wrapping_sub(patch.word_idx as i64);
+        let Some(delta_words) = distance(patch.word_idx as u64, target_idx as u64) else {
+            self.note(Refusal::TooFar);
+            return;
+        };
         let encoded = match patch.kind {
             BranchKind::B => b_rel(delta_words),
             BranchKind::Cond(c) => b_cond(c, delta_words),
@@ -461,11 +476,15 @@ impl CodeBuf {
         if base != FP || off >= -256 || self.frame == 0 {
             return None;
         }
-        let from_sp = self.frame.wrapping_add(off as u64);
-        if (from_sp & w.bytes().wrapping_sub(1)) == 0 && (from_sp >> w.bits()) < 4096 {
-            Some((from_sp >> w.bits()) as u32)
+        scaled(w, i64::try_from(self.frame).ok()?.checked_add(off)?)
+    }
+
+    /// Puts the address `off` bytes from `base` into `rd`.
+    fn address(&mut self, rd: u32, base: u32, off: i64) {
+        if off >= 0 {
+            self.add_const(rd, base, off.unsigned_abs());
         } else {
-            None
+            self.sub_const(rd, base, off.unsigned_abs());
         }
     }
 
@@ -501,17 +520,12 @@ impl CodeBuf {
                 }
             }
         }
-        let mask = w.bytes().wrapping_sub(1);
-        let shift = w.bits();
-        if off >= 0 && ((off as u64) & mask) == 0 && ((off as u64) >> shift) < 4096 {
-            self.emit(ldr_uoff(w, rt, base, ((off as u64) >> shift) as u32));
+        if let Some(offset) = scaled(w, off) {
+            self.emit(ldr_uoff(w, rt, base, offset));
         } else if let Some(load) = ldur(w, rt, base, off) {
             self.emit(load);
-        } else if off >= 0 {
-            self.add_const(X15, base, off as u64);
-            self.emit(ldr_uoff(w, rt, X15, 0));
         } else {
-            self.sub_const(X15, base, (0i64.wrapping_sub(off)) as u64);
+            self.address(X15, base, off);
             self.emit(ldr_uoff(w, rt, X15, 0));
         }
     }
@@ -522,17 +536,12 @@ impl CodeBuf {
             self.emit(str_uoff(w, rt, SP, offset));
             return;
         }
-        let mask = w.bytes().wrapping_sub(1);
-        let shift = w.bits();
-        if off >= 0 && ((off as u64) & mask) == 0 && ((off as u64) >> shift) < 4096 {
-            self.emit(str_uoff(w, rt, base, ((off as u64) >> shift) as u32));
+        if let Some(offset) = scaled(w, off) {
+            self.emit(str_uoff(w, rt, base, offset));
         } else if let Some(store) = stur(w, rt, base, off) {
             self.emit(store);
-        } else if off >= 0 {
-            self.add_const(X15, base, off as u64);
-            self.emit(str_uoff(w, rt, X15, 0));
         } else {
-            self.sub_const(X15, base, (0i64.wrapping_sub(off)) as u64);
+            self.address(X15, base, off);
             self.emit(str_uoff(w, rt, X15, 0));
         }
     }
@@ -570,16 +579,8 @@ impl CodeBuf {
         } else {
             src
         };
-        if dst_off >= 0 {
-            self.add_const(X10, dst, dst_off as u64);
-        } else {
-            self.sub_const(X10, dst, (0i64.wrapping_sub(dst_off)) as u64);
-        }
-        if src_off >= 0 {
-            self.add_const(X11, src_reg, src_off as u64);
-        } else {
-            self.sub_const(X11, src_reg, (0i64.wrapping_sub(src_off)) as u64);
-        }
+        self.address(X10, dst, dst_off);
+        self.address(X11, src_reg, src_off);
         self.load_imm(X12, size);
         self.emit_memcpy_up(X10, X11, X12);
     }

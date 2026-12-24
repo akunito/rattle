@@ -150,7 +150,9 @@ impl Linker {
     pub(crate) fn forget_items(&mut self, ids: &HashSet<u64>) {
         for pieces in [&mut self.cache.short_functions, &mut self.cache.long_functions] {
             for (callee, piece) in pieces.iter_mut().enumerate() {
-                if let Some(id) = self.cache.canon.function(callee as u32) {
+                // A piece is found by a number of 32 bits, so there is none after the last of them.
+                let Ok(callee) = u32::try_from(callee) else { break };
+                if let Some(id) = self.cache.canon.function(callee) {
                     if ids.contains(&id.to_bits()) {
                         *piece = None;
                     }
@@ -222,7 +224,7 @@ impl Linker {
             known: KnownTypes::new(),
             work: Worklist::new(),
             reached: Reached::new(),
-            imports: Imports::new(self.os, request),
+            imports: Imports::new(self.os, request)?,
             refused: Vec::new(),
             routines: HashMap::new(),
             copies: HashMap::new(),
@@ -596,7 +598,7 @@ impl<'a, 'c> Round<'a, 'c> {
             zeroed: zeroed.size,
             locals: locals.size,
         };
-        let plan = self.os.plan(sizes, &self.imports, self.request);
+        let plan = self.os.plan(sizes, &self.imports, self.request)?;
         let layout = plan.layout;
 
         let mut places = TargetMap::new();
@@ -641,7 +643,7 @@ impl<'a, 'c> Round<'a, 'c> {
             code: &text.bytes,
             data: &data_bytes.bytes,
         };
-        Ok(Some(self.os.write(&plan, &contents, &self.imports, self.request)))
+        Ok(Some(self.os.write(&plan, &contents, &self.imports, self.request)?))
     }
 }
 

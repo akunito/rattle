@@ -6,6 +6,7 @@
 
 use crate::Crossing;
 use crate::buf::*;
+use crate::bytes::in_32_bits;
 use crate::darwin::LIBSYSTEM_IMPORTS;
 use crate::darwin_runtime;
 use crate::foreign_adapter::{self, ForeignAbi};
@@ -112,8 +113,13 @@ impl Arm64Os {
 
     /// Lays out a file.
     #[partial]
-    pub(crate) fn plan(self, sizes: Sizes, imports: &Imports, request: &Request<'_>) -> Plan {
-        match self {
+    pub(crate) fn plan(
+        self,
+        sizes: Sizes,
+        imports: &Imports,
+        request: &Request<'_>,
+    ) -> Result<Plan, String> {
+        Ok(match self {
             Arm64Os::Macos => Plan { layout: macho::layout(sizes), dynamic: None },
             Arm64Os::Linux if imports.library.is_some() => {
                 let (layout, dynamic) = linux_elf::dynamic_layout(
@@ -121,11 +127,11 @@ impl Arm64Os {
                     &imports.symbols(),
                     request.dylib,
                     request.dynamic_linker,
-                );
+                )?;
                 Plan { layout, dynamic: Some(dynamic) }
             }
             Arm64Os::Linux => Plan { layout: linux_elf::layout(sizes), dynamic: None },
-        }
+        })
     }
 
     /// The word between a pointer's place and its target in the table that the program relocates itself with.
@@ -145,16 +151,16 @@ impl Arm64Os {
         contents: &Contents<'_>,
         imports: &Imports,
         request: &Request<'_>,
-    ) -> Vec<u8> {
+    ) -> Result<Vec<u8>, String> {
         match (self, &plan.dynamic) {
             (Arm64Os::Macos, _) => {
                 let dylib = if imports.uses_dylib { request.dylib } else { None };
                 macho::emit_executable(plan.layout, contents, &imports.list, dylib)
             }
             (Arm64Os::Linux, Some(dynamic)) => {
-                linux_elf::emit_dynamic_executable(plan.layout, dynamic, contents)
+                Ok(linux_elf::emit_dynamic_executable(plan.layout, dynamic, contents))
             }
-            (Arm64Os::Linux, None) => linux_elf::emit_executable(plan.layout, contents),
+            (Arm64Os::Linux, None) => Ok(linux_elf::emit_executable(plan.layout, contents)),
         }
     }
 }
@@ -182,7 +188,7 @@ pub(crate) struct Imports {
 
 impl Imports {
     #[partial]
-    pub(crate) fn new(os: Arm64Os, request: &Request<'_>) -> Self {
+    pub(crate) fn new(os: Arm64Os, request: &Request<'_>) -> Result<Self, String> {
         let mut it = Imports {
             os,
             list: Vec::new(),
@@ -195,7 +201,7 @@ impl Imports {
             Arm64Os::Linux => {
                 let library = linux_elf::detect_libc(request.dynamic_linker);
                 for symbol in linux_runtime::base_imports(matches!(library, LinuxLibc::Bionic)) {
-                    it.push(String::from(symbol), 1);
+                    it.push(String::from(symbol), 1)?;
                 }
                 if request.dylib.is_some() || request.dynamic_linker.is_some() {
                     it.library = Some(library);
@@ -208,15 +214,15 @@ impl Imports {
                 }
             }
         }
-        it
+        Ok(it)
     }
 
     #[partial]
-    fn push(&mut self, symbol: String, ordinal: u8) -> u32 {
-        let position = self.list.len() as u32;
+    fn push(&mut self, symbol: String, ordinal: u8) -> Result<u32, String> {
+        let position = in_32_bits("the number of its imports", self.list.len() as u64)?;
         self.positions.insert(symbol.clone(), position);
         self.list.push(Import { symbol, ordinal });
-        position
+        Ok(position)
     }
 
     /// Imports the function that an adapter calls, and gives its position.
@@ -253,7 +259,7 @@ impl Imports {
             None => {
                 let ordinal = if request.dylib.is_some() { 2 } else { 1 };
                 self.uses_dylib = self.uses_dylib || request.dylib.is_some();
-                self.push(symbol, ordinal)
+                self.push(symbol, ordinal)?
             }
         };
         if matches!(self.os, Arm64Os::Macos) && self.list.len() > 2048 {
