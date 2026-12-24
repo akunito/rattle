@@ -167,3 +167,26 @@ fn pages_and_error_pages_sit_in_their_layouts_and_a_layout_needs_one_outlet() {
     let page = node("p", vec![outlet()]);
     assert_eq!(fill(&site(), page.clone()).unwrap(), node("div", vec![node("header", vec![Element::text("Site")]), node("main", vec![page])]));
 }
+
+#[test]
+fn a_layout_keeps_what_is_written_on_the_nodes_around_its_outlet() {
+    let main = |inner| Element::node(Node::new("main").unwrap().key("m").attr("class", "wide").unwrap().attr("lang", "en").unwrap().child(inner).unwrap());
+    let around = Layout::new("around", node("div", vec![Element::text("a"), main(outlet()), Element::text("b")]));
+    let page = node("p", vec![Element::text("x")]);
+    assert_eq!(fill(&around, page.clone()), Ok(node("div", vec![Element::text("a"), main(page.clone()), Element::text("b")])));
+    // A layout that is only its outlet is the page.
+    assert_eq!(fill(&Layout::new("bare", outlet()), page.clone()), Ok(page));
+}
+
+#[test]
+fn a_page_with_the_name_of_a_layout_is_not_that_layout() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut frames = Frames::default();
+    frames.show(&["page"], |name| logged(&log, name), logged(&log, "first"));
+    frames.lifecycle().mount();
+    frames.show(&[], |name| logged(&log, name), logged(&log, "second"));
+    frames.lifecycle().mount();
+    let mut events = log.take();
+    events.sort();
+    assert_eq!(events, ["destroy first", "destroy page", "mount first", "mount page", "mount second"]);
+}

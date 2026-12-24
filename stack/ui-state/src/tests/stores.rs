@@ -194,3 +194,42 @@ fn a_store_wakes_like_a_plain_model_over_generated_runs() {
         }
     }
 }
+
+#[test]
+fn a_store_names_what_is_wrong_and_forgets_a_reader_that_left() {
+    let (mut store, root) = app();
+    let (count, todos) = (store.field(root, "count").unwrap(), store.field(root, "todos").unwrap());
+    assert_eq!(store.update(todos, |n| *n), Err(Error::NotALeaf(todos)));
+    assert_eq!(store.update(root, |n| *n), Err(Error::NotALeaf(root)));
+    assert_eq!(store.move_to(root, "count", 0), Err(Error::NotAList(root)));
+    assert_eq!(store.remove(root, "count"), Err(Error::NotAList(root)));
+    // An item is not found as a field, nor a field as an item.
+    assert_eq!((store.field(todos, "a"), store.item(root, "count"), store.field(root, "a")), (None, None, None));
+    assert_eq!((store.peek(root), store.peek(count)), (None, Some(&0)));
+    assert_eq!(store.snapshot(count), Some(leaf(0)));
+
+    // A list inside a list has keys of its own, and each may be there once.
+    let inner = |keys: [&str; 2]| Tree::List(keys.map(|key| (key.to_string(), leaf(1))).to_vec());
+    assert!(store.push(todos, "c", inner(["a", "b"])).is_ok());
+    assert_eq!(store.push(todos, "d", inner(["x", "x"])), Err(Error::DuplicateKey("x".into())));
+    let deep = Tree::List(vec![("one".into(), inner(["y", "y"]))]);
+    assert_eq!(store.push(todos, "e", deep), Err(Error::DuplicateKey("y".into())));
+    assert_eq!(store.move_to(todos, "a", 3), Err(Error::OutOfRange(3)));
+    assert_eq!(store.move_to(todos, "c", 0), Ok(()));
+    let order = store.items(todos, 1).unwrap();
+    assert_eq!(order.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["c", "a", "b"]);
+
+    store.get(count, 1).unwrap();
+    store.get(count, 2).unwrap();
+    store.unsubscribe(1);
+    store.set(count, 7).unwrap();
+    store.move_to(todos, "c", 1).unwrap();
+    assert_eq!(store.take_woken(), [2]);
+
+    // What a removed list held is gone with it, however deep.
+    let c = store.item(todos, "c").unwrap();
+    let inside = store.item(c, "a").unwrap();
+    assert_eq!(store.remove(todos, "c"), Ok(inner(["a", "b"])));
+    assert_eq!(store.set(inside, 5), Err(Error::Dropped(inside)));
+    assert_eq!(store.snapshot(c), None);
+}

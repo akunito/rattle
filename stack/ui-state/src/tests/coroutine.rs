@@ -1,5 +1,5 @@
 use crate::coroutine::{Coroutine, Handle, Writer};
-use crate::reactive::Reactive;
+use crate::reactive::{Error, Reactive};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -156,4 +156,47 @@ fn a_message_wakes_the_task_and_its_writes_wait_for_apply() {
     assert!(handle.send(Message::Tick).is_ok());
     assert!(task.poll(&mut cx));
     assert_eq!(*seen.borrow(), [1, 2]);
+}
+
+#[test]
+fn a_task_takes_what_is_waiting_without_waiting_itself() {
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut graph = Reactive::<i64>::new();
+    let sum = graph.signal(0);
+    let mut task: Coroutine<i64, i64> = Coroutine::start(move |mut inbox, writer| async move {
+        loop {
+            let mut total = inbox.next().await;
+            while let Some(more) = inbox.try_next() {
+                total = total * 10 + more;
+            }
+            writer.set(sum, total);
+        }
+    });
+    let handle = task.handle();
+    for number in [1, 2, 3] {
+        assert_eq!(handle.send(number), Ok(()));
+    }
+    assert!(!task.poll(&mut cx));
+    assert_eq!(task.apply(&mut graph), Ok(1));
+    assert_eq!(graph.peek(sum), Some(&123));
+    drop(task);
+    assert_eq!(handle.send(4), Err(4), "the message is given back");
+}
+
+#[test]
+fn a_write_that_fails_leaves_the_later_ones_queued() {
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut graph = Reactive::<i64>::new();
+    let (a, b) = (graph.signal(0), graph.signal(0));
+    let double = graph.memo(move |cx| cx.read(a).copied().unwrap_or(0) * 2);
+    let mut task: Coroutine<(), i64> = Coroutine::start(move |_inbox, writer| async move {
+        writer.set(a, 1);
+        writer.set(double, 9);
+        writer.set(b, 2);
+    });
+    assert!(task.poll(&mut cx));
+    assert_eq!(task.apply(&mut graph), Err(Error::ReadOnly(double)));
+    assert_eq!((graph.peek(a), graph.peek(b)), (Some(&1), Some(&0)));
+    assert_eq!(task.apply(&mut graph), Ok(1));
+    assert_eq!((graph.peek(double), graph.peek(b)), (Some(&2), Some(&2)));
 }

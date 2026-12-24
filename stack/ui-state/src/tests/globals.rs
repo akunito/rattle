@@ -66,3 +66,17 @@ fn two_app_instances_each_get_their_own_copy_of_a_global() {
     assert_eq!(first.set(&LOOP, 1), Err(Error::Cycle));
     assert_eq!(first.get(&COUNT), Ok(&4));
 }
+
+#[test]
+fn memos_that_need_each_other_are_refused_and_others_still_work() {
+    static EVEN: Global<i64> = Global::memo(|app| app.signal(&ODD));
+    static ODD: Global<i64> = Global::memo(|app| {
+        let even = app.signal(&EVEN)?;
+        Ok(app.reactive().memo(move |cx| cx.read(even).copied().unwrap_or(0) + 1))
+    });
+    let mut app = Globals::new();
+    assert_eq!(app.signal(&EVEN), Err(Cycle));
+    assert_eq!(app.signal(&ODD), Err(Cycle), "asked again, or from the other side");
+    assert_eq!(app.signal(&EVEN), Err(Cycle));
+    assert_eq!(app.get(&DOUBLE), Ok(&2));
+}

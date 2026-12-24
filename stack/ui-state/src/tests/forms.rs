@@ -226,3 +226,112 @@ fn an_empty_value_is_reserved_for_an_unselected_radio_group() {
     assert!(form.set("pick", Value::Text(String::new())));
     assert_eq!(form.get("pick"), Some(&Value::Text(String::new())));
 }
+
+#[test]
+fn a_form_is_drawn_with_the_value_of_each_control() {
+    let mut form = Form::new(
+        "f",
+        [
+            ("name", "Name", Input::Text("a\"b")),
+            ("reply", "Reply", Input::Checkbox(true)),
+            ("size", "Size", Input::Radio("l", &[("s", "Small"), ("l", "Large")])),
+            ("color", "Color", Input::Select("red", &[("red", "Red"), ("blue", "Blue")])),
+            ("note", "Note", Input::Textarea("one\ntwo")),
+        ],
+    )
+    .unwrap();
+    let control = |name: &str| format!(r#"name="{name}" data-ui-field="" data-on-input="f:{name}""#);
+    let html = |form: &Form<'_>| render_to_string(&Element::node(form.node().unwrap()));
+    let drawn = html(&form);
+    assert!(drawn.starts_with(r#"<form id="f" novalidate="" data-on-submit="f"><div><label>Name<input "#), "{drawn}");
+    assert!(drawn.contains(&format!(r#"<input {} value="a&quot;b">"#, control("name"))), "{drawn}");
+    assert!(drawn.contains(&format!(r#"<label>Reply<input {} type="checkbox" checked=""></label>"#, control("reply"))), "{drawn}");
+    let size = control("size");
+    assert!(
+        drawn.contains(&format!(
+            r#"<fieldset><legend>Size</legend><label><input {size} type="radio" value="s">Small</label><label><input {size} type="radio" value="l" checked="">Large</label></fieldset>"#
+        )),
+        "{drawn}"
+    );
+    assert!(
+        drawn.contains(&format!(
+            r#"<select {}><option value="red" selected="">Red</option><option value="blue">Blue</option></select>"#,
+            control("color")
+        )),
+        "{drawn}"
+    );
+    assert!(drawn.contains(&format!("<textarea {}>one\ntwo</textarea>", control("note"))), "{drawn}");
+    let keys: Vec<Option<String>> = form.node().unwrap().children().iter().map(|row| match row {
+        Element::Node(node) => node.key_of().map(str::to_owned),
+        Element::Text(_) => None,
+    }).collect();
+    assert_eq!(keys, ["name", "reply", "size", "color", "note"].map(|name| Some(name.to_owned())));
+
+    assert!(form.set("reply", Value::Checked(false)));
+    assert!(form.set("size", Value::Text(String::new())));
+    let drawn = html(&form);
+    assert!(!drawn.contains("checked"), "{drawn}");
+}
+
+#[test]
+fn a_control_refuses_a_value_it_cannot_hold() {
+    let options: &[(&str, &str)] = &[("m", "Medium")];
+    let mut form = Form::new(
+        "f",
+        [
+            ("line", "Line", Input::Text("a")),
+            ("area", "Area", Input::Textarea("b")),
+            ("check", "Check", Input::Checkbox(true)),
+            ("pick", "Pick", Input::Radio("m", options)),
+            ("list", "List", Input::Select("m", options)),
+        ],
+    )
+    .unwrap();
+    let text = |text: &str| Value::Text(text.into());
+    for (name, value) in [
+        ("line", text("a\nb")),
+        ("line", text("a\rb")),
+        ("line", Value::Checked(true)),
+        ("area", text("a\r\nb")),
+        ("area", Value::Checked(true)),
+        ("check", text("")),
+        ("pick", text("x")),
+        ("pick", Value::Checked(true)),
+        ("list", text("")),
+        ("nobody", text("a")),
+    ] {
+        let before = form.get(name).cloned();
+        assert!(!form.set(name, value.clone()), "{name} {value:?}");
+        assert_eq!(form.get(name).cloned(), before, "{name} {value:?}");
+    }
+    assert!(form.set("area", text("a\nb")));
+    assert!(form.set("pick", text("")));
+
+    // Neither does the event of a listener that is not the form's own.
+    let mut control = Control::default();
+    for (listener, value) in [("f:check", "yes"), ("f:check", ""), ("fcheck", "false"), ("f", "false"), ("check", "false")] {
+        assert_eq!(form.handle(listener, Event::Input { value }, &mut control), None);
+        assert_eq!(form.get("check"), Some(&Value::Checked(true)), "{listener} {value}");
+    }
+    assert_eq!(form.handle("f:line", Event::Submit, &mut control), None);
+    assert!(!control.default_prevented());
+
+    for input in [Input::Text("a\nb"), Input::Textarea("a\r"), Input::Radio("", &[]), Input::Radio("x", options)] {
+        assert_eq!(Form::new("f", [("name", "Name", input)]).err(), Some("name"));
+    }
+    assert_eq!(Form::new("f", [("", "Name", Input::Text(""))]).err(), Some(""));
+    assert_eq!(Form::new("a b", []).err(), Some("a b"));
+}
+
+#[test]
+fn the_error_of_a_field_is_shown_before_the_form_s_error_for_it() {
+    let mut form = Form::new("f", [("a", "A", Input::Text("")), ("b", "B", Input::Text(""))]).unwrap().validate_with(
+        |name, _| (name == "a").then(|| "of the field".to_owned()),
+        |_| ["a", "b"].map(|name| (name.to_owned(), format!("of the form {name}"))).into(),
+    );
+    assert_eq!(form.handle("f", Event::Submit, &mut Control::default()), None);
+    let html = render_to_string(&Element::node(form.node().unwrap()));
+    assert!(html.contains(r#"id="f:error:0">of the field</span>"#), "{html}");
+    assert!(html.contains(r#"id="f:error:1">of the form b</span>"#), "{html}");
+    assert!(!html.contains("of the form a") && !html.contains("<p "), "{html}");
+}

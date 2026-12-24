@@ -436,3 +436,79 @@ fn dropping_the_app_drops_its_futures() {
     // The state's copy and the future's.
     assert_eq!(std::sync::Arc::strong_count(&gate), held - 2);
 }
+
+/// Delivers an event whose handlers do not wait.
+fn at_once<A: App>(app: &mut Runtime<A>, path: &[usize], event: Event<'_>) -> crate::events::EventResult {
+    let mut future = std::pin::pin!(app.event_at_async(path, event));
+    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(result) => result,
+        Poll::Pending => panic!("a handler waits"),
+    }
+}
+
+#[test]
+fn an_awaited_handler_stops_the_event_and_a_path_without_one_changes_nothing() {
+    let mut app = Page::start();
+    let result = at_once(&mut app, &[1, 0], Event::Click { x: -4, y: 1 });
+    assert!(result.control.propagation_stopped());
+    assert_eq!(app.state().calls, ["button", "follow-up"]);
+    assert_eq!(app.state().views.get(), 2);
+
+    for path in [&[1, 0][..], &[0], &[9]] {
+        let result = at_once(&mut app, path, Event::Input { value: "" });
+        assert_eq!(result.patches, Ok(Vec::new()));
+    }
+    assert_eq!(app.state().views.get(), 2, "no listener, no view");
+    assert_eq!(app.state().calls.len(), 2);
+}
+
+/// Each message sends the next lower one, down to one.
+struct Countdown;
+
+impl App for Countdown {
+    type State = usize;
+    type Msg = usize;
+
+    fn view(handled: &usize) -> Element {
+        let root = Node::new("div").unwrap().attr("data-on-click", "all").unwrap();
+        Element::node(root.child(Element::text(&handled.to_string())).unwrap())
+    }
+
+    fn message(name: &str) -> Option<usize> {
+        name.parse().ok()
+    }
+
+    fn update(handled: &mut usize, left: usize, send: &mut Outbox<usize>) {
+        *handled += 1;
+        if left > 1 {
+            send.send(left - 1);
+        }
+    }
+
+    fn on_event(_: &mut usize, _: &str, event: Event<'_>, _: &mut Control, send: &mut Outbox<usize>) {
+        if let Event::Click { x, .. } = event {
+            send.send(x as usize);
+        }
+    }
+}
+
+#[test]
+fn one_dispatch_runs_as_many_messages_as_the_limit_says() {
+    let mut app = Runtime::<Countdown>::new(0);
+    assert!(app.dispatch(MAX_MESSAGES).is_ok());
+    assert_eq!(*app.state(), MAX_MESSAGES);
+    assert_eq!(app.dispatch(MAX_MESSAGES + 1), Err(Runaway));
+    assert_eq!(*app.state(), 2 * MAX_MESSAGES, "the state has what was handled");
+    assert_eq!(app.shown(), &Countdown::view(&MAX_MESSAGES));
+
+    // The handler of an event counts as one of them, awaited or not.
+    for awaited in [false, true] {
+        for (messages, settles) in [(MAX_MESSAGES - 1, true), (MAX_MESSAGES, false)] {
+            let mut app = Runtime::<Countdown>::new(0);
+            let click = Event::Click { x: messages as i32, y: 0 };
+            let result = if awaited { at_once(&mut app, &[], click) } else { app.event_at(&[], click) };
+            assert_eq!(result.patches.is_ok(), settles, "{messages}, awaited: {awaited}");
+            assert_eq!(*app.state(), MAX_MESSAGES - 1);
+        }
+    }
+}

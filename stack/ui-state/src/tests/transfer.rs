@@ -124,3 +124,26 @@ fn the_nearest_zone_that_takes_the_drag_and_allows_its_effect_wins() {
     assert_eq!(target(&files_only, &[], &text), None, "a files zone takes no text");
     assert_eq!(target(&files_only, &[], &pdf), Some((vec![], Effect::Copy)));
 }
+
+#[test]
+fn a_kind_of_data_has_its_media_type_and_an_empty_one_is_left_out() {
+    let item = |attrs: &[(&str, &str)]| {
+        let mut all = vec![("draggable", "true")];
+        all.extend_from_slice(attrs);
+        source(&el("li", &all, vec![]), &[]).unwrap().1
+    };
+    let every = item(&[
+        ("data-drag-uri", "https://example.org/"),
+        ("data-drag-html", "<b>x</b>"),
+        ("data-drag-json", "{}"),
+        ("data-drag-", "nothing"),
+        ("data-dragged", "nothing"),
+    ]);
+    assert_eq!(every.types(), ["text/uri-list", "text/html", "application/json"]);
+    assert_eq!(every.get(" text/uri-list "), Some("https://example.org/"));
+    assert_eq!(every.get("text/plain"), None);
+    assert_eq!(every.allowed(), Effect::ALL);
+    assert_eq!(item(&[("data-drag-effect", "LINK none copy")]).allowed(), [Effect::Link, Effect::Copy]);
+    assert_eq!(Effect::parse(" Move "), Some(Effect::Move));
+    assert_eq!(Effect::parse(""), None);
+}

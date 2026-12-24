@@ -1,4 +1,4 @@
-use crate::router::{BadLink, History, Location, ParamError, Params, Route, Scroll, href};
+use crate::router::{BadLink, History, Location, PageError, ParamError, Params, Route, Scroll, href, path_text};
 use std::num::NonZeroU32;
 use ui::element::Element;
 
@@ -261,4 +261,46 @@ fn going_back_restores_the_scroll_and_a_new_page_starts_at_the_top_or_its_fragme
     assert_eq!(history.scroll(), Scroll::Top);
     assert!(history.back());
     assert_eq!(history.scroll(), Scroll::At { x: 40, y: 900 });
+}
+
+#[test]
+fn an_error_page_has_an_error_status() {
+    for (given, status) in [(399, 500), (400, 400), (404, 404), (599, 599), (600, 500), (200, 500), (0, 500)] {
+        let error = PageError::new(given, "gone");
+        assert_eq!((error.status(), error.message()), (status, "gone"));
+    }
+}
+
+#[test]
+fn a_link_leaves_unreserved_characters_alone() {
+    let link = href(&Page::Tag("aZ09-._~!*'()\u{7f}".into()));
+    assert_eq!(link, Err(BadLink), "a control character has no path");
+    let page = Page::Tag("aZ09-._~!*'()".into());
+    let link = href(&page).unwrap();
+    assert_eq!(link, "/tags/aZ09-._~%21%2A%27%28%29");
+    assert_eq!(Location::parse(&link), Location::Page(page));
+}
+
+#[test]
+fn a_path_reads_back_as_text_or_has_none() {
+    for (raw, text) in [("/a%20b+c", "/a b+c"), ("/%e9%9b%AA", "/雪"), ("", ""), ("/%41", "/A")] {
+        assert_eq!(path_text(raw).as_deref(), Some(text));
+    }
+    for raw in ["/a%", "/a%2", "/%g0", "/%0g", "/%ff", "/a\nb", "/\u{7f}"] {
+        assert_eq!(path_text(raw), None, "{raw:?}");
+    }
+}
+
+#[test]
+fn only_a_rooted_url_is_gone_to() {
+    let mut history = History::<Page>::new("/blog/3");
+    for url in ["", "blog/4", "https://example.org/blog/4", "?q=1", "#top"] {
+        assert_eq!(history.navigate(url), Err(BadLink), "{url}");
+    }
+    assert_eq!(history.urls(), (vec!["/blog/3".to_owned()], 0));
+    history.navigate("/nowhere?x=1").unwrap();
+    assert_eq!(history.current(), &Location::NotFound("/nowhere".into()));
+    history.navigate("//example.org/blog/4").unwrap();
+    assert_eq!(history.current(), &Location::NotFound("//example.org/blog/4".into()));
+    assert_eq!(history.urls().1, 2);
 }

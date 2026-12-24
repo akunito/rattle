@@ -172,3 +172,40 @@ fn a_finger_whose_lift_was_lost_does_not_block_the_next() {
     hand.target = 1;
     assert_eq!(hand.tap(0.0, 0.0, 3000), [Tap]);
 }
+
+#[test]
+fn the_limits_of_a_gesture_belong_to_it() {
+    let mut hand = Hand::default();
+    // Exactly the slop is still, a little more is not.
+    hand.feed(Phase::Down, 1, 0.0, 0.0, 0);
+    assert_eq!(hand.kinds(Phase::Up, 1, 6.0, 8.0, 10), [Tap]);
+    hand.target = 1;
+    hand.feed(Phase::Down, 1, 0.0, 0.0, 1000);
+    assert!(hand.feed(Phase::Up, 1, 6.0, 8.5, 1010).is_empty());
+    // The second tap 40 away and 0.25 s after the first one's end.
+    assert_eq!(hand.tap(0.0, 0.0, 2000), [Tap]);
+    assert_eq!(hand.tap(24.0, 32.0, 2300), [Tap, DoubleTap]);
+    assert_eq!(hand.tap(0.0, 0.0, 3000), [Tap]);
+    assert_eq!(hand.tap(24.0, 33.0, 3300), [Tap]);
+    // The shortest swipe, and the slowest.
+    hand.target = 2;
+    hand.feed(Phase::Down, 1, 0.0, 0.0, 0);
+    assert_eq!(hand.kinds(Phase::Up, 1, 18.0, 24.0, 500), [Swipe]);
+    hand.feed(Phase::Down, 1, 0.0, 0.0, 1000);
+    assert!(hand.feed(Phase::Up, 1, 18.0, 23.5, 1100).is_empty());
+}
+
+#[test]
+fn a_double_tap_wants_its_wake_at_once_and_a_new_touch_ends_the_wait() {
+    let mut gestures = Gestures::default();
+    let mut feed = |phase, at| {
+        let event = gestures.contact(Contact { phase, id: 1, target: 0, x: 3.0, y: 4.0, at });
+        (event.is_some(), gestures.next_deadline())
+    };
+    assert_eq!(feed(Phase::Down, 1.0), (false, Some(1.5)));
+    assert_eq!(feed(Phase::Up, 1.125), (true, None));
+    assert_eq!(feed(Phase::Down, 1.25), (false, Some(1.75)));
+    assert_eq!(feed(Phase::Up, 1.375), (true, Some(1.25)), "a time already past");
+    assert_eq!(feed(Phase::Down, 1.5), (false, Some(2.0)), "not told in time");
+    assert_eq!(feed(Phase::Wake, 1.5), (false, Some(2.0)));
+}

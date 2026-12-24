@@ -217,6 +217,10 @@ fn a_refused_change_leaves_the_others_and_a_newer_answer() {
     let own = names.change(&1, |_| "Cat".to_owned());
     assert!(!names.refuse(foreign));
     assert_eq!(names.peek(&1), Some(view(Some("Cat"), None, false, true)));
+    let foreign = others.change(&1, |_| "Eve".to_owned());
+    assert!(!names.accept(foreign));
+    assert_eq!(names.peek(&1), Some(view(Some("Cat"), None, false, true)));
+    assert_eq!(server.log().len(), 2, "nothing is loaded again for it");
     assert!(names.refuse(own));
 }
 
