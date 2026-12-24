@@ -32,6 +32,7 @@ use crate::encode::{Encoder, control, direct, memory, words};
 use flat_ir::*;
 use limits::MAX_FRAME_TESTED_LATE;
 use object::{Runtime, Symbol};
+use unwind::{Action, Step};
 
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -54,7 +55,8 @@ pub fn pushed(used: u32) -> u32
     8 * (has(used, 3) as u32 + has(used, 5) as u32 + has(used, 12) as u32 + has(used, 13) as u32)
 }
 
-pub fn prologue<level l>(e: &mut Emitter<'_>)
+/// Gives what it does to the stack.
+pub fn prologue<level l>(e: &mut Emitter<'_>) -> unwind::Frame
 where
     l >= 1,
     logic l
@@ -62,22 +64,31 @@ where
     ensures { Opens e.old e.new }
 {
     let used = e.a.used;
-    save(e.out, used, 3);
-    save(e.out, used, 5);
-    save(e.out, used, 12);
-    save(e.out, used, 13);
+    let mut steps = Vec::new();
+    save(e.out, &mut steps, used, 3);
+    save(e.out, &mut steps, used, 5);
+    save(e.out, &mut steps, used, 12);
+    save(e.out, &mut steps, used, 13);
     if !is_framed(e) {
-        return;
+        return unwind::Frame::Stated(steps);
     }
 
     let above = pushed(used) + 8;
     let size = (e.a.frame_size + above + 15) / 16 * 16 - above;
     let checks_late = may_check_late(e, size);
     e.frame = Frame { size, checks_late };
-    make_frame(e.out, e.frame);
+    let end = make_frame(e.out, e.frame);
+    if size > 0 {
+        steps.push(Step {
+            end,
+            action: Action::Lower(size),
+        });
+    }
+    unwind::Frame::Stated(steps)
 }
 
-fn make_frame<level l>(out: &mut Encoder, frame: Frame)
+/// Gives where the instruction ends that moves `rsp`.
+fn make_frame<level l>(out: &mut Encoder, frame: Frame) -> u32
 where
     l >= 1,
     logic l
@@ -87,9 +98,10 @@ where
     }
 {
     if frame.checks_late {
-        return move_rsp(out, SUB, frame.size);
+        move_rsp(out, SUB, frame.size);
+        return out.position();
     }
-    take_frame(out, frame.size);
+    take_frame(out, frame.size)
 }
 
 /// A small frame fits in what is reserved below the limit, so only a callee needs the test.
@@ -140,7 +152,8 @@ fn may_end_at(symbol: Symbol) -> bool
     )
 }
 
-fn take_frame<level l>(out: &mut Encoder, size: u32)
+/// Gives where the instruction ends that moves `rsp`.
+fn take_frame<level l>(out: &mut Encoder, size: u32) -> u32
 where
     l >= 1,
     logic l
@@ -148,12 +161,15 @@ where
 {
     if size <= MAX_FRAME_TESTED_LATE {
         move_rsp(out, SUB, size);
-        return control::check_stack(out, RSP);
+        let end = out.position();
+        control::check_stack(out, RSP);
+        return end;
     }
     // No parameter comes in `rax`.
     words::lea(out, 8, RAX, memory(RSP, size.wrapping_neg()));
     control::check_stack(out, RAX);
     move_rsp(out, SUB, size);
+    out.position()
 }
 
 /// A call or a return.
@@ -253,7 +269,7 @@ fn may_overflow(symbol: Symbol) -> bool
 }
 
 #[inline(always)]
-fn save<level l>(out: &mut Encoder, used: u32, own: u8)
+fn save<level l>(out: &mut Encoder, steps: &mut Vec<Step>, used: u32, own: u8)
 where
     l >= 1,
     logic l
@@ -261,6 +277,10 @@ where
 {
     if has(used, own as u32) {
         control::push(out, own);
+        steps.push(Step {
+            end: out.position(),
+            action: Action::Push(own),
+        });
     }
 }
 

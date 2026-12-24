@@ -1,0 +1,140 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a function does to the stack, step by step, so that a system can walk past the function or
+//! leave it. The code that writes a prologue also gives its frame, and only a target whose system
+//! wants one reads it.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+#![total(derives)]
+#![never_panics]
+
+/// What one instruction does to the stack. Registers have their numbers in the instruction set.
+#[derive(Clone, Copy)]
+pub enum Action {
+    /// It pushes the register.
+    Push(u8),
+    /// It moves `rsp` down by this many bytes.
+    Lower(u32),
+    /// It moves `rsp` up by this many bytes, in the middle of the code.
+    Raise(u32),
+    /// It stores the register this far above `rsp`.
+    Save(u8, u32),
+    /// It stores all of the vector register this far above `rsp`.
+    SaveVector(u8, u32),
+    /// From here `rbp` holds what `rsp` does now, and `rsp` may move at any time.
+    SetBase,
+    /// Another caller enters here, with nothing on the stack but its return address.
+    Enter,
+}
+
+// The kinds of steps in a frame's bytes.
+const UNSTATED: u32 = 0;
+const PUSH: u32 = 1;
+const LOWER: u32 = 2;
+const RAISE: u32 = 3;
+const SAVE: u32 = 4;
+const SAVE_VECTOR: u32 = 5;
+const SET_BASE: u32 = 6;
+const ENTER: u32 = 7;
+
+impl Action {
+    /// Its kind, its register and its number, with zeros for what it doesn't have.
+    fn words(self) -> [u32; 3] {
+        match self {
+            Action::Push(register) => [PUSH, register as u32, 0],
+            Action::Lower(bytes) => [LOWER, 0, bytes],
+            Action::Raise(bytes) => [RAISE, 0, bytes],
+            Action::Save(register, offset) => [SAVE, register as u32, offset],
+            Action::SaveVector(register, offset) => [SAVE_VECTOR, register as u32, offset],
+            Action::SetBase => [SET_BASE, 0, 0],
+            Action::Enter => [ENTER, 0, 0],
+        }
+    }
+
+    fn from_words(kind: u32, register: u32, number: u32) -> Option<Self> {
+        if register > 15 {
+            return None;
+        }
+        let register = register as u8;
+        match kind {
+            PUSH => Some(Action::Push(register)),
+            LOWER => Some(Action::Lower(number)),
+            RAISE => Some(Action::Raise(number)),
+            SAVE => Some(Action::Save(register, number)),
+            SAVE_VECTOR => Some(Action::SaveVector(register, number)),
+            SET_BASE => Some(Action::SetBase),
+            ENTER => Some(Action::Enter),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Step {
+    /// Where its instruction ends, from the start of the code.
+    pub end: u32,
+    pub action: Action,
+}
+
+#[derive(Clone, Drop)]
+pub enum Frame {
+    /// In the order of the code. A leaf has no step: it never moves `rsp`, and saves nothing.
+    Stated(Vec<Step>),
+    /// The generator doesn't say what its prologues do, so nothing can walk past the function.
+    Unstated,
+}
+
+impl Frame {
+    pub fn leaf() -> Self {
+        Frame::Stated(Vec::new())
+    }
+
+    /// Four little-endian words for each step: where it ends, its kind, its register and its number.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        match self {
+            Frame::Stated(steps) => {
+                for step in steps {
+                    let [kind, register, number] = step.action.words();
+                    put(&mut bytes, [step.end, kind, register, number]);
+                }
+            }
+            Frame::Unstated => put(&mut bytes, [0, UNSTATED, 0, 0]),
+        }
+        bytes
+    }
+
+    /// Reads what `to_bytes` gave. Other bytes are no frame.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (records, []) = bytes.as_chunks::<16>() else {
+            return None;
+        };
+        if let [record] = records && let [_, UNSTATED, _, _] = words_of(record) {
+            return Some(Frame::Unstated);
+        }
+        let mut steps = Vec::new();
+        for record in records {
+            let [end, kind, register, number] = words_of(record);
+            let action = Action::from_words(kind, register, number)?;
+            steps.push(Step { end, action });
+        }
+        Some(Frame::Stated(steps))
+    }
+}
+
+fn put(bytes: &mut Vec<u8>, words: [u32; 4]) {
+    for word in words {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+}
+
+fn words_of(record: &[u8; 16]) -> [u32; 4] {
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = *record;
+    [
+        u32::from_le_bytes([a, b, c, d]),
+        u32::from_le_bytes([e, f, g, h]),
+        u32::from_le_bytes([i, j, k, l]),
+        u32::from_le_bytes([m, n, o, p]),
+    ]
+}

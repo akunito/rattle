@@ -5,6 +5,7 @@
 
 use crate::program::{Fixed, Program};
 use base::{ItemId, Name};
+use codegen::Defined;
 use codegen::define::{Scratch, define_compiled, define_declaration, laid_out_terms};
 use layout::{Item, Items, Layouts, Missing};
 use limits::CompilationConfig;
@@ -123,12 +124,12 @@ fn compile<B: Backend>(
     keeps_layouts: bool,
     backend: &mut B,
 ) -> Result<Object, Unbuilt> {
-    let (items, mut definitions) = (Declared::new(program, keeps_layouts)?, Vec::new());
+    let (items, mut defined) = (Declared::new(program, keeps_layouts)?, Defined::new());
     for (id, declaration) in &program.declarations {
-        add_declaration(&mut definitions, *id, declaration.get(), &items)?;
+        add_declaration(&mut defined.definitions, *id, declaration.get(), &items)?;
     }
-    add_functions(&mut definitions, program, &items, backend)?;
-    Ok(Object::new(definitions, Vec::new()))
+    add_functions(&mut defined, program, &items, backend)?;
+    Ok(Object::from_batches(vec![defined.into_batch()], Vec::new()))
 }
 
 fn add_declaration(
@@ -152,7 +153,7 @@ fn add_declaration(
 }
 
 fn add_functions<B: Backend>(
-    definitions: &mut Vec<Definition>,
+    defined: &mut Defined,
     program: &Program,
     items: &Declared,
     backend: &mut B,
@@ -193,7 +194,7 @@ fn add_functions<B: Backend>(
             &layouts,
             compiled,
             &mut rest,
-            definitions,
+            defined,
         )?;
     }
     Ok(())

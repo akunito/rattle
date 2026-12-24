@@ -101,7 +101,7 @@ output-put_function-returns known =
       known.covers_signature.ensures.value (grind_qf only known.if-not-covers_signature.is) in
     adds_less (rw known.in_ok-put_entries-2.is at known.put_entries-2.ensures.value) λ _ entries.
       record {
-        thunk = known.in_ok-thunk.field-0;
+        thunk = known.in_ok-thunk.field-0.code;
         has_thunk = true;
         entries = entries;
         if_any = λ _. ((rw known.in_ok-thunk.is at known.thunk-thunk.ensures).fits, is_covered);

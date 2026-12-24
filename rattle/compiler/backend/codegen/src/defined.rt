@@ -1,0 +1,49 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use object::{Batch, Code, Contents, Declaration, Definition, Framed, Symbol};
+use unwind::Frame;
+
+/// What some items define, and the frame of each function and thunk among it.
+#[derive(Drop)]
+pub struct Defined {
+    pub definitions: Vec<Definition>,
+    pub frames: Vec<Framed>,
+}
+
+impl Defined {
+    #[never_panics]
+    pub fn new() -> Self {
+        Defined {
+            definitions: Vec::new(),
+            frames: Vec::new(),
+        }
+    }
+
+    #[never_panics]
+    pub(crate) fn state(&mut self, symbol: Symbol, frame: Frame) {
+        self.frames.push(Framed { symbol, frame });
+    }
+
+    /// The declaration has the code's symbol.
+    #[never_panics]
+    pub fn add_code(&mut self, declared: Declaration, code: Code, frame: Frame) {
+        self.state(declared.symbol(), frame);
+        self.definitions.push(Definition::new(declared, Contents::Code(code)));
+    }
+
+    #[never_panics]
+    pub fn append(&mut self, other: &mut Defined) {
+        self.definitions.append(&mut other.definitions);
+        self.frames.append(&mut other.frames);
+    }
+
+    #[never_panics]
+    pub fn into_batch(self) -> Batch {
+        let Defined {
+            definitions,
+            frames,
+        } = self;
+        Batch::with_frames(definitions, frames)
+    }
+}

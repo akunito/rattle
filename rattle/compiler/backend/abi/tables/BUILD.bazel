@@ -14,6 +14,7 @@ rattle_library(
         "//compiler/backend/abi/tables/listings:table_listings",
         "//compiler/backend/abi/tables/recipes",
         "//compiler/backend/object",
+        "//compiler/backend/unwind",
         "//compiler/backend/x86/assembler",
         "//compiler/base",
         "//compiler/lemmas/goals:goal_lemmas",

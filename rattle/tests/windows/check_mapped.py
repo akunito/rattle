@@ -6,7 +6,8 @@ fills its pages exactly.
 check_mapped.py EXE [--imports DLL!NAME,...] [--entry HEX]: reads a PE written by the linker for Windows (`pe::mapped`), with
 `struct` only, and checks what Windows needs of it: the headers, the sections (page aligned, one after the other, not both writable
 and executable, entry in the code), the import directory (names in the lookup table, an address table that starts as its copy, and
-the address table first in the last section, where the runtime looks for it) and the relocation directory. With `--imports`, the
+the address table first in its section, which comes right after the program's own, where the runtime looks for it: only the
+section of the unwind data may follow) and the relocation directory. With `--imports`, the
 imports are exactly that list, in that order (the runtime calls them by number). With `--uses`, the imports are the runtime's 13
 and exactly the functions of that list, once each, in the order of the closed list (see below). With `--entry`, the code at
 the entry point starts with those bytes.
@@ -85,7 +86,8 @@ if '--entry' in sys.argv:
 
 imp, impsize = dirs[1]; iat, iatsize = dirs[12]
 need(imp and iat, 'no import or IAT directory')
-need(iat == secs[-1][2], 'the address table is not the start of the last section')
+tables = secs[-2] if secs[-1][0] == '.pdata' else secs[-1]
+need(iat == tables[2], 'the address table is not the start of the section after the program\'s')
 p = at(imp, impsize)
 names = []
 slots = []  # for each slot of the address table: DLL!NAME, or None at the zero that ends a DLL's list

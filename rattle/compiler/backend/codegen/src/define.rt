@@ -14,6 +14,7 @@ ghost { from Rattle.x64_linking.specs.Objects use DefinesDescriptor };
 ghost { from RattleLemmas.Options use IfSome };
 ghost { from RattleLemmas.Results use IfOk };
 
+use crate::Defined;
 use crate::copies::used::Usable;
 use crate::recipe::{define_impl, define_recipe, define_startup, define_tables, define_type};
 use base::ItemId;
@@ -21,7 +22,7 @@ use layout::Layouts;
 use mir::{Function, Generics, List, Static, Term, ThreadLocal};
 use object::{Code, Contents, Data, Declaration, Definition, Pointer, Symbol};
 use std::sync::Arc;
-use x64_backend::{Compiled, Refusal, Signatures};
+use x64_backend::{Compiled, Refusal, Signatures, Thunk};
 
 /// The backend refuses any part of MIR that its proof doesn't cover.
 pub(crate) const PROVED_ONLY: bool = true;
@@ -80,7 +81,7 @@ pub fn define_function<'a>(
     layouts: &'a Layouts<'a>,
     signatures: &'a Signatures<'a>,
     scratch: &mut Scratch,
-    out: &mut Vec<Definition>,
+    out: &mut Defined,
 ) -> Result<(), Refusal> {
     let compiled = x64_backend::compile(
         id,
@@ -102,10 +103,11 @@ pub fn define_compiled(
     layouts: &Layouts<'_>,
     compiled: Compiled,
     scratch: &mut Scratch,
-    out: &mut Vec<Definition>,
+    out: &mut Defined,
 ) -> Result<(), Refusal> {
-    let Compiled { code, slots } = compiled;
+    let Compiled { code, slots, frame } = compiled;
     let thunk = x64_backend::thunk(id, function, layouts, &slots, &mut scratch.x64)?;
+    let Thunk { code: thunk, frame: thunk_frame } = thunk;
 
     let generics = &function.generics;
     define_tables(
@@ -115,12 +117,16 @@ pub fn define_compiled(
         &slots,
         true,
         &mut scratch.recipes,
-        out,
+        &mut out.definitions,
     )?;
     scratch.x64.recycle(slots);
-    define_entries(declared, id, thunk, code, out);
+    if thunk.is_some() {
+        out.state(Symbol::Thunk(id), thunk_frame);
+    }
+    out.state(Symbol::Function(id), frame);
+    define_entries(declared, id, thunk, code, &mut out.definitions);
     if function.generics.parameter_count == 0 {
-        define_descriptor(declared, id, out);
+        define_descriptor(declared, id, &mut out.definitions);
     }
     Ok(())
 }
@@ -132,12 +138,13 @@ pub fn define_private(
     id: ItemId,
     generics: &Generics<'_>,
     compiled: Compiled,
-    out: &mut Vec<Definition>,
+    out: &mut Defined,
 ) -> Result<(), Refusal> {
-    let Compiled { code, slots } = compiled;
+    let Compiled { code, slots, frame } = compiled;
     let mut scratch = recipes::Scratch::new();
-    define_tables(declared, id, generics, &slots, false, &mut scratch, out)?;
-    define(declared, Symbol::Function(id), Contents::Code(code), out);
+    define_tables(declared, id, generics, &slots, false, &mut scratch, &mut out.definitions)?;
+    out.state(Symbol::Function(id), frame);
+    define(declared, Symbol::Function(id), Contents::Code(code), &mut out.definitions);
     Ok(())
 }
 

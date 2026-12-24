@@ -182,9 +182,9 @@ pub fn code(
     let failures = failures_of(context, id, checked, outcome);
     let (layouts, headers) = items_read(context, &keys);
     let (functions, declarations) = definitions.into_parts();
-    let outside = Outside::new().of_batch(context, &checked.unit, [&functions, &declarations]);
+    let outside = Outside::new().of_batch(context, &checked.unit, [&functions.definitions, &declarations]);
     Ok(Compiled {
-        functions: object::Batch::new(functions),
+        functions: functions.into_batch(),
         declarations: object::Batch::new(declarations),
         outside,
         failures,

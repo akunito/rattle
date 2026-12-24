@@ -11,11 +11,13 @@ from std.List use List, [], ◌∷◌
 abbrev pub allowances : List (String × Allowance)
 allowances = [
   ("", allocations),
+  ("Adapter::impl-Drop::drop", fallible_allocations),
   ("Error::impl-Drop::drop", fallible_allocations),
   ("classes::Class::impl-Clone::clone", no_more),
   ("classes::Value::impl-Clone::clone", no_more),
   ("code::Adapter::impl-Drop::drop", fallible_allocations),
   ("code::Direction::impl-Clone::clone", no_more),
+  ("code::Routine::impl-Drop::drop", fallible_allocations),
   ("code::Step::impl-Clone::clone", no_more),
   ("plan::Piece::impl-Clone::clone", no_more),
   ("plan::Pieces::impl-Drop::drop", fallible_allocations),

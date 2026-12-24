@@ -1,0 +1,38 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//bazel:rules.bzl", "rattle_test")
+load("//tests:defs.bzl", "theorem_test")
+
+rattle_library(
+    name = "flat_frames",
+    proves_on_build = False,
+    const_eval = True,
+    logic = "//compiler:logic",
+    deps = [
+        "//compiler/backend/codegen/quick:flat",
+        "//compiler/backend/passes/quick-specialize:specializer",
+        "//compiler/backend/unwind",
+        "//compiler/base",
+        "//compiler/lemmas/goals:goal_lemmas",
+        "//compiler/limits",
+        "//compiler/mir",
+        "//library/std",
+    ],
+)
+
+theorem_test(
+    name = "flat_frames_test",
+    tags = ["manual"],
+    size = "small",
+    crate = ":flat_frames.tests",
+)
+
+rattle_test(
+    name = "flat_frames_run",
+    args = ["600"],
+    const_eval = True,
+    crate = ":flat_frames",
+    proved = False,
+)

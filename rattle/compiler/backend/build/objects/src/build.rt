@@ -79,8 +79,8 @@ impl<'a> Build<'a> {
                 ensures { (count : ℕ) → HaveBelow count pointees.now → IfOk result (HaveBelow count) }
             { emitter::complete(self.library, self.scope, self.policy, pointees, *cut) },
         ) {
-            'functions: for (position, definitions) in outcome? {
-                emitted[position].definitions = definitions;
+            'functions: for (position, defined) in outcome? {
+                emitted[position].defined = defined;
             }
         }
         Ok(())

@@ -5,6 +5,7 @@
 
 use crate::dll::Image;
 use crate::enter::{self, Callbacks};
+use crate::frames::Frames;
 use crate::image::{Dll, link_pe};
 use crate::imports::{self, Entries, Lists};
 use crate::routines::{self, MAX_RESERVE};
@@ -39,6 +40,31 @@ pub enum Error {
     /// A pointer to this function of the program is made for Windows to call, and the function is not `extern "win64"`:
     /// an `extern "C"` function, which would be entered in System V's convention, or `std`'s call at the end of a thread.
     Callback(Name),
+    /// Nobody stated the frame of this function, so Windows would take it for one that never moves `rsp`.
+    Unframed(Name),
+    /// The frame of this function has a form that Windows' format can't tell.
+    Frame(Name),
+}
+
+/// A program for Windows.
+#[derive(Drop)]
+pub struct Linked {
+    pub program: Rope,
+    /// How many of its functions have a generator that doesn't state its frames (`unwind::Frame::Unstated`).
+    pub unstated: usize,
+}
+
+impl Linked {
+    /// What the one who links has to know, if there is something.
+    pub fn note(&self) -> Option<String> {
+        if self.unstated == 0 {
+            return None;
+        }
+        Some(format!(
+            "{} functions of this program don't state their frames (code of `-O3`), so a stack walk or an exception of Windows can't pass through them",
+            self.unstated
+        ))
+    }
 }
 
 impl Error {
@@ -68,6 +94,14 @@ impl Error {
             )),
             Error::Callback(name) => Some(format!(
                 "a pointer to `{}` for Windows to call is made, and Windows calls only `extern \"win64\"` functions: `extern \"C\"` is System V's convention, which it does not follow",
+                name.as_str()
+            )),
+            Error::Unframed(name) => Some(format!(
+                "nothing states the frame of `{}`, and Windows can't walk past a function without it: compile the objects again with this compiler for `x86_64-windows`",
+                name.as_str()
+            )),
+            Error::Frame(name) => Some(format!(
+                "the frame of `{}` can't be told to Windows, which knows only frames that are made at the start of a function",
                 name.as_str()
             )),
             Error::Build(_) | Error::Adapter(_) => None,
@@ -112,7 +146,7 @@ pub fn link_imports(
     config: RuntimeConfig,
     image: Option<&Image>,
     pool: &Pool,
-) -> Result<Rope, Error> {
+) -> Result<Linked, Error> {
     if let Some(name) = imports::calls_c(&objects, image.is_some()) {
         return Err(Error::CalledAsC(name));
     }
@@ -120,6 +154,7 @@ pub fn link_imports(
     let in_c = imports::c_imports(&objects);
     let thread_end = imports::thread_end(&objects);
     let objects = adapters::add_windows(objects, limits).map_err(|error| Error::Adapter(error.0))?;
+    let frames = Frames::of(&objects);
     let main = ItemId::root(main_crate).child("main");
     let needed = link_prune::prune(&objects, vec![main.clone()], pool);
     let mut needed = link_prune::without_pointees(&needed, pool);
@@ -188,7 +223,7 @@ pub fn link_imports(
         stripped.push(imports::without_declared(object, &unused));
     }
     stripped.push(imports::routines(&lists, &used));
-    link_with(stripped, main_crate, limits, config, &lists, callbacks.as_ref(), pool).map_err(|error| Error::Build(error))
+    link_with(stripped, frames, main_crate, limits, config, &lists, callbacks.as_ref(), pool)
 }
 
 /// Like `codegen::link_program`, for Windows: the runtime is written over `kernel32.dll`, and the file is a PE
@@ -202,31 +237,44 @@ pub fn link_windows(
     limits: CompilationConfig,
     config: RuntimeConfig,
     pool: &Pool,
-) -> Result<Rope, BuildError> {
+) -> Result<Linked, Error> {
     let lists: Lists = routines::lists();
-    link_with(objects, main_crate, limits, config, &lists, None, pool)
+    let frames = Frames::of(&objects);
+    link_with(objects, frames, main_crate, limits, config, &lists, None, pool)
 }
 
+/// `frames` are those of the objects, whose imports' routines state theirs beside their code.
 fn link_with(
     mut objects: Vec<Object>,
+    mut frames: Frames,
     main_crate: &str,
     limits: CompilationConfig,
     config: RuntimeConfig,
     lists: &Lists,
     callbacks: Option<&Callbacks>,
     pool: &Pool,
-) -> Result<Rope, BuildError> {
+) -> Result<Linked, Error> {
     let main = declare_main(main_crate);
-    let fills = fills::unproved(&[fills::holders(&objects, pool)])?;
+    let fills = fills::unproved(&[fills::holders(&objects, pool)]).map_err(|error| Error::Build(error))?;
     let reserve = tables::stack_reserve();
     if reserve > MAX_RESERVE || !config.is_for(reserve) {
-        return Err(BuildError::OtherReserve);
+        return Err(Error::Build(BuildError::OtherReserve));
     }
-    fills::check_short(&fills)?;
+    fills::check_short(&fills).map_err(|error| Error::Build(error))?;
     let calls = system_calls::in_objects(&objects, pool);
     objects.push(routines::object(main, &calls, &fills, config, reserve, callbacks));
     objects.push(tables::object(limits));
-    objects.push(byte_routines());
+    for framed in tables::frames(limits) {
+        frames.add(framed);
+    }
+    // Copy, fill, compare and remainder use registers and the memory that they are given.
+    let bytes = byte_routines();
+    frames.add_leaves(&bytes);
+    objects.push(bytes);
+    for object in &objects {
+        frames.add_stated(object);
+    }
+    let rows = frames.rows(&objects)?;
 
     let mut names: Vec<Vec<&str>> = Vec::new();
     for (_, functions) in lists {
@@ -239,11 +287,15 @@ fn link_with(
             functions: &names[at],
         });
     }
-    let linked = link_pe(&objects, &dlls, pool);
+    let linked = link_pe(&objects, &rows, &dlls, pool);
     let mut batches = Vec::new();
     for object in objects {
         batches.append(&mut object.into_batches());
     }
     parallel::leave(pool, batches);
-    linked.map_err(|error| BuildError::Link(error))
+    let program = linked.map_err(|error| Error::Build(BuildError::Link(error)))?;
+    Ok(Linked {
+        program,
+        unstated: rows.unstated,
+    })
 }

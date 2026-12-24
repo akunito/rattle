@@ -111,7 +111,7 @@ fn adapters_of(verdict: &ConditionalVerdict) -> Result<Vec<Definition>, String> 
     let (mut types, mut all) = (Types::new(&items), Vec::new());
     'imports: for import in verdict.imports() {
         match adapters::define(&mut types, import.crossing()) {
-            Ok(adapter) => all.push(adapter),
+            Ok(adapter) => all.push(adapter.definition),
             Err(error) => return Err(format!("error: {}", messages::adapter_error(&error))),
         }
     }

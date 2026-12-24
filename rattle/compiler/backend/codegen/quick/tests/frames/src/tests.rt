@@ -1,0 +1,122 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use base::{ItemId, Name};
+use flat::Backend;
+use limits::CompilationConfig;
+use mir::Mode::Wrapping;
+use mir::Operand::Copy;
+use mir::{
+    BinaryOp, BodyBuf, Entry, Function, Generics, IntTy, List, PackedFunction, Rvalue, Statement,
+    Ty,
+};
+use specializer::{DEFAULT_FUEL, Defined, Hint, Library, Policy, Session, Shelf};
+use unwind::{Action, Frame, Step};
+
+/// Has this many words at once, each a product of the one before, and then mixes them.
+fn holding(count: u32) -> PackedFunction {
+    let word = Ty::Int(IntTy::U64);
+    let mut body = BodyBuf::new();
+    let (first, result) = (2, 2 + count);
+    for local in first..result {
+        let before = if local == first { 0 } else { local - 1 };
+        let product = Rvalue::Binary(BinaryOp::Mul(Wrapping), word, Copy(before), Copy(1));
+        body.push(&Statement::Assign(local, product));
+    }
+    body.push(&Statement::Assign(result, Rvalue::Operand(Copy(0))));
+    for local in first..result {
+        let mixed = Rvalue::Binary(BinaryOp::BitXor, word, Copy(result), Copy(local));
+        body.push(&Statement::Assign(result, mixed));
+        let turned = Rvalue::Binary(BinaryOp::Mul(Wrapping), word, Copy(result), Copy(1));
+        body.push(&Statement::Assign(result, turned));
+    }
+    body.push(&Statement::Return(Copy(result)));
+
+    let mut variables = Vec::new();
+    for _ in first..=result {
+        variables.push(word);
+    }
+    PackedFunction::new(&Function {
+        generics: Generics {
+            parameter_count: 0,
+            terms: List::empty(),
+        },
+        parameters: List::new(&[word, word]),
+        result: word,
+        variables: List::new(&variables[..]),
+        entry: Entry::Start,
+        body: body.as_body(),
+    })
+}
+
+fn compiled(backend: &mut Backend, packed: &PackedFunction) -> (Vec<u8>, Frame) {
+    let (id, name, mut shelf) = (ItemId::root("f"), Name::new("f"), Shelf::new());
+    let defined = Defined {
+        name: &name,
+        header: None,
+        body: Some(packed),
+        hint: Hint::Unmarked,
+        is_generic: false,
+    };
+    shelf.define(id, defined);
+    let library = Library::new(&shelf, Vec::new(), CompilationConfig::default());
+    let mut session = Session::new(id, &library, Policy::new(DEFAULT_FUEL));
+    let mut written = session.function(id).ok().expect("it is specialized");
+    let (code, frame) = backend.compile_framed(&mut written).expect("it is compiled");
+    (code.bytes().to_vec(), frame)
+}
+
+/// Where an instruction ends, with the register that it pushes or how far it moves `rsp`.
+type Change = (u32, Option<u8>, u32);
+
+/// The changes that the code itself starts with.
+fn changes_in(code: &[u8]) -> Vec<Change> {
+    let (mut changes, mut end) = (Vec::new(), 0);
+    loop {
+        let (length, register, bytes) = match code[end..] {
+            [own @ (0x53 | 0x55), ..] => (1, Some(own - 0x50), 0),
+            [0x41, own @ (0x54 | 0x55), ..] => (2, Some(own - 0x50 + 8), 0),
+            [0x48, 0x83, 0xEC, bytes, ..] => (4, None, bytes as u32),
+            [0x48, 0x81, 0xEC, a, b, c, d, ..] => (7, None, u32::from_le_bytes([a, b, c, d])),
+            _ => return changes,
+        };
+        end += length;
+        changes.push((end as u32, register, bytes));
+    }
+}
+
+fn changes_of(frame: &Frame) -> Vec<Change> {
+    let Frame::Stated(steps) = frame else {
+        panic!("this backend states its frames");
+    };
+    let mut changes = Vec::new();
+    for Step { end, action } in steps {
+        changes.push(match action {
+            Action::Push(register) => (*end, Some(*register), 0),
+            Action::Lower(bytes) => (*end, None, *bytes),
+            _ => panic!("this backend only pushes and moves `rsp`"),
+        });
+    }
+    changes
+}
+
+#[test]
+fn each_function_has_its_own_frame() {
+    let mut backend = Backend::new();
+    let (few, some, many) = (holding(2), holding(11), holding(30));
+    let mut all = Vec::new();
+    for packed in [&few, &many, &few, &some, &many] {
+        let (code, frame) = compiled(&mut backend, packed);
+        let changes = changes_of(&frame);
+        assert_eq!(changes, changes_in(&code));
+        all.push(changes);
+    }
+
+    assert!(all[0].is_empty());
+    assert!(all[1].iter().any(|(_, register, _)| register.is_some()));
+    assert!(all[1].iter().any(|(_, _, bytes)| *bytes > 0));
+    assert_eq!(all[2], all[0]);
+    assert_ne!(all[3], all[2]);
+    assert_ne!(all[4], all[3]);
+    assert_eq!(all[4], all[1]);
+}

@@ -108,7 +108,7 @@ impl Targets {
                 None => definition.clone(),
             });
         }
-        Batch::new(all)
+        Batch::with_frames(all, batch.frames().to_vec())
     }
 
     fn contents(&self, contents: &Contents) -> Option<Contents> {

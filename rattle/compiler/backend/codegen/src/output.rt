@@ -97,7 +97,7 @@ pub(crate) fn put_function(
         return Ok(());
     }
 
-    let thunk = x64_backend::thunk(id, function, layouts, &compiled.slots, &mut scratch.x64)?;
+    let thunk = x64_backend::thunk(id, function, layouts, &compiled.slots, &mut scratch.x64)?.code;
     let uses = scratch.copies.uses(function, &compiled.slots);
     put_entries(declared, id, function, compiled, thunk, true, uses, out)?;
     Ok(())
@@ -126,7 +126,7 @@ fn put_entries(
     scopes::check_distinct(&compiled.slots)?;
     scopes::define(declared, id, function, &compiled.slots, &mut out.always)?;
 
-    let Compiled { code, slots } = compiled;
+    let Compiled { code, slots, .. } = compiled;
     define_body(declared, id, &thunk, code, &mut out.always);
 
     if slots.has_steps() {

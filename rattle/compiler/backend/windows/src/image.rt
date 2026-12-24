@@ -6,13 +6,15 @@
 //! The layout is the ELF writer's. A page of headers comes first, and then each section on pages of its own: the
 //! list of pointers, the constants, the code, and the variables, followed in memory by the zeros (the tables and
 //! the thread locals). Every address that the code holds stays as it is. Only the headers differ, and a few pages
-//! after the last section hold the import tables (see `pe::mapped`).
+//! after the last section hold the import tables (see `pe::mapped`) and, in a section of their own, what each function
+//! does to the stack (`frames`).
 //!
 //! The program fills in its own pointers from its load address, as on Linux, so the loader has nothing to
 //! relocate.
 //!
 //! No theorem covers this writer: this crate is not proved (see `lib.rt`).
 
+use crate::frames::Rows;
 use link::layout::Layout;
 use link::parts::Parts;
 use link::section::{self, Section, Sizes};
@@ -41,19 +43,22 @@ fn widen(length: usize) -> u64 {
 
 /// Makes a Windows executable that starts at `Runtime::Start`. `imports` are the functions that the program
 /// calls through the import address table, which code finds at `Marker::LocalsEnd`: the slot of function
-/// number `i` of the first DLL is at 8 times `i`, and the next DLL's follow its list and a zero.
+/// number `i` of the first DLL is at 8 times `i`, and the next DLL's follow its list and a zero. `rows` are of these
+/// objects.
 pub fn link_pe(
     objects: &[Object],
+    rows: &Rows,
     imports: &[Dll],
     pool: &Pool,
 ) -> Result<Rope, Error> {
     let layout = Layout::new_in(objects, pool)?;
     if reach::is_small(&layout) {
-        return write_pe(objects, &layout, imports, pool);
+        return write_pe(objects, rows, &layout, imports, pool);
     }
 
+    // The stubs follow the code of a definition and only jump, so they are leaves, and its rows stay as they are.
     let larger = stubs::added(objects, pool);
-    write_pe(&larger, &Layout::new_in(&larger, pool)?, imports, pool)
+    write_pe(&larger, rows, &Layout::new_in(&larger, pool)?, imports, pool)
 }
 
 /// A section on pages of its own. `memory` is its virtual size, which Windows rounds up to a page and takes as the
@@ -73,6 +78,7 @@ fn part(name: [u8; 8], sizes: &Sizes, which: Section, memory: u64, flags: u32) -
 
 fn write_pe(
     objects: &[Object],
+    rows: &Rows,
     layout: &Layout<'_>,
     imports: &[Dll],
     pool: &Pool,
@@ -100,7 +106,12 @@ fn write_pe(
     let entry = layout.address(Symbol::Runtime(Runtime::Start));
     let tables_at = sizes.locals_end();
     let (tables, relocations) = pe::mapped::tables(imports, tables_at);
+    let rows_at = tables_at + widen(tables.len());
+    let (mut table, entries_size) = rows.table(layout, rows_at);
+    let table_size = widen(table.len());
+    table.resize(section::in_pages(table_size) as usize, 0);
 
+    let tables_offset = sizes.start(Section::Data) + section::in_pages(sizes.size(Section::Data));
     let sections = [
         part(*b".ptrs\0\0\0", sizes, Section::Pointers, section::in_pages(sizes.size(Section::Pointers)), pe::FLAGS_CONSTANTS),
         part(*b".rdata\0\0", sizes, Section::Rodata, section::in_pages(sizes.size(Section::Rodata)), pe::FLAGS_CONSTANTS),
@@ -116,21 +127,38 @@ fn write_pe(
             name: *b".idata\0\0",
             rva: tables_at,
             memory: widen(tables.len()),
-            offset: sizes.start(Section::Data) + section::in_pages(sizes.size(Section::Data)),
+            offset: tables_offset,
             raw: widen(tables.len()),
             flags: pe::FLAGS_CONSTANTS,
         },
+        pe::Section {
+            name: *b".pdata\0\0",
+            rva: rows_at,
+            memory: table_size,
+            offset: tables_offset + widen(tables.len()),
+            raw: widen(table.len()),
+            flags: pe::FLAGS_CONSTANTS,
+        },
     ];
-    let image_size = tables_at + widen(tables.len());
+    let image_size = rows_at + widen(table.len());
     if image_size >= MAX_IMAGE_BYTES {
         return Err(Error::TooLarge);
     }
-    let headers = pe::mapped::write_headers(&sections, entry, image_size, imports, tables_at, relocations);
+    let headers = pe::mapped::write_headers(
+        &sections,
+        entry,
+        image_size,
+        imports,
+        tables_at,
+        relocations,
+        (rows_at, entries_size),
+    );
 
     let mut file = Rope::new();
     file.push(headers);
     file.append(body);
     file.push(tables);
+    file.push(table);
     // The tables hold a debug directory whose entry is the build id, a hash of the whole file, so it is filled in last,
     // on one copy of the file whose size is known (`pe::seal`), and the copy is what is written.
     let mut bytes = file.to_vec();

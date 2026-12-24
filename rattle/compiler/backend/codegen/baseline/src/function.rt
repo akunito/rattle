@@ -18,6 +18,7 @@ ghost { from RattleLemmas.Results use IfOk, OnOk };
 ghost { from std.List use map };
 
 use crate::codegen::{Codegen, Way};
+use crate::frame::opened;
 use crate::generic::{OwnTable, needs};
 use crate::refusal::Refusal;
 use crate::scopes::Scopes;
@@ -39,6 +40,8 @@ pub struct Compiled {
     pub code: Code,
     /// What the code reads from the function's table. If that takes steps, it needs a recipe.
     pub slots: Slots,
+    /// What the code does to the stack before anything else.
+    pub frame: unwind::Frame,
 }
 
 /// Compiles one function, once for all its generic arguments.
@@ -150,7 +153,11 @@ fn compile_with<'a>(
     let last = keep_buffers(codegen, body, scopes, scratch);
     let slots = with_scopes(last)?;
     check_slots(function, layouts, &slots, instantiates, has_steps)?;
-    Ok(Compiled { code, slots })
+    Ok(Compiled {
+        code,
+        slots,
+        frame: opened(),
+    })
 }
 
 fn first_table(

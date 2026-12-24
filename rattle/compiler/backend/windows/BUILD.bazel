@@ -1,7 +1,7 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 
-load("//bazel:rules.bzl", "rattle_library")
+load("//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 # Nothing in this crate is proved, and no proved crate or program may use it (see src/lib.rt).
 rattle_library(
@@ -17,6 +17,7 @@ rattle_library(
         "//compiler/backend/object",
         "//compiler/backend/pe",
         "//compiler/backend/runtime",
+        "//compiler/backend/unwind",
         "//compiler/backend/x86/assembler",
         "//compiler/base",
         "//compiler/limits",
@@ -24,6 +25,12 @@ rattle_library(
         "//compiler/pool/parallel",
         "//library/std",
     ],
+)
+
+rattle_test(
+    name = "windows_run",
+    crate = ":windows",
+    proved = False,
 )
 
 # The closed list of imports and the script that checks it against `library/std/src/os/windows/`.

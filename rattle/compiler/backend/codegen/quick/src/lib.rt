@@ -51,6 +51,7 @@ use mir::Function;
 use object::Code;
 use reached::Reached;
 use table::Table;
+use unwind::Frame;
 use x64_backend::{Compiled, Signatures};
 
 /// What one thread reuses from function to function.
@@ -68,6 +69,8 @@ pub struct Backend {
     encoder: encode::Encoder,
     moves: Table<(u8, emit::Place)>,
     reached: Reached,
+    /// Of the function whose code was finished last, until it is taken.
+    frame: Option<Frame>,
 }
 
 impl Backend {
@@ -85,6 +88,7 @@ impl Backend {
             encoder: encode::Encoder::new(),
             moves: Table::new(),
             reached: Reached::Header,
+            frame: None,
         }
     }
 
@@ -137,9 +141,11 @@ impl Backend {
         self.compile_once(id, function, layouts, signatures, table)
     }
 
+    /// Before each time that a function is compiled.
     fn pad_all(&mut self, pads: bool) {
         self.reader.l.pads_all = pads;
         self.allocator.needs_padding = false;
+        self.frame = None;
     }
 
     fn compile_once<level l>(
@@ -176,7 +182,8 @@ impl Backend {
             return None;
         }
         let code = self.finish()?;
-        Some(Compiled { code, slots })
+        let frame = self.take_frame()?;
+        Some(Compiled { code, slots, frame })
     }
 
     /// Why `compile` has just declined a function.
@@ -206,6 +213,20 @@ impl Backend {
         }
         self.pad_all(true);
         self.compile_code_once(written)
+    }
+
+    /// The same, with the code's frame.
+    pub fn compile_framed<level l>(
+        &mut self,
+        written: &mut specializer::Written<'_, '_>,
+    ) -> Option<(Code, Frame)>
+    where
+        l >= 1,
+        logic l
+    {
+        let code = self.compile_code(written)?;
+        let frame = self.take_frame()?;
+        Some((code, frame))
     }
 
     fn compile_code_once<level l>(
@@ -268,6 +289,12 @@ impl Backend {
         self.promoter.run(b, BUILDS_AFTER_UNROLLING, true)
     }
 
+    /// The frame of the code that `finish` has just given. It is there once, so nobody reads an
+    /// older one.
+    fn take_frame(&mut self) -> Option<Frame> {
+        self.frame.take()
+    }
+
     /// Whether `compile_code` has just declined code because it needs a table.
     pub fn needs_table(&self) -> bool {
         self.reader.needs_table
@@ -322,9 +349,10 @@ impl Backend {
             frame: emit::frame::NO_FRAME,
             oldest: 0,
         };
-        emitter.run();
+        let frame = emitter.run();
         let written = emitter.out.finish();
         drop(emitter);
+        self.frame = Some(frame);
         written
     }
 }

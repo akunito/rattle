@@ -38,5 +38,5 @@ pub use signature::{Passing, Signature, Signatures, generic_callees};
 pub use statement::keys::rising;
 pub use statics::main_thunk::startup_thunk;
 pub use statics::{can_store, compile_static, descriptor};
-pub use thunks::thunk;
+pub use thunks::{Thunk, thunk};
 pub use vector::spares::spare_types;

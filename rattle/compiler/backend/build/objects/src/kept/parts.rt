@@ -11,6 +11,7 @@ use crate::claims::Instances;
 use crate::emitted::Emitted;
 use crate::linking::{declare, relied_on};
 use base::ItemId;
+use codegen::Defined;
 use fallback::{Fallback, Loss};
 use limits::FUNCTIONS_PER_KEPT_BATCH;
 use object::{Batch, Declaration, Object, Symbol};
@@ -191,21 +192,21 @@ impl Parts {
         }
         'groups: for cut in parallel::cuts(order.len(), FUNCTIONS_PER_KEPT_BATCH) {
             let group = self.made.open();
-            let (mut definitions, mut members) = (Vec::new(), Vec::new());
+            let (mut all, mut members) = (Defined::new(), Vec::new());
             'members: for index in cut.start()..cut.end() {
                 let it = &mut emitted[order[index]];
                 self.remove_one(it.id);
-                let start = definitions.len();
-                definitions.append(&mut it.definitions);
-                members.push((it.id, start, definitions.len()));
+                let start = all.definitions.len();
+                all.append(&mut it.defined);
+                members.push((it.id, start, all.definitions.len()));
                 let part = self.part_for(library, instances, &made, it, group);
                 self.made.insert(it.id, part);
             }
-            let whole = Batch::new(definitions);
+            let whole = all.into_batch();
             self.made.fill(group, Group { whole, members });
         }
         'unreached: for it in &emitted {
-            if !it.definitions.is_empty() {
+            if !it.defined.definitions.is_empty() {
                 self.import_for_good(library, instances, &made, it);
             }
         }

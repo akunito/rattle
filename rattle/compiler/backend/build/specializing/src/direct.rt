@@ -268,7 +268,7 @@ fn thunk_for(
     {
         return Err(Refusal::Unproved);
     }
-    match x64_backend::thunk(id, header, layouts, slots, scratch)? {
+    match x64_backend::thunk(id, header, layouts, slots, scratch)?.code {
         Some((_, true)) => Err(Refusal::Unproved),
         thunk => Ok(thunk),
     }

@@ -22,6 +22,7 @@ use mir::Function;
 pub use o3_pipeline::{Options, Tables};
 use object::{Code, Relocation};
 use to_mid::Lowered;
+use unwind::Frame;
 use x64_backend::{Compiled, Signatures};
 
 /// Why a function is left to the one-pass backend.
@@ -41,6 +42,12 @@ pub fn take_counts(tables: &mut Tables, shape: u32, counts: &[u8], marks: &[u16]
     ensures { Ready_ tables.new }
 {
     o3_pipeline::take_counts(tables, shape, counts, marks);
+}
+
+/// Of all its functions: it keeps no list of what their prologues do.
+#[never_panics]
+pub fn frame() -> Frame {
+    Frame::Unstated
 }
 
 /// Stands in for `x64_backend::compile`.
@@ -88,7 +95,11 @@ where
     }
 
     let code = join(&wrapper, body);
-    Ok(Compiled { code, slots })
+    Ok(Compiled {
+        code,
+        slots,
+        frame: frame(),
+    })
 }
 
 fn join(first: &Code, second: Code) -> Code

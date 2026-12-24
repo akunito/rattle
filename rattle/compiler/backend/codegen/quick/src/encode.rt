@@ -147,6 +147,11 @@ impl Encoder {
         }
     }
 
+    /// Where the next instruction starts, as long as no jump was written.
+    pub fn position(&self) -> u32 {
+        self.bytes.len() as u32
+    }
+
     pub fn is_empty(&self) -> bool
         ensures { IsTrue result ↔ (length self.now.bytes ≡ 0) }
     {

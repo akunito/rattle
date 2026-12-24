@@ -14,6 +14,7 @@ rattle_library(
         "//compiler/backend/abi/ffi/foreign",
         "//compiler/backend/abi/layout",
         "//compiler/backend/object",
+        "//compiler/backend/unwind",
         "//compiler/backend/x86/assembler",
         "//compiler/base",
         "//compiler/encoding",

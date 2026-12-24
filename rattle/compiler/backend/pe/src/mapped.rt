@@ -158,7 +158,8 @@ pub fn debug_directory(relocations: u64) -> u64 {
 const RELOCATION_TABLE_BYTES: u64 = 12;
 
 /// The headers, in a page. `entry` is the first instruction's address. `tables_rva` is where [`tables`] was
-/// written.
+/// written. `exceptions` is the address and the size of the table of `RUNTIME_FUNCTION`s, which the caller puts in a
+/// section of its own.
 pub fn write_headers(
     sections: &[Section],
     entry: u64,
@@ -166,6 +167,7 @@ pub fn write_headers(
     imports: &[Dll],
     tables_rva: u64,
     relocations: u64,
+    exceptions: (u64, u64),
 ) -> Vec<u8> {
     let mut out = Vec::new();
     headers::write_dos_stub(&mut out);
@@ -203,6 +205,7 @@ pub fn write_headers(
 
     let mut directories = [(0u32, 0u32); 16];
     directories[DIRECTORY_IMPORT] = ((tables_rva + slots_bytes(imports)) as u32, ((imports.len() as u64 + 1) * IMPORT_DIRECTORY_BYTES) as u32);
+    directories[DIRECTORY_EXCEPTION] = (exceptions.0 as u32, exceptions.1 as u32);
     directories[DIRECTORY_IAT] = (tables_rva as u32, slots_bytes(imports) as u32);
     directories[DIRECTORY_RELOCATION] = ((tables_rva + relocations) as u32, RELOCATION_TABLE_BYTES as u32);
     let debug = tables_rva + debug_directory(relocations);

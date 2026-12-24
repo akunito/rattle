@@ -1,0 +1,65 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The instructions of the runtime's routines that make a frame. Each is written and stated by one function here, so the
+//! frame that Windows is told is the one that the code makes.
+//!
+//! An epilogue (`add rsp` and `ret`) is not stated: Windows knows it by its instructions, and the code after it still has
+//! the frame.
+
+use assembler::AluOp::{Add, Sub};
+use assembler::Instruction::{Alu, Store, Ud2};
+use assembler::Register::Rsp;
+use assembler::Source::Imm;
+use assembler::{Assembler, Register, Width};
+use object::Code;
+use runtime::at;
+use unwind::{Action, Frame, Step};
+
+/// What a routine has done to the stack so far.
+#[derive(Drop)]
+pub struct Stack {
+    steps: Vec<Step>,
+}
+
+impl Stack {
+    pub fn new() -> Self {
+        Stack { steps: Vec::new() }
+    }
+
+    /// The last instruction did this.
+    pub fn state(&mut self, asm: &Assembler, action: Action) {
+        self.steps.push(Step { end: asm.position(), action });
+    }
+
+    pub fn lower(&mut self, asm: &mut Assembler, bytes: i32) {
+        asm.emit(Alu(Sub, Rsp, Imm(bytes)));
+        self.state(asm, Action::Lower(bytes as u32));
+    }
+
+    /// Gives room back in the middle of the code.
+    pub fn raise(&mut self, asm: &mut Assembler, bytes: i32) {
+        asm.emit(Alu(Add, Rsp, Imm(bytes)));
+        self.state(asm, Action::Raise(bytes as u32));
+    }
+
+    /// Keeps what the caller has in the register at `rsp + offset`.
+    pub fn save(&mut self, asm: &mut Assembler, register: Register, offset: i32) {
+        asm.emit(Store(Width::Bits64, at(Rsp, offset), register));
+        self.state(asm, Action::Save(register as u8, offset as u32));
+    }
+
+    /// The same for all of a vector register. If the move ever had no code, the program would trap here (`ud2`), which
+    /// cannot go unseen.
+    pub fn save_vector(&mut self, asm: &mut Assembler, index: u8, offset: i32) {
+        match adapters::vector_move(adapters::STORE_VECTOR, index, offset) {
+            Some(code) => asm.append(&code),
+            None => asm.emit(Ud2),
+        }
+        self.state(asm, Action::SaveVector(index, offset as u32));
+    }
+
+    pub fn finish(self, asm: &Assembler) -> (Code, Frame) {
+        (asm.finish_short(), Frame::Stated(self.steps))
+    }
+}

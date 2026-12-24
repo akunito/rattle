@@ -25,6 +25,7 @@ allowances = [
   ("file::encode_groups", unrestricted),
   ("file::impl-Object", unrestricted),
   ("file::read_blocks", unrestricted),
+  ("framed::Framed::impl-Drop::drop", fallible_allocations),
   ("group::Group::impl-Clone::clone", no_more),
   ("group::Kinds::impl-Clone::clone", no_more),
   ("item::Details::impl-Drop::drop", fallible_allocations),

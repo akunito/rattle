@@ -4,6 +4,7 @@
 //! Compiles and links a program.
 
 use base::{ItemId, Name};
+use codegen::Defined;
 use codegen::define::{Scratch, define_declaration, define_function, laid_out_terms};
 use layout::{ItemMap, Layouts};
 use limits::CompilationConfig;
@@ -41,10 +42,12 @@ fn compile(program: &Program, zeros: u64, gap: usize) -> Object {
         items.insert(*id, &declaration.get());
     }
 
-    let mut definitions = vec![define_code(
+    let mut defined = Defined::new();
+    let definitions = &mut defined.definitions;
+    definitions.push(define_code(
         Symbol::Runtime(Runtime::Copy),
-        x64_backend::copy_routine()
-    )];
+        x64_backend::copy_routine(),
+    ));
     definitions.push(define_code(
         Symbol::Runtime(Runtime::Fill),
         x64_backend::fill_routine(),
@@ -58,7 +61,7 @@ fn compile(program: &Program, zeros: u64, gap: usize) -> Object {
         x64_backend::remainder_routine(),
     ));
     for (id, declaration) in &program.declarations {
-        add_declaration(&mut definitions, *id, declaration.get(), &items);
+        add_declaration(definitions, *id, declaration.get(), &items);
     }
     definitions.push(define_code(
         Symbol::Function(ItemId::root("-gap")),
@@ -68,9 +71,9 @@ fn compile(program: &Program, zeros: u64, gap: usize) -> Object {
         Symbol::Static(ItemId::root("-zeros")),
         Contents::Zeroed(zeros, 1),
     ));
-    add_functions(&mut definitions, program, &items);
+    add_functions(&mut defined, program, &items);
 
-    Object::new(definitions, Vec::new())
+    Object::from_batches(vec![defined.into_batch()], Vec::new())
 }
 
 fn add_declaration(
@@ -93,7 +96,7 @@ fn add_declaration(
     .expect("the declaration compiles");
 }
 
-fn add_functions(definitions: &mut Vec<Definition>, program: &Program, items: &ItemMap) {
+fn add_functions(defined: &mut Defined, program: &Program, items: &ItemMap) {
     let mut scratch = Scratch::new();
     let mut owned = Vec::new();
     for (id, packed) in &program.functions {
@@ -121,7 +124,7 @@ fn add_functions(definitions: &mut Vec<Definition>, program: &Program, items: &I
             &layouts,
             &signatures,
             &mut scratch,
-            definitions,
+            defined,
         )
         .expect("the function compiles");
     }

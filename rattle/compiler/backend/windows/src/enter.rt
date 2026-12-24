@@ -50,9 +50,10 @@
 //! runtime does not guard against that.
 
 use crate::routines::{
-    HEADROOM_BYTES, MEM_COMMIT_AND_RESERVE, MEM_RELEASE, PAGE_READ_WRITE, VIRTUAL_ALLOC, VIRTUAL_FREE, call_import,
-    load_stack_limit,
+    HEADROOM_BYTES, MEM_COMMIT_AND_RESERVE, MEM_RELEASE, PAGE_READ_WRITE, Routines, VIRTUAL_ALLOC, VIRTUAL_FREE,
+    call_import, load_stack_limit,
 };
+use crate::stack::Stack;
 use adapters::RED_ZONE_BYTES;
 use assembler::AluOp::{Add, Cmp, Sub};
 use assembler::Instruction::{Alu, CallIndirect, FromXmm, Lea, Mov, MovAbs, Ret, Store, ToXmm, ZeroExtend};
@@ -63,6 +64,7 @@ use assembler::{Assembler, Condition, Precision, Register, Width, Xmm};
 use base::Name;
 use object::{Code, Contents, Declaration, Definition, Marker, Runtime, Symbol, foreign_id};
 use runtime::{at, find_thread_pointer, load_locals_size};
+use unwind::Frame;
 
 /// What the runtime needs in order to have an `_enter`: the table slots of three functions of Windows, and the function
 /// that runs the destructors of a thread's locals.
@@ -85,12 +87,10 @@ fn index() -> Declaration {
     Declaration::new(symbol, Name::new("_tls_index"), Vec::new())
 }
 
-/// The definitions of a program that has callbacks: the word that holds the slot's number, and `_enter`.
-pub fn definitions(callbacks: &Callbacks, reserve: i32) -> Vec<Definition> {
-    vec![
-        Definition::new(index(), Contents::Zeroed(8, 8)),
-        Definition::new(adapters::enter(), Contents::Code(enter(callbacks, reserve))),
-    ]
+/// What a program that has callbacks needs: the word that holds the slot's number, and `_enter`.
+pub(crate) fn define(routines: &mut Routines, callbacks: &Callbacks, reserve: i32) {
+    routines.add_data(Definition::new(index(), Contents::Zeroed(8, 8)));
+    routines.define(adapters::enter(), enter(callbacks, reserve));
 }
 
 /// `to` gets the slot's number.
@@ -109,8 +109,8 @@ fn set_value(asm: &mut Assembler, callbacks: &Callbacks, value: Register) {
 /// For `_start`: allocates the slot and gives the first thread its record, which is a word on its stack that holds its
 /// `r14`, 0 (the first thread uses the executable's own copy of the thread locals). `rsp` is a multiple of 16, and stays one;
 /// the 48 bytes that this takes stay taken for as long as the process runs.
-pub fn start(asm: &mut Assembler, callbacks: &Callbacks) {
-    asm.emit(Alu(Sub, Rsp, Imm(48)));
+pub fn start(asm: &mut Assembler, stack: &mut Stack, callbacks: &Callbacks) {
+    stack.lower(asm, 48);
     asm.emit(Mov(Rax, Imm(0)));
     asm.emit(Store(Width::Bits64, at(Rsp, 32), Rax));
     call_import(asm, callbacks.tls_alloc);
@@ -157,9 +157,10 @@ const FRAME_BLOCK: i32 = 88;
 const FRAME_ANSWER: i32 = 96;
 const FRAME_BYTES: i32 = 144;
 
-fn enter(callbacks: &Callbacks, reserve: i32) -> Code {
+fn enter(callbacks: &Callbacks, reserve: i32) -> (Code, Frame) {
     let kept = [Rbx, Rbp, R12, R13, R14, R15];
     let mut asm = Assembler::new();
+    let mut stack = Stack::new();
     let known = asm.new_label();
     let to_known = known.label();
     let ready = asm.new_label();
@@ -167,11 +168,11 @@ fn enter(callbacks: &Callbacks, reserve: i32) -> Code {
     let done = asm.new_label();
     let to_done = done.label();
 
-    asm.emit(Alu(Sub, Rsp, Imm(RED_ZONE_BYTES)));
-    asm.emit(Alu(Sub, Rsp, Imm(FRAME_BYTES)));
+    stack.lower(&mut asm, RED_ZONE_BYTES);
+    stack.lower(&mut asm, FRAME_BYTES);
     asm.emit(Store(Width::Bits64, at(Rsp, FRAME_CALLEE), R11));
     for (index, register) in kept.iter().enumerate() {
-        asm.emit(Store(Width::Bits64, at(Rsp, FRAME_SAVED + 8 * index as i32), *register));
+        stack.save(&mut asm, *register, FRAME_SAVED + 8 * index as i32);
     }
     asm.emit(Mov(Rax, Imm(0)));
     asm.emit(Store(Width::Bits64, at(Rsp, FRAME_BLOCK), Rax));
@@ -256,5 +257,5 @@ fn enter(callbacks: &Callbacks, reserve: i32) -> Code {
     asm.emit(Alu(Add, Rsp, Imm(FRAME_BYTES)));
     asm.emit(Alu(Add, Rsp, Imm(RED_ZONE_BYTES)));
     asm.emit(Ret);
-    asm.finish_short()
+    stack.finish(&asm)
 }

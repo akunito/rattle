@@ -62,9 +62,9 @@ fn compile_all(
         let built = &mut Built { session, batch };
         let definitions = series.compile(&batch.items(), &batch.callees, built, scratch)?;
         let (functions, declarations) = definitions.into_parts();
-        let symbols = outside.of_batch(&session.passes, &batch.unit, [&functions, &declarations]);
+        let symbols = outside.of_batch(&session.passes, &batch.unit, [&functions.definitions, &declarations]);
         all.push(Arc::new(Compiled {
-            functions: object::Batch::new(functions),
+            functions: functions.into_batch(),
             declarations: object::Batch::new(declarations),
             outside: symbols,
             failures: Vec::new(),

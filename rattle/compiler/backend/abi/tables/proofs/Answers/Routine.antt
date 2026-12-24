@@ -31,6 +31,10 @@ pub routine-built_in_bytes-returns : goal.routine-built_in_bytes-returns-goal
 unfolding built_in_bytes
 routine-built_in_bytes-returns known = refl
 
+pub routine-frames-procedure_frame-requires : goal.routine-frames-procedure_frame-requires-goal
+unfolding listings
+routine-frames-procedure_frame-requires known = omega
+
 pub routine-group_0-returns : goal.routine-group_0-returns-goal
 unfolding listings number_of power_of_two
 routine-group_0-returns known = record { same = refl }
@@ -127,6 +131,10 @@ routine-object-returns-clause-defines known =
 
 pub routine-procedure-routine-requires : goal.routine-procedure-routine-requires-goal
 routine-procedure-routine-requires known =
+    listing_is_labeled known.args.index _ known.requires known.listing.ensures.value
+
+pub routine-procedure_frame-framed-requires : goal.routine-procedure_frame-framed-requires-goal
+routine-procedure_frame-framed-requires known =
     listing_is_labeled known.args.index _ known.requires known.listing.ensures.value
 
 pub routine-procedures-procedure-requires : goal.routine-procedures-procedure-requires-goal

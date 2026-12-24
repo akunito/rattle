@@ -36,6 +36,26 @@ use layout::{Kind, Layouts, ShapeId};
 use limits::MAX_OFFSET;
 use mir::{Format, Function, Generics, IntTy, List, Local, TermIndex, Ty};
 use std::marker::Model;
+use unwind::{Action, Step};
+
+/// How every frame here is opened, a function's and a thunk's: `rbp` is saved, and then holds `rsp`.
+/// The offsets are those of the three instructions that both `open_frame`s start with.
+pub fn opened() -> unwind::Frame {
+    let mut steps = Vec::with_capacity(3);
+    steps.push(Step {
+        end: 5,
+        action: Action::Lower(8),
+    });
+    steps.push(Step {
+        end: 9,
+        action: Action::Save(5, 0),
+    });
+    steps.push(Step {
+        end: 13,
+        action: Action::SetBase,
+    });
+    unwind::Frame::Stated(steps)
+}
 
 pub const TABLES: Address = Address {
     base: Register::Rbp,
