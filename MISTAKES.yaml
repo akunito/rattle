@@ -321,6 +321,9 @@ enforcement:
   - test:.github/scripts/test_ci_slots.py::test_the_alarm_is_one_issue_that_opens_and_closes
   - test:.github/scripts/test_ci_slots.py::test_the_sweep_pumps_and_watches_from_main
   - test:.github/scripts/test_ci_slots.py::test_the_report_is_written_daily_from_main
+  sweep-cancelled-runs-that-held-machines:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_that_holds_a_machine_ends_only_for_a_contributor_who_waits
+  - test:.github/scripts/test_ci_slots.py::test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits
   sweep-waits-in-the-queue-it-sweeps:
   - test:.github/scripts/test_ci_queue.py::test_every_rule_names_a_test_that_exists
   - test:.github/scripts/test_ci_queue.py::test_every_limit_is_read_by_the_collector
@@ -702,6 +705,10 @@ lessons:
     cause: The merge bot stopped merging for hours while green pull requests waited, and nothing said so; the only sign was contributors asking
     prevention: The sweep opens one issue titled Merging has stalled when a pull request the gate would merge has waited stall_hours with no merge, updates it instead of opening more and closes it at the next merge; ci-report.yml keeps one issue that shows daily who and what used the machines
     guards: [.github/scripts/test_ci_slots.py alarm and report tests and their planted bugs in ci_controls.py, ci_slots.py watch in .github/workflows/ci-sweep.yml, .github/workflows/ci-report.yml daily]
+  sweep-cancelled-runs-that-held-machines:
+    cause: 'The sweep cancelled every run beyond a pusher''s share, also when nobody waited for a machine, so one pull request''s test run was cancelled twice after 12 and 5 minutes of work (24 Dec 2026); it also counted a run that only waits for a Mac, which the admit step leaves out, so the sweep could cancel what admit had just let in'
+    prevention: 'A run beyond the share that holds a machine is cancelled only while a person who is not a maintainer waits for one; admit and the sweep count the same runs'
+    guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
   sweep-waits-in-the-queue-it-sweeps:
     cause: The only sweep ran as an Actions job, so when 110 runs piled up it waited in the same queue it was meant to clear, and core maintainers could not merge for hours while the owner cleared runs by hand (21 Dec 2026); code scanning's default-setup runs needed a force-cancel the sweep never gave them
     prevention: 'GC.yaml is the policy, one rule per thing collected, each with a test; ci_queue.py is the one collector and reads its limits from GC.yaml; any core maintainer''s desktop runs the same collector every five minutes (tools/gc/gc.py install: launchd, systemd or Task Scheduler) with a fine-grained token limited to the repository''s Actions, so the sweep never needs a free runner and never rests on one machine'

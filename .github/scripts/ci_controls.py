@@ -330,10 +330,19 @@ CONTROLS = [
      "test_ci_slots", "test_people_who_are_not_maintainers_go_first"),
     # A run over its pusher's share is cancelled only past the whole budget.
     (S, 'if seen[pusher(run)] > limits["author_runs"] and', 'if seen[pusher(run)] > limits["slots"] and',
-     "test_ci_slots", "test_a_pusher_over_their_share_is_cancelled"),
+     "test_ci_slots", ("test_a_pusher_over_their_share_is_cancelled",
+                       "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
+    # The sweep cancels a run that holds machines though no contributor waits for one.
+    (S, 'if not holds_a_machine(jobs_of(r["id"])) or contributor_waits(pusher(r))', 'if True',
+     "test_ci_slots", ("test_a_run_that_holds_a_machine_ends_only_for_a_contributor_who_waits",
+                       "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
+    # A run that only waits for a Mac lets the next one in, and the sweep then cancels that one.
+    (S, 'over = over_share(going, now, limits)', 'over = over_share(tests, now, limits)',
+     "test_ci_slots", "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits"),
     # A run that has only a Mac to wait for keeps a slot while GitHub has no Mac.
     (S, 'return bool(left) and all(', 'return False and all(',
-     "test_ci_slots", "test_runs_that_only_wait_for_a_mac_take_no_slot"),
+     "test_ci_slots", ("test_runs_that_only_wait_for_a_mac_take_no_slot",
+                       "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
     # A cancelled job beside a failed one makes the pump start failed tests again, for ever.
     (S, 'return "no-machine" if cancelled and not failed else "real"', 'return "no-machine" if cancelled else "real"',
      "test_ci_slots", "test_a_run_that_waits_is_told_from_one_that_failed"),
