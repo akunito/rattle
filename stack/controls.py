@@ -2775,10 +2775,10 @@ CONTROLS = [
     # google-storage: who gets the token, what a name can reach, and what arrives.
     # google-storage: what an account signs, for whom, and what is said when it is refused.
     ("telemetry", "telemetry/src/lib.rs",
-     "!url.secure && !here", "!url.secure && url.host.is_empty() && !here",
+     "if !url.is_private() {", "if !url.is_private() && url.host.is_empty() {",
      "only_https_leaves_this_machine"),
     ("telemetry", "telemetry/src/lib.rs",
-     "url.host == \"localhost\"", "url.host.starts_with(\"localhost\")",
+     "if !url.is_private() {", "if !url.is_private() && !url.host.starts_with(\"localhost\") {",
      "only_https_leaves_this_machine"),
     ("telemetry", "telemetry/src/lib.rs",
      "url.secure && settings.roots.is_none()", "url.host.is_empty()",
