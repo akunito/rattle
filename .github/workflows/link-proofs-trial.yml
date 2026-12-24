@@ -14,6 +14,8 @@ jobs:
       matrix:
         target:
           - //compiler/resolve:resolve_test
+          - //compiler/backend/abi/ffi/foreign:foreign_test
+          - //compiler/cli/link_windows
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,5 +32,73 @@ jobs:
         run: |
           test -x build/rattle
           free -g
-          bazel test --local_resources=memory="HOST_RAM*.8" --jobs=2 --test_timeout=20000 --show_timestamps --color=no --curses=no ${{ matrix.target }} 2>&1 | grep -v '^Loading\|^Analyzing' | tail -n 400
+          bazel ${{ matrix.target == '//compiler/cli/link_windows' && 'build' || 'test' }} --local_resources=memory="HOST_RAM*.8" --jobs=2 ${{ matrix.target != '//compiler/cli/link_windows' && '--test_timeout=20000' || '' }} --show_timestamps --color=no --curses=no ${{ matrix.target }} 2>&1 | grep -v '^Loading\|^Analyzing' | tail -n 400
           exit ${PIPESTATUS[0]}
+  errors:
+    name: the errors, from a compiler built from this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - run: |
+          cd antt
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/rattle
+          key: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
+          restore-keys: compiler-${{ runner.os }}-
+      - name: Build the compiler
+        working-directory: rattle
+        shell: bash
+        run: |
+          set -euo pipefail
+          source bootstrap/steps.sh
+          export ANTT_CACHE_DIR=$PWD/build/antt-cache
+          mkdir -p build/one build/lw build/lib build/win
+          build_antt --config profile.release.lto=false --config profile.release.codegen-units=16
+          generate_sources
+          given=$PWD/build/rattle
+          compile "$given" build/one compiler/cli/bootstrap
+          link "$given" build/one bootstrap
+          compile "$given" build/lw compiler/cli/link_windows
+          link "$given" build/lw link_windows
+      - name: Compare the errors
+        working-directory: rattle
+        shell: bash
+        run: |
+          set -uo pipefail
+          source bootstrap/steps.sh
+          new=$PWD/build/one/bootstrap lib=$PWD/build/lib
+          for crate in $(crates library/std) tests/language/linked/low; do
+            source_step "$new" "$lib" "$crate" interface && source_step "$new" "$lib" "$crate" codegen-interface || exit 1
+          done
+          options=(); for name in core std low; do options+=(--interface "$lib/$name.interface" --codegen-interface "$lib/$name.codegen-interface"); done
+          bad=0
+          cd tests/errors/foreign
+          for source in *.rt *.rs; do
+            "$new" object --baseline --crate-name app --output /dev/null "${options[@]}" "$source" 2> "$RUNNER_TEMP/errors"
+            code=$?
+            if [ $code = 1 ] && diff -u "${source%.*}.stderr" "$RUNNER_TEMP/errors"; then echo "ok $source"; else echo "BAD $source (exit $code)"; bad=1; fi
+          done
+          exit $bad
+      - name: The Windows programs
+        if: "!cancelled()"
+        working-directory: rattle
+        shell: bash
+        run: |
+          set -euo pipefail
+          source bootstrap/steps.sh
+          (
+            step() {
+              "$1" "$4" --target x86_64-windows --library-crates core,os,access,heap,global,alloc,std \
+                --crate-name "$(name "$3")" --output "$2/$(name "$3").$4" "${@:5}"
+            }
+            export TARGET=x86_64-windows
+            compile "$PWD/build/one/bootstrap" "$PWD/build/win" library/std
+          )
+          bash tests/windows/imports/build.sh build/one/bootstrap build/win build/out build/lw/link_windows
