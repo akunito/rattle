@@ -450,10 +450,12 @@ def check_interpreter(builder, built, test, scratch):
                            *map(str, files)], 300, cwd=RATTLE)
     except subprocess.TimeoutExpired:
         raise Failure("the interpreter ran for 300 seconds")
-    if run.returncode:
+    status = given.get("status", 0)
+    is_stopped = status in (132, 133)
+    if run.returncode != is_stopped:
         raise Failure(f"the interpreter ended with {run.returncode}: {shown(run.stderr)}")
-    outcome, status = (scratch / "outcome").read_text().partition("\n")[0], given.get("status", 0)
-    if not (outcome.startswith("aborted") if status in (132, 133) else outcome == f"returned {status}"):
+    outcome = (scratch / "outcome").read_text().partition("\n")[0]
+    if not (outcome.startswith("aborted") if is_stopped else outcome == f"returned {status}"):
         raise Failure(f"the interpreter says {outcome!r}, not status {status}")
     expected = path_of(absolute(given["output"], built.crate.package)).read_bytes() if given.get("output") else b""
     if run.stdout != expected:
