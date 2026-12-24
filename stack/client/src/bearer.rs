@@ -5,7 +5,7 @@
 //! token is asked for when it is needed, sent in a header, and replaced once
 //! when the service says that it has ended.
 //!
-//! Owns: `Bearer`, which holds the token, and `in_the_open`.
+//! Owns: `Bearer`, which holds the token.
 //! Never absorbs: where a token comes from (a sign-in, a renewal), and what an
 //! answer means.
 //! The properties it keeps, tested in `bearer/tests.rs`: the token goes over
@@ -15,10 +15,8 @@
 //! refresh token that works once is used once.
 
 use crate::request::Request;
-use crate::url::Url;
 use crate::{send, Options, Response};
 use std::fmt;
-use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard};
 
 type Source = Box<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
@@ -46,12 +44,6 @@ impl fmt::Debug for Bearer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Bearer(hidden)")
     }
-}
-
-/// Whether what is sent to `url` can be read on the way.
-pub fn in_the_open(url: &Url) -> bool {
-    let here = url.host == "localhost" || url.host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback());
-    !url.secure && !here
 }
 
 impl Bearer {
@@ -86,7 +78,7 @@ impl Bearer {
     /// Sends `request` with the token and gives the answer, whatever its status.
     /// A 401 means that the service refused a new token too.
     pub fn send(&self, request: &Request, options: &Options) -> Result<Response, Error> {
-        if in_the_open(request.url()) {
+        if !request.url().is_private() {
             return Err(Error::InTheOpen);
         }
         let with = |token: &str| {
