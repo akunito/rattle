@@ -41,7 +41,7 @@ def compile_library(compiler, directory):
             flags += ["--interface", directory / f"{dep}.rti",
                       "--codegen-interface", directory / f"{dep}.rtc"]
         for step, suffix in (("interface", "rti"), ("bodies", "rtb")):
-            args = [compiler, step, *flags, "--output", directory / f"{name}.{suffix}"]
+            args = [compiler, step, "--target", "arm64-macos", *flags, "--output", directory / f"{name}.{suffix}"]
             if step == "interface":
                 args += ["--codegen-output", directory / f"{name}.rtc"]
             subprocess.run([*args, LIB / name / "src/lib.rt"], check=True,

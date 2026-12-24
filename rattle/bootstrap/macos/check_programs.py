@@ -352,7 +352,7 @@ class Builder:
             if output.exists():
                 return
             library = [built.crate.name] if is_library(built.crate) else []
-            words = [step, "--crate-name", built.crate.name, "--threads", self.threads, *crate_words(built.crate, library, built.is_tested), *options]
+            words = [step, "--target", "arm64-macos", "--crate-name", built.crate.name, "--threads", self.threads, *crate_words(built.crate, library, built.is_tested), *options]
             for dep in built.direct:
                 words += ["--interface", f"{dep.stem}.rti"]
                 if step in ("interface", "bodies", "test-list") or built.crate.attributes.get("const_eval"):

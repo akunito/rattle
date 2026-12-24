@@ -23,6 +23,8 @@ mod locations;
 #[cfg(test)]
 mod macro_modules;
 #[cfg(test)]
+mod macos_files;
+#[cfg(test)]
 mod paths;
 #[cfg(test)]
 mod statics;

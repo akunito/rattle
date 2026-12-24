@@ -24,6 +24,7 @@ use crate::codegen_interface::Exported;
 use crate::error::{Diagnostic, Error, Failure};
 use crate::imports::imports;
 use crate::macros::Placer;
+use crate::modules::System;
 use crate::passes::check_built_ins;
 use crate::passes::frames::check_frames;
 use crate::passes::markers::{export_markers, refute_assumed};
@@ -42,10 +43,9 @@ pub type Errors = Vec<Diagnostic>;
 
 /// The target that the session builds for: Linux unless `--target x86_64-windows` was given.
 fn target_of(session: &Session) -> BuildTarget {
-    if session.is_windows {
-        BuildTarget::X64Windows
-    } else {
-        BuildTarget::X64Linux
+    match session.system {
+        System::Windows => BuildTarget::X64Windows,
+        System::Linux | System::Macos => BuildTarget::X64Linux,
     }
 }
 

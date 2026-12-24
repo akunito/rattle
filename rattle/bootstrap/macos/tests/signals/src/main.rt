@@ -1,0 +1,58 @@
+#![targets("x86_64-linux")]
+
+//! Signals through a kernel queue. The exit code is 42, or the number of the first check that failed.
+
+use std::os::fd::AsRawFd;
+use std::os::linux;
+use std::signal::{Signal, Signals};
+use std::thread;
+
+// Functions of `libSystem`.
+unsafe extern "C" {
+    safe fn getpid() -> i32;
+    safe fn kill(process: i32, number: i32) -> i32;
+}
+
+/// Sends macOS's number of a signal to this process.
+fn send(number: i32) -> bool {
+    kill(getpid(), number) == 0
+}
+
+#[unconfined]
+fn check() -> u8 {
+    let asked = [Signal::User1, Signal::User2, Signal::Terminate, Signal::Hangup];
+    let Ok(first) = Signals::new(&asked) else { return 1; };
+    let Ok(second) = Signals::new(&[Signal::User1, Signal::WindowChange]) else { return 2; };
+
+    // Each of these would kill the process if it were not ignored. The numbers stay Linux's.
+    if !send(30) { return 3; }
+    if !matches!(first.wait(), Ok(Signal::User1)) { return 4; }
+    if !matches!(second.wait(), Ok(Signal::User1)) { return 5; }
+    if !send(31) || !matches!(first.wait(), Ok(Signal::User2)) { return 6; }
+    if Signal::User1.number() != 10 || Signal::User2.number() != 12 { return 7; }
+
+    // One that comes while nobody waits is kept.
+    if !send(1) || !send(28) { return 8; }
+    if !matches!(first.wait(), Ok(Signal::Hangup)) { return 9; }
+    if !matches!(second.wait(), Ok(Signal::WindowChange)) { return 10; }
+
+    // A program that this one executes does not get the queue.
+    if linux::fcntl_getfd(first.as_raw_fd() as u32, 1) != 1 { return 11; }
+
+    // It stays ignored after the queue is closed.
+    if first.close().is_err() || !send(15) { return 12; }
+
+    // A thread sends it while this one sleeps.
+    thread::spawn_detached(|| {
+        thread::sleep(std::time::Duration::from_millis(50));
+        send(30);
+    });
+    if !matches!(second.wait(), Ok(Signal::User1)) { return 13; }
+    if Signals::new(&[Signal::Quit]).is_ok() { return 14; }
+    42
+}
+
+#[unconfined]
+fn main() -> u8 {
+    check()
+}

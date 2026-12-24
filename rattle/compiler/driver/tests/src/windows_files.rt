@@ -3,7 +3,7 @@
 
 //! For Windows, a file `NAME.windows.rt` stands in for `NAME.rt`. For Linux it is not read.
 
-use driver::{LoadError, Session};
+use driver::{LoadError, Session, System};
 use engine::Mode;
 use files::Memory;
 use limits::{CompilationConfig, EffortConfig};
@@ -14,7 +14,7 @@ const ROOT: &str = "src/lib.rt";
 fn open(is_windows: bool) -> Session {
     let (limits, effort) = (CompilationConfig::default(), EffortConfig::default());
     let mut session = Session::new(Mode::OneShot, "app", limits, effort, Vec::new(), &[]);
-    session.set_windows(is_windows);
+    session.set_system(if is_windows { System::Windows } else { System::Linux });
     session
 }
 

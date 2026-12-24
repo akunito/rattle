@@ -1,0 +1,82 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! For macOS, a file `NAME.macos.rt` stands in for `NAME.rt`, by the rule of `windows_files.rt`.
+
+use driver::{LoadError, Session, System};
+use engine::Mode;
+use files::Memory;
+use limits::{CompilationConfig, EffortConfig};
+use pool::Pool;
+
+const ROOT: &str = "src/lib.rt";
+
+fn open(system: System) -> Session {
+    let (limits, effort) = (CompilationConfig::default(), EffortConfig::default());
+    let mut session = Session::new(Mode::OneShot, "app", limits, effort, Vec::new(), &[]);
+    session.set_system(system);
+    session
+}
+
+fn memory(files: &[(&str, &str)]) -> Memory {
+    let mut memory = Memory::new();
+    for (path, text) in files {
+        memory.insert(path, text.as_bytes().to_vec());
+    }
+    memory
+}
+
+/// The path of each module's file, in the order of loading.
+fn paths(files: &[(&str, &str)], system: System) -> Result<Vec<String>, (String, LoadError)> {
+    let mut session = open(system);
+    session.load(&memory(files), ROOT, &Pool::new(1))?;
+    Ok(session.modules().iter().map(|it| String::from(it.path())).collect())
+}
+
+fn paths_of(files: &[(&str, &str)], system: System) -> Vec<String> {
+    paths(files, system).expect("it loads")
+}
+
+#[test]
+fn each_system_has_its_own_file() {
+    let files = [(ROOT, "mod a;"), ("src/a.rt", ""), ("src/a.macos.rt", ""), ("src/a.windows.rt", "")];
+    assert_eq!(paths_of(&files, System::Linux), ["src/lib.rt", "src/a.rt"]);
+    assert_eq!(paths_of(&files, System::Macos), ["src/lib.rt", "src/a.macos.rt"]);
+    assert_eq!(paths_of(&files, System::Windows), ["src/lib.rt", "src/a.windows.rt"]);
+}
+
+#[test]
+fn the_file_of_another_system_is_not_read() {
+    let windows = [(ROOT, "mod a;"), ("src/a.rt", ""), ("src/a.windows.rt", "")];
+    assert_eq!(paths_of(&windows, System::Macos), ["src/lib.rt", "src/a.rt"]);
+    let macos = [(ROOT, "mod a;"), ("src/a.rt", ""), ("src/a.macos.rt", "")];
+    assert_eq!(paths_of(&macos, System::Windows), ["src/lib.rt", "src/a.rt"]);
+    assert_eq!(paths_of(&macos, System::Linux), ["src/lib.rt", "src/a.rt"]);
+}
+
+#[test]
+fn a_module_has_one_file() {
+    let files = [(ROOT, "mod a;"), ("src/a.macos.rt", ""), ("src/a.rs", "")];
+    let (path, error) = paths(&files, System::Macos).expect_err("there are two");
+    assert_eq!((path.as_str(), format!("{error:?}")), ("src/a.macos.rt", String::from("TwoFiles")));
+    assert_eq!(paths_of(&files, System::Linux), ["src/lib.rt", "src/a.rs"]);
+}
+
+#[test]
+fn a_twin_that_comes_is_noticed() {
+    let mut files = memory(&[(ROOT, "mod a;"), ("src/a.rt", "")]);
+    let mut session = open(System::Macos);
+    assert!(session.load(&files, ROOT, &Pool::new(1)).is_ok());
+    files.insert("src/a.windows.rt", Vec::new());
+    assert!(session.is_in_place(&files, 1));
+    files.insert("src/a.macos.rt", Vec::new());
+    assert!(!session.is_in_place(&files, 1));
+}
+
+#[test]
+fn only_the_files_differ() {
+    // A crate for macOS is laid out as one for Linux, so the same files give the same crate.
+    let files = [(ROOT, "mod a; pub fn f() -> usize { a::v() }"), ("src/a.rt", "pub fn v() -> usize { 1 }")];
+    let linux = crate::edits::build(&mut open(System::Linux), &memory(&files)).expect("it compiles");
+    assert_eq!(crate::edits::build(&mut open(System::Macos), &memory(&files)).expect("it compiles"), linux);
+}

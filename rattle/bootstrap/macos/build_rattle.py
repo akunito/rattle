@@ -82,6 +82,7 @@ def compile_graph(
     out_dir: Path,
     jobs: int = 8,
     skip_existing: bool = False,
+    options: tuple[str, ...] = (),
 ) -> list[str]:
     """Compile interface, codegen-interface, and mir for `target_crate` and all its deps."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -108,7 +109,7 @@ def compile_graph(
                 out_dir,
                 c,
                 "interface",
-                ["--codegen-output", str(ciface), root_map[c]],
+                [*options, "--codegen-output", str(ciface), root_map[c]],
                 dep_map[c],
             )
             return c
@@ -118,7 +119,7 @@ def compile_graph(
             mir_file = out_dir / f"{cname}.mir"
             if skip_existing and mir_file.exists():
                 return c
-            run_step(compiler, out_dir, c, "mir", [root_map[c]], dep_map[c])
+            run_step(compiler, out_dir, c, "mir", [*options, root_map[c]], dep_map[c])
             return c
 
         wave = 0
@@ -318,7 +319,8 @@ def sha256_file(p: Path) -> str:
 
 def compile_rattle(compiler: Path, stage_dir: Path, jobs: int, skip_existing: bool = False) -> tuple[Path, Path]:
     """Build `rattle` for macOS, and the Rust source of the library that it loads. Any host can do this."""
-    crates = compile_graph(compiler, "compiler/cli/rattle", stage_dir, jobs=jobs, skip_existing=skip_existing)
+    crates = compile_graph(compiler, "compiler/cli/rattle", stage_dir, jobs=jobs, skip_existing=skip_existing,
+                           options=("--target", "arm64-macos"))
 
     # Generate antt.shims from compiler/antt
     antt_deps = gs.deps_of("compiler/antt")

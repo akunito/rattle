@@ -1,0 +1,231 @@
+// Copyright 2026 Anthropic PBC
+// Modified by the Open Rattle contributors, 2026.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Receiving signals, on macOS (the twin of `signal.rt`, chosen for the target `arm64-macos`). No handler runs: a
+//! signal waits until the program reads it.
+//!
+//! macOS has no `signalfd`. Here a kernel queue (`kqueue`) watches the signals. It also records one that the process
+//! ignores, so `new` ignores each signal once the queue watches it, and none kills the process any more.
+//!
+//! What differs from `signal.rt`:
+//!
+//! - The signals are ignored, where Linux blocks them. Both last for good, even after the `Signals` is dropped, and
+//!   both pass to a program that this process executes.
+//! - Two `Signals` that ask for the same signal each get it. On Linux one of them takes it.
+//! - A signal that is sent to a single thread is read like any other.
+//! - `Signal::number` and `from_number` still give Linux's numbers, so that a program may print and compare them as it
+//!   does there. macOS has other ones for `User1` (30) and `User2` (31).
+//! - The clauses about the log of system calls are gone: these are no calls of Linux, and nothing proves anything for
+//!   macOS. The clauses of `number` and `from_number` hold as they are.
+//!
+//! `new` fails after a thread has started, as on Linux, though the queue has no need of it: a program that works here
+//! then works there.
+
+use core::mem::ManuallyDrop;
+use core::ptr;
+use crate::fmt::Debug;
+use crate::io::{self, Error, ErrorKind, message};
+use crate::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
+use crate::os::linux;
+use crate::thread;
+
+const EVFILT_SIGNAL: i16 = -6;
+const EV_ADD: u16 = 1;
+const SIG_IGN: usize = 1;
+const SIG_ERR: usize = usize::MAX;
+/// Linux's number, which the ARM64 backend maps.
+const FD_CLOEXEC: u32 = 1;
+
+/// `struct kevent` of `sys/event.h`.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Event {
+    ident: usize,
+    filter: i16,
+    flags: u16,
+    fflags: u32,
+    data: isize,
+    udata: usize,
+}
+
+// Functions of `libSystem`, which every program for macOS loads.
+unsafe extern "C" {
+    safe fn kqueue() -> i32;
+
+    /// Reads `changed` events at `changes`, and writes at most `room` to `events`. With no `timeout` it waits for one.
+    #[unconfined]
+    fn kevent(
+        queue: i32,
+        changes: *const Event,
+        changed: i32,
+        events: *mut Event,
+        room: i32,
+        timeout: *const u8,
+    ) -> i32;
+
+    /// Takes the address of a handler, or `SIG_IGN`, and gives the earlier one, or `SIG_ERR`.
+    fn signal(number: i32, handler: usize) -> usize;
+
+    /// Where the calling thread's `errno` is.
+    safe fn __error() -> *mut i32;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Signal {
+    /// `SIGHUP`
+    Hangup,
+    /// `SIGINT`
+    Interrupt,
+    /// `SIGQUIT`
+    Quit,
+    /// `SIGUSR1`
+    User1,
+    /// `SIGUSR2`
+    User2,
+    /// `SIGTERM`
+    Terminate,
+    /// `SIGWINCH`
+    WindowChange,
+}
+
+impl Signal {
+    pub fn number(self) -> u32
+        ensures value { result ≡ specs.signals.number self }
+        ensures range { 1 ≤ result × result ≤ 32 }
+    {
+        match self {
+            Signal::Hangup => 1,
+            Signal::Interrupt => 2,
+            Signal::Quit => 3,
+            Signal::User1 => 10,
+            Signal::User2 => 12,
+            Signal::Terminate => 15,
+            Signal::WindowChange => 28,
+        }
+    }
+
+    pub fn from_number(number: u32) -> Option<Signal>
+        ensures { (it : _) → (result ≡ Some it) ↔ (specs.signals.number it ≡ number) }
+    {
+        match number {
+            1 => Some(Signal::Hangup),
+            2 => Some(Signal::Interrupt),
+            3 => Some(Signal::Quit),
+            10 => Some(Signal::User1),
+            12 => Some(Signal::User2),
+            15 => Some(Signal::Terminate),
+            28 => Some(Signal::WindowChange),
+            _ => None,
+        }
+    }
+}
+
+/// A subscription to some signals. Its descriptor, a kernel queue, is ready to read while one of them waits.
+#[derive(Drop)]
+pub struct Signals(OwnedFd);
+
+impl Signals {
+    /// The signals stay ignored for good, even after the result is dropped. One that was ignored before, as under
+    /// `nohup`, now arrives too.
+    ///
+    /// It fails once the program has tried to start a thread.
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    pub fn new(signals: &[Signal]) -> io::Result<Signals> {
+        if thread::has_spawned() {
+            return Err(Error::with_message(message!(Unsupported, "a thread was started before subscribing")));
+        }
+
+        let queue = kqueue();
+        if queue < 0 {
+            return Err(last_error());
+        }
+        // From here on, an error closes it.
+        let kept = Signals(OwnedFd { descriptor: queue as u32 });
+        io::described(io::decode(linux::fcntl_setfd(queue as u32, 2, FD_CLOEXEC)))?;
+        for signal in signals {
+            let number = number_on_macos(*signal);
+            let change = event_of(number as usize, EV_ADD);
+            if unsafe { kevent(queue, &raw const change, 1, ptr::null_mut(), 0, ptr::null()) } < 0 {
+                return Err(last_error());
+            }
+            // The queue watches it already, so none is lost in between.
+            if unsafe { self::signal(number, SIG_IGN) } == SIG_ERR {
+                return Err(last_error());
+            }
+        }
+        Ok(kept)
+    }
+
+    /// Waits for one of the signals, and takes it. One that is sent again before it is taken may come only once.
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    pub fn wait(&self) -> io::Result<Signal> {
+        let mut event = event_of(0, 0);
+        loop {
+            let queue = self.0.descriptor as i32;
+            if unsafe { kevent(queue, ptr::null(), 0, &raw mut event, 1, ptr::null()) } == 1 {
+                return signal_on_macos(event.ident).ok_or(Error::from(ErrorKind::InvalidData));
+            }
+            last_error().unless_interrupted()?;
+        }
+    }
+
+    /// Unlike a drop, this reports a failure. The descriptor is closed either way.
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    pub fn close(self) -> io::Result<usize> {
+        let kept = ManuallyDrop::new(self);
+        io::described(io::decode(unsafe { linux::close(kept.0.descriptor) }))
+    }
+}
+
+impl AsFd for Signals {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
+impl AsRawFd for Signals {
+    fn as_raw_fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+}
+
+fn event_of(ident: usize, flags: u16) -> Event {
+    Event { ident, filter: EVFILT_SIGNAL, flags, fflags: 0, data: 0, udata: 0 }
+}
+
+fn number_on_macos(signal: Signal) -> i32 {
+    match signal {
+        Signal::Hangup => 1,
+        Signal::Interrupt => 2,
+        Signal::Quit => 3,
+        Signal::User1 => 30,
+        Signal::User2 => 31,
+        Signal::Terminate => 15,
+        Signal::WindowChange => 28,
+    }
+}
+
+fn signal_on_macos(number: usize) -> Option<Signal> {
+    match number {
+        1 => Some(Signal::Hangup),
+        2 => Some(Signal::Interrupt),
+        3 => Some(Signal::Quit),
+        30 => Some(Signal::User1),
+        31 => Some(Signal::User2),
+        15 => Some(Signal::Terminate),
+        28 => Some(Signal::WindowChange),
+        _ => None,
+    }
+}
+
+/// The error of the call that just failed. Those that these calls give are below 35, where macOS has Linux's numbers.
+fn last_error() -> Error {
+    Error::from_raw_os_error(unsafe { *__error() })
+}

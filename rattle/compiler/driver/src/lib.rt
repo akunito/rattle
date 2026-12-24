@@ -46,7 +46,7 @@ pub use error::{Diagnostic, Error, LackingField, Rule, Stop};
 pub use expansion::Configuration;
 pub use field_order::Misfit;
 pub use imports::Loaded;
-pub use modules::{Change, LoadError, Module};
+pub use modules::{Change, LoadError, Module, System};
 pub use query::Key;
 pub use scratch::Scratches;
 pub use session::Session;

@@ -108,12 +108,12 @@ Rattle's runtime names 309 Linux system calls ([`calls.rt`](../../compiler/backe
 
 So a program that uses one of these parts of `std` isn't built for a Mac yet:
 
-* **Processes and signals**: `std::process::Command`, which needs `fork`, `execve` and `wait4`, and `std::signal`, which needs signal descriptors.
+* **Processes**: `std::process::Command`, which needs `fork`, `execve` and `wait4`.
 * **`std::os::linux`**: calls that only Linux has or that aren't translated yet, such as `io_uring`, `epoll`, `inotify`, extended attributes, record locks, and mapping a file into memory.
 
 `std::env::current_exe` is built, but fails when it runs: it reads `/proc/self/exe`, which a Mac doesn't have.
 
-The mappings in `darwin.rt` and [`darwin_runtime.rt`](../../compiler/backend/arm64/src/darwin_runtime.rt) are machine code written by hand. New support for macOS goes into files `NAME.macos.rt` of `std`, which are Rattle code that calls `libSystem` as foreign functions, as `NAME.windows.rt` files do for Windows. **Follow-up: move the older mappings into such files**, so that only the calls that every program needs stay in the backend.
+The mappings in `darwin.rt` and [`darwin_runtime.rt`](../../compiler/backend/arm64/src/darwin_runtime.rt) are machine code written by hand. New support for macOS goes into files `NAME.macos.rt` of `std`, which are Rattle code that calls `libSystem` as foreign functions, as `NAME.windows.rt` files do for Windows. The first is [`signal.macos.rt`](../../library/std/src/signal.macos.rt), which asks a `kqueue` for signals, since macOS has no signal descriptors. **Follow-up: move the older mappings into such files**, so that only the calls that every program needs stay in the backend.
 
 ### Copies of code, and their limits
 
