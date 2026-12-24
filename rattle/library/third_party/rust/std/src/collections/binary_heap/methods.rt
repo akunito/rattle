@@ -39,10 +39,23 @@ impl<T: Ord> BinaryHeap<T> {
         self.elements.try_reserve(additional)
     }
 
+    pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), AllocError>
+        ensures keeps { self.new ≡ self.old }
+        ensures fits { result ≡ Ok tt → 2 * (length self.old + additional) < 2 ^ usize_bits }
+    {
+        self.elements.try_reserve_exact(additional)
+    }
+
     pub fn shrink_to_fit(&mut self)
         ensures { self.new ≡ self.old }
     {
         self.elements.shrink_to_fit();
+    }
+
+    pub fn shrink_to(&mut self, capacity: usize)
+        ensures { self.new ≡ self.old }
+    {
+        self.elements.shrink_to(capacity);
     }
 
     pub fn as_slice(&self) -> &[T]

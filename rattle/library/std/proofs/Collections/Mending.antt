@@ -166,7 +166,7 @@ collections-binary_heap-mend_from-loop-place-preserved g known =
     (Perm.trans step.contents so_far, grind,
       λ heap. subst front (sym known.place.is) (step.order (order heap)))
 
-either_first : {A : Type 0} (a b : List A) → Perm (a ++ b) (b ++ a)
+pub either_first : {A : Type 0} (a b : List A) → Perm (a ++ b) (b ++ a)
 either_first [] b = subst (Perm b) (sym (append-nil b)) Perm.rfl
 either_first (x ∷ rest) b =
     Perm.trans (Perm.cons x (either_first rest b)) (Perm.symm (perm_middle b rest))

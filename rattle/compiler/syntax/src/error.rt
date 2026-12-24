@@ -46,7 +46,6 @@ pub enum Feature {
     Keyword,
     /// `r#` before a word that needs none, or that can't be a name.
     RawName,
-    Union,
 }
 
 impl Error {
@@ -69,9 +68,6 @@ impl Error {
 
             (_, DotDot) if rest.starts_with(b"...") => Feature::Ellipsis,
             (_, Dot) if before.ends_with(b"..") => Feature::Ellipsis,
-            (Error::Expected(_), TokenKind::Identifier) if ends_with_union(before) =>
-                Feature::Union,
-            (Error::ExpectedItem, _) if rest.starts_with(b"union ") => Feature::Union,
             (_, TokenKind::Pound) if before.ends_with(b"r") => Feature::RawName,
 
             _ => return self,
@@ -86,14 +82,5 @@ impl Error {
                 | Error::ExpectedPattern
                 | Error::ExpectedType
         )
-    }
-}
-
-fn ends_with_union(text: &[u8]) -> bool {
-    match text.strip_suffix(b"union") {
-        Some([.., last]) => last.is_ascii_whitespace()
-            || matches!(*last, b'{' | b'}' | b';' | b']'),
-        Some([]) => true,
-        None => false,
     }
 }

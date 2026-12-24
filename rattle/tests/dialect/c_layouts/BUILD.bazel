@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+# `rustc` made the output.
+program_test(
+    name = "c_layouts",
+    output = "expected.txt",
+    deps = ["//library/std"],
+)

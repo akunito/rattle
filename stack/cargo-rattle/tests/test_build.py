@@ -612,7 +612,7 @@ class Build(Base):
         code, _, err = self.run_in(self.tmp, "build", "--compiler", str(self.compiler))
         self.assertEqual(code, 1)
         self.assertIn("could not find `Rattle.json`", err)
-        for text, words in (('{"workspace": {"members": []}}', "workspace root"),
+        for text, words in (('{"workspace": {"members": []}}', "has no member"),
                             ('{"packages": {}}', "no `crates`"),
                             ('{"name": "Bad", "version": "1", "crates": {"x": {}}}', "needs a `name`")):
             write(self.work / "m/Rattle.json", text)

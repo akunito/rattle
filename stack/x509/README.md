@@ -1,6 +1,6 @@
 # rattle-x509
 
-X.509 certificates ([RFC 5280](https://www.rfc-editor.org/rfc/rfc5280)) as pure code: a strict DER reader and a certificate parser, and a check of the chain that a server sends. Bytes in, values out. No input or output, no clock (the caller passes the time), no files (the caller passes the trust anchors). This is the certificate checking that a TLS client needs (`rfcs/0000-https.md` covers the server). The parser comes first because every later check reads what the parser gives it, and because it reads bytes that a stranger chose before anything has been checked.
+X.509 certificates ([RFC 5280](https://www.rfc-editor.org/rfc/rfc5280)) as pure code: a strict DER reader and a certificate parser, and a check of the chain that a server sends. Bytes in, values out. No input or output, no clock (the caller passes the time), no files (the caller passes the trust anchors). This is the certificate checking that a TLS client needs (`rfcs/0398-https.md` covers the server). The parser comes first because every later check reads what the parser gives it, and because it reads bytes that a stranger chose before anything has been checked.
 
 ## Read this first
 

@@ -55,6 +55,7 @@ use http2::hpack::Header;
 use http2::stream::State;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
+use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -162,8 +163,8 @@ impl Task {
 }
 
 /// Why a request was not taken.
-enum Bad {
-    /// Malformed (section 8.1.1): reset with PROTOCOL_ERROR.
+pub enum Bad {
+    /// Malformed (section 8.1.1): reset with PROTOCOL_ERROR (HTTP/3: H3_MESSAGE_ERROR).
     Malformed,
     /// Answered with this response.
     Answer(Response),
@@ -286,7 +287,7 @@ impl<S: Read + Write> Session<'_, S> {
         match event {
             Event::Request { stream, headers, end_stream } => {
                 self.active = Instant::now();
-                match request_of(headers) {
+                match request_of(headers.into_iter().map(|it| (it.name, it.value))) {
                     Err(Bad::Malformed) => self.conn.reset(stream, ErrorCode::PROTOCOL_ERROR),
                     Err(Bad::Answer(response)) => self.todo.push_back(Task::Send { stream, response, head: false, stop_body: !end_stream }),
                     Ok((_, declared)) if declared.is_some_and(|n| n > MAX_BODY) => {
@@ -348,7 +349,7 @@ impl<S: Read + Write> Session<'_, S> {
         match task {
             Task::Run { stream, request, body } => {
                 let head = request.method == "HEAD";
-                let response = self.call(&request, &body);
+                let response = answer_of(self.router, self.life.peer, &request, &body);
                 self.respond(stream, response, head)
             }
             Task::Send { stream, response, head, stop_body } => {
@@ -359,22 +360,6 @@ impl<S: Read + Write> Session<'_, S> {
                 Ok(())
             }
         }
-    }
-
-    /// The router and the handler, as `answer` in `lib.rs` has them:
-    /// `HEAD` is a `GET` whose body is not sent.
-    fn call(&self, request: &Request, body: &[u8]) -> Response {
-        let method = if request.method == "HEAD" { "GET" } else { request.method.as_str() };
-        let (found, params) = match self.router.find(method, &request.path) {
-            Found::Route(handler, params) => (handler, params),
-            Found::NotFound => return Response::text(404, "not found"),
-            Found::NotAllowed(methods) => {
-                let allow = methods.join(", ");
-                return Response::text(405, "method not allowed").header("Allow", &allow).expect("tokens");
-            }
-        };
-        let call = Call { request, params, body, peer: self.life.peer };
-        catch_unwind(AssertUnwindSafe(|| found(&call))).unwrap_or_else(|_| Response::text(500, "internal server error"))
     }
 
     /// Sends `response` on `stream`. A stream that the client has reset on
@@ -391,16 +376,7 @@ impl<S: Read + Write> Session<'_, S> {
             return self.respond(stream, Response::text(500, "internal server error"), head);
         }
         let mut fields = vec![Header::new(b":status", response.status.to_string().as_bytes())];
-        for (name, value) in response.headers() {
-            let name = name.to_ascii_lowercase();
-            if !CONNECTION_FIELDS.contains(&name.as_str()) {
-                fields.push(Header::new(name.as_bytes(), value.as_bytes()));
-            }
-        }
-        let length = if !response.has_body() { None } else if streamed { response.promised_length() } else { Some(response.body.len() as u64) };
-        if let Some(length) = length {
-            fields.push(Header::new(b"content-length", length.to_string().as_bytes()));
-        }
+        fields.extend(fields_of(&response).iter().map(|(name, value)| Header::new(name.as_bytes(), value.as_bytes())));
         let bodyless = !has_body || (!streamed && response.body.is_empty());
         match self.conn.send_headers(stream, &fields, bodyless) {
             Ok(()) => {}
@@ -479,16 +455,50 @@ impl<S: Read + Write> Session<'_, S> {
 /// Fields that HTTP/2 does not carry (section 8.2.2).
 const CONNECTION_FIELDS: [&str; 5] = ["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"];
 
+/// The router and the handler, as `answer` in `lib.rs` has them:
+/// `HEAD` is a `GET` whose body is not sent. For HTTP/3 too (`https::h3`).
+pub fn answer_of(router: &Router<Handler>, peer: Option<SocketAddr>, request: &Request, body: &[u8]) -> Response {
+    let method = if request.method == "HEAD" { "GET" } else { request.method.as_str() };
+    let (found, params) = match router.find(method, &request.path) {
+        Found::Route(handler, params) => (handler, params),
+        Found::NotFound => return Response::text(404, "not found"),
+        Found::NotAllowed(methods) => {
+            let allow = methods.join(", ");
+            return Response::text(405, "method not allowed").header("Allow", &allow).expect("tokens");
+        }
+    };
+    let call = Call { request, params, body, peer };
+    catch_unwind(AssertUnwindSafe(|| found(&call))).unwrap_or_else(|_| Response::text(500, "internal server error"))
+}
+
+/// The fields of a response in lower case, without the connection-specific
+/// ones, and with its `content-length` where the length is known. For HTTP/3
+/// too (RFC 9114 section 4.2 has the same rules).
+pub fn fields_of(response: &Response) -> Vec<(String, String)> {
+    let streamed = response.is_streamed();
+    let mut fields = Vec::new();
+    for (name, value) in response.headers() {
+        let name = name.to_ascii_lowercase();
+        if !CONNECTION_FIELDS.contains(&name.as_str()) {
+            fields.push((name, value.clone()));
+        }
+    }
+    let length = if !response.has_body() { None } else if streamed { response.promised_length() } else { Some(response.body.len() as u64) };
+    fields.extend(length.map(|length| ("content-length".to_string(), length.to_string())));
+    fields
+}
+
 /// Reads a request's header list (sections 8.2 and 8.3): the request, and
-/// the length that `content-length` promises.
-fn request_of(headers: Vec<Header>) -> Result<(Request, Option<usize>), Bad> {
+/// the length that `content-length` promises. The list is that of HTTP/3 too
+/// (RFC 9114 sections 4.2 and 4.3), so a handler sees the same from both.
+pub fn request_of(headers: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>) -> Result<(Request, Option<usize>), Bad> {
     let (mut method, mut scheme, mut path, mut authority) = (None, None, None, None);
     let (mut fields, mut cookies, mut hosts) = (Vec::new(), Vec::new(), Vec::new());
     let mut declared: Option<usize> = None;
     let mut regular = false;
-    for header in headers {
-        let name = String::from_utf8(header.name).map_err(|_| Bad::Malformed)?;
-        let value = String::from_utf8(header.value).map_err(|_| Bad::Malformed)?;
+    for (name, value) in headers {
+        let name = String::from_utf8(name).map_err(|_| Bad::Malformed)?;
+        let value = String::from_utf8(value).map_err(|_| Bad::Malformed)?;
         if name.is_empty()
             || name.bytes().any(|b| b.is_ascii_uppercase())
             || value.bytes().any(|b| (b < b' ' && b != b'\t') || b == 0x7f)

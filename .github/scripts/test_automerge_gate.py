@@ -67,6 +67,7 @@ class Repo:
         self.write("antt/crates/antt-lsp/src/lib.rs", "pub fn f() {}\n")
         self.write("antt/crates/antt-core/src/lib.rs", "pub fn core() {}\n")
         self.write("rattle/examples/hello.rt", "fn main() {}\n")
+        self.write("docs/sealed.rs", "#![forbid(unsafe_code)]\npub fn f() {}\n")
         self.write("rattle/examples/run.py", "print(1)\n", mode=0o755)
         self.write("REDTEST-CHECKLIST.yaml", "rows: []\n")
         self.write(".github/workflows/ci.yml", "name: ci\n")
@@ -322,6 +323,20 @@ class Gate(unittest.TestCase):
                      "\"axioms\": [\"x\"]", "antt check --unproved"):
             self.held("axiom", edits={"rattle/examples/x.rt": line + "\n"})
 
+    def test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held(self):
+        for line in ("macro_rules! m { () => { unsafe { f() } } }", "#[unsafe(no_mangle)]", "#[no_mangle]",
+                     "// unsafe is fine here", "#![allow(unsafe_code)]", 'include!("notes.md");',
+                     '#[path = "notes.md"] mod notes;'):
+            self.held("unsafe", edits={"docs/x.rs": line + "\n"})
+
+    def test_a_crate_that_no_longer_forbids_unsafe_code_is_held(self):
+        self.held("unsafe", edits={"docs/sealed.rs": "pub fn f() {}\n"})
+        self.held("unsafe", edits={"docs/sealed.rs": None})
+
+    def test_rust_with_no_unsafe_code_is_fine(self):
+        self.assertEqual(self.judge({"docs/sealed.rs": "#![forbid(unsafe_code)]\npub fn g() {}\n",
+                                     "docs/a.md": "This is unsafe.\n"}), ("auto", []))
+
     def test_ci_must_be_finished_and_green(self):
         pending = [dict(GOOD_CHECKS[0], status="in_progress", conclusion=None)] + GOOD_CHECKS[1:]
         failed = GOOD_CHECKS + [{"name": "host-tests", "status": "completed", "conclusion": "failure",
@@ -395,6 +410,69 @@ class Gate(unittest.TestCase):
         self.assertEqual(G.ci_reasons(GOOD_PR, files, ctx), {"rate"})
         ctx = self.repo.ctx(repo_ci_today=POLICY["first_time_ci_per_day"])
         self.assertEqual(G.ci_reasons(GOOD_PR, files, ctx), {"rate"})
+
+
+class Conflicts(unittest.TestCase):
+    """conflicts() and conflict_text(): in which files a pull request conflicts, and whose move that is."""
+
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.tmp.cleanup)
+        self.repo.write("FORK-CHANGES.yaml", "files:\n  - one\n")
+        git(self.repo.dir, "add", "-A")
+        git(self.repo.dir, "commit", "-qm", "the list")
+
+    def both(self, ours, theirs):
+        """main and a pull request branch that each wrote some files; the files they conflict in."""
+        git(self.repo.dir, "checkout", "-q", "-B", "pr", "main")
+        for path, text in theirs.items():
+            self.repo.write(path, text)
+        git(self.repo.dir, "add", "-A")
+        git(self.repo.dir, "commit", "-qm", "pr")
+        git(self.repo.dir, "checkout", "-q", "main")
+        for path, text in ours.items():
+            self.repo.write(path, text)
+        git(self.repo.dir, "add", "-A")
+        git(self.repo.dir, "commit", "-qm", "main moved")
+        return G.conflicts("main", "pr", cwd=self.repo.dir)
+
+    def test_the_files_that_conflict_are_named_and_no_others(self):
+        found = self.both({"FORK-CHANGES.yaml": "files:\n  - one\n  - ours\n", "docs/guide.md": "# Ours\n",
+                           "docs/new.md": "ours\n"},
+                          {"FORK-CHANGES.yaml": "files:\n  - one\n  - theirs\n", "docs/guide.md": "# Theirs\n",
+                           "rattle/examples/hello.rt": "fn main() { }\n"})
+        self.assertEqual(found, ["FORK-CHANGES.yaml", "docs/guide.md"])
+
+    def test_a_pull_request_that_merges_cleanly_has_none(self):
+        self.assertEqual(self.both({"docs/new.md": "ours\n"}, {"docs/guide.md": "# Theirs\n"}), [])
+
+    def test_a_commit_that_is_not_there_is_an_error_not_a_clean_merge(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            G.conflicts("main", "no-such-branch", cwd=self.repo.dir)
+
+    def test_a_conflict_in_code_is_the_authors_move(self):
+        text = G.conflict_text(["FORK-CHANGES.yaml", "stack/client/src/lib.rs"])
+        self.assertIn("- `FORK-CHANGES.yaml`\n- `stack/client/src/lib.rs`\n", text)
+        self.assertIn("your move", text)
+        self.assertNotIn("don't need to do anything", text)
+
+    def test_a_conflict_in_the_lists_alone_needs_no_move_of_the_author(self):
+        text = G.conflict_text(["FORK-CHANGES.yaml", "REDTEST-CHECKLIST.yaml"])
+        self.assertIn("a maintainer can land this as it is, and you don't need to do anything", text)
+        self.assertNotIn("your move", text)
+
+    def test_a_file_name_that_is_not_plain_is_counted_and_not_shown(self):
+        odd = ["docs/@everyone.md", "docs/`x` [y](https://example.invalid).md", "-rf", "docs/a b.md"]
+        text = G.conflict_text(odd + ["docs/guide.md"])
+        self.assertIn("- `docs/guide.md`\n- and 4 more\n", text)
+        for name in odd:
+            self.assertNotIn(name, text)
+        self.assertIn("your move", text)
+
+    def test_a_long_list_is_cut(self):
+        text = G.conflict_text([f"docs/{n:02}.md" for n in range(25)])
+        self.assertIn("- `docs/09.md`\n- and 15 more\n", text)
+        self.assertNotIn("docs/10.md", text)
 
 
 class Blobless(unittest.TestCase):

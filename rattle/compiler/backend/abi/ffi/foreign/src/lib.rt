@@ -51,6 +51,8 @@ pub fn check(items: &Items, item: &Item) -> Result<(), Refusal> {
         }
         // It has its caller's generics.
         Implementation::Pointed => return c::check(items, item, function.ty()),
+        // Its result is a pointer to the static.
+        Implementation::Address(_) => c::check(items, item, function.ty())?,
         _ if function.is_extern_c() => c::check(items, item, function.ty())?,
         _ => return Ok(()),
     }
@@ -84,7 +86,7 @@ pub fn symbol(items: &Items, item: &Item) -> Option<Name> {
     };
 
     match function.implementation() {
-        Implementation::C(name) => Some(name.clone()),
+        Implementation::C(name) | Implementation::Address(name) => Some(name.clone()),
         Implementation::Rust(_) => Some(shims::Shim::new(items, item)?.symbol()),
         _ => None,
     }

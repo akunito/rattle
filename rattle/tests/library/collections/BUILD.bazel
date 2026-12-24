@@ -99,3 +99,11 @@ program_test(
     status = 7,
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "pushed_in_place",
+    srcs = ["pushed_in_place.rt"],
+    output = "pushed_in_place.stdout",
+    root = "pushed_in_place.rt",
+    deps = ["//library/std"],
+)

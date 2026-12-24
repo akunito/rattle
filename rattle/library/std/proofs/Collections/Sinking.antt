@@ -19,7 +19,7 @@ from std.List use List, [], ◌∷◌
 use std.List.Perm
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-permutes : {A : Type 0} {a b : List A} → Reorders always_less a b → Perm a b
+pub permutes : {A : Type 0} {a b : List A} → Reorders always_less a b → Perm a b
 permutes (stays _) = Perm.rfl
 permutes (behind x _ _ rest) = Perm.cons x (permutes rest)
 permutes (passes x y rest _) = Perm.swap y x rest

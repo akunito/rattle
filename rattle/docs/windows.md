@@ -124,7 +124,7 @@ Other pieces that run on Windows:
 
 ## Where to read more
 
-- [`rfcs/0000-windows-target.md`](../../rfcs/0000-windows-target.md): the plan, and why each default was chosen ([#16](https://github.com/openrattleorg/rattle/issues/16), [#294](https://github.com/openrattleorg/rattle/issues/294)).
+- [`rfcs/0190-windows-target.md`](../../rfcs/0190-windows-target.md): the plan, and why each default was chosen ([#16](https://github.com/openrattleorg/rattle/issues/16), [#294](https://github.com/openrattleorg/rattle/issues/294)).
 - [`REFERENCE.md`](REFERENCE.md#a-crate): `--target`, `link_windows` and `--image`; [how a program ends on Windows](REFERENCE.md#a-panic-aborts).
 - [`bootstrap/image/windows`](../bootstrap/image/windows/README.md): the DLL, and why its `Cargo.lock` is its own.
 - [`tests/windows`](../tests/windows/): one folder for each thing that is checked on a Windows machine.

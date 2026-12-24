@@ -30,6 +30,7 @@ fn parts(item: Item<'_>) -> Parts {
     match item.kind() {
         ItemKind::Function(function) => function_parts(function),
         ItemKind::Struct(it) => ("Struct", [Some(it.name().span()), None, None]),
+        ItemKind::Union(it) => ("Union", [Some(it.name().span()), None, None]),
         ItemKind::Enum(it) => (
             "Enum",
             [
@@ -133,6 +134,16 @@ fn items() {
         "const A: u8 = 1; static mut B: u8 = 2; mod c;",
         "Const [A] [u8];Static [B] [u8];Module [c];",
     );
+}
+
+#[test]
+fn unions() {
+    check(
+        "union A { a: u8, pub b: [u8; 2] } union B<T> where T: C { a: T }",
+        "Union [A];Union [B];",
+    );
+    check("fn union() { union(); union U { a: u8 } union::<U>; }", "Function [union] [{ union(); union U { a: u8 } union::<U>; }];");
+    check("union! { a }", "Macro [union];");
 }
 
 #[test]
@@ -563,6 +574,18 @@ fn a_clause_word_after_a_bound_is_refused_where_no_clause_can_follow() {
     refuse(&mut problems, "trait A: Sized + + Sized {}");
     refuse(&mut problems, "fn f() -> impl Sized + + Sized {}");
     assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[test]
+fn a_reference_to_a_type_named_pin_may_come_before_a_word_clause() {
+    for text in [
+        "struct pin; fn f(x: &pin) -> &pin total_if { true } { x }",
+        "struct pin; fn f(x: &pin) -> &pin always { true } { x }",
+        "struct pin; fn f(x: &pin) -> &pin requires { true } { x }",
+        "fn f(x: &pin mut A, y: &pin const B) {}",
+    ] {
+        assert_eq!(syntax::parse_file(text).errors().len(), 0, "{text}");
+    }
 }
 
 #[test]

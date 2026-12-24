@@ -15,7 +15,7 @@
 slots: 40
 
 # Test runs of pull requests (antt.yml) that may be waiting or running at
-# once. Each holds at most matrix_parallel stack parts and two more jobs.
+# once. Each holds at most matrix_parallel stack parts and three more jobs.
 pr_runs: 4
 # How many of those are kept for people who are not maintainers: a
 # maintainer's pull requests, our own agents' included, never take them.
@@ -59,6 +59,9 @@ report_job_reads: 300
 # The report opens an issue for a workflow that failed this many times in a
 # day, outside pull requests, and did not pass once.
 broken_after_failures: 3
+# The report opens an issue for a required job that took more than this share
+# of its time limit. At half, a machine twice as slow still finishes.
+near_limit_percent: 50
 
 # Every workflow file and how it takes machines. ci_slots.py check fails a
 # workflow that is not listed, and one that does not keep to its kind:
@@ -74,10 +77,12 @@ workflows:
   landing.yml: long
   slow-kernel.yml: paths
   codegen-bench.yml: paths
+  models.yml: paths
   crypto-proofs.yml: paths
   rattle-programs.yml: paths
   platforms.yml: gated
   windows-tests.yml: own-file
+  windows-packages.yml: paths
   stack-cloud.yml: light
   trusted-base.yml: light
   x86-run.yml: light
@@ -89,6 +94,7 @@ workflows:
   ci-sweep.yml: no-pr
   claim.yml: no-pr
   codeql.yml: no-pr
+  macos-build.yml: no-pr
   pages.yml: no-pr
   plan-drift.yml: no-pr
   release-stale-claims.yml: no-pr

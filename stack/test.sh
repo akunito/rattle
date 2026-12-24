@@ -37,7 +37,9 @@ CRATES=(
   "foreign:foreign:"
   "ui:ui:"
   "ui-state:ui_state:ui"
-  "ui-primitives:ui_primitives:ui"
+  "datetime:datetime:"
+  "ui-primitives:ui_primitives:ui,datetime"
+  "ui-charts:ui_charts:ui"
   "ui-terminal:ui_terminal:ui,ui_state"
   "http:http:"
   "http2:http2:"
@@ -52,24 +54,24 @@ CRATES=(
   "uuid:uuid:crypto"
   "tls:tls:crypto"
   "x509:x509:crypto,tls"
-  "http3:http3:crypto,http2"
+  "http3:http3:crypto,http2,tls"
   "ui-pwa:ui_pwa:json,crypto"
   "image:image:compress"
   "assets:assets:json,crypto,image"
-  "datetime:datetime:"
   "jobs:jobs:datetime"
   "runtime:runtime:"
   "server:server:http,http2,runtime"
   "supervisor:supervisor:http,server"
-  "https:https:http,crypto,tls,server,ws"
+  "https:https:http,http3,crypto,tls,server,ws"
   "metrics:metrics:http,server,no_panic"
   "client:client:http,ws,server,tls,x509,crypto"
   "middleware:middleware:http,server,compress,no_panic"
   "update:update:json,crypto,client,foreign"
-  "object-store:object_store:crypto,client"
+  "object-store:object_store:http,crypto,tls,x509,server,https,client"
   "log:log:http,json,server,datetime"
+  "secret-store:secret_store:json,datetime,crypto,tls,client,object_store"
   "files:files:http,server,datetime,no_panic"
-  "app:app:http,json,crypto,assets,server,datetime,files,compress"
+  "app:app:http,json,crypto,assets,server,datetime,files,compress,image"
   "docs:docs:"
   "bindgen:bindgen:"
   "lsp:lsp:json"
@@ -80,8 +82,11 @@ CRATES=(
   "db:db:"
   "migrate:migrate:crypto,postgres,db"
   "auth:auth:http,json,crypto,session,no_panic"
+  "openid:openid:json,http,crypto,x509,server,https,client,session,auth,tls"
   "notes:notes:ui,http,json,server,crypto,session,db,auth,middleware,https,no_panic"
+  "cloud-save:cloud_save:http,json,crypto,server,client,session"
   "rpc:rpc:http,json,ws,server,client,session"
+  "ai-models:ai_models:json,client,rpc"
   "ui-server:ui_server:ui,ui_state,http,server,client,no_panic"
   "ui-live:ui_live:ui,ui_state,ui_web,json,http,ws,server,client"
   "deploy:deploy:"
@@ -112,6 +117,8 @@ fi
 # Only in a whole run: the controls, which name crates, never change it.
 if [ $# -eq 0 ] && [ -z "${STACK_BUILD_ONLY:-}" ] && [ -f app/release_test.py ] && command -v python3 > /dev/null; then
   python3 -B app/release_test.py
+  # And those that deploy do what cloud/README.md says.
+  python3 -B cloud/deploy_test.py
 fi
 
 out=${STACK_OUT:-$(mktemp -d)}
