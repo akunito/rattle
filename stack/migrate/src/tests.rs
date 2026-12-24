@@ -46,23 +46,30 @@ fn versions(db: &mut Database) -> Vec<u64> {
 }
 
 /// A `Database` that writes down what the migrations ask of it, and can
-/// refuse the nth COMMIT.
+/// refuse the nth COMMIT, or every call of the kind named in `refuse`.
 struct Logged {
     db: Database,
     log: Vec<String>,
     commits: usize,
     refuse_commit: Option<usize>,
+    refuse: &'static str,
 }
 
 impl Logged {
     fn new(path: &PathBuf) -> Logged {
-        Logged { db: open(path), log: Vec::new(), commits: 0, refuse_commit: None }
+        Logged { db: open(path), log: Vec::new(), commits: 0, refuse_commit: None, refuse: "" }
+    }
+
+    /// Writes the call down, and refuses it when it is of the kind to refuse.
+    fn call(&mut self, kind: &str, line: String) -> Result<(), String> {
+        self.log.push(line);
+        if self.refuse == kind { Err(format!("no {kind} today")) } else { Ok(()) }
     }
 }
 
 impl Backend for Logged {
     fn begin(&mut self) -> Result<(), String> {
-        self.log.push("begin".into());
+        self.call("begin", "begin".into())?;
         self.db.begin()
     }
     fn commit(&mut self) -> Result<(), String> {
@@ -82,11 +89,12 @@ impl Backend for Logged {
         self.db.create_table()
     }
     fn applied(&mut self) -> Result<Vec<Applied>, String> {
-        self.log.push("read".into());
-        self.db.applied()
+        self.call("read", "read".into())?;
+        // A backend may give the rows in any order.
+        self.db.applied().map(|rows| rows.into_iter().rev().collect())
     }
     fn record(&mut self, applied: &Applied) -> Result<(), String> {
-        self.log.push(format!("record {}", applied.version));
+        self.call("record", format!("record {}", applied.version))?;
         self.db.record(applied)
     }
     fn run(&mut self, statement: &str) -> Result<(), String> {
@@ -177,6 +185,50 @@ fn a_failed_commit_names_the_version_and_keeps_nothing() {
 }
 
 #[test]
+fn a_backend_that_refuses_is_told_and_nothing_stays() {
+    let mut backend = Logged::new(&scratch("begin"));
+    backend.refuse = "begin";
+    let error = apply(&mut backend, &[USERS]).unwrap_err();
+    assert_eq!(error, Error::Backend("no begin today".into()));
+    assert_eq!(error.to_string(), "migration bookkeeping failed: no begin today");
+    assert_eq!(backend.log, ["begin", "rollback"], "a transaction that may have begun is given back");
+
+    let mut backend = Logged::new(&scratch("table"));
+    backend.refuse_commit = Some(1); // the table
+    assert_eq!(apply(&mut backend, &[USERS]).unwrap_err(), Error::Backend("the disk is full".into()));
+    assert_eq!(backend.log, ["begin", "create", "commit", "rollback"]);
+    assert!(!backend.db.in_transaction());
+
+    let mut backend = Logged::new(&scratch("last"));
+    backend.refuse_commit = Some(3); // the table, migration 1, then the look that finds nothing more to do
+    assert_eq!(apply(&mut backend, &[USERS]).unwrap_err(), Error::Backend("the disk is full".into()));
+    assert_eq!(versions(&mut backend.db), vec![1]);
+
+    let mut backend = Logged::new(&scratch("record"));
+    backend.refuse = "record";
+    assert_eq!(apply(&mut backend, &[USERS]).unwrap_err(), Error::Failed { version: 1, message: "no record today".into() });
+    assert!(!has_table(&mut backend.db, "users"), "a migration that is not recorded did not run");
+}
+
+#[test]
+fn a_table_that_this_crate_did_not_write_is_refused() {
+    let table = "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT, checksum TEXT, applied_at INTEGER)";
+    let bad = "the table schema_migrations has a bad";
+    for (sql, why) in [
+        ("INSERT INTO schema_migrations VALUES (-1, 'a', 'b', 1)", format!("{bad} version")),
+        ("INSERT INTO schema_migrations VALUES (1, NULL, 'b', 1)", format!("{bad} row")),
+    ] {
+        let mut db = open(&scratch("bad"));
+        db.execute(table, &[]).unwrap();
+        db.execute(sql, &[]).unwrap();
+        assert_eq!(status(&mut db, &[USERS]).unwrap_err(), Error::Backend(why));
+    }
+    let mut db = open(&scratch("other"));
+    db.execute("CREATE TABLE schema_migrations (x INTEGER)", &[]).unwrap();
+    assert!(matches!(status(&mut db, &[USERS]), Err(Error::Backend(_))), "a table with other columns is not an empty one");
+}
+
+#[test]
 fn an_edited_migration_is_refused() {
     let path = scratch("edited");
     let mut db = open(&path);
@@ -184,7 +236,7 @@ fn an_edited_migration_is_refused() {
     let edited = m(1, "users", "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)");
     let error = apply(&mut db, &[edited, EMAIL, SEED]).unwrap_err();
     assert_eq!(error, Error::Changed { version: 1 });
-    assert!(error.to_string().contains("migration 1"));
+    assert_eq!(error.to_string(), "migration 1 was changed after it ran");
     assert_eq!(versions(&mut db), vec![1, 2], "nothing was run");
     assert_eq!(status(&mut db, &[edited, EMAIL]).unwrap_err(), Error::Changed { version: 1 });
     // A new name for the same SQL is no edit.
@@ -199,7 +251,7 @@ fn a_version_the_list_does_not_know_is_refused() {
     apply(&mut db, &[USERS, EMAIL, SEED]).unwrap();
     let error = apply(&mut db, &[USERS, EMAIL]).unwrap_err();
     assert_eq!(error, Error::Unknown { version: 3 });
-    assert!(error.to_string().contains("migration 3"));
+    assert_eq!(error.to_string(), "the database has migration 3, which this program does not know");
     assert_eq!(status(&mut db, &[USERS]).unwrap_err(), Error::Unknown { version: 2 }, "the lowest one it does not know");
     let elsewhere = m(7, "other", "CREATE TABLE z (x INTEGER)");
     assert_eq!(apply(&mut db, &[USERS, EMAIL, elsewhere]).unwrap_err(), Error::Unknown { version: 3 });
@@ -297,12 +349,13 @@ fn comments_and_empty_statements_are_dropped() {
 
 #[test]
 fn what_cannot_be_split_safely_is_refused() {
-    for sql in ["SELECT 'open", "SELECT \"open", "SELECT 1 /* open", "SELECT 1 /* a /* b */", "SELECT $$a;b$$", "SELECT E'a\\';b'", "select e'x'"] {
+    for sql in ["SELECT 'open", "SELECT \"open", "SELECT 1 /* open", "SELECT 1 /* a /* b */", "SELECT $$a;b$$", "SELECT E'a\\';b'", "SELECT E'x'", "select e'x'"] {
         assert!(statements(sql).is_err(), "{sql}");
     }
     // An E inside a word is not the prefix of a string.
     assert_eq!(statements("SELECT name'x'").map(|s| s.len()), Ok(1));
     assert!(statements("SELECT TRUE'x'").is_ok());
+    assert!(statements("SELECT first_e'x'").is_ok());
 }
 
 #[test]
@@ -322,9 +375,12 @@ fn sql_that_cannot_run_as_a_migration_is_found_before_anything_runs() {
     let bad = [
         m(2, "open", "CREATE TABLE b (x INTEGER); SELECT 'open"),
         m(2, "empty", "-- nothing here\n"),
-        m(2, "begin", "BEGIN; CREATE TABLE b (x INTEGER); COMMIT"),
+        m(2, "begin", "BEGIN; CREATE TABLE b (x INTEGER)"),
         m(2, "late", "CREATE TABLE b (x INTEGER); commit"),
-        m(2, "abort", "  Rollback"),
+        m(2, "rollback", "  Rollback"),
+        m(2, "end", "end"),
+        m(2, "start", "START TRANSACTION"),
+        m(2, "abort", "abort"),
     ];
     for later in bad {
         let error = apply(&mut db, &[USERS, later]).unwrap_err();
@@ -332,6 +388,8 @@ fn sql_that_cannot_run_as_a_migration_is_found_before_anything_runs() {
         assert!(error.to_string().starts_with("migration 2"));
         assert!(!has_table(&mut db, "users"), "migration 1 did not run either: {error}");
     }
+    let empty = apply(&mut db, &[m(1, "empty", ";")]).unwrap_err();
+    assert_eq!(empty.to_string(), "migration 1: has no statement");
     // A word that only starts like one is fine.
     let fine = m(1, "begins", "CREATE TABLE beginning (x INTEGER)");
     assert_eq!(apply(&mut db, &[fine]).unwrap(), vec![1]);
@@ -379,8 +437,9 @@ fn the_postgres_connection_is_a_backend() {
 }
 
 /// A server that says "ok" to everything, and keeps the SQL of each statement it was sent. Answers `Sync` with
-/// `ParseComplete`, `BindComplete`, `NoData`, a tag and `ReadyForQuery`, so it needs no data.
-fn recording_server() -> (u16, std::thread::JoinHandle<Vec<String>>) {
+/// `ParseComplete`, `BindComplete`, `NoData`, a tag and `ReadyForQuery`, so it needs no data. With `rolls_back` it
+/// answers `COMMIT` as a server does whose transaction had failed.
+fn recording_server(rolls_back: bool) -> (u16, std::thread::JoinHandle<Vec<String>>) {
     use std::io::{Read, Write};
     fn frame(ty: u8, body: &[u8]) -> Vec<u8> {
         let mut out = vec![ty];
@@ -416,6 +475,9 @@ fn recording_server() -> (u16, std::thread::JoinHandle<Vec<String>>) {
                     let sql = &body[1..];
                     let sql = String::from_utf8(sql[..sql.iter().position(|&b| b == 0).unwrap()].to_vec()).unwrap();
                     tag = sql.split_whitespace().next().unwrap_or("").to_string();
+                    if rolls_back && tag == "COMMIT" {
+                        tag = "ROLLBACK".into();
+                    }
                     seen.push(sql);
                 }
                 b'S' => {
@@ -439,7 +501,7 @@ fn a_postgres_step_begins_read_committed_then_takes_the_lock() {
     // The lock waits for the other process, and what that process wrote is seen only by a statement that
     // starts after the wait. Under `REPEATABLE READ` or `SERIALIZABLE` (a database may default to either) the
     // snapshot is taken by the first statement, which is the lock itself, so the level is asked for.
-    let (port, server) = recording_server();
+    let (port, server) = recording_server(false);
     let config = postgres::Config::new("127.0.0.1", port, "alice").database("shop");
     let mut conn = postgres::Connection::connect(&config, &postgres::Options::default()).unwrap();
     Backend::begin(&mut conn).unwrap();
@@ -450,6 +512,18 @@ fn a_postgres_step_begins_read_committed_then_takes_the_lock() {
     assert_eq!(seen[0], "BEGIN ISOLATION LEVEL READ COMMITTED");
     assert!(seen[1].starts_with("SELECT pg_advisory_xact_lock("), "{seen:?}");
     assert_eq!(seen[2], "ROLLBACK");
+}
+
+#[test]
+fn a_postgres_commit_that_rolled_back_is_an_error() {
+    for (rolls_back, committed) in [(false, true), (true, false)] {
+        let (port, server) = recording_server(rolls_back);
+        let config = postgres::Config::new("127.0.0.1", port, "alice").database("shop");
+        let mut conn = postgres::Connection::connect(&config, &postgres::Options::default()).unwrap();
+        assert_eq!(Backend::commit(&mut conn).is_ok(), committed);
+        drop(conn);
+        assert_eq!(server.join().unwrap(), ["COMMIT"]);
+    }
 }
 
 /// Runs against a real server when `MIGRATE_POSTGRES` is `host:port:user:password:database`
