@@ -81,9 +81,7 @@ fn tokens() -> Tokens {
     Tokens::new(|| Ok((Token::new(SECRET)?, Duration::from_secs(3600))))
 }
 
-/// The keys that the tests of `tls` have too.
-#[allow(dead_code)]
-#[path = "../../tls/src/pem_fixtures.rs"]
+/// A key that the tests of `tls` have too.
 mod keys;
 
 /// The key file of an account whose token endpoint is this one.

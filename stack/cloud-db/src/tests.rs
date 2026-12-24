@@ -4,14 +4,18 @@
 //! The properties the module docs claim, over a socket on this machine. The answers have the form of the service's own
 //! reference.
 
-use crate::dynamodb::{Page, Query, Range, Table};
-use crate::{Attribute, Error, If, Item};
+use crate::dynamodb::{Attribute, If, Item, Page, Query, Range, Table};
+use crate::Error;
 use aws::Keys;
 use client::Roots;
 use object_store::Header;
-use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::time::Duration;
+
+mod cosmos;
+mod firestore;
 
 /// What arrived at the service.
 struct Got {
@@ -28,7 +32,29 @@ impl Got {
 
 /// Answers one request on `listener` and gives it back.
 fn serve(listener: TcpListener, status: u16, answer: &str) -> Got {
-    let (mut stream, _) = listener.accept().unwrap();
+    serve_next(&listener, status, "", answer)
+}
+
+/// The next connection. A request that never comes ends the test, which would wait for ever otherwise.
+fn accept(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    for _ in 0..2000 {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                return stream;
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+            Err(e) => panic!("{e}"),
+        }
+    }
+    panic!("no request came");
+}
+
+/// The same with more fields in the answer, each with its line end.
+fn serve_next(listener: &TcpListener, status: u16, fields: &str, answer: &str) -> Got {
+    let mut stream = accept(listener);
     let (mut head, mut byte) = (Vec::new(), [0]);
     while !head.ends_with(b"\r\n\r\n") {
         stream.read_exact(&mut byte).unwrap();
@@ -37,13 +63,13 @@ fn serve(listener: TcpListener, status: u16, answer: &str) -> Got {
     let head = String::from_utf8(head).unwrap();
     let mut lines = head.trim_end().split("\r\n");
     let first = lines.next().unwrap().to_string();
-    let fields = lines.map(|line| line.split_once(':').unwrap()).map(|(n, v)| Header::new(n, v)).collect();
-    let mut got = Got { first, fields, body: String::new() };
-    let mut body = vec![0; got.field("content-length").unwrap().parse().unwrap()];
+    let sent = lines.map(|line| line.split_once(':').unwrap()).map(|(n, v)| Header::new(n, v)).collect();
+    let mut got = Got { first, fields: sent, body: String::new() };
+    let mut body = vec![0; got.field("content-length").map_or(0, |n| n.parse().unwrap())];
     stream.read_exact(&mut body).unwrap();
     got.body = String::from_utf8(body).unwrap();
     // The client may have closed already, when the answer is over its limit.
-    let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n{answer}", answer.len());
+    let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n{fields}\r\n{answer}", answer.len());
     got
 }
 

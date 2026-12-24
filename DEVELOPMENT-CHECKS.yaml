@@ -20,11 +20,12 @@ scripts:
   first_proof.py: Keeps antt/docs/first-proof.md true.
   flaky_tests.py: Refuses a stack test with a tight clock or a temporary folder shared by all tests of its process.
   floor_docs.py: Fails a floor document that is missing, a rule with no check, or a root document DOCUMENTATION.yaml does not list.
-  fork_changes.py: Checks FORK-CHANGES.yaml against the real diff from upstream.
+  fork_changes.py: Checks FORK-CHANGES.yaml and the files of fork-changes/ against the real diff from upstream.
   fork_table.py: Rebuilds the site's fork comparison table.
   free_ports.py: Refuses a test port taken from a dropped listener.
   functionality_checklist.py: Keeps FUNCTIONALITY-CHECKLIST.yaml honest.
   indexnow.py: Tells search engines which site pages changed.
+  keep_both.py: Lets a landing keep both of two rows added at the same place of a list; a changed row waits for a person.
   md_links.py: Fails a link, in a Markdown file or a root YAML document, to a repo file or heading that is not there.
   mistakes.py: Fails a MISTAKES.yaml lesson whose guard does not exist.
   model_declaration.py: Fails an AI disclosure that does not name the harness and the exact model.
@@ -41,7 +42,8 @@ scripts:
   site_assets.py: Versions stylesheet and script links by content hash.
   site_faq.py: Keeps the FAQ markup and the visible questions equal.
   skill_models.py: Checks that the shipped skills keep their specialist step.
-  stack_scope.py: Picks the stack crates whose negative controls a pull request runs, and on how many parts (main runs all).
+  stack_browser.py: Runs the browser tests of stack/ that it is given in headless Chrome, then one planted bug that they must catch.
+  stack_scope.py: Picks the stack crates whose negative controls a pull request runs, on how many parts, and its browser tests (main runs all).
   support_matrix.py: Renders the support grid into the site as text and into the README as drawings.
   table_svg.py: Draws one table as an SVG that shrinks with the page (support_matrix.py uses it).
   tracked_binaries.py: Refuses an executable build output or a file over 8 MB in the index.

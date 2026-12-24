@@ -15,6 +15,7 @@ pub mod sha2;
 pub mod sha1;
 pub mod hmac;
 pub mod hkdf;
+pub mod hkdf_sha384;
 pub mod pbkdf2;
 pub mod ct;
 pub mod chacha20;

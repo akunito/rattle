@@ -3,10 +3,11 @@
 
 //! DynamoDB: `GetItem`, `PutItem`, `DeleteItem` and `Query` on one table.
 
-use crate::{Attribute, Error, If, Item};
+use crate::Error;
 use aws::{base64, Api, Keys};
 use client::Roots;
 use json::Value;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,6 +18,50 @@ const MAX_ANSWER: usize = 16 * 1024 * 1024;
 
 /// The longest name or ARN of a table, by the service's reference.
 const MAX_NAME: usize = 1024;
+
+/// An item: its attributes by name.
+pub type Item = BTreeMap<String, Attribute>;
+
+/// The value of an attribute.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Attribute {
+    Text(String),
+    /// A number in decimal digits, as text, so that none is lost: the database keeps 38.
+    Number(String),
+    Bytes(Vec<u8>),
+    Bool(bool),
+    Null,
+    List(Vec<Attribute>),
+    Map(Item),
+    /// The three sets. The database refuses an empty one and one with a value twice, and gives them back in any order.
+    TextSet(Vec<String>),
+    NumberSet(Vec<String>),
+    BytesSet(Vec<Vec<u8>>),
+}
+
+impl From<&str> for Attribute {
+    fn from(text: &str) -> Attribute {
+        Attribute::Text(text.to_string())
+    }
+}
+
+impl From<i64> for Attribute {
+    fn from(number: i64) -> Attribute {
+        Attribute::Number(number.to_string())
+    }
+}
+
+/// What has to be true of the item that is there now, or the write is not done.
+#[derive(Clone, Copy, Debug)]
+pub enum If<'a> {
+    /// Write in any case.
+    Always,
+    /// It has no attribute of this name. With the name of the key: there is no such item.
+    Absent(&'a str),
+    /// Its attribute of this name has this value: nobody changed it since it was read. This needs an attribute that
+    /// every write changes, such as a counter.
+    Equals(&'a str, &'a Attribute),
+}
 
 /// One table.
 #[derive(Clone, Debug)]
