@@ -25,5 +25,7 @@ files:
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "`outputs` owns the files that a step writes, and tells them from its inputs under any name (anthropics/rattle#115)"}
   - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "`outputs` owns the files that a step writes, and tells them from its inputs under any name (anthropics/rattle#115)"}
   - {"path": "rattle/compiler/cli/rattle/src/hosted.rt", "change": "edited", "why": "`beside` names the files that no argument names, for the steps and for the check of their outputs (anthropics/rattle#115)"}
+  - {"path": "rattle/reference/src/Encoding/Lang.antt", "change": "edited", "why": "The system calls `lstat` and `readlink`, which the compiler makes to tell its outputs from its inputs (anthropics/rattle#115)"}
+  - {"path": "rattle/reference/stage0/check-library.sh", "change": "edited", "why": "Names a system call that the compiler makes and the reference lacks, before stage 1 stops at it (anthropics/rattle#115)"}
   - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "`beside` names the files that no argument names, for the steps and for the check of their outputs (anthropics/rattle#115)"}
   - {"path": "rattle/compiler/cli/rattle/src/proofs/beside.rt", "change": "edited", "why": "`beside` names the files that no argument names, for the steps and for the check of their outputs (anthropics/rattle#115)"}
