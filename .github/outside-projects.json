@@ -9,7 +9,7 @@
       "minutes": 150,
       "steps": [
         ["build", "--output_groups=code", "--norun_validations", "//benchmark/...", "//boros/...", "//examples/...", "//rattle/...", "//verify/..."],
-        ["build", "//examples/demo"]
+        ["build", "//examples/workflow"]
       ],
       "known_to_fail": null
     },
