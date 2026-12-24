@@ -49,6 +49,9 @@ ERRORS = re.compile(r"(?m)^(?:ERROR|FATAL|error)\b.*(?:\n.+)*")
 PROGRESS = re.compile(r"(?:INFO|WARNING|ERROR|FATAL|Loading|Analyzing|Computing)\b|\[[\d,]+ / [\d,]+\]")
 # Without this Bazel leaves out all the output of a step that prints more than 1 MB.
 OPTIONS = "common --curses=no --show_progress_rate_limit=60 --experimental_ui_max_stdouterr_bytes=-1\n"
+# The disk cache is a second copy of what a step writes, and the proofs of one large program fill the disk with it. Only
+# AnTT's own build is worth keeping for the next run, so Rattle's steps stay out. Their names are in rattle/bazel/.
+OPTIONS += "build --modify_execution_info=^Rattle.*=+no-cache\n"
 MEMORY = Path("/proc/meminfo")
 # The free megabytes at which a proof ends. A machine whose disk is full stops at once, and its result is lost.
 ROOM = 5000

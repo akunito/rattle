@@ -262,6 +262,13 @@ esac
         self.assertIn("INFO: Elapsed time", said.getvalue())
         self.assertLess(len(said.getvalue()), 8000)
 
+    def test_what_a_proof_writes_stays_out_of_the_disk_cache(self):
+        """compiler/cli/verified filled a machine's disk: 52 GB of Bazel's own and 50 GB of the same in the cache."""
+        option = re.search(r"(?m)^build --modify_execution_info=(.*)=\+no-cache$", P.OPTIONS)
+        self.assertRegex("RattleTheorem", option[1])
+        for name in ("proofs.bzl", "rules.bzl"):
+            self.assertIn('mnemonic = "Rattle" + step', (WORKFLOWS.parents[1] / "rattle/bazel" / name).read_text(), name)
+
     def test_an_error_with_long_lines_leaves_room_for_the_next(self):
         shown = P.first_errors("error: one\n" + ("      goal : " + "x" * 9999 + "\n") * 5 + "\nwarning: w\n\nerror: two\n")
         self.assertIn("error: two", shown)
