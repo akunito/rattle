@@ -110,6 +110,8 @@ So a program that uses one of these parts of `std` isn't built for a Mac yet:
 
 `std::env::current_exe` is built, but fails when it runs: it reads `/proc/self/exe`, which a Mac doesn't have.
 
+For both ARM64 targets, the `cfg` conditions in `.rs` files are still those of `x86_64-linux`: `target_arch` is `"x86_64"` and `target_os` is `"linux"`. `rattle --print cfg --target arm64-macos` shows them.
+
 ### Code that the generator can't make yet
 
 A program that can reach one of these isn't built for ARM64, and the error names it. Nothing else is put in its place.
