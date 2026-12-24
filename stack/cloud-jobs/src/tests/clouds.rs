@@ -6,7 +6,6 @@
 
 use super::{never, ZERO};
 use crate::{azure, oracle, pubsub, Error, Job, Once, Outcome, Recent};
-use aws::base64;
 use client::Roots;
 use google_storage::{Token, Tokens};
 use std::fmt::Debug;
