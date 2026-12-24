@@ -21,8 +21,8 @@ const NUM_CODE_LEN: usize = 19;
 /// When at least two symbols are used the lengths are complete: their Kraft
 /// sum is exactly one, which RFC 1951 decoders require (a merely satisfied
 /// Kraft inequality leaves code space unassigned and zlib refuses the table).
-/// A single used symbol gets length 1, the one-distance-code case that RFC
-/// 1951 section 3.2.7 allows.
+/// A single used symbol gets length 1, which leaves a gap: see `build_tables`
+/// for the distances.
 ///
 /// This is the package-merge algorithm (Larmore and Hirschberg, 1990): the
 /// lengths cost the fewest bits that `max_len` allows, which is a plain
@@ -186,11 +186,12 @@ pub(crate) fn build_tables(freqs: &Frequencies) -> Tables {
 
     let litlen_lengths = huffman_lengths(&litlen_freq, MAX_CODE_LEN);
     let mut dist_lengths = huffman_lengths(&dist_freq, MAX_CODE_LEN);
-    if dist_freq.iter().all(|&f| f == 0) {
-        // No distance is ever used: one code of length 1, which the
-        // decoder accepts and never calls.
-        dist_lengths = vec![0u8; NUM_DIST];
-        dist_lengths[0] = 1;
+    // Always at least two distance codes, as zlib writes them: RFC 1951 allows a
+    // lone one, but readers of cabinets such as libmspack refuse a code with a gap.
+    for symbol in 0..2 {
+        if dist_lengths.iter().filter(|&&len| len > 0).count() < 2 {
+            dist_lengths[symbol] = 1;
+        }
     }
 
     // Trim to the highest symbol that actually has a code.
