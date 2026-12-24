@@ -16,7 +16,6 @@
 
 use crate::google::{escaped, is_word, read, text};
 use crate::{Achievement, Among, Error, Games, Places, Player, Progress, Score, Span, MAX_SCORES};
-use client::bearer::in_the_open;
 use client::request::Request;
 use client::{Options, Response};
 use json::Value;
@@ -231,7 +230,7 @@ impl Xbox {
         };
         let wrong = |error| Error::Refused(format!("{error:?}"));
         let request = Request::new(method, &address).and_then(|request| request.header("Accept", "application/json")).map_err(wrong)?;
-        if in_the_open(request.url()) {
+        if !request.url().is_private() {
             return Err(Error::Refused("the scores of a player go over https:// only".into()));
         }
         Ok(request)
