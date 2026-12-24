@@ -9,22 +9,16 @@
 
 //! Hard and symbolic links.
 
-use crate::env;
 use crate::fs::extended::{self, AT_SYMLINK_NOFOLLOW};
 use crate::fs::file::AT_FDCWD;
 use crate::fs::status::STATUS_BYTES;
 use crate::fs::system::{PATH_BYTES, USUAL_PATH_BYTES, start_of, to_string, to_unit};
 use crate::fs::{AsPath, Metadata, metadata};
-use crate::ffi::{OsString, RefOsStr};
-use crate::io::{self, Error, ErrorKind};
+use crate::ffi::RefOsStr;
+use crate::io::{self, ErrorKind};
 use crate::os::fd::checked;
 use crate::os::linux;
-use crate::path::{PathBuf, RefPath};
-use crate::vec::Vec;
-
-/// Linux's own limit for one path.
-const MAX_LINKS: u32 = 40;
-const TOO_MANY_LINKS: i32 = 40;
+use crate::path::PathBuf;
 
 #[partial]
 #[never_panics]
@@ -81,46 +75,5 @@ pub fn exists<P: AsPath + Drop>(path: P) -> io::Result<bool> {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
-    }
-}
-
-/// An absolute path to the same file, with no `..` or symbolic link.
-#[partial]
-#[never_panics]
-#[unconfined]
-pub fn canonicalize<P: AsPath + Drop>(path: P) -> io::Result<PathBuf> {
-    // Components don't show that `file/` or `file/..` is an error.
-    let path = path.as_ref();
-    metadata(path)?;
-
-    let mut resolved = if path.is_absolute() { PathBuf::new() } else { env::current_dir()? };
-    let (mut pending, mut links) = (Vec::new(), 0);
-    push_reversed(&mut pending, path);
-
-    while let Some(name) = pending.pop() {
-        if name.as_os_str().as_bytes() == "..".as_bytes() {
-            resolved.pop();
-            continue;
-        }
-        resolved.push(name);
-        if symlink_metadata(&resolved)?.is_symlink() {
-            if links >= MAX_LINKS {
-                return Err(Error::from_raw_os_error(TOO_MANY_LINKS));
-            }
-            links += 1;
-            push_reversed(&mut pending, read_link(&resolved)?.as_path());
-            resolved.pop();
-        }
-    }
-    Ok(resolved)
-}
-
-#[partial]
-#[never_panics]
-fn push_reversed(pending: &mut Vec<OsString>, path: RefPath<'_>) {
-    for name in path.iter().rev() {
-        if name.as_bytes() != ".".as_bytes() {
-            pending.push(name.to_os_string());
-        }
     }
 }

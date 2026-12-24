@@ -1,0 +1,32 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The one path of a file, for `--target arm64-macos`. Most volumes of a Mac take capitals and small letters for the
+//! same, and only the system knows how a name is spelled there.
+
+use crate::ffi::RefOsStr;
+use crate::fs::AsPath;
+use crate::fs::system::{PATH_BYTES, start_of, to_string};
+use crate::io;
+use crate::os::macos::last_error;
+use crate::path::PathBuf;
+
+// A function of `libSystem`, which every program for macOS loads.
+unsafe extern "C" {
+    /// Writes the path with a zero after it, 1,024 bytes at the most. Null if there was an error.
+    #[unconfined]
+    fn realpath(path: *const u8, resolved: *mut u8) -> *mut u8;
+}
+
+/// An absolute path to the same file, with no `..` or symbolic link, and each name spelled as the volume has it.
+#[partial]
+#[unconfined]
+pub fn canonicalize<P: AsPath + Drop>(path: P) -> io::Result<PathBuf> {
+    let path = to_string(path)?;
+    let mut buffer = [0; PATH_BYTES as usize];
+    if unsafe { realpath(path.as_ptr(), buffer.as_mut_ptr()) }.is_null() {
+        return Err(last_error());
+    }
+    let length = buffer.iter().position(|byte| *byte == 0).unwrap_or(0);
+    Ok(PathBuf::from(RefOsStr::from_bytes(start_of(&buffer, length))))
+}

@@ -1,0 +1,5 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/third_party/rust/std/src/fs/links.rt", "change": "edited", "why": "`canonicalize` moved to its own file, `resolving.rt`, which has a twin for macOS (#237)"}

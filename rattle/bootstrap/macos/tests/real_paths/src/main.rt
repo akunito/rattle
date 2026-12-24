@@ -1,0 +1,43 @@
+#![targets("x86_64-linux")]
+
+//! The real path of a file. The exit code is 42, or the number of the first check that failed.
+
+use std::env;
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::fs::symlink;
+use std::path::PathBuf;
+use std::process;
+
+#[unconfined]
+fn check(folder: &PathBuf) -> u8 {
+    let file = folder.join("inner/name.txt");
+    if fs::create_dir_all(folder.join("inner")).is_err() || fs::write(&file, "text").is_err() { return 1; }
+    // The folder for temporary files is itself behind a link on macOS.
+    let Ok(real) = fs::canonicalize(&file) else { return 2; };
+    if !real.is_absolute() || !real.ends_with("inner/name.txt") { return 3; }
+    if fs::canonicalize(&real).ok() != Some(real.clone()) { return 4; }
+
+    if symlink("inner", folder.join("link")).is_err() { return 5; }
+    if fs::canonicalize(folder.join("link/../inner/./name.txt")).ok() != Some(real.clone()) { return 6; }
+
+    // A volume that takes capitals and small letters for the same gives the name's own spelling.
+    let shouted = folder.join("INNER/NAME.TXT");
+    if fs::metadata(&shouted).is_ok() && fs::canonicalize(&shouted).ok() != Some(real) { return 7; }
+
+    match fs::canonicalize(folder.join("missing")) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        _ => return 8,
+    }
+    if symlink("circle", folder.join("circle")).is_err() { return 9; }
+    if fs::canonicalize(folder.join("circle")).is_ok() { return 10; }
+    42
+}
+
+#[unconfined]
+fn main() {
+    let folder = env::temp_dir().join(format!("real-paths-{}", process::id()));
+    let code = check(&folder);
+    let _ = fs::remove_dir_all(&folder);
+    process::exit(i32::from(code));
+}

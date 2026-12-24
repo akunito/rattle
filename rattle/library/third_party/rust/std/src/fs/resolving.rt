@@ -1,0 +1,62 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// Modified by Anthropic, 2026-12-14
+
+//! The one path of a file that has no link, `.` or `..` in it. `resolving.macos.rt` is its twin for macOS.
+
+use crate::env;
+use crate::ffi::OsString;
+use crate::fs::{AsPath, metadata, read_link, symlink_metadata};
+use crate::io::{self, Error};
+use crate::path::{PathBuf, RefPath};
+use crate::vec::Vec;
+
+/// Linux's own limit for one path.
+const MAX_LINKS: u32 = 40;
+const TOO_MANY_LINKS: i32 = 40;
+
+/// An absolute path to the same file, with no `..` or symbolic link.
+#[partial]
+#[never_panics]
+#[unconfined]
+pub fn canonicalize<P: AsPath + Drop>(path: P) -> io::Result<PathBuf> {
+    // Components don't show that `file/` or `file/..` is an error.
+    let path = path.as_ref();
+    metadata(path)?;
+
+    let mut resolved = if path.is_absolute() { PathBuf::new() } else { env::current_dir()? };
+    let (mut pending, mut links) = (Vec::new(), 0);
+    push_reversed(&mut pending, path);
+
+    while let Some(name) = pending.pop() {
+        if name.as_os_str().as_bytes() == "..".as_bytes() {
+            resolved.pop();
+            continue;
+        }
+        resolved.push(name);
+        if symlink_metadata(&resolved)?.is_symlink() {
+            if links >= MAX_LINKS {
+                return Err(Error::from_raw_os_error(TOO_MANY_LINKS));
+            }
+            links += 1;
+            push_reversed(&mut pending, read_link(&resolved)?.as_path());
+            resolved.pop();
+        }
+    }
+    Ok(resolved)
+}
+
+#[partial]
+#[never_panics]
+fn push_reversed(pending: &mut Vec<OsString>, path: RefPath<'_>) {
+    for name in path.iter().rev() {
+        if name.as_bytes() != ".".as_bytes() {
+            pending.push(name.to_os_string());
+        }
+    }
+}
