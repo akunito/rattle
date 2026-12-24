@@ -13,7 +13,8 @@ It prints what the script prints. In the job's summary it says how long each
 stage took. If the script fails, or takes more than MINUTES, it says at which
 stage, with the last lines, there and in an annotation.
 
-Usage: bootstrap_half.py first|second|given [MINUTES]
+Usage: bootstrap_half.py first|second|given [MINUTES [FOLDER]]
+FOLDER is a checkout of the sources, by default this one.
 """
 import os
 import re
@@ -26,8 +27,7 @@ from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "rattle/bootstrap.sh"
-COMPILER = ROOT / "rattle/build/rattle"
+SCRIPT, COMPILER = "rattle/bootstrap.sh", "rattle/build/rattle"
 START, CLEAR, CUT = 'echo "Stage 0"', "rm -rf build/stage{1..5}", 'echo "Stage 2"'
 STAGE = re.compile(r"Stage (\d+)")
 
@@ -71,7 +71,7 @@ def escaped(text):
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def run(script, limit, name=str(SCRIPT), given=()):
+def run(script, limit, name=str(ROOT / SCRIPT), given=()):
     """Runs a script with the arguments in `given`, and gives its status, what went wrong if anything, and the summary."""
     begun, late, last = time.monotonic(), [], deque(maxlen=25)
     stages = [("Setup", begun)]
@@ -106,21 +106,23 @@ def run(script, limit, name=str(SCRIPT), given=()):
 
 
 def main(argv):
-    if len(argv) not in (1, 2) or argv[0] not in ("first", "second", "given"):
-        sys.exit(__doc__.strip().splitlines()[-1])
+    if len(argv) not in (1, 2, 3) or argv[0] not in ("first", "second", "given"):
+        sys.exit("\n".join(__doc__.strip().splitlines()[-2:]))
     limit = float(argv[1]) * 60 if argv[1:] else 350 * 60
-    script, given, failed = SCRIPT.read_text(), [], "The compiler no longer builds from source"
+    root = Path(argv[2]).resolve() if argv[2:] else ROOT
+    path, compiler = root / SCRIPT, root / COMPILER
+    script, given, failed = path.read_text(), [], "The compiler no longer builds from source"
     try:
         if argv[0] != "given":
             script = halves(script)[argv[0] == "second"]
-        elif COMPILER.is_file():
-            given, failed = [str(COMPILER)], "The last compiler can't build this one"
+        elif compiler.is_file():
+            given, failed = [str(compiler)], "The last compiler can't build this one"
         else:
             raise ValueError("there is no compiler at rattle/build/rattle. Start bootstrap.yml by hand, from source")
     except ValueError as error:
         print(f"::error title=The bootstrap was not run::{escaped(str(error))}")
         return 1
-    status, problem, summary, last = run(script, limit, given=given)
+    status, problem, summary, last = run(script, limit, str(path), given)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
             out.write(summary)

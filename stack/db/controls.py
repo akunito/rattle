@@ -45,4 +45,10 @@ CONTROLS = [
      "        if let Some(error) = conflict {\n            for (i, key) in old_keys.into_iter().enumerate() {\n                self.key_index.insert(key, updates[i].0);\n            }\n            return Err(error);\n        }",
      "        if let Some(error) = conflict {\n            return Err(error);\n        }",
      ("index_survives_failed_statements_and_multi_row_deletes", "random_operations_match_a_plain_model")),
+    ("src/engine.rs",
+     ".skip(skip).take(take).map(|(_, row)| row)", ".skip(skip.min(0)).take(take).map(|(_, row)| row)",
+     ("grouped_queries_order_limit_and_offset_the_groups", "select_orders_limits_offsets_and_counts")),
+    ("src/engine.rs",
+     ".skip(skip).take(take).map(|(_, row)| row)", ".skip(skip).take(take.max(1)).map(|(_, row)| row)",
+     "select_orders_limits_offsets_and_counts"),
 ]
