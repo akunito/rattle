@@ -25,6 +25,7 @@
 /x86-model/x86-examples/
 /stack/
 /FORK-CHANGES.yaml
+/fork-changes/
 /FUNCTIONALITY-CHECKLIST.yaml
 /REDTEST-CHECKLIST.yaml
 
@@ -44,6 +45,11 @@
 /antt/crates/antt-appendvec/   @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-process-sys/ @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-values/      @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-bytes/       @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-cli/         @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-ide/         @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-meter/       @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-text/        @noler-projects @openrattleorg/core-maintainers
 /antt/lib/                     @noler-projects @openrattleorg/core-maintainers
 /antt/tools/                   @noler-projects @openrattleorg/core-maintainers
 /antt/devloop.sh               @noler-projects @openrattleorg/core-maintainers

@@ -267,9 +267,9 @@ fn an_answer_is_judged_as_the_protocol_says() {
 
 #[test]
 fn an_answer_over_the_limit_is_not_tried_again() {
-    let long: &'static str = Box::leak("x".repeat(MAX_ANSWER + 1).into_boxed_str());
+    let long: &'static str = "x".repeat(MAX_ANSWER + 1).leak();
     // Not 200, so that the end does not cut another try short.
-    assert_eq!(tries(Box::leak(Box::new([(202, long)])), 1), (1, [1, 0, 0]));
+    assert_eq!(tries(vec![(202, long)].leak(), 1), (1, [1, 0, 0]));
 }
 
 #[test]

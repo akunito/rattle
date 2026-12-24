@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Which stack/ crates a pull request's negative controls cover, and on how many runners.
+"""Which stack/ crates a pull request's negative controls cover, on how many runners, and which browser tests run.
 
 stack/controls.py holds over 2600 controls, and every pull request touching
 stack/ ran all of them however small the change (22 Dec 2026). A control plants a bug in one crate and
@@ -17,11 +17,16 @@ join in (controls.py: that crate; test.sh: that crate and its dependents). Any
 other change to a shared file in stack/ runs everything, and so does every run
 on main. cargo-rattle/ and stack/README.md are read by no control.
 
-    git diff --name-only BASE HEAD | stack_scope.py [--all] [--base BASE]
-prints three lines for $GITHUB_OUTPUT:
+The browser tests (stack_browser.py) follow the same rule: one runs when the
+change reaches its own crate or a crate that it builds. They are found by what
+they say, not listed, so a new one cannot be forgotten.
+
+    git diff --name-only --no-renames BASE HEAD | stack_scope.py [--all] [--base BASE]
+prints four lines for $GITHUB_OUTPUT:
     stack_crates=NAMES     space separated; empty means every crate
     stack_controls=true    false when no control is in scope (the tests still run)
     stack_parts=[1,2,...]  the matrix
+    stack_browser=TESTS    space separated, below stack/; empty means none
 """
 import ast
 import importlib.util
@@ -36,9 +41,11 @@ ROOT = Path(__file__).resolve().parents[2]
 # A part of 300 controls takes about 3 minutes, inside the job's timeout (#748).
 PER_PART = 300
 # Files outside stack/ that decide how the controls run: changing one runs them all.
-RUNS_ALL = {".github/workflows/antt.yml", ".github/scripts/stack_scope.py"}
+RUNS_ALL = {".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".github/scripts/stack_browser.py"}
 # In stack/, but no crate builds or reads them, so no control can notice them.
 NO_CONTROL = ("stack/cargo-rattle/", "stack/README.md")
+# What a test says when it opens Chrome: with stack/chrome.py, or with a finder of its own.
+OPENS_BROWSER = re.compile(r"^from chrome import|^import chrome\b|\bbrowser\(\)", re.M)
 CRATES_BLOCK = re.compile(r"^CRATES=\(\n(.*?)^\)", re.M | re.S)
 
 
@@ -163,15 +170,36 @@ def plan(files, graph, per_crate, everything=False, per_part=PER_PART, shared=No
     return wanted, True, parts(sum(per_crate[f] for f in wanted), per_part)
 
 
+def browser_tests(stack, graph):
+    """{test, below stack/: the crates it runs}: its own, and each crate that a script beside it names."""
+    out = {}
+    for path in sorted(stack.rglob("test*.py")):
+        if not OPENS_BROWSER.search(path.read_text(encoding="utf-8")):
+            continue
+        name = path.relative_to(stack).as_posix()
+        beside = "\n".join(f.read_text(encoding="utf-8") for f in path.parent.glob("*.py"))
+        out[name] = {name.split("/")[0]} | {word for word in re.findall(r"[\"']([\w-]+)[\"']", beside) if word in graph}
+    return out
+
+
+def browser_plan(files, graph, tests, everything=False, shared=None):
+    """The browser tests that a change can break. No test reads controls.py."""
+    reach = None if everything else scope([f for f in files if f != "stack/controls.py"], graph, shared)
+    return [name for name, uses in tests.items() if reach is None or uses & reach]
+
+
 def main(argv):
     graph = crates((ROOT / "stack/test.sh").read_text(encoding="utf-8"))
     per_crate = counts(load_controls(ROOT / "stack/controls.py"))
     files = sys.stdin.read().split()
     shared = compare(argv[argv.index("--base") + 1], files) if "--base" in argv else None
-    names, run, parts = plan(files, graph, per_crate, "--all" in argv[1:], shared=shared)
+    everything = "--all" in argv[1:]
+    names, run, parts = plan(files, graph, per_crate, everything, shared=shared)
+    browser = browser_plan(files, graph, browser_tests(ROOT / "stack", graph), everything, shared)
     print(f"stack_crates={' '.join(names)}")
     print(f"stack_controls={'true' if run else 'false'}")
     print(f"stack_parts=[{','.join(map(str, parts))}]")
+    print(f"stack_browser={' '.join(browser)}")
     return 0
 
 
