@@ -11,8 +11,9 @@
 # start this when that run has passed.
 #
 # The last job lists every crate that was asked for as passed, failed or NOT RUN,
-# with the commit, and is red unless all passed. It proves the crate itself, given
-# the contracts of the crates below it, whose own proofs it doesn't check.
+# with the commit, and is red unless all passed. It proves a library itself, given
+# the contracts of the crates below it, whose own proofs it doesn't check. The proof
+# of a program is its verdict, which needs the theorems of all the crates below it.
 #
 # compiler-proofs.yml (#1103) is for all of the compiler's proofs, by a label and at
 # night. This one is for the few that one change touches.

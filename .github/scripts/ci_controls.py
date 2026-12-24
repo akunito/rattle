@@ -747,6 +747,12 @@ CONTROLS = [
     # A crate with `proved = False` is given to Bazel as if it had a theorem, and is called failed.
     ("scripts/prove_crates.py", 'if ask(bazel, workspace, crate, f"attr(proved, 0, {label})").strip():', "if False:",
      "test_prove_crates.Prove", "test_a_crate_without_proofs_is_not_called_failed"),
+    # A program is given to a theorem_test, which takes only a library, so its proof is never tried.
+    ("scripts/prove_crates.py", 'if kind == "_binary":', "if False:",
+     "test_prove_crates.Prove", "test_a_program_is_proved_by_its_verdict"),
+    # Whatever stops Bazel before the crate's own proof is called a failed proof.
+    ("scripts/prove_crates.py", "if status == 3 or re.search(", "if status in (1, 3) or re.search(",
+     "test_prove_crates.Prove", "test_a_proof_that_was_not_tried_is_not_called_failed"),
     # A fork's commit writes the cache that every branch reads.
     ("scripts/prove_crates.py", "if ref == MAIN and not git(", "if False and not git(",
      "test_prove_crates.Plan", "test_a_forks_commit_never_runs_on_main"),
