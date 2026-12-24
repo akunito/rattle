@@ -6,12 +6,11 @@
 # through Bazel most of these programs are proved as well, which takes more than
 # a free runner has.
 #
-# A free runner cannot build the compiler in one job either. bootstrap.yml does
-# it once a week, in two, and then calls this workflow: that run has the compiler
-# of exactly this commit. It can also be started by hand. On a pull request it
-# runs only when that changes this lane. There the newest compiler in the cache is
-# from an earlier commit, so a program that needs a newer one fails; the job
-# summary says which compiler it was.
+# Once a week bootstrap.yml builds the compiler from source and then calls this
+# workflow: that run has the compiler of exactly this commit. It can also be
+# started by hand. On a pull request it runs only when that changes this lane.
+# There the newest compiler in the cache may be of earlier sources, so a program
+# that needs a newer one fails; the job summary says which compiler it was.
 #
 # What it does not run is counted in the job summary, with the reason.
 name: rattle-programs
@@ -73,14 +72,17 @@ jobs:
           persist-credentials: false
       - name: The compiler needs a CPU with AVX2, as rattle/README.md says
         run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
+      - name: Name the compiler's sources
+        id: sources
+        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
       # Only restored here: bootstrap.yml saves it, under the sources it was built from.
       - name: Restore the compiler that bootstrap.yml built
         id: compiler
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: rattle/build/rattle
-          key: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
-          restore-keys: compiler-${{ runner.os }}-
+          key: ${{ steps.sources.outputs.key }}
+          restore-keys: compiler-Linux-
       - name: Say which compiler it is
         id: compiler_state
         env:
