@@ -84,12 +84,51 @@ A call of another trigger (a queue, a timer) reaches the router as the host send
 
 The function is a container whose entry point is the program. Behind an API gateway the router sees the client's request. A direct call, with no gateway, reaches it as `POST /call`. `Fn-Call-Id` and `Fn-Deadline` come from the platform; a client's header of such a name is dropped.
 
-### Limits
+## Lambda@Edge
+
+`edge` is a function that CloudFront calls beside its cache: with a request on its way in, or with an answer on its way back. It may change either, or answer by itself. The router of your app can give that answer.
+
+```rust
+use http::response::Response;
+use serverless::edge::{Edge, Next};
+
+fn main() {
+    let edge = Edge::new()
+        .on_request(|request| {
+            if request.headers.get("cookie").is_none() {
+                return Ok(Next::Answer(Response::text(401, "sign in first")));
+            }
+            if request.path == "/" {
+                request.path = "/index.html".to_owned();
+            }
+            Ok(Next::Forward)
+        })
+        .on_response(|_, answer| answer.headers.set("X-Content-Type-Options", "nosniff"));
+    serverless::edge::run(&edge).expect("the events ended early");
+}
+```
+
+Lambda@Edge runs only Node.js and Python. So the function that it starts is [`edge/index.mjs`](edge/index.mjs), which runs your program beside it and gives it each event as a line. Build the program for x86-64 Linux, name it `edge`, zip it with `index.mjs`, and make a Node.js function in `us-east-1` with the handler `index.handler`. CloudFront takes a numbered version of it, not `$LATEST`.
+
+| What it keeps | Why |
+|---|---|
+| A bad event, a function that fails and a program that ends are a 502, never "go on" | The function may be what checks who may enter |
+| A header, status or body that CloudFront would refuse is an error that names it, in the function's log | CloudFront's own 502 does not say which one it was |
+| What the function did not change goes back as it came | CloudFront may add fields that this crate does not know |
+| Each answer carries the number of its event | No answer can reach another person's request |
+| `request.ask(&router)` refuses a body that CloudFront cut, and a field that could end its line | The app would take half a body for a whole one |
+
+Your program's output carries the answers, so write to the log with `eprintln!`.
+
+The tests send events in the form that AWS documents, also through Node.js and the real `index.mjs`. **It has not run on the real service yet.** Not here: choosing a bucket as another origin (`send_to` takes a server), and the deploy file.
+
+## Limits
 
 | Limit | Meaning |
 |---|---|
 | A request body has at most 1 MiB, the limit of `server` | On Azure without forwarding, that is the whole JSON event |
 | An answer made from an event has at most 6 MiB | A larger one is a 500 |
+| At the edge an answer has at most 40 KB near the person and 1 MB near the origin, headers included | CloudFront takes no more |
 | A batch of CloudEvents is refused | Set the trigger to send one event per request |
 | JSON data inside a JSON CloudEvent is written anew, its numbers as 64-bit floats | A whole number over 2^53 can change; events with their attributes in headers keep every byte |
 | No loop acts on the platform's stop signal | A call that runs at that moment is cut |
