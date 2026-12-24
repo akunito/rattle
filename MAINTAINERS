@@ -90,6 +90,8 @@ F:	stack/
 F:	/stack/crypto/
 F:	/stack/tls/
 F:	/stack/controls.py
+F:	/stack/rattle.sh
+F:	/stack/rattle-std.sh
 
 CI AND GITHUB ACTIONS
 M:	@noler-projects

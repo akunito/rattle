@@ -76,6 +76,7 @@ def repo_steps(base, upstream):
         Step("names follow Rust", script("naming.py", "--check")),
         Step("workflow time limits", script("workflow_limits.py", "--check")),
         Step("CI budget", script("ci_slots.py", "check")),
+        Step("the Rattle compiler of the runners", script("rattle_compiler.py", "check")),
         Step("project YAML templates", script("project_yaml.py", "--check")),
         Step("page assets", script("site_assets.py", "--check")),
         Step("page FAQ", script("site_faq.py")),
@@ -89,6 +90,8 @@ def repo_steps(base, upstream):
              missing=None if upstream else f"{UPSTREAM} could not be fetched"),
         Step("floor documents", script("floor_docs.py")),
         Step("MISTAKES.yaml", script("mistakes.py", "--commits", f"{base}..HEAD")),
+        Step("language of each source file", script("source_language.py", "--base", base)),
+        Step("calls of rustc and cargo", script("rustc_uses.py", "--base", base)),
         Step("no key or token in a commit", script("no_secrets.py", base, "HEAD")),
     ]
 

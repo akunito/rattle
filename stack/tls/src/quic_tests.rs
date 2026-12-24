@@ -240,6 +240,20 @@ mod tests {
         }
     }
 
+    /// The packet protection of `quic` is written for one suite, so nothing else is offered or taken here.
+    #[test]
+    fn over_quic_only_chacha20_is_offered_and_a_client_with_aes_alone_is_refused() {
+        let up = messages(&drain(&mut client()), Level::Initial);
+        let offered = ClientHello::parse_message(&up[0]).unwrap();
+        assert_eq!(offered.cipher_suites.iter().collect::<Vec<_>>(), [0x1303]);
+        for (suites, expected) in [(vec![0x13, 1], Some(A::HandshakeFailure)), (vec![0x13, 1, 0x13, 3], None)] {
+            let mut hello = hello();
+            hello.suites = suites;
+            let result = server().receive(Level::Initial, &hello.message());
+            assert_eq!(result.is_err().then(|| alert(result)), expected);
+        }
+    }
+
     #[test]
     fn a_session_id_in_the_hello_is_a_violation_with_and_without_a_retry() {
         let mut s = server();

@@ -45,6 +45,8 @@ jobs:
       stack_controls: ${{ steps.diff.outputs.stack_controls }}
       stack_parts: ${{ steps.diff.outputs.stack_parts }}
       stack_browser: ${{ steps.diff.outputs.stack_browser }}
+      # The systems that stack/ is built and tested for with Rattle (.github/rattle-compiler.json).
+      stack_rattle: ${{ steps.rattle.outputs.stack_rattle }}
     steps:
       - name: A CI slot is free for this pusher (ci_slots.py)
         # All pull requests share about seven machines (.github/ci-budget.yaml).
@@ -129,11 +131,14 @@ jobs:
           echo "mac=$mac" >> "$GITHUB_OUTPUT"
           {
             echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$)')"
-            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_(scope|browser)\.py$)')"
+            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/(stack_(scope|browser)|rattle_compiler)\.py$|\.github/rattle-compiler\.json$)')"
           } >> "$GITHUB_OUTPUT"
           # main runs every control; a pull request only those its change can break.
           all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi
           printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" $all >> "$GITHUB_OUTPUT"
+      - id: rattle
+        name: The systems that stack/ is built for with Rattle (.github/rattle-compiler.json)
+        run: python3 -B .github/scripts/rattle_compiler.py matrix >> "$GITHUB_OUTPUT"
 
   # The landing gate (devloop --landing, over an hour) is landing.yml: here
   # it kept main's one run, and the bot's verdict on main, open for hours.
@@ -198,8 +203,8 @@ jobs:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The stack crates are Rattle's Rust dialect, so rustc builds and tests
-      # them today; the proved build waits for the Rattle compiler in CI.
+      # The stack crates are Rattle's Rust dialect: rustc builds and tests them
+      # here, and the Rattle compiler in the job stack-rattle.
       # The tests run once; the other parts only run their share of the controls.
       - name: Build and run every stack crate's tests
         if: strategy.job-index == 0
@@ -229,6 +234,43 @@ jobs:
           # shellcheck disable=SC2086 # TESTS is split into words on purpose
           python3 -B .github/scripts/stack_browser.py $TESTS
 
+  # rustc accepts more than Rattle does, so with its tests alone the stack
+  # drifted away from the language it is written for.
+  # One part for each required row of .github/rattle-compiler.json: a system
+  # is added there, never as a copy of this job.
+  stack-rattle:
+    name: stack library tests, built with Rattle (${{ matrix.target.name }})
+    needs: [changes, repo]
+    if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 25
+    strategy:
+      # One system that fails doesn't keep another from saying whether it passes.
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        target: ${{ fromJSON(needs.changes.outputs.stack_rattle) }}
+    permissions:
+      contents: read
+      actions: read   # the compiler is an artifact of bootstrap.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The pinned one for this machine. With none the step fails: rustc never stands in.
+      - name: The Rattle compiler and its standard library
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/rattle_compiler.py fetch "$RUNNER_TEMP/rattle"
+      # Nothing is proved here. What cannot pass yet is listed in the script.
+      - name: Build the stack with Rattle and run its tests
+        env:
+          # Empty means every crate; crate folder names never hold a space.
+          CRATES: ${{ needs.changes.outputs.stack_crates }}
+        run: |
+          # shellcheck disable=SC2086 # CRATES is split into words on purpose
+          stack/rattle.sh "$RUNNER_TEMP/rattle/package" $CRATES
+
   repo:
     name: repo checks (workflows, Windows paths, fork changes)
     # Nothing at all starts on a pull request that `changes` sent back.
@@ -236,6 +278,9 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read   # rustc_uses.py asks how often the Rattle job passed on main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -271,6 +316,8 @@ jobs:
         run: python3 -B .github/scripts/workflow_limits.py --check
       - name: Every workflow is in the CI budget and keeps to its kind (.github/ci-budget.yaml)
         run: python3 -B .github/scripts/ci_slots.py check
+      - name: One script gets the Rattle compiler, and one file names it (.github/rattle-compiler.json)
+        run: python3 -B .github/scripts/rattle_compiler.py check
       - name: The project YAML templates, their samples and antt's copy agree
         run: python3 -B .github/scripts/project_yaml.py --check
       - name: The page loads each stylesheet and script by its content hash
@@ -319,6 +366,26 @@ jobs:
           else
             python3 -B .github/scripts/mistakes.py
           fi
+      - name: Every source file is in the language of its folder
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            python3 -B .github/scripts/source_language.py --base "$BASE"
+          else
+            python3 -B .github/scripts/source_language.py
+          fi
+      # antt/, the proof checker, is Rust; every other call of rustc or cargo goes as the Rattle build takes over.
+      - name: The calls of rustc and cargo only become fewer
+        env:
+          GH_TOKEN: ${{ github.token }}   # only read, and only when rustc leaves the stack's build
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            python3 -B .github/scripts/rustc_uses.py --base "$BASE"
+          else
+            python3 -B .github/scripts/rustc_uses.py
+          fi
       # It is one generated file: a stale copy only warns, on a pull request
       # and on main, so it never turns main red and holds the auto-merge bot.
       # land-pr.sh and the bot's checklist PR regenerate it.
@@ -335,7 +402,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, macos, stack, repo]
+    needs: [changes, macos, stack, stack-rattle, repo]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

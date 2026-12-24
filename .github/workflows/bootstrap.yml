@@ -166,7 +166,8 @@ jobs:
         with:
           name: rattle-${{ github.sha }}${{ matrix.suffix }}
           path: ${{ matrix.folder }}/rattle/build/rattle
-          retention-days: 30
+          # .github/rattle-compiler.json names one of these for the pull requests' tests
+          retention-days: 90
       # The proof workflows take their compiler from the cache, and none of them
       # can build the first one (#640, #1214). Path and key are the ones they
       # look for. A run on main fills it for every branch. One that is there stays.
@@ -217,3 +218,31 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+
+  # A newer compiler reaches the pull requests' tests as a pull request of its
+  # own, which runs the stack with it: only that one can be broken by it. So
+  # the pin moves each week and nobody has to remember that GitHub drops an
+  # artifact after 90 days. .github/ is the owner's, so a person merges it.
+  pin:
+    name: offer this compiler to the pull requests' tests
+    needs: [same, programs]
+    if: github.ref == 'refs/heads/main' && github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write   # the branch compiler-pin
+      pull-requests: write
+      actions: write   # a pull request that a workflow opens starts no tests by itself
+    steps:
+      # Main as it is now, not as it was when the build began hours ago.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+      - name: Open the pull request that moves the pin (.github/rattle-compiler.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: python3 -B .github/scripts/rattle_compiler.py offer "$RUN"

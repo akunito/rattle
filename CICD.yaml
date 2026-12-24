@@ -59,6 +59,31 @@ enforcement:
   stalled-merging-raises-an-alarm:
   - test:.github/scripts/test_ci_slots.py::test_green_pull_requests_and_no_merge_is_a_stall
   - workflow:.github/workflows/ci-sweep.yml::Open an issue when green pull requests wait and nothing merges
+  one-script-gets-the-rattle-compiler:
+  - gate:.github/scripts/rattle_compiler.py
+  - test:.github/scripts/test_rattle_compiler.py::test_a_system_with_no_compiler_is_an_error_and_never_another_compiler
+  - test:.github/scripts/test_rattle_compiler.py::test_only_an_artifact_of_a_run_on_main_of_this_repository_counts
+  - test:.github/scripts/test_rattle_compiler.py::test_a_workflow_that_takes_a_compiler_by_itself_is_refused
+  - workflow:.github/workflows/antt.yml::One script gets the Rattle compiler, and one file names it (.github/rattle-compiler.json)
+  a-system-is-a-row-not-a-copied-job:
+  - test:.github/scripts/test_rattle_compiler.py::test_the_job_has_one_part_for_each_required_row
+  - test:.github/scripts/test_rattle_compiler.py::test_a_required_row_has_a_compiler_and_a_runner_that_merges_wait_for
+  - test:.github/scripts/test_rattle_compiler.py::test_a_waiting_row_says_what_it_waits_for
+  the-pinned-compiler-moves-by-its-own-pull-request:
+  - test:.github/scripts/test_rattle_compiler.py::test_a_new_compiler_comes_as_a_pull_request_whose_tests_are_started
+  - test:.github/scripts/test_rattle_compiler.py::test_a_run_that_did_not_compare_its_two_builds_gives_nothing
+  - test:.github/scripts/test_rattle_compiler.py::test_the_pin_never_moves_back
+  - workflow:.github/workflows/bootstrap.yml::Open the pull request that moves the pin (.github/rattle-compiler.json)
+  every-use-of-rustc-on-a-runner-is-listed:
+  - gate:.github/scripts/rustc_uses.py
+  - test:.github/scripts/test_rustc_uses.py::test_a_file_that_calls_rustc_has_a_row
+  - test:.github/scripts/test_rustc_uses.py::test_a_file_with_no_call_left_leaves_the_list
+  - test:.github/scripts/test_rustc_uses.py::test_the_list_only_gets_shorter
+  - workflow:.github/workflows/antt.yml::The calls of rustc and cargo only become fewer
+  rustc-leaves-the-stack-with-proof:
+  - test:.github/scripts/test_rustc_uses.py::test_rustc_leaves_the_stack_only_when_nothing_is_listed_as_failing_under_rattle
+  - test:.github/scripts/test_rustc_uses.py::test_rustc_leaves_the_stack_only_after_ten_green_commits_of_the_rattle_job
+  - test:.github/scripts/test_rattle_compiler.py::test_a_failure_ends_the_row_and_a_run_without_the_job_does_not
 body:
   every-job-has-a-time-limit: Every job sets timeout-minutes, so a hung run never holds a free runner for six hours.
   every-workflow-has-a-concurrency-group: Every workflow has a concurrency group, so a new push replaces the run it makes stale.
@@ -74,3 +99,8 @@ body:
   main-is-red-only-on-a-real-failure: Main is red when a job failed or ran out of time, never because a machine did not come or a run was cancelled.
   limits-are-twice-the-slowest-run: A required job's time limit is at least twice its slowest run; the daily report opens an issue for one that is not.
   stalled-merging-raises-an-alarm: Green pull requests waiting stall_hours with no merge open one issue, which closes at the next merge.
+  one-script-gets-the-rattle-compiler: A job that needs a Rattle compiler it did not build gets it from rattle_compiler.py, which takes only the pinned bytes that main built for that system; with none it fails, and rustc never stands in.
+  a-system-is-a-row-not-a-copied-job: A system that the stack is built for with Rattle is a row of .github/rattle-compiler.json; a waiting row says what it waits for, and a required one has a compiler and a runner that merges wait for.
+  the-pinned-compiler-moves-by-its-own-pull-request: After each build from source on main whose two compilers are the same bytes, bootstrap.yml opens the pull request that moves the pin and starts its tests, so a new compiler can break only that pull request and no pin outlives its artifact.
+  every-use-of-rustc-on-a-runner-is-listed: Every file outside antt/ that starts rustc or cargo has a row in .github/rustc-places.json saying where it runs, what blocks the Rattle build there and what removes it; the list is exact and only gets shorter.
+  rustc-leaves-the-stack-with-proof: The rustc build of stack/ goes only when stack/rattle.sh lists no known failure and the Rattle job has passed on ten commits of main in a row; until then both run.
