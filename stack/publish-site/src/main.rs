@@ -14,9 +14,7 @@ use x509::trust::RootsError;
 
 fn now() -> Date {
     // A clock before 1970 gives a date that the store refuses.
-    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let (day, rest) = (datetime::calendar::Date::from_days((seconds / 86400) as i64), (seconds % 86400) as u32);
-    Date { year: day.year(), month: day.month(), day: day.day(), hour: rest / 3600, minute: rest / 60 % 60, second: rest % 60 }
+    Date::from_unix(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
 }
 
 fn run(args: &[String]) -> Result<(), Box<dyn Error>> {

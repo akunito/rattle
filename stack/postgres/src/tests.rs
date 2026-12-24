@@ -5,7 +5,6 @@
 //! Each guard is tested in one place only, so that a planted bug in it
 //! (`stack/controls.py`) fails exactly one test.
 
-use crate::base64;
 use crate::error::{Error, ServerError};
 use crate::exchange::{Exchange, Limits, Outcome};
 use crate::frontend;
@@ -129,18 +128,7 @@ fn decode_all(bytes: &[u8]) -> Result<Vec<Backend>, Error> {
     Ok(out)
 }
 
-// ---- base64 and PBKDF2 ----
-
-#[test]
-fn base64_round_trips_and_refuses_what_is_not_canonical() {
-    for (raw, text) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
-        assert_eq!(base64::encode(raw.as_bytes()), text);
-        assert_eq!(base64::decode(text).as_deref(), Some(raw.as_bytes()));
-    }
-    for bad in ["Zg", "Zg=", "Zh==", "Zm9=", "=Zg=", "Zg==Zg==", "Z===", "====", "Zm9v!", "Zm 9", "Zm9v\n", "Zg-_"] {
-        assert_eq!(base64::decode(bad), None, "{bad:?}");
-    }
-}
+// ---- PBKDF2 ----
 
 #[test]
 fn pbkdf2_sha256_matches_the_published_vectors() {

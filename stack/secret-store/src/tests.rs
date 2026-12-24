@@ -8,7 +8,7 @@
 //! reaches a cloud.
 
 use crate::aws::{Config, Store};
-use crate::{azure, base64, google, oracle, Error, Secret, Version};
+use crate::{azure, google, oracle, Error, Secret, Version};
 use client::Roots;
 use object_store::sigv4::{Credentials, Date};
 use std::io::{Read, Write};
@@ -97,17 +97,6 @@ fn a_binary_secret_is_its_bytes() {
     let secret = ask("200 OK", &answer(r#""SecretBinary":"AP/+gA==","#), NAME, Version::Latest).unwrap();
     assert_eq!(secret.bytes(), [0, 255, 254, 128]);
     assert_eq!(secret.text(), None);
-}
-
-#[test]
-fn base64_has_one_spelling() {
-    for (text, bytes) in [("", ""), ("Zg==", "f"), ("Zm8=", "fo"), ("Zm9v", "foo"), ("Zm9vYg==", "foob"), ("Zm9vYmE=", "fooba"), ("Zm9vYmFy", "foobar")] {
-        assert_eq!(base64::decode(text).as_deref(), Some(bytes.as_bytes()), "{text}");
-        assert_eq!(base64::encode(bytes.as_bytes()), text);
-    }
-    for text in ["Zg", "Zg=", "Zh==", "Zm9=", "Z===", "====", "Zm 9", "Zm9v\n", "Z-_v", "Zg==Zg=="] {
-        assert_eq!(base64::decode(text), None, "{text:?}");
-    }
 }
 
 #[test]
