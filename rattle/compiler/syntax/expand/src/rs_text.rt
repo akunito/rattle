@@ -3,6 +3,7 @@
 
 //! How a `.rs` file is read. It can't hold a contract, so two rules that protect contracts are eased.
 
+use crate::docs;
 use syntax::{Input, Token, TokenBuf, TokenKind};
 
 /// The same text, in which each `ensures`, `gen`, `ghost` and `requires` is a token that counts as a name.
@@ -121,7 +122,8 @@ pub fn find_forbidden_in_rs(text: &str) -> Option<usize> {
                 end.saturating_add(syntax::unit_len(rest_of(text, end))),
             );
         }
-        if start == position || !may_hold(rest_of(text, start), rest_of(text, position)) {
+        let unit = text.get(start..end).unwrap_or("");
+        if start == position || !may_hold(unit, rest_of(text, position)) {
             return Some(position);
         }
         position = position.saturating_add(1);
@@ -129,10 +131,10 @@ pub fn find_forbidden_in_rs(text: &str) -> Option<usize> {
 }
 
 /// One text starts with a comment or a quoted token, and the other with an invisible character in that.
-fn may_hold(unit: &[u8], character: &[u8]) -> bool {
+fn may_hold(unit: &str, character: &[u8]) -> bool {
     let (second, third) = (byte_at(character, 1), byte_at(character, 2));
     match byte_at(character, 0) {
-        b'\r' => byte_at(unit, 0) == b'/' && !matches!(byte_at(unit, 2), b'/' | b'*' | b'!'),
+        b'\r' => unit.starts_with("/") && docs::doc_prefix(unit).is_none(),
         // U+202A to U+202E and U+2066 to U+2069 reorder what follows them.
         0xe2 => second == 0x80 && third < 0xaa,
         _ => true,
