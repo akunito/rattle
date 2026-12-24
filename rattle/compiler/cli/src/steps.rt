@@ -216,15 +216,16 @@ pub fn arm64_link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> 
         Some(Arm64Cpu::Armv81Lse) => arm64_macos::Arm64Cpu::Armv81Lse,
         None => os.default_cpu(),
     };
-    let image = arm64_macos::compile_program_for_with_linker(
-        os,
-        cpu,
-        &units,
-        arguments.crate_name,
-        arguments.image,
-        arguments.dynamic_linker,
+    let program = arm64_macos::Program {
+        units: &units,
+        original: None,
+        crossings: &[],
+        main_crate: arguments.crate_name,
+        dylib: arguments.image,
+        dynamic_linker: arguments.dynamic_linker,
         limits,
-    )?;
+    };
+    let image = arm64_macos::compile_program(os, cpu, &program)?;
     let outcome = disk::write_executable_bytes(arguments.output, &image);
     std::mem::forget((units, image));
     outcome

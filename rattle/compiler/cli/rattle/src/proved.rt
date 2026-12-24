@@ -111,22 +111,20 @@ pub fn arm64_image_with_crossings(
     } else {
         None
     };
-    let units = match &optimized {
-        Some(changed) => changed.as_slice(),
-        None => program.crates,
+    let (units, original) = match &optimized {
+        Some(changed) => (changed.as_slice(), Some(program.crates)),
+        None => (program.crates, None),
     };
-    let cpu = arm64_cpu(arguments, os);
-    arm64_macos::compile_program_with_crossings_and_linker(
-        os,
-        cpu,
+    let program = arm64_macos::Program {
         units,
-        program.crates,
-        extra_crossings,
-        arguments.crate_name,
+        original,
+        crossings: extra_crossings,
+        main_crate: arguments.crate_name,
         dylib,
-        arguments.dynamic_linker,
-        program.limits,
-    )
+        dynamic_linker: arguments.dynamic_linker,
+        limits: program.limits,
+    };
+    arm64_macos::compile_program(os, arm64_cpu(arguments, os), &program)
 }
 
 /// The CPU that `--cpu` names, or else the usual one for `os`.

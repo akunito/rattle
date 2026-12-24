@@ -14,6 +14,8 @@ Verifies across 8 consecutive rounds in a single `--incremental` session:
   7. Error 2: Type error -> `failed`, diagnostics on stderr, NO stale output binary
   8. Recovery: Valid edit -> `ok`, runnable binary matching fresh full build 100%
 
+After every good round, the executable has the same bytes as a clean build's.
+
 Exercises BOTH:
   - Native Apple Silicon (`arm64-macos` with `build/rattle` + `codesign -v -v`)
   - Native Arch ARM64 Linux (`aarch64-linux` inside `omarchy-mobile-build:latest` with
@@ -406,9 +408,11 @@ def run_fresh_and_exec(
     tag: str,
     jobs: int,
     image: str | None = None,
-) -> tuple[int, str]:
-    src = tmp_dir / f"fresh_{tag}.rt"
-    out = tmp_dir / f"fresh_{tag}"
+) -> tuple[int, str, bytes]:
+    # The file has the session's name, as a program may have it in its messages.
+    src = tmp_dir / f"fresh_{tag}" / "main.rt"
+    out = src.with_name("inc_app")
+    src.parent.mkdir()
     src.write_text(src_text, encoding="utf-8")
     cmd = [
         str(rattle), "build", "--unproved", "--target", target,
@@ -420,7 +424,7 @@ def run_fresh_and_exec(
     cmd += [*specs, f"inc_app={src},core,os,std"]
     subprocess.run(cmd, check=True, capture_output=True, text=True)
     res = subprocess.run([str(out)], capture_output=True, text=True)
-    return res.returncode, res.stdout
+    return res.returncode, res.stdout, out.read_bytes()
 
 
 def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | None, jobs: int) -> None:
@@ -489,13 +493,14 @@ def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | 
                 assert run_res.stdout == expect_out, (
                     f"{label}: unexpected stdout:\n  got:      {run_res.stdout!r}\n  expected: {expect_out!r}"
                 )
-                fresh_rc, fresh_out = run_fresh_and_exec(rattle, target, specs, text, tmp_dir, label, jobs)
+                fresh_rc, fresh_out, fresh_bytes = run_fresh_and_exec(rattle, target, specs, text, tmp_dir, label, jobs)
                 assert run_res.returncode == fresh_rc, (
                     f"{label}: exit code mismatch: inc={run_res.returncode} vs fresh={fresh_rc}"
                 )
                 assert run_res.stdout == fresh_out, (
                     f"{label}: stdout mismatch:\n  inc:   {run_res.stdout!r}\n  fresh: {fresh_out!r}"
                 )
+                assert out.read_bytes() == fresh_bytes, f"{label}: the executable's bytes aren't a clean build's"
                 extra = f"LSE=0 LLSC={llsc}" if target == "aarch64-linux" else "codesign=OK"
                 print(
                     f"  [PASS] {label}: ok in {dt_ms:.1f}ms ({out.stat().st_size:,} B, {extra}, rc={run_res.returncode}, stdout matches fresh 100%)",
@@ -552,7 +557,7 @@ def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | 
                 assert sres.stdout.startswith(f"tag={stag} ver_len=") and sres.stdout.endswith(" open_rc=0 close_rc=0\n"), (
                     f"{slabel}: unexpected sqlite stdout: {sres.stdout!r}"
                 )
-                frc, fout = run_fresh_and_exec(
+                frc, fout, _ = run_fresh_and_exec(
                     rattle, "aarch64-linux", specs, stext, tmp_dir, slabel, jobs, image="libsqlite3.so.0"
                 )
                 assert sres.returncode == frc and sres.stdout == fout, (
