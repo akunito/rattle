@@ -20,7 +20,6 @@
 //!   that point has not proved it knows the password.
 //! - Every message that does not fit the moment is a protocol error.
 
-use crate::base64;
 use crate::error::Error;
 use crate::frontend;
 use crate::message::{Backend, TxStatus};

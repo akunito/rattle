@@ -30,11 +30,5 @@ pub fn crc32c(data: &[u8]) -> u32 {
 
 /// Such as `4waSgw==`.
 pub fn encoded(crc: u32) -> String {
-    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    // 32 bits are five digits of six bits and one of two, whose other four are zero.
-    let bits = u64::from(crc) << 4;
-    let digits = (0..6).rev().map(|place| {
-        char::from(DIGITS[(bits >> (6 * place)) as usize % 64]) // no-panic-ok: a rest of 64 is below 64
-    });
-    digits.chain("==".chars()).collect()
+    base64::encode(&crc.to_be_bytes())
 }

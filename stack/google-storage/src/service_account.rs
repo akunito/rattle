@@ -4,7 +4,6 @@
 //! Tokens for a server outside Google Cloud, from the key file of a service account: the account signs a statement of
 //! who it is and what it wants (a JWT, RFC 7523), and the token endpoint gives a token for it.
 
-use crate::storage::safe;
 use crate::token::fetch;
 use crate::{json, Error, Token, Tokens};
 use client::request::Request;
@@ -63,7 +62,7 @@ impl Account {
             return Err(Error::BadKeyFile("it is not the key of a service account".into()));
         }
         let endpoint = field("token_uri")?;
-        if !Url::parse(endpoint).is_ok_and(|url| safe(&url)) {
+        if !Url::parse(endpoint).is_ok_and(|url| url.is_private()) {
             return Err(Error::BadKeyFile("its token_uri is not an https address".into()));
         }
         Ok(Account {
