@@ -82,6 +82,7 @@ workflows:
   rattle-programs.yml: paths
   platforms.yml: gated
   windows-tests.yml: own-file
+  windows-packages.yml: paths
   stack-cloud.yml: light
   trusted-base.yml: light
   x86-run.yml: light

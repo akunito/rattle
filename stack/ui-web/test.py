@@ -106,6 +106,9 @@ def run(directory):
     languages = directory / "languages.wasm"
     build(HERE / "examples/languages.rs", languages)
     languages_wasm = base64.b64encode(languages.read_bytes()).decode()
+    later = directory / "later.wasm"
+    build(HERE / "examples/later.rs", later)
+    later_wasm = base64.b64encode(later.read_bytes()).decode()
     # element.js imports ui.js, which the page inlines just above it.
     element = "\n".join(line for line in (HERE / "element.js").read_text(encoding="utf-8").splitlines()
                          if not line.startswith("import "))
@@ -153,6 +156,8 @@ try {{
     await notifications_and_places_reach_the_app(new WebAssembly.Module(device));
     const languages = Uint8Array.from(atob("{languages_wasm}"), c => c.charCodeAt(0));
     the_app_speaks_the_browsers_languages(new WebAssembly.Module(languages));
+    const later = Uint8Array.from(atob("{later_wasm}"), c => c.charCodeAt(0));
+    await a_waiting_handler_leaves_the_page_live(new WebAssembly.Module(later));
     document.body.textContent = "passed";
 }} catch (error) {{
     document.body.textContent = error.stack;
@@ -166,7 +171,7 @@ try {{
     dom = result.stdout.decode()
     if result.returncode or "<body>passed</body>" not in dom:
         raise SystemExit(dom[:500] + result.stderr.decode(errors="replace")[-500:])
-    print("counter, forms, patches, SVG, SVG integration points, nested dispatch, hydration, text boundaries, early edits, custom elements, scripts, console logs, JavaScript interop, every standard event, touch gestures, notifications, geolocation and the browser's languages passed")
+    print("counter, forms, patches, SVG, SVG integration points, nested dispatch, hydration, text boundaries, early edits, custom elements, scripts, console logs, JavaScript interop, every standard event, touch gestures, notifications, geolocation, the browser's languages and waiting handlers passed")
 
 
 if __name__ == "__main__":
