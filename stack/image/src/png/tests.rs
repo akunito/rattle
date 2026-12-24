@@ -1,4 +1,4 @@
-use super::{SIGNATURE, chunk, decode, encode};
+use super::{SIGNATURE, chunk, decode, direct, encode, filtered};
 use crate::{Error, Image};
 
 /// A file and the pixels it holds, as 8-bit RGBA.
@@ -115,7 +115,7 @@ fn the_smallest_layout_that_keeps_every_pixel_is_written() {
     // bits; 200: 8 bits. (Smooth runs of many colours can come out smaller
     // filtered as RGB, and are written so.)
     let scatter = noise(64 * 64, 2);
-    for (count, depth) in [(2, 1), (4, 2), (16, 4), (200, 8)] {
+    for (count, depth) in [(2, 1), (4, 2), (16, 4), (200, 8), (256, 8)] {
         let few = picture(64, 64, |x, y| {
             let i = (scatter[(y * 64 + x) as usize] as u32 * 7 % count) as u8;
             [i, 255 - i, i / 2, 255]
@@ -157,6 +157,8 @@ fn a_colour_space_that_is_not_srgb_is_unsupported_unless_srgb_or_iccp_comes_firs
     assert!(decode(&small(&[gamma(45_000)])).is_ok());
     assert!(matches!(decode(&small(&[gamma(100_000)])), Err(Error::Unsupported(_))));
     assert!(decode(&small(&[(b"sRGB", vec![0]), gamma(100_000)])).is_ok());
+    let iccp = (b"iCCP", [&b"p\0\0"[..], &compress::zlib(b"profile")].concat());
+    assert!(decode(&small(&[iccp, gamma(100_000)])).is_ok());
     let srgb = [31_270u32, 32_900, 64_000, 33_000, 30_000, 60_000, 15_000, 6_000];
     let chrm = |c: [u32; 8]| (b"cHRM", c.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<_>>());
     assert!(decode(&small(&[chrm(srgb)])).is_ok());
@@ -259,12 +261,94 @@ fn a_file_too_large_is_refused_before_its_pixels_are_kept() {
         decode(&file(&[(b"IHDR", ihdr(65_535, 65_535, 8, 6)), idat.clone(), end.clone()])),
         Err(Error::TooLarge)
     );
+    // One row more than the limit holds.
+    let over = [(b"IHDR", ihdr(8_192, 8_193, 8, 6)), idat.clone(), end.clone()];
+    assert_eq!(decode(&file(&over)), Err(Error::TooLarge));
     assert_eq!(decode(&file(&[(b"IHDR", ihdr(0, 5, 8, 6)), idat, end])), Err(Error::TooLarge));
     // A small stream that inflates to far more than the picture holds stops
     // at the picture's size.
     let bomb = compress::zlib(&vec![0u8; 10_000_000]);
     let chunks = [(b"IHDR", ihdr(10, 10, 8, 0)), (b"IDAT", bomb), (b"IEND", Vec::new())];
     assert!(matches!(decode(&file(&chunks)), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn a_header_the_standard_does_not_define_is_invalid() {
+    let read = |header: Vec<u8>| {
+        let chunks = [(b"IHDR", header), (b"IDAT", compress::zlib(&[0; 64])), (b"IEND", Vec::new())];
+        decode(&file(&chunks)).err()
+    };
+    let with = |at: usize, value: u8| {
+        let mut header = ihdr(1, 1, 8, 0);
+        header[at] = value;
+        header
+    };
+    assert_eq!(read([ihdr(1, 1, 8, 0), vec![0]].concat()), Some(Error::Invalid("an IHDR chunk that is not 13 bytes")));
+    let depth = Some(Error::Invalid("a bit depth its colour type does not allow"));
+    assert_eq!(read(ihdr(1, 1, 3, 0)), depth);
+    assert_eq!(read(ihdr(1, 1, 16, 3)), depth);
+    let method = Some(Error::Invalid("a compression, filter or interlace method that is not defined"));
+    for (at, value) in [(10, 1), (11, 1), (12, 2)] {
+        assert_eq!(read(with(at, value)), method, "byte {at}");
+    }
+    let mut other = small(&[]);
+    other[0] = b'P';
+    assert_eq!(decode(&other), Err(Error::Invalid("no PNG signature")));
+}
+
+#[test]
+fn a_chunk_that_is_repeated_or_does_not_fit_its_picture_is_invalid() {
+    let read = |depth_and_colour: (u8, u8), extra: &[(&[u8; 4], Vec<u8>)]| {
+        let mut chunks = vec![(b"IHDR", ihdr(1, 1, depth_and_colour.0, depth_and_colour.1))];
+        chunks.extend(extra.iter().cloned());
+        let raw: &[u8] = if depth_and_colour.1 == 2 { &[0, 1, 2, 3] } else { &[0, 1] };
+        chunks.extend([(b"IDAT", compress::zlib(raw)), (b"IEND", Vec::new())]);
+        decode(&file(&chunks))
+    };
+    let (grey, rgb, indexed) = ((8, 0), (8, 2), (8, 3));
+    let plte = |entries: usize| (b"PLTE", vec![7; entries * 3]);
+    let trns = |len: usize| (b"tRNS", vec![0; len]);
+    assert!(read(indexed, &[plte(256), trns(256)]).is_ok());
+    let bad = Err(Error::Invalid("a PLTE chunk that is repeated, empty, or not whole entries"));
+    assert_eq!(read(indexed, &[plte(2), plte(2)]), bad);
+    assert_eq!(read(indexed, &[(b"PLTE", vec![7; 7])]), bad);
+    assert_eq!(read(indexed, &[plte(257)]), bad);
+    assert_eq!(read(grey, &[plte(2)]), Err(Error::Invalid("a PLTE chunk in a grey picture")));
+    let bad = Err(Error::Invalid("a tRNS chunk that does not fit the colour type"));
+    assert_eq!(read(grey, &[trns(3)]), bad);
+    assert_eq!(read(indexed, &[plte(2), trns(3)]), bad);
+    assert_eq!(read(grey, &[trns(2), trns(2)]), bad);
+    assert_eq!(read(rgb, &[(b"IHDR", ihdr(1, 1, 8, 2))]), Err(Error::Invalid("a second IHDR chunk")));
+    assert_eq!(read(rgb, &[(b"ab1d", Vec::new())]), Err(Error::Invalid("a chunk type that is not four letters")));
+    // A profile's name is 1 to 79 bytes.
+    let named = |len: usize| (b"iCCP", [&vec![b'n'; len][..], &[0, 0], &compress::zlib(b"profile")].concat());
+    assert!(read(rgb, &[named(79)]).is_ok());
+    let bad = Err(Error::Invalid("an iCCP chunk with a bad name or method"));
+    assert_eq!(read(rgb, &[named(0)]), bad);
+    assert_eq!(read(rgb, &[named(80)]), bad);
+}
+
+#[test]
+fn only_the_very_colour_that_trns_names_is_transparent() {
+    let alpha = |named: [u8; 6]| decode(&small(&[(b"tRNS", named.to_vec())])).unwrap().pixels()[3];
+    assert_eq!(alpha([0, 1, 0, 2, 0, 3]), 0);
+    for other in [[0, 9, 0, 2, 0, 3], [0, 1, 0, 9, 0, 3], [0, 1, 0, 2, 0, 9]] {
+        assert_eq!(alpha(other), 255, "{other:?}");
+    }
+}
+
+#[test]
+fn each_row_is_written_with_the_filter_that_leaves_the_least() {
+    // Two rows of the same noise: the second is nothing but the first.
+    let random = noise(20 * 3, 5);
+    let image = picture(20, 2, |x, _| {
+        let i = x as usize * 3;
+        [random[i], random[i + 1], random[i + 2], 255]
+    });
+    let rows = filtered(&direct(&image, false, true));
+    let (_, second) = rows.split_at(1 + 20 * 3);
+    assert_eq!(second[0], 2, "the filter that takes away the row above");
+    assert!(second[1..].iter().all(|&b| b == 0));
 }
 
 // BEGIN GENERATED FIXTURES

@@ -1,4 +1,4 @@
-use super::{decode, encode};
+use super::{ZIGZAG, decode, encode};
 use crate::{Error, Image};
 
 /// A file written by another encoder, and the pixels Pillow reads from it.
@@ -153,7 +153,8 @@ fn icc_profile_pieces_are_joined_in_the_order_of_their_numbers() {
 #[test]
 fn icc_profile_pieces_that_do_not_add_up_are_invalid() {
     let file = hex(YCC_420.file);
-    let cases: [&[(u8, u8)]; 5] = [&[(1, 2)], &[(1, 2), (1, 2)], &[(1, 2), (2, 3)], &[(0, 1)], &[(1, 1), (2, 1)]];
+    let cases: [&[(u8, u8)]; 6] =
+        [&[(1, 2)], &[(1, 2), (1, 2)], &[(1, 2), (2, 3)], &[(2, 3), (1, 2)], &[(0, 1)], &[(1, 1), (2, 1)]];
     for pieces in cases {
         let mut damaged = file.clone();
         for &(seq, count) in pieces {
@@ -161,6 +162,8 @@ fn icc_profile_pieces_that_do_not_add_up_are_invalid() {
         }
         assert!(matches!(decode(&damaged), Err(Error::Invalid(_))), "{pieces:?}");
     }
+    let cut = with_segment(&file, 2, b"ICC_PROFILE\0\x01");
+    assert_eq!(decode(&cut), Err(Error::Invalid("ICC profile piece without a number")));
 }
 
 #[test]
@@ -179,9 +182,15 @@ fn every_exif_orientation_shows_as_pillow_shows_it_in_either_byte_order() {
             assert_eq!(rgb(&image), hex(want), "orientation {orientation}");
         }
     }
-    // A value that means nothing leaves the picture as it is.
-    let image = decode(&with_segment(&base, 1, &exif(9, true))).unwrap();
-    assert_eq!(rgb(&image), hex(SMALL_ORIENTED[0].2));
+    // A value that means nothing leaves the picture as it is, also one
+    // whose low byte alone would mean something.
+    for nothing in [9, 0x0106] {
+        let image = decode(&with_segment(&base, 1, &exif(nothing, true))).unwrap();
+        assert_eq!(rgb(&image), hex(SMALL_ORIENTED[0].2));
+    }
+    // Of two orientations the first counts.
+    let two = with_segment(&with_segment(&base, 1, &exif(3, true)), 1, &exif(6, true));
+    assert_eq!(rgb(&decode(&two).unwrap()), hex(SMALL_ORIENTED[5].2));
 }
 
 /// A picture that changes slowly: what JPEG keeps best.
@@ -232,6 +241,11 @@ fn the_icc_profile_is_carried_through_encoding() {
     let file = encode(&image, 75).unwrap();
     assert_eq!(file.windows(12).filter(|w| w == b"ICC_PROFILE\0").count(), 2);
     assert_eq!(decode(&file).unwrap().icc(), Some(&profile[..]));
+    // One that fills its segment to the last byte is one piece.
+    let image = image.with_icc(Some(profile[..65_519].to_vec()));
+    let file = encode(&image, 75).unwrap();
+    assert_eq!(file.windows(12).filter(|w| w == b"ICC_PROFILE\0").count(), 1);
+    assert_eq!(decode(&file).unwrap(), decode(&file).unwrap().with_icc(Some(profile[..65_519].to_vec())));
 }
 
 #[test]
@@ -324,9 +338,228 @@ fn a_scan_that_uses_a_table_never_defined_is_invalid() {
 fn what_jpeg_cannot_hold_is_not_written() {
     let wide = Image::new(70_000, 1, vec![255; 70_000 * 4]).unwrap();
     assert_eq!(encode(&wide, 80), None);
+    let tall = Image::new(1, 70_000, vec![255; 70_000 * 4]).unwrap();
+    assert_eq!(encode(&tall, 80), None);
     let image = Image::new(1, 1, vec![1, 2, 3, 255]).unwrap();
     assert_eq!(encode(&image.clone().with_icc(Some(vec![0; 255 * 65_519 + 1])), 80), None);
     assert!(encode(&image.with_icc(Some(vec![0; 255 * 65_519])), 80).is_some());
+}
+
+#[test]
+fn adobe_s_transform_decides_the_colours_unless_the_file_is_jfif() {
+    // The fixture's components are also called R, G and B: rename them.
+    let mut file = hex(ADOBE_RGB.file);
+    let (sof, sos) = (find(&file, 0xC0), find(&file, 0xDA));
+    for i in 0..3 {
+        file[sof + 10 + 3 * i] = i as u8 + 1;
+        file[sos + 5 + 2 * i] = i as u8 + 1;
+    }
+    assert_eq!(rgb(&decode(&file).unwrap()), hex(ADOBE_RGB.rgb));
+    // A JFIF file is always YCbCr.
+    let jfif = with_segment(&file, 0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+    assert_ne!(rgb(&decode(&jfif).unwrap()), hex(ADOBE_RGB.rgb));
+}
+
+#[test]
+fn each_frequency_comes_back_from_where_it_was() {
+    // A block that holds one frequency alone has a run of zeros before its
+    // coefficient, as long as its place in the zigzag order says.
+    use std::f64::consts::PI;
+    for (k, &at) in ZIGZAG.iter().enumerate().skip(1) {
+        let (u, v) = ((at % 8) as f64, (at / 8) as f64);
+        let wave = |x: usize, f: f64| ((2 * x + 1) as f64 * f * PI / 16.0).cos();
+        let grey: Vec<u8> = (0..64).map(|i| (128.0 + 90.0 * wave(i % 8, u) * wave(i / 8, v)).round() as u8).collect();
+        let pixels = grey.iter().flat_map(|&g| [g, g, g, 255]).collect();
+        let back = decode(&encode(&Image::new(8, 8, pixels).unwrap(), 90).unwrap()).unwrap();
+        let worst = back.pixels().chunks_exact(4).zip(&grey).map(|(p, &g)| p[0].abs_diff(g)).max().unwrap();
+        assert!(worst <= 8, "place {k}: {worst} away");
+    }
+}
+
+#[test]
+fn a_byte_of_ones_is_stuffed_and_the_last_byte_is_filled_with_ones() {
+    // White is DC 1016 at quality 100: the code 0, 1111111000, and the code
+    // 0 for the end of the block. Four 1 bits fill the second byte.
+    let white = Image::new(8, 8, vec![255; 8 * 8 * 4]).unwrap();
+    let file = encode(&white, 100).unwrap();
+    assert_eq!(file[file.len() - 4..], [0x7F, 0x0F, 0xFF, 0xD9]);
+    // Noise has bytes of eight 1 bits, each with a 0 after it.
+    let mut next = noise(9);
+    let pixels = (0..64 * 64).map(|_| next() as u8).flat_map(|g| [g, g, g, 255]).collect();
+    let file = encode(&Image::new(64, 64, pixels).unwrap(), 90).unwrap();
+    let sos = find(&file, 0xDA);
+    let data = &file[sos + 2 + file[sos + 3] as usize..file.len() - 2];
+    let after: Vec<u8> = data.windows(2).filter(|w| w[0] == 0xFF).map(|w| w[1]).collect();
+    assert!(!after.is_empty() && after.iter().all(|&b| b == 0), "{after:?}");
+}
+
+/// A file made by hand: each segment, and the coded data after it.
+fn made(segments: &[(u8, &[u8], &[u8])]) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xD8];
+    for (marker, body, data) in segments {
+        let len = body.len() + 2;
+        out.extend_from_slice(&[0xFF, *marker, (len >> 8) as u8, len as u8]);
+        out.extend_from_slice(body);
+        out.extend_from_slice(data);
+    }
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}
+
+/// A Huffman table where symbol n has the code of n ones and a zero.
+fn codes(id: u8, symbols: &[u8]) -> Vec<u8> {
+    let mut out = vec![id];
+    out.extend((0..16).map(|i| u8::from(i < symbols.len())));
+    out.extend_from_slice(symbols);
+    out
+}
+
+/// A quantisation table that divides by 1.
+const ONES: [u8; 65] = {
+    let mut table = [1; 65];
+    table[0] = 0;
+    table
+};
+/// The frame and the scan of a grey picture of 8 by 8.
+const GREY_FRAME: &[u8] = &[8, 0, 8, 0, 8, 1, 1, 0x11, 0];
+const GREY_SCAN: &[u8] = &[1, 1, 0, 0, 63, 0];
+
+#[test]
+fn a_dc_coefficient_past_what_8_bits_need_is_invalid() {
+    let read = |width: u8, dc: u8, ac: u8, data: &[u8]| {
+        let frame = [8, 0, 8, 0, width, 1, 1, 0x11, 0];
+        let (dc, ac) = (codes(0, &[dc]), codes(0x10, &[ac]));
+        decode(&made(&[
+            (0xDB, &ONES, &[]),
+            (0xC0, &frame, &[]),
+            (0xC4, &dc, &[]),
+            (0xC4, &ac, &[]),
+            (0xDA, GREY_SCAN, data),
+        ]))
+    };
+    // The code 0, eleven 1 bits for 2047, and the code 0 for the end.
+    assert!(read(8, 11, 0, &[0x7F, 0xF7]).is_ok());
+    // Twice that: the second block would be at 4094.
+    assert_eq!(read(16, 11, 0, &[0x7F, 0xF3, 0xFF, 0, 0xBF]), Err(Error::Invalid("coefficient out of range")));
+    assert_eq!(read(8, 12, 0, &[0x7F, 0xFB, 0xFF, 0]), Err(Error::Invalid("DC difference too large")));
+    assert_eq!(read(8, 0, 11, &[0x3F, 0xFF, 0]), Err(Error::Invalid("AC coefficient out of range")));
+}
+
+#[test]
+fn a_table_of_16_bits_is_read_whole() {
+    let wide: Vec<u8> = std::iter::once(0x10).chain([0, 1].repeat(64)).collect();
+    let read = |quant: &[u8]| {
+        let (dc, ac) = (codes(0, &[10]), codes(0x10, &[0]));
+        decode(&made(&[
+            (0xDB, quant, &[]),
+            (0xC0, GREY_FRAME, &[]),
+            (0xC4, &dc, &[]),
+            (0xC4, &ac, &[]),
+            (0xDA, GREY_SCAN, &[0x7F, 0x0F]),
+        ]))
+    };
+    assert_eq!(read(&wide), read(&ONES));
+    assert_eq!(read(&wide).unwrap().pixels()[..4], [255; 4]);
+}
+
+#[test]
+fn a_run_of_empty_blocks_ends_at_a_restart_marker() {
+    // Two blocks, progressive, a restart after each. The scan of the
+    // frequencies says in block 1 that block 2 is empty too, but the restart
+    // ends that run, and block 2 has a coefficient of its own.
+    let quant = [&[0][..], &[100; 64]].concat();
+    let (dc, ac) = (codes(0, &[0]), codes(0x10, &[0x10, 0x01, 0x00]));
+    let file = made(&[
+        (0xDB, &quant, &[]),
+        (0xC2, &[8, 0, 8, 0, 16, 1, 1, 0x11, 0], &[]),
+        (0xC4, &dc, &[]),
+        (0xC4, &ac, &[]),
+        (0xDD, &[0, 1], &[]),
+        (0xDA, &[1, 1, 0, 0, 0, 0], &[0x7F, 0xFF, 0xD0, 0x7F]),
+        (0xDA, &[1, 1, 0, 1, 63, 0], &[0x3F, 0xFF, 0xD0, 0xBB]),
+    ]);
+    let row: Vec<u8> = decode(&file).unwrap().pixels()[..16 * 4].chunks_exact(4).map(|p| p[0]).collect();
+    assert!(row[..8].iter().all(|&g| g == 128), "{row:?}");
+    assert!(row[8] > 140 && row[15] < 116, "{row:?}");
+}
+
+#[test]
+fn restart_markers_come_in_their_order() {
+    let mut file = hex(RESTARTS.file);
+    let second = file.windows(2).position(|w| w == [0xFF, 0xD1]).unwrap();
+    file[second + 1] = 0xD2;
+    assert_eq!(decode(&file), Err(Error::Invalid("restart marker out of order")));
+}
+
+#[test]
+fn a_frame_or_scan_the_standard_does_not_allow_is_refused_and_named() {
+    let (dc, ac) = (codes(0, &[0]), codes(0x10, &[0]));
+    let read = |frame: &[u8], scan: &[u8]| {
+        decode(&made(&[
+            (0xDB, &ONES, &[]),
+            (0xC0, frame, &[]),
+            (0xC4, &dc, &[]),
+            (0xC4, &ac, &[]),
+            (0xDA, scan, &[0x3F]),
+        ]))
+    };
+    assert!(read(GREY_FRAME, GREY_SCAN).is_ok());
+    let three = |a: (u8, u8), b: (u8, u8), c: (u8, u8)| [8, 0, 8, 0, 8, 3, a.0, a.1, 0, b.0, b.1, 0, c.0, c.1, 0];
+    let of_three: &[u8] = &[3, 1, 0, 2, 0, 3, 0, 0, 63, 0];
+    let same = three((1, 0x11), (1, 0x11), (2, 0x11));
+    assert_eq!(read(&same, of_three), Err(Error::Invalid("two components with one id")));
+    let frame = three((1, 0x22), (2, 0x22), (3, 0x22));
+    assert_eq!(read(&frame, of_three), Err(Error::Invalid("too many blocks in an MCU")));
+    assert_eq!(read(&frame, &[2, 1, 0, 1, 0, 0, 63, 0]), Err(Error::Invalid("component twice in one scan")));
+    let odd = Err(Error::Unsupported("sampling factors that do not divide the largest"));
+    assert_eq!(read(&three((1, 0x31), (2, 0x21), (3, 0x11)), of_three), odd);
+    assert_eq!(read(&three((1, 0x13), (2, 0x12), (3, 0x11)), of_three), odd);
+    assert_eq!(read(&[8, 0, 8, 0, 8, 0], GREY_SCAN), Err(Error::Invalid("frame without components")));
+    let long = [GREY_FRAME, &[0]].concat();
+    assert_eq!(read(&long, GREY_SCAN), Err(Error::Invalid("SOF length does not match its components")));
+    let no_height = [8, 0, 0, 0, 8, 1, 1, 0x11, 0];
+    assert_eq!(read(&no_height, GREY_SCAN), Err(Error::Unsupported("height given by a DNL marker")));
+    // A progressive scan refines by one bit at a time.
+    let mut file = hex(PROGRESSIVE.file);
+    let bits = find(&file, 0xDA) + 4;
+    let bits = bits + 3 + 2 * file[bits] as usize;
+    file[bits] = 0x31;
+    assert_eq!(decode(&file), Err(Error::Invalid("bad progressive scan parameters")));
+}
+
+#[test]
+fn a_file_put_together_wrongly_is_refused_and_named() {
+    let file = hex(YCC_420.file);
+    let with = |bytes: &[u8]| decode(&[&file[..2], bytes, &file[2..]].concat());
+    assert_eq!(decode(&[&[0xFF, 0xD9], &file[2..]].concat()), Err(Error::Invalid("no SOI marker")));
+    assert_eq!(with(&[0xFF, 0xD8]), Err(Error::Invalid("second SOI marker")));
+    assert_eq!(with(&[0xFF, 0xE0, 0, 1]), Err(Error::Invalid("segment length under 2")));
+    let segment = |marker: u8, body: &[u8]| {
+        let len = body.len() + 2;
+        with(&[&[0xFF, marker, (len >> 8) as u8, len as u8], body].concat())
+    };
+    let quant = [&[0x20][..], &[1; 64]].concat();
+    assert_eq!(segment(0xDB, &quant), Err(Error::Invalid("bad quantisation table header")));
+    assert_eq!(segment(0xC4, &codes(0x20, &[0])), Err(Error::Invalid("bad Huffman table header")));
+    // Two codes of one bit leave no code that is all ones.
+    let mut full = codes(3, &[0]);
+    full[1] = 2;
+    full.push(1);
+    assert_eq!(segment(0xC4, &full), Err(Error::Invalid("Huffman table has too many codes")));
+    assert_eq!(segment(0xC0, GREY_FRAME), Err(Error::Invalid("more than one frame")));
+}
+
+#[test]
+fn a_file_of_more_than_a_thousand_scans_is_refused() {
+    let (dc, ac) = (codes(0, &[0]), codes(0x10, &[0]));
+    let of = |scans: usize| {
+        let mut segments: Vec<(u8, &[u8], &[u8])> =
+            vec![(0xDB, &ONES, &[]), (0xC0, GREY_FRAME, &[]), (0xC4, &dc, &[]), (0xC4, &ac, &[])];
+        segments.extend(vec![(0xDA, GREY_SCAN, &[0x3F][..]); scans]);
+        decode(&made(&segments))
+    };
+    assert!(of(1000).is_ok());
+    assert_eq!(of(1001), Err(Error::Invalid("too many scans")));
 }
 
 // BEGIN GENERATED FIXTURES

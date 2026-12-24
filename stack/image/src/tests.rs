@@ -10,9 +10,11 @@ fn picture(width: u32, height: u32, pixels: impl Fn(u32, u32) -> [u8; 4]) -> Ima
 fn a_picture_has_four_bytes_for_each_pixel_and_a_size_within_the_limit() {
     assert!(Image::new(2, 2, vec![0; 16]).is_some());
     assert!(Image::new(2, 2, vec![0; 15]).is_none());
+    assert!(Image::new(2, 2, vec![0; 17]).is_none());
     assert!(Image::new(0, 2, Vec::new()).is_none());
     assert!(Image::new(8192, 8193, Vec::new()).is_none());
     assert_eq!(8192 * 8192, MAX_PIXELS);
+    assert!(Image::new(8192, 8192, vec![0; 4 << 26]).is_some());
     let image = Image::new(1, 1, vec![1, 2, 3, 255]).unwrap();
     assert!(image.is_opaque());
     assert!(!Image::new(1, 1, vec![1, 2, 3, 254]).unwrap().is_opaque());
@@ -123,5 +125,7 @@ fn the_icc_profile_is_kept_and_the_shape_is_kept_by_height_for() {
     assert_eq!(resize(&image, 20, 15).unwrap().icc(), Some(&[7u8; 10][..]));
     assert_eq!(height_for(&image, 20), 15);
     assert_eq!(height_for(&image, 7), 5);
+    // 3.75 is nearer to 4 than to 3.
+    assert_eq!(height_for(&image, 5), 4);
     assert_eq!(height_for(&picture(1000, 1, |_, _| [0; 4]), 10), 1);
 }
