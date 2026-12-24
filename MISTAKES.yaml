@@ -2,6 +2,13 @@ schema: mistakes
 document: MISTAKES
 # key -> the checks that fail if the mistake returns (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH::STEP, RT-/OPT- id)
 enforcement:
+  a-proof-not-tried-was-called-failed:
+  - test:.github/scripts/test_prove_crates.py::test_a_program_is_proved_by_its_verdict
+  - test:.github/scripts/test_prove_crates.py::test_a_proof_that_was_not_tried_is_not_called_failed
+  - gate:.github/scripts/ci_controls.py
+  a-run-on-a-mac-kept-a-test-slot:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_with_only_mac_jobs_left_takes_no_slot
+  - test:.github/scripts/test_ci_slots.py::test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left
   a-workflow-failed-every-run-unseen:
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_failed_every_time_is_named
   - test:.github/scripts/test_ci_slots.py::test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours
@@ -156,6 +163,11 @@ enforcement:
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   land-pr-ran-pr-scripts-before-sha-check:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
+  landed-before-its-proof-ran:
+  - gate:.github/scripts/landing_proofs.py
+  - test:.github/scripts/test_landing_proofs.py::test_proved_code_waits_for_every_crates_run
+  - test:.github/scripts/test_trusted_base.py::test_a_missing_proof_run_fails_the_required_check
+  - gate:.github/scripts/ci_controls.py
   landed-over-a-request-for-changes:
   - gate:.github/scripts/review_hold.py
   - test:.github/scripts/test_land_pr.py::test_standing_request_stops_the_merge_call
@@ -395,6 +407,14 @@ enforcement:
   - gate:tools/hooks/pre-commit
 # key -> cause, prevention, guards; a fix commit adds or cites one with a Mistake: KEY trailer
 lessons:
+  a-proof-not-tried-was-called-failed:
+    cause: prove_crates.py gave every crate to a theorem_test, which takes only a library, so Bazel stopped at the program compiler/cli/verified before it proved anything, and the report said that its proof had failed (24 Dec 2026)
+    prevention: Call a proof failed only when a step of that crate's own proof failed, and everything else that stops the build not tried, with Bazel's reason; prove a program by its verdict
+    guards: [.github/scripts/test_prove_crates.py, its planted bugs in ci_controls.py]
+  a-run-on-a-mac-kept-a-test-slot:
+    cause: 'A run gave its test slot back while its last job waited for a Mac and took it again when the Mac started, and it kept the slot while only ci-ok was left; so on 24 Dec 2026 three runs that held no Linux machine took three of the four slots, and 15 runs waited'
+    prevention: 'A run takes a slot only while a job other than ci-ok that runs on no Mac is unfinished; the admit step, the pump and the cancelling of the sweep all count with in_the_way of ci_slots.py, which reads the labels of the jobs'
+    guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
   a-workflow-failed-every-run-unseen:
     cause: The greeting for a first issue failed on every run for days (52 failed and 48 cancelled of the last 100, none passed, read 23 Dec 2026). The action it used wanted a second message the workflow never gave, and all issues shared one waiting line so a newer issue cancelled the older one's run. Nobody saw it, because a run started by an issue or a schedule shows on no pull request and nothing counted them
     prevention: A run that no pull request shows needs its own alarm; the daily usage report now opens one issue naming each workflow that failed three or more times in a day outside pull requests without passing once, and closes it when that stops. The greeting is a plain step of ours with one line per issue
@@ -567,6 +587,10 @@ lessons:
     cause: land-pr.sh merged main into the PR and ran the repo checks, which are the PR's own copies of .github/scripts, before it checked that the head was the reviewed commit, so a push after the review ran unread code on the maintainer's machine
     prevention: Check the reviewed head right after fetching the PR, before any step runs a file from it
     guards: [.github/scripts/test_land_pr.py in the repo checks job]
+  landed-before-its-proof-ran:
+    cause: 'No check of a pull request runs the long proofs, and no check said so. #1288 landed while the proofs of the crate it changed were still queued, and #1618 changed the solver of antt with every check green and nobody asked for a proof. Both broke a proof on main: compiler/cli, and library/std (24 Dec 2026)'
+    prevention: landing_proofs.py names the crates whose proofs a change needs, with the users of a changed contract; trusted-base, a required check, fails until prove-crates.yml has passed them at that commit, or at one since which nothing that a proof reads changed but by a merge of main, and prints the command that starts the run. prove-main.yml proves the rest on main at night
+    guards: [.github/scripts/test_landing_proofs.py, .github/scripts/test_trusted_base.py, .github/scripts/ci_controls.py]
   landed-over-a-request-for-changes:
     cause: The landing script waited for the checks and never read the reviews, no required check read them either, and the merge bot forgot a request once it was dismissed, whoever dismissed it. So a request for changes by a maintainer did not stop a merge (23 Dec 2026)
     prevention: review_hold.py says which requests still hold; trusted-base, a required check, fails on one, the merge bot waits for it, and land-pr.sh reads the reviews right before the merge call, with the roles from main. Only the reviewer's approval ends a request, or a dismissal or a substitute's approval by a core maintainer outside the author's side that answers each point at the exact head

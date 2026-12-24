@@ -22,18 +22,18 @@ Each project is
     not run  with one of the compilers nothing is known, and the result says why
 
 A project that is worse holds the release until somebody has looked: until "looked_at" has a line for it,
-{"name": ..., "new": the commit of the new compiler, "because": what was found}. The line counts for that
-compiler only.
+{"name": ..., "commit": the project's, "new": the commit of the new compiler, "because": what was found}. The
+line counts for that compiler and that commit of the project only. They are read from main's list, and all else from the checkout.
 
 The code of a project is not ours. Its commands run as a user of their own, who may not use sudo, and get
 an environment with nothing in it but the names in ENVIRONMENT.
 
 Usage: outside_projects.py check                  the list is well formed
        outside_projects.py matrix                 the names, as a JSON list
-       outside_projects.py pick RUNS [NEW [LAST]] the two runs of bootstrap.yml that made the compilers
+       outside_projects.py pick [NEW [LAST]]      the two runs of bootstrap.yml that hold the compilers
        outside_projects.py run NAME SIDE COMMIT COMPILER OUT
                                                   one project with one compiler (a Linux runner only)
-       outside_projects.py say FOLDER NEW         the table, from the files that "run" wrote
+       outside_projects.py say FOLDER NEW LIST    the table, from the files that "run" wrote; LIST has "looked_at"
 """
 import hashlib
 import json
@@ -46,9 +46,12 @@ import sys
 import time
 from pathlib import Path, PurePosixPath
 
+import source_build
+
 LIST = Path(__file__).resolve().parents[1] / "outside-projects.json"
 OURS = "https://github.com/openrattleorg/rattle"
 SHA = re.compile(r"[0-9a-f]{40}")
+REVIEW = {"name", "commit", "new", "because"}
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 REPOSITORY = re.compile(r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 WORD = re.compile(r"--[a-z_]+(?:=[a-z0-9_]+)?|//[A-Za-z0-9_./:-]*")
@@ -113,12 +116,12 @@ def problems(data):
     if not names:
         out.append("there are no projects")
     for line in data.get("looked_at") or []:
-        if set(line) != {"name", "new", "because"} or not str(line.get("because", "")).strip():
-            out.append(f"looked_at: each line has a name, new and because, not {line}")
+        if set(line) != REVIEW or not str(line.get("because", "")).strip():
+            out.append(f"looked_at: each line has a name, commit, new and because, not {line}")
         elif line["name"] not in names:
             out.append(f"looked_at: {line['name']} is not a project of the list")
-        elif not SHA.fullmatch(line["new"]):
-            out.append(f"looked_at: {line['name']}: new must be the full id of a commit")
+        elif not all(SHA.fullmatch(line[key]) for key in ("commit", "new")):
+            out.append(f"looked_at: {line['name']}: commit and new must each be the full id of a commit")
     return out
 
 
@@ -130,31 +133,60 @@ def load(path=LIST):
     return data
 
 
+def reviews(path):
+    """The lines of another commit's list that say who looked. Its other fields may have changed since."""
+    lines = json.loads(path.read_text(encoding="utf-8")).get("looked_at") or []
+    return [line for line in lines if set(line) == REVIEW and str(line["because"]).strip()]
+
+
 # ---------- the two compilers ----------
 
-def pick(runs, new="", last=""):
-    """The runs of bootstrap.yml that made the two compilers: those that are named by their number, or else the newest
-    good one on main and the newest good one before it that built another commit."""
+def pick(runs, holds, new="", last=""):
+    """The runs of bootstrap.yml whose compilers are compared: those that are named by their number, or else the
+    newest good one on main that holds a compiler, and the newest such run before it of another commit.
+
+    holds(run) gives the compilers that a run still has (source_build.held). One of last-compiler.yml is
+    compared like one from source: both are the compiler of their commit, and bootstrap.yml fails when the two
+    ways give different bytes."""
+    # The branch of a fork's pull request may be called main as well.
     good = [run for run in runs if run["conclusion"] == "success" and run["head_branch"] == "main"
+            and run["event"] in ("push", *source_build.STARTS)
             and run["path"].split("@")[0] == ".github/workflows/bootstrap.yml"]
     good.sort(key=lambda run: run["created_at"], reverse=True)
+
+    def described(run):
+        for how, artifact in holds(run).items():
+            return {"run": run["id"], "commit": run["head_sha"], "made": how, "artifact": artifact}
+        return None
 
     def named(number):
         for run in good:
             if str(run["id"]) == number:
-                return run
+                found = described(run)
+                if found:
+                    return run, found
+                raise ValueError(f"run {number} holds no compiler: it left none, or GitHub has deleted it since")
         raise ValueError(f"{number} is not a run of bootstrap.yml that passed on main")
 
-    if not good:
-        raise ValueError("no run of bootstrap.yml has passed on main")
-    newer = named(new) if new else good[0]
-    older = named(last) if last else next(
-        (run for run in good if run["created_at"] < newer["created_at"] and run["head_sha"] != newer["head_sha"]), None)
+    def newest(wanted):
+        return next(((run, found) for run in good if wanted(run) and (found := described(run))), (None, None))
+
+    newer, new_one = named(new) if new else newest(lambda run: True)
+    if newer is None:
+        raise ValueError("no run of bootstrap.yml that passed on main holds a compiler; start bootstrap.yml")
+    older, last_one = named(last) if last else newest(
+        lambda run: run["created_at"] < newer["created_at"] and run["head_sha"] != newer["head_sha"])
     if older is None:
-        raise ValueError("there is no compiler of an earlier commit to compare with")
+        raise ValueError("no earlier run holds the compiler of another commit to compare with")
     if older["head_sha"] == newer["head_sha"]:
         raise ValueError("both runs built the same commit, so there is nothing to compare")
-    return {side: {"run": run["id"], "commit": run["head_sha"]} for side, run in (("last", older), ("new", newer))}
+    return {"last": last_one, "new": new_one}
+
+
+def compilers_text(picked):
+    """What the summary says about the two compilers."""
+    return "\n".join(["## The two compilers", "", *(
+        f"- {side}: commit {picked[side]['commit']}, made {picked[side]['made']} in run {picked[side]['run']}" for side in SIDES), ""])
 
 
 # ---------- one project with one compiler ----------
@@ -255,7 +287,7 @@ def how_far(project, result):
 def say(data, results, new):
     """The text of the summary, and whether the release may go on."""
     found = {(r["name"], r["side"]): r for r in results}
-    looked = {line["name"]: line["because"] for line in data["looked_at"] if line["new"] == new}
+    looked = {(line["name"], line["commit"]): line["because"] for line in data["looked_at"] if line["new"] == new}
     rows, held, ran = [], [], False
     for project in data["projects"]:
         name = project["name"]
@@ -266,21 +298,32 @@ def say(data, results, new):
         word = compare(last, now)
         ran = ran or word != "not run"
         if word == "worse":
-            if name in looked:
-                word = f"worse, looked at: {looked[name]}"
+            if (name, project["commit"]) in looked:
+                word = f"worse, looked at: {looked[name, project['commit']]}"
             else:
-                held.append(name)
+                held.append(f"{name} at {project['commit']}")
         rows.append(f"| {name} | {word} | {how_far(project, last)} | {how_far(project, now)} |")
     lines = ["## Outside projects", "", "| Project | New against last | Last compiler | New compiler |", "| --- | --- | --- | --- |", *rows, ""]
     if held:
-        lines.append(f"**The release waits.** Worse with the new compiler: {', '.join(held)}. Either the compiler gets fixed, "
-                     f"or `looked_at` in `.github/outside-projects.json` gets a line that says why it may go on.")
+        lines.append(f"**The release waits.** Worse with the new compiler: {', '.join(held)}. If it may go on, "
+                     f"`looked_at` in `.github/outside-projects.json` on `main` gets a line with that commit of the project and `new` "
+                     f"{new} that says why, and then the failed jobs are re-run. If the compiler has to be fixed, start again at the fixed commit: a re-run "
+                     f"keeps this compiler. If a project's log shows a failed download or lost memory, re-run the job of that "
+                     f"project within two days, while this run still has both compilers.")
     elif not ran:
-        lines.append("**The release waits.** No project ran with both compilers, so this says nothing about the new one.")
+        lines.append("**The release waits.** No project ran with both compilers, so this says nothing about the new one. "
+                     "Start the release again on the same tag.")
     else:
         lines.append("No project is worse with the new compiler, or somebody has looked at each that is. "
                      "A project that was not run says nothing.")
     return "\n".join(lines) + "\n", ran and not held
+
+
+def summary(text):
+    """Puts the text on the page of the run, on GitHub."""
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as page:
+            page.write(text)
 
 
 def main(argv):
@@ -289,12 +332,15 @@ def main(argv):
         print(f"{len(load()['projects'])} outside projects, each at a pinned commit.")
     elif command == "matrix" and not rest:
         print(json.dumps([project["name"] for project in load()["projects"]]))
-    elif command == "pick" and 1 <= len(rest) <= 3:
-        runs = json.loads(Path(rest[0]).read_text(encoding="utf-8"))
+    elif command == "pick" and len(rest) <= 2:
+        repo = os.environ["GH_REPO"]
+        runs = source_build.gh(f"repos/{repo}/actions/workflows/bootstrap.yml/runs?branch=main&status=success&per_page=100")
         try:
-            print(json.dumps(pick(runs, *rest[1:])))
+            picked = pick(runs["workflow_runs"], lambda run: source_build.held(repo, run), *rest)
         except ValueError as problem:
             sys.exit(f"::error::{problem}")
+        summary(compilers_text(picked))
+        print(json.dumps(picked))
     elif command == "run" and len(rest) == 5:
         name, side, commit, compiler, out = rest
         project = next((it for it in load()["projects"] if it["name"] == name), None)
@@ -303,13 +349,11 @@ def main(argv):
         result = run(Runner(), project, side, commit, compiler)
         Path(out).write_text(json.dumps(result), encoding="utf-8")
         print(f"{name} with the {side} compiler: {how_far(project, result)}")
-    elif command == "say" and len(rest) == 2:
+    elif command == "say" and len(rest) == 3:
         results = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(Path(rest[0]).rglob("*.json"))]
-        text, may_go_on = say(load(), results, rest[1])
+        text, may_go_on = say({**load(), "looked_at": reviews(Path(rest[2]))}, results, rest[1])
         print(text)
-        if os.environ.get("GITHUB_STEP_SUMMARY"):
-            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-                summary.write(text)
+        summary(text)
         if not may_go_on:
             sys.exit("::error::the outside projects hold the release (see the job's summary)")
     else:

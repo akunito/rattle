@@ -121,8 +121,9 @@ class Workflows(unittest.TestCase):
         takes = {path.name: re.findall(r"uses: \./(?:own/)?\.github/actions/restore-compiler\n        with:\n          accept: (\w+)\n",
                                        path.read_text()) for path in WORKFLOWS.glob("*.yml")}
         self.assertEqual({name: found for name, found in takes.items() if found},
-                         {"bootstrap.yml": ["sources"], "crypto-proofs.yml": ["main"], "last-compiler.yml": ["trial"],
-                          "rattle-programs.yml": ["sources", "sources"]})
+                         {"bootstrap.yml": ["sources"], "crypto-proofs.yml": ["main"], "install.yml": ["main"],
+                          "last-compiler.yml": ["trial"], "rattle-programs.yml": ["sources", "sources"],
+                          "windows-compiler.yml": ["sources"]})
 
     def test_main_keeps_its_own_compiler_and_no_trial(self):
         """A compiler of a commit that is not on main, under main's name, would be taken for main's."""
