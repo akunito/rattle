@@ -21,6 +21,11 @@ def passed(*crates):
     return {crate: {"state": P.PASSED, "why": "", "seconds": 61, "megabytes": 5120, "log": ""} for crate in crates}
 
 
+def git(where, *args):
+    return subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                           "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
 class Asked(unittest.TestCase):
     def test_a_comma_starts_another_machine(self):
         self.assertEqual(P.machines(" compiler/cli compiler/cli/rattle,compiler/typeck "),
@@ -44,10 +49,6 @@ class Plan(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         origin, clone = Path(folder.name, "origin"), Path(folder.name, "clone")
-
-        def git(where, *args):
-            return subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.com",
-                                   "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
 
         origin.mkdir()
         git(origin, "init", "-q", "-b", "main")
@@ -135,7 +136,7 @@ class Prove(unittest.TestCase):
             bazel = Path(folder, "bazel")
             bazel.write_text(BAZEL)
             with contextlib.redirect_stdout(io.StringIO()):
-                return P.prove(crates.split(), Path(folder), ["bash", str(bazel)], time.monotonic() + seconds)
+                return P.prove(crates.split(), Path(folder), ["bash", str(bazel)], time.monotonic() + seconds, Path(folder, "proved"))
 
     def test_only_a_proof_that_ran_and_held_has_passed(self):
         results = self.prove("wrong good big broken unread")
@@ -184,6 +185,56 @@ class Prove(unittest.TestCase):
                          [(P.PASSED, ""), (P.NOT_RUN, "its time ran out"), (P.NOT_RUN, "no time was left")])
 
 
+class Output(unittest.TestCase):
+    """Bazel leaves out all the output of a step that is larger than its limit, 1 MB if nobody sets one."""
+
+    BAZEL = """#!/bin/bash
+case "$1 $2" in
+  "query attr"*) ;;
+  query*) echo "_library rule //a/b:it" ;;
+  *) echo "[1 / 2] Checking the theorem of //a/b:it; 60s"
+     echo "ERROR: /w/rattle/a/b/BUILD.bazel:6:15: Checking the theorem of //a/b:it failed: (Exit 1): rattle"
+     echo
+     if grep -q -- "^common .*--experimental_ui_max_stdouterr_bytes=-1$" user.bazelrc; then
+       for number in {1..3000}; do printf 'error: goal %s is open\n  --> a/b/src/lib.rt:%s:5\n\n' $number $number; done
+     else
+       echo "stderr (/tmp/stderr-412) 1131870 exceeds maximum size of --experimental_ui_max_stdouterr_bytes=1048576 bytes; skipping"
+     fi
+     echo "INFO: Elapsed time: 9s"; exit 1 ;;
+esac
+"""
+
+    def test_a_large_proof_shows_its_first_errors_and_keeps_them_all(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sources, programs, said = Path(folder, "sources"), Path(folder, "bin"), io.StringIO()
+            Path(sources, "rattle").mkdir(parents=True)
+            programs.mkdir()
+            Path(programs, "bazel").write_text(self.BAZEL)
+            Path(programs, "bazel").chmod(0o755)
+            git(sources, "init", "-q")
+            git(sources, "commit", "-q", "--allow-empty", "-m", "one")
+            with unittest.mock.patch.dict(os.environ, {"CRATES": "a/b", "PATH": f"{programs}:{os.environ['PATH']}"}), \
+                    contextlib.redirect_stdout(said):
+                self.assertEqual(P.main(["prove", str(sources), "cache", "1", str(Path(folder, "proved"))]), 1)
+            result = json.loads(Path(folder, "proved/proved.json").read_text())["crates"]["a/b"]
+            whole = Path(folder, "proved/a/b.log").read_text()
+        self.assertEqual(result["state"], P.FAILED)
+        self.assertIn("error: goal 3000 is open\n", whole)
+        self.assertIn("error: goal 1 is open\n  --> a/b/src/lib.rt:1:5\n", result["log"])
+        self.assertIn(result["log"], said.getvalue())
+        self.assertIn("[1 / 2] Checking", said.getvalue())
+        self.assertIn("INFO: Elapsed time", said.getvalue())
+        self.assertLess(len(said.getvalue()), 8000)
+
+    def test_an_error_with_long_lines_leaves_room_for_the_next(self):
+        shown = P.first_errors("error: one\n" + ("      goal : " + "x" * 9999 + "\n") * 5 + "\nwarning: w\n\nerror: two\n")
+        self.assertIn("error: two", shown)
+        self.assertNotIn("warning", shown)
+
+    def test_without_an_error_the_last_lines_are_shown(self):
+        self.assertTrue(P.first_errors("".join(f"line {n}\n" for n in range(99))).endswith("line 97\nline 98"))
+
+
 class Report(unittest.TestCase):
     def main(self, crates, *files):
         with tempfile.TemporaryDirectory() as folder:
@@ -222,6 +273,11 @@ class Report(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_the_whole_output_is_uploaded_with_the_result(self):
+        text = (WORKFLOWS / "prove-crates.yml").read_text()
+        self.assertIn(' 320 "$RUNNER_TEMP/proved"\n', text)
+        self.assertIn("          path: ${{ runner.temp }}/proved\n", text)
+
     def test_it_starts_by_hand_and_can_only_read(self):
         text = (WORKFLOWS / "prove-crates.yml").read_text() + (WORKFLOWS / "last-compiler.yml").read_text()
         self.assertEqual(set(re.findall(r"(?m)^  (\w+):$", re.search(r"(?ms)^on:\n(.*?)^\S", text)[1])), {"workflow_dispatch"})

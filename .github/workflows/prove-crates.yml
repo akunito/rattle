@@ -116,12 +116,12 @@ jobs:
           CRATES: ${{ matrix.group.crates }}
         run: |
           chmod +x rattle/build/rattle
-          python3 -B own/.github/scripts/prove_crates.py prove . "$RUNNER_TEMP/bazel-disk-cache" 320 proved.json
+          python3 -B own/.github/scripts/prove_crates.py prove . "$RUNNER_TEMP/bazel-disk-cache" 320 "$RUNNER_TEMP/proved"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: "!cancelled()"
         with:
           name: proved-${{ matrix.group.name }}
-          path: proved.json
+          path: ${{ runner.temp }}/proved
           retention-days: 30
       # The repository's cache holds 10 GB in all, main's compiler among it.
       - name: The size of the disk cache

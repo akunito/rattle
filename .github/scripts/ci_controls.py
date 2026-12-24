@@ -757,6 +757,15 @@ CONTROLS = [
     # Whatever stops Bazel before the crate's own proof is called a failed proof.
     ("scripts/prove_crates.py", "if status == 3 or re.search(", "if status in (1, 3) or re.search(",
      "test_prove_crates.Prove", "test_a_proof_that_was_not_tried_is_not_called_failed"),
+    # Bazel hides the errors of a proof that prints more than 1 MB, and the run names no cause.
+    ("scripts/prove_crates.py", " --experimental_ui_max_stdouterr_bytes=-1", "",
+     "test_prove_crates.Output", "test_a_large_proof_shows_its_first_errors_and_keeps_them_all"),
+    # The job's log holds megabytes of errors.
+    ("scripts/prove_crates.py", "if PROGRESS.match(line):", "if True:",
+     "test_prove_crates.Output", "test_a_large_proof_shows_its_first_errors_and_keeps_them_all"),
+    # Only the result is kept, and the errors that it doesn't show are lost.
+    ("workflows/prove-crates.yml", "path: ${{ runner.temp }}/proved\n", "path: ${{ runner.temp }}/proved/proved.json\n",
+     "test_prove_crates.Workflow", "test_the_whole_output_is_uploaded_with_the_result"),
     # A fork's commit writes the cache that every branch reads.
     ("scripts/prove_crates.py", "if ref == MAIN and not git(", "if False and not git(",
      "test_prove_crates.Plan", "test_a_forks_commit_never_runs_on_main"),

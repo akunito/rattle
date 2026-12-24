@@ -8,7 +8,8 @@ rattle/, such as compiler/cli; a comma starts another machine.
 
   plan      checks both, and prints groups=JSON for GITHUB_OUTPUT, a machine each
   prove     proves the crates one after another with the compiler at
-            rattle/build/rattle, and writes what became of each to a file
+            rattle/build/rattle, and writes what became of each to FOLDER/proved.json
+            and all that Bazel printed for it to FOLDER/CRATE.log
   report    compares what was asked for with those files, for the job's summary
 
 A library's proof is its theorem. A program's is its verdict, which also needs the theorems of all the
@@ -17,8 +18,10 @@ of its own proof did. All else is NOT RUN with the reason: no result, no time le
 proofs in it, or an error before its proof was tried. The status of `prove` and of `report` is 0 only
 when every crate has passed.
 
+The errors of one proof can be megabytes. The job's log and the results show the first of them.
+
 Usage: prove_crates.py plan
-       prove_crates.py prove SOURCES DISK_CACHE MINUTES RESULT
+       prove_crates.py prove SOURCES DISK_CACHE MINUTES FOLDER
        prove_crates.py report FOLDER
 """
 import json
@@ -29,7 +32,6 @@ import subprocess
 import sys
 import threading
 import time
-from collections import deque
 from pathlib import Path
 
 PASSED, FAILED, NOT_RUN = "passed", "failed", "NOT RUN"
@@ -39,6 +41,12 @@ MAIN = "refs/heads/main"
 PACKAGE = "prove-crates"
 NO_MEMORY = re.compile(r"\(Killed\)|Exit 137|signal 9|Out of memory|bad_alloc")
 ERROR = re.compile(r"(?m)^ERROR: (?:\S*/rattle/)?(.*)")
+# An error's first line, by Bazel or by the compiler, and what follows it up to an empty line.
+ERRORS = re.compile(r"(?m)^(?:ERROR|FATAL|error)\b.*(?:\n.+)*")
+# What Bazel says of its own work, and not the output of a step.
+PROGRESS = re.compile(r"(?:INFO|WARNING|ERROR|FATAL|Loading|Analyzing|Computing)\b|\[[\d,]+ / [\d,]+\]")
+# Without this Bazel leaves out all the output of a step that prints more than 1 MB.
+OPTIONS = "common --curses=no --show_progress_rate_limit=60 --experimental_ui_max_stdouterr_bytes=-1\n"
 MEMORY = Path("/proc/meminfo")
 
 
@@ -173,12 +181,20 @@ class Peak(threading.Thread):
         self.join()
 
 
-def run(command, folder, seconds):
-    """Prints a command's output as it comes. Gives its status, or None when its time ran out, and its last lines."""
+def first_errors(output):
+    """The first errors, each line and all together cut to a size that can be read, or the last lines if there is no error."""
+    lines = [line for error in ERRORS.findall(output) for line in [*error.splitlines()[:30], ""]] or output.splitlines()[-30:]
+    return "\n".join(line[:300] for line in lines)[:6000]
+
+
+def run(command, folder, seconds, output):
+    """Writes all that a command prints to the file `output`, and prints Bazel's progress as it comes.
+
+    Gives its status, or None when its time ran out."""
     print("+", " ".join(command), flush=True)
     process = subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                errors="replace")
-    late, last = [], deque(maxlen=400)
+    late = []
 
     def stop(*_):
         late.append(True)
@@ -186,16 +202,20 @@ def run(command, folder, seconds):
 
     signal.signal(signal.SIGALRM, stop)
     signal.alarm(max(1, round(seconds)))
-    for line in process.stdout:
-        print(line, end="", flush=True)
-        last.append(line)
+    with open(output, "w") as whole:
+        for line in process.stdout:
+            whole.write(line)
+            if PROGRESS.match(line):
+                print(line, end="", flush=True)
     status = process.wait()
     signal.alarm(0)
-    return None if late else status, "".join(last)
+    return None if late else status
 
 
-def prove(crates, workspace, bazel, end):
-    """{crate: what became of it}, for crates that are proved one after another until the time `end`."""
+def prove(crates, workspace, bazel, end, folder):
+    """{crate: what became of it}, for crates that are proved one after another until the time `end`.
+
+    All the output of the proof of compiler/cli is then in compiler/cli.log in `folder`."""
     results = {}
     for crate in crates:
         begun = time.monotonic()
@@ -206,13 +226,17 @@ def prove(crates, workspace, bazel, end):
             except ValueError as error:
                 why = str(error)
             else:
+                output = Path(folder, crate + ".log")
+                output.parent.mkdir(parents=True, exist_ok=True)
                 with Peak() as peak:
-                    status, log = run([*bazel, *check(workspace, kind, label)], workspace, end - begun)
-                state, why = (NOT_RUN, "its time ran out") if status is None else outcome(crate, status, log)
+                    status = run([*bazel, *check(workspace, kind, label)], workspace, end - begun, output)
+                text = output.read_text()
+                state, why = (NOT_RUN, "its time ran out") if status is None else outcome(crate, status, text)
+                log = "" if state == PASSED else first_errors(text)
                 most = peak.most
         results[crate] = {"state": state, "why": why, "seconds": round(time.monotonic() - begun), "megabytes": most,
-                          "log": "" if state == PASSED else log[-6000:]}
-        print(f"{crate}: {state} {why}", flush=True)
+                          "log": log}
+        print(f"{crate}: {state} {why}", log, sep="\n", flush=True)
     return results
 
 
@@ -236,7 +260,7 @@ def summary(commit, results):
         out.append(f"| `{crate}` | {result['state']}{': ' + why if why else ''} | {minutes} min {seconds} s | {result.get('megabytes') or '?'} MB |")
     for crate, result in results.items():
         if result.get("log"):
-            out += ["", f"The end of the log of `{crate}`:", "", "````text", result["log"].rstrip(), "````"]
+            out += ["", f"The first errors of `{crate}` (its machine's artifact has all in {crate}.log):", "", "````text", result["log"].rstrip(), "````"]
     return "\n".join(out) + "\n"
 
 
@@ -247,12 +271,12 @@ def main(argv):
             print("groups=" + json.dumps(plan(commit, crates, os.environ.get("GITHUB_REF", MAIN))))
             return 0
         if argv[:1] == ["prove"] and len(argv) == 5:
-            sources, cache, minutes, output = Path(argv[1]).resolve(), argv[2], float(argv[3]), Path(argv[4])
+            sources, cache, minutes, folder = Path(argv[1]).resolve(), argv[2], float(argv[3]), Path(argv[4])
+            folder.mkdir(parents=True, exist_ok=True)
             head = git("-C", str(sources), "rev-parse", "HEAD").stdout.strip()
-            Path(sources, "rattle/user.bazelrc").write_text(
-                f"build --disk_cache={cache}\ncommon --curses=no --show_progress_rate_limit=60\n")
-            results = prove(crates.split(), sources / "rattle", ["bazel"], time.monotonic() + minutes * 60)
-            output.write_text(json.dumps({"commit": head, "crates": results}))
+            Path(sources, "rattle/user.bazelrc").write_text(f"build --disk_cache={cache}\n{OPTIONS}")
+            results = prove(crates.split(), sources / "rattle", ["bazel"], time.monotonic() + minutes * 60, folder)
+            Path(folder, "proved.json").write_text(json.dumps({"commit": head, "crates": results}))
         elif argv[:1] == ["report"] and len(argv) == 2:
             files = [json.loads(path.read_text()) for path in sorted(Path(argv[1]).glob("**/*.json"))]
             results = compare(commit, crates, files)
