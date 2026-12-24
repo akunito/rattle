@@ -341,7 +341,7 @@ files:
   - {"path": "rattle/compiler/cli/rattle/src/build/crates.rt", "change": "edited", "why": "A crate says whether it is built for Windows (#294)"}
   - {"path": "rattle/compiler/cli/rattle/src/build/jobs.rt", "change": "edited", "why": "A build's session is told the target (#294); `as` keeps the low bits of a number that doesn't fit, as in Rust, since a build proves nothing"}
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "`object -O3 --target x86_64-windows` makes its workers for Windows (#294)"}
-  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--target`, and the steps that refuse `x86_64-windows` (#294), `build` too, in a program that does not run on Windows (`host::links_windows`), and with a dev or `-O3` build or `--incremental` in one that does, except `link`, which only `link_windows` does (#294); a Windows program spells each source root with `/` (#291); `object -O3` takes the target too (#294); `--lossy-casts CRATE`, which the steps that make or check a proof refuse; a `build` for Windows takes `--image` as `link` does (#291)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--target`, and the steps that refuse `x86_64-windows` (#294), `build` too, in a program that does not run on Windows (`host::links_windows`), and with a dev or `-O3` build or `--incremental` in one that does, except `link`, which only `link_windows` does (#294); a Windows program spells each source root with `/` (#291); `object -O3` takes the target too (#294); `--lossy-casts CRATE`, which the steps that make or check a proof refuse; a `build` for Windows takes `--image` as `link` does (#291); `--weak-contracts`, which only a whole `theorem` takes (#1202)"}
   - {"path": "rattle/compiler/cli/proofs/Invariants.antt", "change": "edited", "why": "Takes the invariant of `Arguments::parse_on`, which `parse` now calls (#291)"}
   - {"path": "rattle/compiler/cli/proofs/Invariants/Arguments.antt", "change": "edited", "why": "The loop invariant is that of `Arguments::parse_on`, which `parse` now calls (#291)"}
   - {"path": "rattle/compiler/cli/rattle/src/build.rt", "change": "edited", "why": "The note after a build for Windows says that nothing models Windows (#291)"}
@@ -441,7 +441,7 @@ files:
   - {"path": "rattle/compiler/backend/passes/quick-specialize/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/backend/passes/statics/pass/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/driver/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
-  - {"path": "rattle/compiler/proving/prover/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/proving/prover/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291); Exports `Weak`, a contract-strength warning (#1202)"}
   - {"path": "rattle/third_party/rust/compiler/cli/sparse/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/backend/codegen/src/program.rt", "change": "edited", "why": "`declare_main` and `byte_routines` are public, for `compiler/backend/windows` (#294)"}
   - {"path": "rattle/compiler/backend/codegen/src/fills.rt", "change": "edited", "why": "`unproved`, `check_short` and `holders` are public, for `compiler/backend/windows` (#294)"}
@@ -568,7 +568,7 @@ files:
   - {"path": "rattle/compiler/known/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/lower/order/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/proving/descriptions/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
-  - {"path": "rattle/compiler/proving/statements/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
+  - {"path": "rattle/compiler/proving/statements/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291); Exports `Question` and `Weakness`, for `--weak-contracts` (#1202)"}
   - {"path": "rattle/compiler/traits/held/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/abi/tables/recipes/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/expand/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
@@ -771,6 +771,22 @@ files:
   - {"path": "antt/crates/antt-elab/src/scope/paths.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator path keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/session/operators.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/decls.rs", "change": "edited", "why": "Refuse fixity lines in mutual blocks for late-brought operators not declared there (R89)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "`theorem --weak-contracts` prints its warnings before it writes the theorem (#1202)"}
+  - {"path": "rattle/compiler/cli/rattle/src/sources.rt", "change": "edited", "why": "`warnings` renders each contract-strength warning at its clause (#1202)"}
+  - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "`warn` writes warnings to stderr (#1202)"}
+  - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "`warning`, a headed message that isn't an error (#1202)"}
+  - {"path": "rattle/compiler/proving/prover/src/contracts.rt", "change": "edited", "why": "Passes `headers::state` that the contracts step asks no strength questions (#1202)"}
+  - {"path": "rattle/compiler/proving/prover/src/headers.rt", "change": "edited", "why": "`state` takes whether to add the strength questions, and keeps it when it leaves items out (#1202)"}
+  - {"path": "rattle/compiler/proving/prover/src/select.rt", "change": "edited", "why": "`warns_of_weak_contracts` (#1202)"}
+  - {"path": "rattle/compiler/proving/prover/src/theorem.rt", "change": "edited", "why": "With `--weak-contracts`, checks the strength questions after the theorem and returns the warnings beside it (#1202)"}
+  - {"path": "rattle/compiler/proving/statements/src/functions.rt", "change": "edited", "why": "States the strength questions of a function's contract (#1202)"}
+  - {"path": "rattle/compiler/proving/statements/src/stating.rt", "change": "edited", "why": "`Stated` carries the strength questions, and whether to add them (#1202)"}
+  - {"path": "rattle/compiler/proving/statements/src/stating/parts.rt", "change": "edited", "why": "A part's `Stated` keeps the flag and moves the questions (#1202)"}
+  - {"path": "rattle/compiler/proving/statements/tests/check/src/validating.rt", "change": "edited", "why": "`state_crate` takes the strength flag (#1202)"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Says what `--weak-contracts` warns of, and that no warning doesn't make a contract strong (#1202)"}
+  - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "Registers `contract_strength` (#1202)"}
+  - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "`disk::warn` may write (#1202)"}
+  - {"path": "rattle/compiler/proving/prover/specs/Allows.antt", "change": "edited", "why": "`find_weak` runs checks of its own, as `check_and_assemble` does (#1202)"}
   - {"path": "rattle/reference/check.sh", "change": "edited", "why": "Also checks `validate/`, the first slice of the proof that MIR means what the source says (#1239)"}
   - {"path": "rattle/reference/mounts/syntax_types/src/Lib.antt", "change": "edited", "why": "The copy of the parser's item parts has `BeforeBound`, as the compiler does (#1061)"}
   - {"path": "rattle/reference/src/Encoding/Lang.antt", "change": "edited", "why": "The system call `getcwd`, which the compiler makes for the line tables of `-g` (#1261)"}
@@ -976,6 +992,24 @@ files:
   - {"path": "rattle/tests/defs.bzl", "change": "edited", "why": "`interpreter_test` expects `rattle interpret` to fail for a program that panics, and only then"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/lib.rt", "change": "edited", "why": "The tests of a derived impl's header, `derived_headers` (#113)"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "`expand` is shared with the tests of a derived impl's header (#113)"}
+  - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "Export the proofs of `as_ref_unchecked` and `as_mut_unchecked` (#881)"}
+  - {"path": "rattle/library/core/proofs/Unsafe/Memory/References.antt", "change": "edited", "why": "The proofs of `as_ref_unchecked` and `as_mut_unchecked` (#881)"}
+  - {"path": "rattle/library/core/specs/Unsafe/Layout.antt", "change": "edited", "why": "`repeated`: how many bytes `Layout::repeat` takes (#881)"}
+  - {"path": "rattle/library/core/src/ptr/addresses.rt", "change": "edited", "why": "`byte_offset`, `byte_offset_from`, `byte_offset_from_unsigned` and the wrapping byte moves (#881)"}
+  - {"path": "rattle/library/core/src/ptr/non_null.rt", "change": "edited", "why": "`without_provenance`, `with_addr` and the byte moves of `NonNull` (#881)"}
+  - {"path": "rattle/library/core/src/ptr/references.rt", "change": "edited", "why": "`as_ref_unchecked` and `as_mut_unchecked` (#881)"}
+  - {"path": "rattle/library/third_party/rust/core/src/alloc/layout.rt", "change": "edited", "why": "`repeat`, `repeat_packed`, `extend_packed` and `dangling_ptr` (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/ffi/os_string.rt", "change": "edited", "why": "`from_encoded_bytes_unchecked`, `is_ascii`, and the rest of what an `OsString` has for its room (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/path.rt", "change": "edited", "why": "`is_empty` (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/path/buffer.rt", "change": "edited", "why": "`into_string`, `leak`, and the rest of what a `PathBuf` has for its room (#881)"}
+  - {"path": "rattle/tests/library/paths/BUILD.bazel", "change": "edited", "why": "a test of rarer methods (#881)"}
+  - {"path": "rattle/tests/library/raw_memory/BUILD.bazel", "change": "edited", "why": "tests of rarer methods (#881)"}
+  - {"path": "rattle/library/third_party/once_cell/core/src/cell/lazy_cell.rt", "change": "edited", "why": "`get`, `get_mut` and `force_mut` (#881)"}
+  - {"path": "rattle/library/third_party/once_cell/std/src/sync/lazy_lock.rt", "change": "edited", "why": "`get`, `get_mut` and `force_mut` (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/lang/rust/sync/condvar.rt", "change": "edited", "why": "`wait_timeout_ms` (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/sync/once.rt", "change": "edited", "why": "`wait`, `wait_force` and `call_once_force` (#881)"}
+  - {"path": "rattle/tests/library/threads/dialect/BUILD.bazel", "change": "edited", "why": "a test of rarer methods (#881)"}
+  - {"path": "rattle/library/core/proofs/Unsafe/Memory/NonNull.antt", "change": "edited", "why": "the proof of the private reader of a NonNull's pointer that the new address methods use"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The help for `--edition` says what an older edition changes (#1500)"}
   - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "Whether a crate's edition is older than a given one (#1500)"}
   - {"path": "rattle/compiler/resolve/src/collect/options.rt", "change": "edited", "why": "Gives a `.rs` file of an older edition that edition's captures, `into_iter`, prelude and type after a panic (#1500)"}
@@ -1000,3 +1034,6 @@ files:
   - {"path": "antt/tools/words/words.json", "change": "edited", "why": "Record the lexer readings of those six instance examples"}
   - {"path": "antt/tools/antt_words.py", "change": "edited", "why": "Match a whole let or pub before an instance keyword even across extra spaces"}
   - {"path": "antt/editors/antt.tmLanguage.json", "change": "edited", "why": "Regenerate the TextMate rules for instance and instances"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "What `Backtrace::capture` gives when the environment asks for backtraces (#1494)"}
+  - {"path": "rattle/library/std/src/backtrace.rt", "change": "edited", "why": "`Backtrace::capture` follows `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE` (#1494)"}
+  - {"path": "rattle/tests/library/errors/BUILD.bazel", "change": "edited", "why": "The tests `backtrace_variables_*`: what the two variables choose (#1494)"}
