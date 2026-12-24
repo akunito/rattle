@@ -2567,6 +2567,17 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/library/std/src/path, rattle/library/std/src/env, rattle/tests/library/paths, rattle/tests/ffi/environment/src/main.rt]
+  - id: lib-env-changes
+    area: library
+    feature: "env::set_var and env::remove_var"
+    rust: "std::env"
+    openrattle: "Yes"
+    issue: 1152
+    origin: fork
+    achieved_at: 2026-12-23
+    evidence: [rattle/library/std/src/env/changes.rt, rattle/tests/library/process/changed_variables.rs]
+    test_file: rattle/tests/ffi/doubled_variables/src/main.rt
+    test_name: "fn are_listed"
   - id: lib-ffi-strings
     area: library
     feature: "CString, CStr and OsStr"
