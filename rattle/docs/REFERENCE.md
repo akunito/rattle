@@ -98,6 +98,29 @@ These are the common ones. [`rules.bzl`](../bazel/rules.bzl) and [`proofs.bzl`](
 | `large`, `proof_megabytes` | Its steps of proving reserve more memory |
 | `threads` | Threads for each step. Raise it for a large crate. |
 
+## Kernels for NVIDIA GPUs
+
+The program `emit_ptx` (`bazel build //compiler/cli/emit_ptx:emit_ptx`) writes a crate's kernels as PTX, the text that NVIDIA's driver and `ptxas` compile. **No theorem covers it**: nothing relates the PTX to the MIR that proofs are about. It takes what `bodies` writes, for the crate and then for every crate below it:
+
+```sh
+rattle bodies --crate-name app --output app.bodies ... app.rt
+emit_ptx --crate-name app --output app.ptx app.bodies core.bodies
+```
+
+A kernel is a `#[kernel] fn` of the first crate that returns nothing. `#[kernel]` makes a kernel with that name, with the C ABI, as `#[unsafe(no_mangle)] extern "C"` does, which makes a kernel too. In a program for the host, the symbol of a `#[kernel]` function has `rattle_kernel_` before the name, so that safe code can't take the place of a function of the C library. Two kernels of a crate can't have one name. It takes numbers, bools and pointers, and a launch passes them in the order of the source. A pointer that the host passes has to lead to the device's memory. The module is for PTX 8.0 and `sm_70`, which drivers compile for that and every later GPU.
+
+A thread learns its place in a launch from foreign functions that the crate declares, each as `safe fn NAME() -> u32` in an `unsafe extern "C"` block. The names are `rattle_gpu_thread_index_x`, `rattle_gpu_block_dim_x`, `rattle_gpu_block_index_x` and `rattle_gpu_grid_dim_x`, and the same for `y` and `z`. The threads of a block can share memory and wait for each other, and all threads can use atomic operations, through foreign functions too:
+
+- `rattle_gpu_shared_memory() -> *mut u8` gives the block's shared memory. The launch chooses its size (`sharedMemBytes`).
+- `rattle_gpu_sync_threads()` waits for every thread of the block (`bar.sync`). Each of them has to call it, so a branch that not all take may not hold a call.
+- `rattle_gpu_atomic_OP_TYPE(to: *mut TYPE, value: TYPE) -> TYPE` gives what was there before. `add` and `exchange` take `u32`, `i32`, `u64`, `i64`, `f32` or `f64`; `min`, `max`, `and`, `or` and `xor` take the integers. `rattle_gpu_atomic_compare_exchange_TYPE(to, expected, new)` takes the integers too.
+
+The atomic operations are PTX's defaults: relaxed, and seen by all blocks. So they order nothing else.
+
+A kernel may call functions of any crate, and use structs, enums and arrays. An array that is indexed by a number that only the launch knows lies in the thread's own memory, as do the structs in it: each function may have at most 64 KiB of these, and 64 KiB more of variables that have an address. `emit_ptx` refuses a kernel that needs more. It also refuses, and says why: an enum that would have to lie there, recursion, a `dyn` or a function pointer, the heap, a static, the atomics of `core`, a vector, a 128-bit integer, saturating arithmetic, a signed division that wraps, the remainder of two floats, `round`, `minimum` and `maximum`. A panic stops the launch with an error. Threads that write what others use race, and nothing checks that.
+
+An operation gives the same bits as on the CPU, except for which NaN comes out where that is left open. `tests/ptx/run.py` compares the two on a GPU, which no CI job has.
+
 ## Starting with no proofs
 
 In a module with `#![dialect(Rust)]`, overflow and bad indices panic, a float may be a NaN, and every type that it declares can be dropped. So [this](../tests/first_programs/word_frequency/src/main.rt) is proved safe with no contract and no `proofs/`:

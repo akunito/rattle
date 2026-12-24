@@ -95,7 +95,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then echo "::notice::$said"; else echo "::error::$said"; exit 1; fi
 
   programs:
-    needs: compiler
+    needs: [ready, compiler]
     if: needs.compiler.outputs.found == 'true'
     name: rattle/tests programs
     runs-on: ubuntu-24.04

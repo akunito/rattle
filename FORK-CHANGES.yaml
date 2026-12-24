@@ -22,7 +22,7 @@ files:
   - {"path": "README.md", "change": "edited", "why": "Fork name, how to contribute, roadmap and governance links"}
   - {"path": "rattle/REPO.bazel", "change": "edited", "why": "`tests/packages` is a module of its own (#69)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "How to use a package through cargo rattle (#69); clarify that `cargo rattle` packs crates but has no full package manager index or dependency resolution; `--target x86_64-windows`, which `build` refuses, the files `NAME.windows.rt` and `link` through the program `link_windows`, with the Windows functions that it imports (#294); a Windows `rattle` reads a root given with `\\`, and `#![targets]` may list `x86_64-windows`, and what a crate with no such line supports, and what `std` supports on Windows (#291); a step that lays out a crate checks its `#![targets]` against `--target` (#294); a table of how a process ends (a panic prints a message, running out of room and a refused `spawn` print nothing), and to use `Builder::spawn` to stay alive; what `as` does in `rattle build --unproved` and with `--lossy-casts`; a Windows program may give Windows an `extern \"win64\"` function to call, through `_enter`, and a pointer to an `extern \"C\"` function for Windows is still refused (#294); `static mut` is supported (#227); Where `spec`, `always` and the other clause words are names, in a list of bounds (#129)"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`extern \"system\"` is no longer refused, and what it means (#886)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`extern \"system\"` is no longer refused, and what it means (#886); `emit_ptx`, which writes kernels as PTX, and `#[kernel]`"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "the default hook's line starts with `thread 'NAME' `"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "what `as` does in `rattle build --unproved`, with `--lossy-casts` and with `proved = False`"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`rattle build --unproved -g` writes line tables at the level of functions, and what still lacks them (#234)"}
@@ -160,12 +160,13 @@ files:
   - {"path": "antt/docs/surface-syntax.md", "change": "edited", "why": "No longer says an `unfold … in` is never lifted around a recursive call's result (#31)"}
   - {"path": "rattle/compiler/cli/rattle/src/inputs.rt", "change": "edited", "why": "Hash only the value of `--env` that counts, the last (#122)"}
   - {"path": "rattle/logic/floats/antt-project.json", "change": "edited", "why": "Enable the `char` and `string` extensions its mounted libraries use (#131)"}
-  - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`#[inline]` takes one lone word at most, and only once (#121)"}
-  - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "Messages name `\"win64\"` among the accepted ABIs, and the message for a safe block names it (#294); `static mut` is refused only with `#[thread_local]` (#227); The messages name `\"system\"` among the accepted ABIs (#886)"}
+  - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`#[inline]` takes one lone word at most, and only once (#121); `#[kernel]` is an attribute of functions"}
+  - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "Messages name `\"win64\"` among the accepted ABIs, and the message for a safe block names it (#294); `static mut` is refused only with `#[thread_local]` (#227); The messages name `\"system\"` among the accepted ABIs (#886); the message for a misplaced `#[kernel]`"}
   - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "`ForeignError::Variadic` (#879)"}
   - {"path": "rattle/compiler/resolve/src/headers.rt", "change": "edited", "why": "Export `function_abi` for pointer types (#294); A `static mut X: T` is a static of type `UnsafeCell<T>` (#227); Re-export `Convention` (#886)"}
-  - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Mark win64 imports and `extern \"win64\" fn` items in their signature (#294); `\"system\"` is `\"win64\"` for a Windows build and `\"C\"` for any other (#886)"}
+  - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Mark win64 imports and `extern \"win64\" fn` items in their signature (#294); `\"system\"` is `\"win64\"` for a Windows build and `\"C\"` for any other (#886); `#[kernel]` exports a function under its own name with the C ABI"}
   - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Mark the signature of a variadic import (#879)"}
+  - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Export a `#[kernel]` function for the host under `KERNEL_PREFIX` and its name, so that safe code can't replace a function of the C library (#297)"}
   - {"path": "rattle/compiler/resolve/src/headers/function.rt", "change": "edited", "why": "Destructure `Foreign::Function` with `..` for its new field (#294); Pass the build's target to `with_abi` (#886)"}
   - {"path": "rattle/compiler/resolve/src/headers/function.rt", "change": "edited", "why": "Refuse `...` anywhere but on an import, and skip it in the parameters (#879)"}
   - {"path": "rattle/compiler/resolve/src/headers/lang.rt", "change": "edited", "why": "`Win64Fn` is a struct lang item with one type parameter (#294)"}
@@ -323,6 +324,7 @@ files:
   - {"path": "rattle/compiler/backend/abi/ffi/adapters/src/plan.rt", "change": "edited", "why": "Slot assignment for the Microsoft x64 convention (by position, shadow space, copies, in-memory results) (#294)"}
   - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/crossing.rt", "change": "edited", "why": "A crossing carries its ABI (`Abi::C` or `Abi::Win64`); the C encoding is unchanged byte for byte (#294); `in_platform_convention` turns the ABI of an import to `Abi::Win64`"}
   - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/lib.rt", "change": "edited", "why": "Export `Abi` (#294); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/lib.rt", "change": "edited", "why": "Add `KERNEL_PREFIX`, which the host's symbol of a `#[kernel]` function has; `emit_ptx` takes it off (#297)"}
   - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/c.rt", "change": "edited", "why": "A `Win64Fn` is a pointer that is never null, like `ExternFn` (#294)"}
   - {"path": "rattle/compiler/elaborate/src/closures/pointed.rt", "change": "edited", "why": "A call through a `Win64Fn` makes a pointed item that is marked win64 (#294)"}
   - {"path": "rattle/compiler/elaborate/src/emit/values.rt", "change": "edited", "why": "A call through a `Win64Fn` is a pointed call, like one through an `ExternFn` (#294)"}
@@ -766,6 +768,8 @@ files:
   - {"path": "rattle/compiler/syntax/expand/src/built_in.rt", "change": "edited", "why": "Add `has_only_a_path`: what follows `builtin # NAME` may only be a path"}
   - {"path": "rattle/compiler/syntax/expand/src/rules.rt", "change": "edited", "why": "Refuse a rule whose `builtin #` is followed by more than a path, since those tokens count as the caller's own"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Take out the front-end bug about `builtin # NAME` in any crate's macro, now limited to a path after the name (test added)"}
+  - {"path": "rattle/docs/THREAT_MODEL.md", "change": "edited", "why": "What `emit_ptx` and a GPU add to what is trusted"}
+  - {"path": "rattle/tests/ffi/libc/src/main.rt", "change": "edited", "why": "A `#[kernel]` named like a C library function, which the calls must still reach (#297)"}
   - {"path": "antt/crates/antt-elab/src/scope/expr.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator lookups (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/ops.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/paths.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator path keys (E302)"}
@@ -992,6 +996,7 @@ files:
   - {"path": "rattle/tests/defs.bzl", "change": "edited", "why": "`interpreter_test` expects `rattle interpret` to fail for a program that panics, and only then"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/lib.rt", "change": "edited", "why": "The tests of a derived impl's header, `derived_headers` (#113)"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "`expand` is shared with the tests of a derived impl's header (#113)"}
+  - {"path": "antt/crates/antt-native/tests/nat_fits_the_stack_margin.rs", "change": "edited", "why": "Count the stack from the measuring function's own frame, so that the test's own calibration holds on ARM64 Linux too (#21)"}
   - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "Export the proofs of `as_ref_unchecked` and `as_mut_unchecked` (#881)"}
   - {"path": "rattle/library/core/proofs/Unsafe/Memory/References.antt", "change": "edited", "why": "The proofs of `as_ref_unchecked` and `as_mut_unchecked` (#881)"}
   - {"path": "rattle/library/core/specs/Unsafe/Layout.antt", "change": "edited", "why": "`repeated`: how many bytes `Layout::repeat` takes (#881)"}

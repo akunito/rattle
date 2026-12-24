@@ -135,7 +135,7 @@ class Workflows(unittest.TestCase):
     def test_the_programs_run_only_with_the_compiler_of_these_sources(self):
         """An older compiler made the job red for programs that need a newer one, whatever the change was."""
         text = (WORKFLOWS / "rattle-programs.yml").read_text()
-        self.assertIn("    needs: compiler\n    if: needs.compiler.outputs.found == 'true'\n", text)
+        self.assertIn("    needs: [ready, compiler]\n    if: needs.compiler.outputs.found == 'true'\n", text)
         self.assertIn("      found: ${{ steps.compiler.outputs.exact }}\n", text)
         step = text[text.index("- name: Name the compiler that is missing\n"):]
         script = re.search(r"        run: \|\n((?:          .*\n)+)", step)[1]
