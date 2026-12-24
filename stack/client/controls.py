@@ -143,6 +143,7 @@ CONTROLS = [
       "tls::nothing_of_the_request_is_sent_to_a_server_that_was_refused",
       "tls::a_wss_server_with_the_wrong_certificate_is_refused_before_the_upgrade_request_is_sent",
       "tls::a_chain_without_its_intermediate_is_not_trusted",
+      "tls::a_server_that_has_only_aes_128_gcm_is_reached_over_https",
       "secure::the_tls_client_is_set_up_for_the_host_of_the_url_and_for_http_1_1_only",
       "pooled_tls::a_secure_connection_is_reused_for_the_same_roots_by_content",
       "pooled_tls::a_plain_connection_is_never_handed_to_an_https_request_and_the_other_way_round",

@@ -1823,9 +1823,9 @@ rows:
     rust: "aws-sdk-rust"
     openrattle: "No"
     issue: 1416
-    reason: "stack/object-store signs requests and reads and writes objects, tested against a fake server; it speaks plain http only and has never run against AWS."
-    done_steps: [signed requests, read and write and delete an object against a test server]
-    open_steps: [https, a run against AWS]
+    reason: "stack/object-store signs requests and reads and writes objects over https, tested against a test server; it has never run against AWS with an account."
+    done_steps: [signed requests, read and write and delete an object against a test server, https]
+    open_steps: [a run against AWS]
   - id: infra-azure
     area: cloud
     feature: "Azure: a deploy file for Container Apps"
@@ -1839,18 +1839,18 @@ rows:
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 1416
-    reason: "The S3 client (stack/object-store) speaks plain http only and has never run against Oracle Cloud, which offers the same API."
-    done_steps: [the S3 client]
-    open_steps: [https, a run against Oracle Cloud]
+    reason: "The S3 client (stack/object-store) speaks https, but has never run against Oracle Cloud, which offers the same API, with an account."
+    done_steps: [the S3 client, https]
+    open_steps: [a run against Oracle Cloud]
   - id: infra-backblaze
     area: cloud
     feature: "Backblaze: read and write B2 storage"
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 1416
-    reason: "The S3 client (stack/object-store) speaks plain http only and has never run against B2, which offers the same API."
-    done_steps: [the S3 client]
-    open_steps: [https, a run against Backblaze]
+    reason: "The S3 client (stack/object-store) speaks https, but has never run against B2, which offers the same API, with an account."
+    done_steps: [the S3 client, https]
+    open_steps: [a run against Backblaze]
 
   # ------------------------------------------------------------------
   # platform: where the tools run and what programs target
@@ -3941,7 +3941,9 @@ rows:
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1425
-    reason: "Configuration comes from the environment only (backend-config-env)."
+    reason: "stack/secret-store reads the stores of AWS, Google Cloud, Azure and Oracle Cloud, tested against the documented answers on one machine. It has never read a real secret with an account."
+    done_steps: [one call by name and version for AWS and Google Cloud and Azure and Oracle Cloud, a secret that is never printed]
+    open_steps: [a run that reads a real secret in each cloud, keys and tokens from the metadata service]
   - id: infra-queues
     area: cloud
     feature: "Message queues: send and receive jobs"
@@ -4245,7 +4247,7 @@ rows:
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1409
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: infra-oracle-autonomous
     area: cloud
     feature: "Oracle Cloud: Autonomous Database"
@@ -4266,7 +4268,7 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 1411
-    reason: "No client yet."
+    reason: "stack/openid does it against a test provider; nobody has signed in with a real account yet."
   - id: infra-github-releases
     area: cloud
     feature: "GitHub: publish built programs as a release"
@@ -4508,14 +4510,14 @@ rows:
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1409
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: signin-apple
     area: cloud
     feature: "Sign in with Apple on a website"
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1410
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: signin-facebook
     area: cloud
     feature: "Sign in with Facebook"
@@ -4543,7 +4545,7 @@ rows:
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1411
-    reason: "No client yet."
+    reason: "stack/openid does it against a test provider; nobody has signed in with a real account yet."
   - id: signin-linkedin
     area: cloud
     feature: "Sign in with LinkedIn"
@@ -4557,7 +4559,7 @@ rows:
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1409
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: signin-steam
     area: cloud
     feature: "Sign in with Steam: website, session tickets, player name"
@@ -4731,9 +4733,9 @@ rows:
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 1416
-    reason: "The S3 client (stack/object-store) has no TLS yet, and R2 is reached over https only."
-    done_steps: [the S3 client]
-    open_steps: [https, a run against Cloudflare]
+    reason: "The S3 client (stack/object-store) speaks https, but has never run against R2, which offers the same API, with an account."
+    done_steps: [the S3 client, https]
+    open_steps: [a run against Cloudflare]
   - id: infra-cloudflare-containers
     area: cloud
     feature: "Cloudflare: a deploy file for Containers"
