@@ -194,6 +194,7 @@ let url = oauth::authorization_url("https://server.example.com/authorize", &oaut
     verifier: &verifier,
     resource: None,                                   // RFC 8707 audience
     nonce: None,                                      // OpenID Connect
+    extra: &[],                                       // what one server wants
 })?;
 // send the person to `url`
 
