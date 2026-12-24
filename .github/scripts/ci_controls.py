@@ -37,6 +37,19 @@ S = "scripts/ci_slots.py"
 CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
 CONTROLS = [
+    # The first crate that fails ends the run, and nobody hears of the others.
+    ("../stack/test.sh", '  failures+=("$1")\n', "  exit 1\n",
+     "test_stack_driver", ("test_a_failing_crate_does_not_hide_the_next",
+                           "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why",
+                           "test_a_clean_build_that_fails_is_told_too")),
+    # What uses a library that is not there is tried, and fails with an error of its own.
+    ("../stack/test.sh", '      missing+="$name "\n      continue 2\n', "      continue 2\n",
+     "test_stack_driver", "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why"),
+    # The failures are listed, and the run is green all the same.
+    ("../stack/test.sh", "\"${failures[@]}\" >&2\n  exit 1\n", "\"${failures[@]}\" >&2\n",
+     "test_stack_driver", ("test_a_failing_crate_does_not_hide_the_next",
+                           "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why",
+                           "test_a_clean_build_that_fails_is_told_too")),
     # A test program that was killed looks like one whose bug broke the module. (The text is in two parts,
     # because it stands in this file.)
     ("scripts/ci_controls.py", "out.returncode" " < 0", "out.returncode > 128",
