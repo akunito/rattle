@@ -64,6 +64,17 @@ impl Request {
         let options = Options { max_body: MAX_ANSWER, ..Options::default() };
         client::receive(&mut Cursor::new(pipe.output), &self.method, &options).map_err(|_| BadEvent::NoAnswer)
     }
+
+    /// The same as a response to send on, without the headers of this one exchange.
+    pub fn respond(self, body: &[u8], router: &Router<Handler>) -> Result<Response, BadEvent> {
+        let answer = self.answer(body, router)?;
+        let mut response = Response::new(answer.status);
+        for (name, value) in answer.headers.iter().filter(|(name, _)| !is_framing(name)) {
+            response = response.header(name, value).map_err(|_| BadEvent::NoAnswer)?;
+        }
+        response.body = answer.body;
+        Ok(response)
+    }
 }
 
 /// The path and query of `url`, which may be a whole URL or start at its path.
@@ -82,13 +93,7 @@ pub fn unchanged(call: &Call, router: &Router<Handler>) -> Result<Response, BadE
     for (name, value) in &call.request.headers {
         request.header(name, value)?;
     }
-    let answer = request.answer(call.body, router)?;
-    let mut response = Response::new(answer.status);
-    for (name, value) in answer.headers.iter().filter(|(name, _)| !is_framing(name)) {
-        response = response.header(name, value).map_err(|_| BadEvent::NoAnswer)?;
-    }
-    response.body = answer.body;
-    Ok(response)
+    request.respond(call.body, router)
 }
 
 /// What the platform is told of an event that never reached the app.
@@ -103,7 +108,7 @@ pub fn is_framing(name: &str) -> bool {
 }
 
 /// A token (RFC 9110 section 5.6.2): a method or a field name.
-fn is_token(b: u8) -> bool {
+pub fn is_token(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
 }
 
