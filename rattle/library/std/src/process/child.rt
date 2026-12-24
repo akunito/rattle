@@ -4,7 +4,7 @@
 //! A program that was started: its standard streams, and how it ended. `spawn.rt` starts the process itself.
 
 use crate::fs::OpenOptions;
-use crate::io::{self, Read, pipe};
+use crate::io::{self, PipeReader, Read, pipe};
 use crate::os::fd::{AsRawFd, OwnedFd};
 use crate::os::linux;
 use crate::process::command::{Command, Joined, Output};
@@ -130,7 +130,7 @@ impl Child {
             (None, Some(mut errors)) => {
                 errors.read_to_end(&mut stderr)?;
             }
-            (Some(mut output), Some(mut errors)) => read_both(&mut output, &mut stdout, &mut errors, &mut stderr)?,
+            (Some(mut output), Some(mut errors)) => read_both(&mut output.0, &mut stdout, &mut errors.0, &mut stderr)?,
         }
         let status = self.wait()?;
         Ok(Output { status, stdout, stderr })
@@ -144,9 +144,9 @@ const FOREVER: u32 = u32::MAX;
 #[partial]
 #[unconfined]
 fn read_both(
-    output: &mut ChildStdout,
+    output: &mut PipeReader,
     stdout: &mut Vec<u8>,
-    errors: &mut ChildStderr,
+    errors: &mut PipeReader,
     stderr: &mut Vec<u8>,
 ) -> io::Result<()> {
     loop {
@@ -174,7 +174,7 @@ fn read_both(
 /// Reads once. False at the end.
 #[partial]
 #[unconfined]
-fn read_some<R: Read>(reader: &mut R, bytes: &mut Vec<u8>) -> io::Result<bool> {
+fn read_some(reader: &mut PipeReader, bytes: &mut Vec<u8>) -> io::Result<bool> {
     let mut buffer = [0; 4096];
     match reader.read(&mut buffer) {
         Ok(count) => {

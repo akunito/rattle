@@ -14,10 +14,10 @@ use crate::vec::Vec;
 pub struct ChildStdin(PipeWriter);
 
 /// What the child writes to its standard output.
-pub struct ChildStdout(PipeReader);
+pub struct ChildStdout(pub(crate) PipeReader);
 
 /// What the child writes to its standard error.
-pub struct ChildStderr(PipeReader);
+pub struct ChildStderr(pub(crate) PipeReader);
 
 descriptor_impls!(ChildStdin, PipeWriter);
 descriptor_impls!(ChildStdout, PipeReader);
