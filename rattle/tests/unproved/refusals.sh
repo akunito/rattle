@@ -149,12 +149,37 @@ rm app.object
 refuses 'would overwrite' object -O3 --profile core.rtc --output core.rtc app.rt
 cmp core.rtc core.codegen-interface
 
-# The AnTT and logic inputs count too, even when their paths have no `.antt` to give them away.
-refuses 'would overwrite' theorem --spec app=specfile --output specfile app.rt
-refuses 'would overwrite' theorem --antt app=proofsfile --output proofsfile app.rt
-refuses 'would overwrite' logic --logic-hashes hashes --logic app=logdir --output logdir
-refuses 'would overwrite' theorem --checked-logic checkeddir --output checkeddir app.rt
-refuses 'would overwrite' verdict --image app.image --axiom axiomfile --output axiomfile app.rt
+# The AnTT and logic inputs count too, even when their paths have no `.antt` to give them away. So does each of them
+# under another name, and the file stays as it was.
+echo kept > given
+ln -s given given-link
+ln given given-too
+for name in given ./given .//given "$PWD/given" given-link given-too; do
+    for option in --spec --antt; do
+        refuses "writing $name would overwrite an input" theorem $option app=given --output "$name" app.rt
+        refuses 'writing given would overwrite an input' theorem $option "app=$name" --output given app.rt
+    done
+    refuses "writing $name would overwrite an input" logic --logic-hashes given --output "$name"
+    [[ -L given-link && $(cat given) == kept && $(cat given-too) == kept ]]
+done
+mkdir given-logic
+echo kept > given-logic/list
+for name in given-logic ./given-logic "$PWD/given-logic"; do
+    refuses "writing $name would overwrite an input" logic --logic-hashes hashes --logic app=given-logic --output "$name"
+    refuses "writing $name would overwrite an input" theorem --checked-logic given-logic --output "$name" app.rt
+    [[ $(cat given-logic/list) == kept ]]
+done
+refuses 'writing absent would overwrite an input' theorem --spec app=./absent --output absent app.rt
+
+# The `--axiom` of a verdict is a function's path or a crate, so it may be spelled like the output.
+if step verdict app --image app.image --axiom app --output app app.rt 2> errors; then
+    echo 'the verdict should have failed, since there is no image'
+    exit 1
+fi
+if grep -F 'would overwrite' errors; then
+    echo 'the name of a crate was taken for a file'
+    exit 1
+fi
 
 # The first crate with an error is the one that is reported, on any number of threads.
 echo 'pub fn f() -> u8 { in_a_body }' > a.rt
