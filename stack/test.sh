@@ -84,6 +84,7 @@ CRATES=(
   "auth:auth:http,json,crypto,session,no_panic"
   "openid:openid:json,http,crypto,x509,server,https,client,session,auth,tls"
   "notes:notes:ui,http,json,server,crypto,session,db,auth,middleware,https,no_panic"
+  "cloud-save:cloud_save:http,json,crypto,server,client,session"
   "rpc:rpc:http,json,ws,server,client,session"
   "ai-models:ai_models:json,client,rpc"
   "ui-server:ui_server:ui,ui_state,http,server,client,no_panic"
@@ -91,7 +92,7 @@ CRATES=(
   "deploy:deploy:"
   "publish-site:publish_site:crypto,tls,x509,client,object_store,files,assets,datetime"
   "aws:aws:json,crypto,client,object_store,datetime"
-  "cloud-db:cloud_db:json,crypto,client,object_store,datetime,aws"
+  "cloud-db:cloud_db:json,crypto,client,object_store,datetime,aws,google_storage"
   "cloud-jobs:cloud_jobs:http,json,crypto,session,client,object_store,datetime,no_panic,auth,aws"
   "cbindgen:cbindgen:"
   "serverless:serverless:http,json,server,client"
@@ -120,6 +121,8 @@ fi
 # Only in a whole run: the controls, which name crates, never change it.
 if [ $# -eq 0 ] && [ -z "${STACK_BUILD_ONLY:-}" ] && [ -f app/release_test.py ] && command -v python3 > /dev/null; then
   python3 -B app/release_test.py
+  # And those that deploy do what cloud/README.md says.
+  python3 -B cloud/deploy_test.py
 fi
 
 out=${STACK_OUT:-$(mktemp -d)}

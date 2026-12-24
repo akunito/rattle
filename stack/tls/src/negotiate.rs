@@ -2,12 +2,11 @@
 //! choice (or a refusal with its alert) out. No I/O, no state, no randomness.
 //!
 //! The server of this stack speaks one thing: TLS 1.3 (RFC 9846) with the suites of the [`Policy`]
-//! (`TLS_CHACHA20_POLY1305_SHA256`, 0x1303, and over TCP also `TLS_AES_128_GCM_SHA256`, 0x1301), the group X25519
-//! (0x001d), and one signature algorithm that the caller names in [`Policy`] (the one its `Signer` makes;
-//! `ecdsa_secp256r1_sha256`, 0x0403, is the one that `crypto` has). There is no PSK, no 0-RTT
-//! and no client authentication, so `pre_shared_key`, `psk_key_exchange_modes` and `early_data` are ignored
-//! (section 4.2.9: a server may ignore a PSK), and no cookie is sent: this version of the module never asks a
-//! client for one.
+//! (`TLS_CHACHA20_POLY1305_SHA256`, 0x1303, `TLS_AES_128_GCM_SHA256`, 0x1301, and `TLS_AES_256_GCM_SHA384`, 0x1302),
+//! the group X25519 (0x001d), and one signature algorithm that the caller names in [`Policy`] (the one its `Signer`
+//! makes; `ecdsa_secp256r1_sha256`, 0x0403, is the one that `crypto` has). There is no PSK, no 0-RTT and no client
+//! authentication, so `pre_shared_key`, `psk_key_exchange_modes` and `early_data` are ignored (section 4.2.9: a
+//! server may ignore a PSK), and no cookie is sent: this version of the module never asks a client for one.
 //!
 //! * [`first_hello`] answers the first `ClientHello` of a connection: [`Outcome::Proceed`] with what to put into
 //!   the `ServerHello` and the rest of the flight, [`Outcome::Retry`] with the group for a `HelloRetryRequest`
@@ -55,7 +54,7 @@ use crate::error::{AlertDescription, Error, Result};
 use crate::extension::{types, KeyShareEntry, KeyShares};
 use crate::suite::Suite;
 
-/// `TLS_CHACHA20_POLY1305_SHA256`, the preferred suite, and the one of QUIC (RFC 9846 appendix B.4).
+/// `TLS_CHACHA20_POLY1305_SHA256`, the preferred suite (RFC 9846 appendix B.4).
 pub const CIPHER_SUITE: u16 = 0x1303;
 /// X25519, the one group (RFC 9846 section 4.2.7).
 pub const GROUP: u16 = 0x001d;
@@ -268,7 +267,7 @@ pub(crate) mod harness {
     pub(crate) fn first_of(message: &[u8], ours: &[&[u8]]) -> std::result::Result<Out, A> {
         let ours = policy(ours);
         let hello = ClientHello::parse_message(message).expect("a hello that the formats accept");
-        match first_hello(&hello, &Policy { alpn: &ours, signature_algorithm: SIGN, suites: Suite::preferred(false) }) {
+        match first_hello(&hello, &Policy { alpn: &ours, signature_algorithm: SIGN, suites: Suite::preferred() }) {
             Ok(Outcome::Retry(group)) => Ok(Out::Retry(group)),
             Ok(Outcome::Proceed(choice)) => Ok(own(choice)),
             Err(error) => Err(error.alert()),
@@ -283,7 +282,7 @@ pub(crate) mod harness {
         let ours = policy(&[b"h2"]);
         let first = ClientHello::parse_message(first).expect("a hello that the formats accept");
         let second = ClientHello::parse_message(second).expect("a hello that the formats accept");
-        let policy = Policy { alpn: &ours, signature_algorithm: SIGN, suites: Suite::preferred(false) };
+        let policy = Policy { alpn: &ours, signature_algorithm: SIGN, suites: Suite::preferred() };
         second_hello(&first, &second, &policy).map(own).map_err(|e| e.alert())
     }
 
@@ -402,7 +401,7 @@ mod tests {
 
     #[test]
     fn no_common_cipher_suite_is_handshake_failure() {
-        for suites in [vec![0x13, 0x02], vec![0x13, 0x05, 0xc0, 0x2f], vec![0x00, 0x2f]] {
+        for suites in [vec![0x13, 0x04], vec![0x13, 0x05, 0xc0, 0x2f], vec![0x00, 0x2f]] {
             let mut h = Hello::tls13();
             h.suites = suites;
             assert_eq!(first_h(&h), Err(A::HandshakeFailure));
@@ -426,7 +425,7 @@ mod tests {
         let message = h.message();
         let hello = ClientHello::parse_message(&message).unwrap();
         let ours: Vec<Vec<u8>> = vec![b"h2".to_vec()];
-        let policy = Policy { alpn: &ours, signature_algorithm: 0x0804, suites: Suite::preferred(false) };
+        let policy = Policy { alpn: &ours, signature_algorithm: 0x0804, suites: Suite::preferred() };
         let sure = first_hello(&hello, &policy).unwrap();
         assert!(matches!(sure, Outcome::Proceed(c) if c.signature_algorithm == 0x0804));
     }

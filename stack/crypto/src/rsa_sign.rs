@@ -142,7 +142,7 @@ mod tests {
 
     /// The lines of `rsa_sign.txt` in their words, without its comments.
     fn made() -> Vec<Vec<&'static str>> {
-        let text = include_str!("../testdata/rsa_sign.txt");
+        let text = include_str!("testdata/rsa_sign.txt");
         text.lines().filter(|line| !line.starts_with('#')).map(|line| line.split(' ').collect()).collect()
     }
 
