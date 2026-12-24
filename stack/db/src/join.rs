@@ -50,7 +50,7 @@ impl Exprs {
     fn each(&mut self) -> impl Iterator<Item = &mut Expr> {
         let picked = self.picks.iter_mut().filter_map(|p| match p {
             Pick::Expr(expr, _) => Some(expr),
-            Pick::All | Pick::Count => None,
+            Pick::All => None,
         });
         picked
             .chain(self.filter.iter_mut())

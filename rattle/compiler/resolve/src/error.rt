@@ -184,6 +184,7 @@ pub enum ForeignError {
     UnknownProcessor,
     MisplacedExtern,
     ExportWithoutExtern,
+    MisplacedKernel,
     ImportWithBody,
     ImportWithValue,
     PatternInImport,
@@ -520,6 +521,8 @@ impl ForeignError {
                 "`main`, an `async fn` and a trait's method can't be `extern \"C\"`",
             ForeignError::ExportWithoutExtern =>
                 "an export is written `#[unsafe(no_mangle)] extern \"C\" fn`",
+            ForeignError::MisplacedKernel =>
+                "a `#[kernel]` function has a body, and can't be `main`, `async` or a trait's method",
             ForeignError::ImportWithBody => "a function of an `extern` block can't have a body",
             ForeignError::ImportWithValue => "a static of an `extern` block can't have a value",
             ForeignError::PatternInImport => "a foreign function's parameter must be a name or `_`",

@@ -577,6 +577,18 @@ fn a_clause_word_after_a_bound_is_refused_where_no_clause_can_follow() {
 }
 
 #[test]
+fn a_reference_to_a_type_named_pin_may_come_before_a_word_clause() {
+    for text in [
+        "struct pin; fn f(x: &pin) -> &pin total_if { true } { x }",
+        "struct pin; fn f(x: &pin) -> &pin always { true } { x }",
+        "struct pin; fn f(x: &pin) -> &pin requires { true } { x }",
+        "fn f(x: &pin mut A, y: &pin const B) {}",
+    ] {
+        assert_eq!(syntax::parse_file(text).errors().len(), 0, "{text}");
+    }
+}
+
+#[test]
 fn a_hint_is_left_out_and_no_other_attribute_is() {
     let hinted =
         "{ #[allow(a)] #[clippy::b] let x = S { #[warn(c)] y: #[inline] |#[deny(d)] z| z }; }";

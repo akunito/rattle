@@ -116,7 +116,7 @@ No contract rules out:
 - `with_extension` treats `..a` as `set_extension` does, and doesn't turn it into `..`.
 - Only unconfined code can drop a `ReadDir` or a `DirEntry`, since the last one closes the directory. `{:?}` shows only some of a `File`'s or a `Metadata`'s fields.
 - What `File::metadata_of` and `Logged` give has no time of creation. `set_times` needs Linux 5.8. `open` refuses `O_ASYNC` and `O_DIRECT` in `custom_flags`. `home_dir` looks a user up only in `/etc/passwd`. No contract says what arguments `set_times`, `home_dir`, or `chown` and its kin give Linux.
-- Nothing sets an environment variable. `Args::next` may panic, so a program that never panics uses `next_bytes`.
+- `env::set_var` and `env::remove_var` need an unconfined function. A confined program knows that its environment stays as it was (`env.IsFixed`), and in any other a contract about a variable says nothing once `env.MayChange` holds. Each change keeps its name and value until the program ends. `Args::next` may panic, so a program that never panics uses `next_bytes`.
 - A proof can't assume that there is an argument, not even the program's name.
 - Clocks, `sleep`, sockets, `process::id` and `process::exit` need an unconfined function, and so does dropping a socket or an `OwnedFd`. A claim allows only the clocks, and one on files doesn't allow `thread::available_parallelism`. `specs/Allows.antt` lists the calls of all but those two of `process`, so they work under a limit. A socket writes by `sendto`, so a limit that allows that also allows `send_to` any address. `now`, `elapsed` and `sleep` panic if Linux refuses the call, so a program that never panics uses `Instant::try_now`, `SystemTime::try_elapsed` and `try_sleep`. The tests that run a socket are tagged `needs_loopback`, and run only when named.
 - `signal::Signals` has seven signals. Nothing unblocks them, and `new` fails once a thread has been started. A function with `io` clauses has to `close` one, as `library/std/tests/system/signals` does, or keep it in a `ManuallyDrop`, and a claim on files allows none of its calls.
@@ -162,7 +162,7 @@ No contract rules out:
 - A `Vec` has `drain`, `splice`, `extract_if` and `leak` only in `Global`. The first three hold the buffer until their iterator is dropped, so forgetting it leaves the vector empty. `Drain` is invariant in its element's type.
 - A slice's `sort`, `to_vec`, `concat`, `join` and `repeat` come from traits in the prelude. A stable sort of more than 20 items allocates.
 - A `VecDeque` moves to the start of a new block when it grows. Its binary searches may give any match, and not the last. Its `Drain` is invariant in `T`, and leaking one empties the queue. Elements of no size have a capacity too.
-- A `BinaryHeap` gives equal elements in no promised order.
+- A `BinaryHeap` gives equal elements in no promised order. One with an allocator other than `Global` has no `drain`, `retain` or `peek_mut`. The dialect's takes no allocator.
 - A `LinkedList` checks its length for overflow as it grows. Its `Iter` takes five words, and is shown as a list. Forgetting its `ExtractIf` loses the elements that weren't tested.
 - Some of the collections' iterators are other names for a slice's, a `Vec`'s or each other's, so a trait can't have an impl for each, and they may be shown differently.
 - A `vec!` that lists about 200,000 elements reaches the limit on macro steps. Raise `--max-macro-steps`, or write `Vec::from([..])`.
