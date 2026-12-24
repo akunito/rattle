@@ -1,0 +1,15 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Where the running program's file is. Each operating system has a twin of this file, since each has its own way to ask.
+
+use crate::fs::read_link;
+use crate::io;
+use crate::path::PathBuf;
+
+#[partial]
+#[never_panics]
+#[unconfined]
+pub fn current_exe() -> io::Result<PathBuf> {
+    read_link("/proc/self/exe")
+}

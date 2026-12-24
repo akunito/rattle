@@ -5,7 +5,7 @@
 
 use crate::ffi::RefOsStr;
 use crate::fs::system::{PATH_BYTES, USUAL_PATH_BYTES, start_of, to_string, to_unit};
-use crate::fs::{AsPath, read_link};
+use crate::fs::AsPath;
 use crate::io::{self, Error};
 use crate::os::fd::checked;
 use crate::os::linux;
@@ -42,11 +42,4 @@ fn absolute(buffer: &[u8], answer: isize) -> io::Result<PathBuf> {
 pub fn set_current_dir<P: AsPath + Drop>(path: P) -> io::Result<()> {
     let path = to_string(path)?;
     to_unit(linux::chdir(path.as_slice()))
-}
-
-#[partial]
-#[never_panics]
-#[unconfined]
-pub fn current_exe() -> io::Result<PathBuf> {
-    read_link("/proc/self/exe")
 }

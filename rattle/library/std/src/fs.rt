@@ -20,6 +20,7 @@ mod metadata;
 mod options;
 pub(crate) mod ownership;
 mod path;
+pub(crate) mod program;
 mod remove;
 mod rename;
 mod status;

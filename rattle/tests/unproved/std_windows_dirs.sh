@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Checks the directory calls of the Windows part of `std` (`os/windows/dirs.rt`, `os/windows/dirs/*.rt` and
-# `fs/working.windows.rt`):
+# `fs/program.windows.rt`):
 #  * for Linux, std's interface, codegen interface and object are the same as with those files deleted;
 #  * `areas.txt` binds the eight calls (and the four intrinsics that repeat them) to `dirs`, the generator's
 #    `--check` passes, and it refuses a part whose function has another signature than the call's;
@@ -48,8 +48,8 @@ for copy in full pruned; do
     mkdir -p "$copy/std"
     cp -rL "$library/std/src" "$copy/std/src"
 done
-rm -rf pruned/std/src/os/windows/dirs pruned/std/src/os/windows/dirs.rt pruned/std/src/fs/working.windows.rt
-for file in os/windows/dirs.rt os/windows/dirs/pure.rt os/windows/dirs/dirents.rt fs/working.windows.rt; do
+rm -rf pruned/std/src/os/windows/dirs pruned/std/src/os/windows/dirs.rt pruned/std/src/fs/program.windows.rt
+for file in os/windows/dirs.rt os/windows/dirs/pure.rt os/windows/dirs/dirents.rt fs/program.windows.rt; do
     [[ -e full/std/src/$file ]] || { echo "std has no $file"; exit 1; }
 done
 

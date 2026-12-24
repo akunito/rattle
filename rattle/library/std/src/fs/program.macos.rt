@@ -1,0 +1,30 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Where the running program's file is, for `--target arm64-macos`.
+
+use crate::ffi::RefOsStr;
+use crate::fs::system::{PATH_BYTES, start_of};
+use crate::io::{self, Error};
+use crate::path::PathBuf;
+
+const TOO_LONG: i32 = 36;
+
+// A function of `libSystem`, which every program for macOS loads.
+unsafe extern "C" {
+    /// Writes the path that the program was started by, with a zero after it. -1 if it needs more than `size` bytes.
+    fn _NSGetExecutablePath(buffer: *mut u8, size: *mut u32) -> i32;
+}
+
+/// This can be a link to the program, as in Rust on a Mac.
+#[partial]
+#[unconfined]
+pub fn current_exe() -> io::Result<PathBuf> {
+    let mut buffer = [0; PATH_BYTES as usize];
+    let mut size = PATH_BYTES;
+    if unsafe { _NSGetExecutablePath(buffer.as_mut_ptr(), &mut size) } != 0 {
+        return Err(Error::from_raw_os_error(TOO_LONG));
+    }
+    let length = buffer.iter().position(|byte| *byte == 0).unwrap_or(0);
+    Ok(PathBuf::from(RefOsStr::from_bytes(start_of(&buffer, length))))
+}

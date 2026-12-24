@@ -1,0 +1,19 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Where the running program's file is, for `--target x86_64-windows`.
+
+use crate::ffi::RefOsStr;
+use crate::io::{self, Error};
+use crate::path::PathBuf;
+
+#[partial]
+#[never_panics]
+#[unconfined]
+pub fn current_exe() -> io::Result<PathBuf> {
+    // `GetModuleFileNameW` of the running program (page `win32/api/libloaderapi/nf-libloaderapi-getmodulefilenamew`).
+    match crate::os::windows::dirs::cwd::current_exe_bytes() {
+        Ok(bytes) => Ok(PathBuf::from(RefOsStr::from_bytes(bytes.as_slice()))),
+        Err(minus) => Err(Error::from_raw_os_error((-minus) as i32)),
+    }
+}
