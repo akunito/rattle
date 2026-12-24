@@ -1,7 +1,7 @@
 //! TLS 1.3 (RFC 9846) as pure code, in two halves. The formats: records, handshake messages, the
 //! `ClientHello` that a server reads and the messages that it writes, and alerts: bytes in, values
 //! out, and values in, bytes out. And the keys: the key schedule and the protection of records
-//! for `TLS_CHACHA20_POLY1305_SHA256`. No input or output.
+//! for `TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256`. No input or output.
 //!
 //! Plain Rust, tested and not proved. A grammar in AnTT with a theorem that
 //! what is read is the one reading is the goal (as for `http`, see
@@ -24,6 +24,7 @@
 //! | `client_hello` | reading a `ClientHello`, and writing it back |
 //! | `server` | writing and reading `ServerHello`, `HelloRetryRequest`, `EncryptedExtensions`, `Certificate`, `CertificateVerify`, `Finished` |
 //! | `schedule` | the key schedule, traffic keys, `finished_key`, key update and the transcript hash |
+//! | `suite` | the two cipher suites, which is preferred, and how much one key may protect |
 //! | `record` | `Sealer` and `Opener`: protecting and opening records |
 //! | `connection` | `ServerConnection`: the server side of a handshake and of the data after it, as bytes in and bytes out |
 //! | `client` | `ClientConnection`: the client side of a handshake and of the data after it, with a `CertVerifier` that the caller must pass in; no certificate checking of its own |
@@ -54,8 +55,10 @@ pub mod recordlayer;
 pub mod schedule;
 pub mod server;
 pub mod stream;
+pub mod suite;
 
 pub use error::{Alert, AlertDescription, AlertLevel, Error, Result};
+pub use suite::Suite;
 
 #[cfg(test)]
 mod builder;
@@ -86,6 +89,8 @@ mod real_hellos;
 mod rfc8448;
 #[cfg(test)]
 mod rfc8448_vectors;
+#[cfg(test)]
+mod suite_traces;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
