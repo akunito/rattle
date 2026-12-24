@@ -83,12 +83,14 @@ fn the_library_asks_for_the_targets_strings() {
     let asked = |platform: Platform, name: &str| {
         expand_for(platform, false, rules, &format!("const \"{name}\""))
     };
-    let names = ["ARCH", "FAMILY", "OS", "DLL_PREFIX", "DLL_EXTENSION", "EXE_EXTENSION"];
+    let names = [
+        "ARCH", "FAMILY", "OS", "DLL_PREFIX", "DLL_SUFFIX", "DLL_EXTENSION", "EXE_SUFFIX", "EXE_EXTENSION",
+    ];
     for (platform, expected) in [
-        (Platform::Linux, ["x86_64", "unix", "linux", "lib", "so", ""]),
-        (Platform::Windows, ["x86_64", "windows", "windows", "", "dll", "exe"]),
-        (Platform::Arm64Linux, ["aarch64", "unix", "linux", "lib", "so", ""]),
-        (Platform::Arm64Macos, ["aarch64", "unix", "macos", "lib", "dylib", ""]),
+        (Platform::Linux, ["x86_64", "unix", "linux", "lib", ".so", "so", "", ""]),
+        (Platform::Windows, ["x86_64", "windows", "windows", "", ".dll", "dll", ".exe", "exe"]),
+        (Platform::Arm64Linux, ["aarch64", "unix", "linux", "lib", ".so", "so", "", ""]),
+        (Platform::Arm64Macos, ["aarch64", "unix", "macos", "lib", ".dylib", "dylib", "", ""]),
     ] {
         for (name, value) in names.iter().zip(expected) {
             assert_eq!(asked(platform, name), Ok(format!("const TEXT : & str = | \"{value}\" | ;")));

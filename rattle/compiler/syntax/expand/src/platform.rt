@@ -50,14 +50,24 @@ impl Platform {
             "FAMILY" => Some(self.family()),
             "OS" => self.value("target_os"),
             "DLL_PREFIX" => Some(if self.is_windows() { "" } else { "lib" }),
-            "DLL_EXTENSION" => Some(match self {
-                Platform::Linux | Platform::Arm64Linux => "so",
-                Platform::Windows => "dll",
-                Platform::Arm64Macos => "dylib",
-            }),
-            "EXE_EXTENSION" => Some(if self.is_windows() { "exe" } else { "" }),
+            "DLL_SUFFIX" => Some(self.library_suffix()),
+            "DLL_EXTENSION" => Some(without_dot(self.library_suffix())),
+            "EXE_SUFFIX" => Some(self.program_suffix()),
+            "EXE_EXTENSION" => Some(without_dot(self.program_suffix())),
             _ => None,
         }
+    }
+
+    fn library_suffix(self) -> &'static str {
+        match self {
+            Platform::Linux | Platform::Arm64Linux => ".so",
+            Platform::Windows => ".dll",
+            Platform::Arm64Macos => ".dylib",
+        }
+    }
+
+    fn program_suffix(self) -> &'static str {
+        if self.is_windows() { ".exe" } else { "" }
     }
 
     fn value(self, name: &str) -> Option<&'static str> {
@@ -68,6 +78,10 @@ impl Platform {
         }
         None
     }
+}
+
+fn without_dot(suffix: &'static str) -> &'static str {
+    suffix.strip_prefix('.').unwrap_or(suffix)
 }
 
 const LINUX_VALUES: &[(&str, &str)] = &[
