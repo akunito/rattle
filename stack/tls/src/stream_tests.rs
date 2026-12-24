@@ -6,6 +6,7 @@
 mod tests {
     use std::io::{self, Read, Write};
     use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
@@ -15,7 +16,7 @@ mod tests {
     use crate::connection::harness::{self as server_harness, Scripted};
     use crate::connection::{EcdsaP256, Failed, Limits, ServerConfig, ServerConnection, Status as ServerStatus};
     use crate::error::AlertDescription;
-    use crate::stream::{ConnectError, Error, TlsStream};
+    use crate::stream::{ConnectError, Error, TlsStream, Timeouts};
 
     fn pinned() -> Box<dyn CertVerifier> {
         Box::new(Pinned { leaf: server_harness::chain()[0].clone(), key: server_harness::key().verifying_key() })
@@ -576,6 +577,75 @@ mod tests {
         }
         assert_eq!(got, (0..80_000u32).map(|i| (i % 253) as u8).collect::<Vec<u8>>());
         assert_eq!(server.join().unwrap(), 80_000);
+    }
+
+    /// A socket whose writes can be refused, so that ciphertext is left unsent, as a timeout leaves it.
+    struct RefusingWrites {
+        tcp: TcpStream,
+        refuse: Arc<AtomicBool>,
+    }
+
+    impl Read for RefusingWrites {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.tcp.read(buf)
+        }
+    }
+
+    impl Write for RefusingWrites {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.refuse.load(Ordering::SeqCst) {
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, "the socket does not take it"));
+            }
+            self.tcp.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.tcp.flush()
+        }
+    }
+
+    impl Timeouts for RefusingWrites {
+        fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+            self.tcp.set_read_timeout(timeout)
+        }
+        fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+            self.tcp.set_write_timeout(timeout)
+        }
+    }
+
+    #[test]
+    fn plaintext_drained_before_a_failed_flush_is_still_given_to_the_caller() {
+        let data: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+        let whole = data.clone();
+        let (address, server) = serve(move |mut peer| {
+            peer.handshake();
+            peer.write(&data);
+            let _ = peer.read_all_until_close();
+        });
+        let tcp = TcpStream::connect(address).unwrap();
+        let refuse = Arc::new(AtomicBool::new(false));
+        let socket = RefusingWrites { tcp, refuse: refuse.clone() };
+        let mut stream = TlsStream::connect_with(socket, client_config(), Box::new(Scripted::new(90)), soon(20)).unwrap();
+        let mut buf = [0u8; 100];
+        let mut got = Vec::new();
+        let n = stream.read(&mut buf).unwrap();
+        got.extend_from_slice(&buf[..n]);
+        // A write that the socket does not take keeps its ciphertext for the next flush, as a timeout does,
+        // and is no error: the connection has taken the bytes.
+        refuse.store(true, Ordering::SeqCst);
+        assert_eq!(stream.write(b"x").unwrap(), 1);
+        // The connection has plaintext queued: the read drains it and then fails to flush. It has to give
+        // the plaintext anyway, or it is lost: the connection no longer has it.
+        let n = stream.read(&mut buf).unwrap();
+        got.extend_from_slice(&buf[..n]);
+        refuse.store(false, Ordering::SeqCst);
+        while got.len() < whole.len() {
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0, "the stream ended early at {} bytes", got.len());
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert_eq!(got, whole);
+        stream.close().unwrap();
+        server.join().unwrap();
     }
 
     #[test]

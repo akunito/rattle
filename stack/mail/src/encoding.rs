@@ -1,7 +1,8 @@
 //! Text encodings for e-mail: base64 in lines, quoted-printable (RFC 2045
-//! section 6.7) and encoded-words (RFC 2047). Pure functions, no I/O.
+//! section 6.7), encoded-words (RFC 2047) and extended parameter values
+//! (RFC 2231). Pure functions, no I/O.
 //!
-//! Owns: `base64_wrapped`, `quoted_printable`, `encoded_word`.
+//! Owns: `base64_wrapped`, `quoted_printable`, `encoded_word`, `extended_value`.
 //! Never absorbs: base64 itself (the crate `base64`), the message structure around them (`message`), the SMTP
 //! conversation (`smtp`).
 //!
@@ -21,7 +22,9 @@
 //!   whichever is shorter; long text is split into several
 //!   encoded-words of at most 75 characters each (RFC 2047 section 2),
 //!   with the spaces of the text encoded inside a word so none is
-//!   lost; pure ASCII is left alone.
+//!   lost; pure ASCII is left alone;
+//! - `extended_value` percent-encodes every byte that RFC 2231 does not
+//!   allow as it is in an extended parameter value.
 
 /// `data` in base64, wrapped in lines of at most 76 characters
 /// (RFC 2045 section 6.8), joined with CRLF. The last line has no
@@ -164,4 +167,20 @@ fn encode_one(text: &str) -> String {
     }
     let q = format!("=?UTF-8?Q?{q_body}?=");
     if b64.len() <= q.len() { b64 } else { q }
+}
+
+/// `text` as the value of an extended MIME parameter (RFC 2231 section
+/// 4), the one after `name*=`: the charset, an empty language, and the
+/// UTF-8 bytes, percent-encoded unless they are an `attribute-char`
+/// (section 7).
+pub fn extended_value(text: &str) -> String {
+    let mut out = String::from("utf-8''");
+    for &b in text.as_bytes() {
+        if b.is_ascii_alphanumeric() || b"!#$&+-.^_`{|}~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }

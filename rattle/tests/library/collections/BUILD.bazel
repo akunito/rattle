@@ -17,6 +17,7 @@ load("//tests:defs.bzl", "program_test")
         "editing",
         "ends",
         "extracting",
+        "heap_allocators",
         "heap_batches",
         "impls",
         "lopsided",

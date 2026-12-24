@@ -22,22 +22,50 @@ enforcement:
   - workflow:.github/workflows/antt.yml::Unit tests for the repo-check scripts
   merge-only-the-reviewed-head:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
+  a-standing-request-holds-every-merge:
+  - gate:.github/scripts/review_hold.py
+  - gate:.github/scripts/trusted_base.py
+  - gate:tools/maintainer/land-pr.sh
+  - test:.github/scripts/test_review_hold.py::test_request_survives_a_new_head
+  - test:.github/scripts/test_review_hold.py::test_dismissal_by_author_side_is_ignored
+  - test:.github/scripts/test_review_hold.py::test_substitute_before_seven_days_does_not_count
+  - test:.github/scripts/test_land_pr.py::test_standing_request_stops_the_merge_call
+  an-approval-of-the-exact-head-lets-the-bot-merge:
+  - gate:.github/scripts/automerge_gate.py
+  - test:.github/scripts/test_automerge_gate.py::test_an_approval_at_the_head_lets_an_owned_path_merge
+  - test:.github/scripts/test_automerge_gate.py::test_an_approval_of_an_older_commit_does_not_free_an_owned_path
+  - test:.github/scripts/test_automerge_gate.py::test_no_approval_answers_what_a_machine_found
+  - test:.github/scripts/test_automerge_gate.py::test_proved_code_waits_for_its_proof_run_whoever_approved
   every-workflow-is-in-the-ci-budget:
   - lint:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_is_not_in_the_budget_is_refused
   - test:.github/scripts/test_ci_slots.py::test_the_tree_keeps_to_its_budget
   - workflow:.github/workflows/antt.yml::Every workflow is in the CI budget and keeps to its kind (.github/ci-budget.yaml)
+  a-cached-compiler-is-named-by-its-sources:
+  - gate:.github/scripts/compiler_key.py
+  - test:.github/scripts/test_compiler_key.py::test_every_compiler_in_the_cache_has_this_key
+  - test:.github/scripts/test_compiler_key.py::test_a_push_starts_the_build_for_exactly_the_sources
+  a-proof-counts-at-its-own-commit:
+  - gate:.github/scripts/prove_crates.py
+  - test:.github/scripts/test_prove_crates.py::test_a_machine_that_died_is_listed_and_red
+  - test:.github/scripts/test_prove_crates.py::test_a_result_of_another_commit_is_none
+  - test:.github/scripts/test_prove_crates.py::test_a_forks_commit_never_runs_on_main
+  - test:.github/scripts/test_source_build.py::test_a_run_that_does_not_count_is_passed_over
   one-pusher-holds-a-bounded-share-of-ci:
   - gate:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_one_pusher_starts_no_more_than_their_share
   - test:.github/scripts/test_ci_slots.py::test_maintainers_never_take_the_last_slot
   - test:.github/scripts/test_ci_slots.py::test_a_pusher_over_their_share_is_cancelled
+  - test:.github/scripts/test_ci_slots.py::test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits
   - workflow:.github/workflows/ci-sweep.yml::Start the runs that wait for a slot, in a fair order
   long-jobs-start-after-the-tests-pass:
   - gate:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_a_long_job_starts_only_after_the_tests_passed
   - test:.github/scripts/test_ci_slots.py::test_a_long_job_cannot_hide_in_the_tests
   - workflow:.github/workflows/landing.yml::devloop --landing (Linux x86-64)
+  no-merge-waits-for-a-mac:
+  - test:.github/scripts/test_ci_queue.py::test_no_merge_waits_for_a_mac
+  - workflow:.github/workflows/macos-build.yml::release build (macOS arm64)
   main-is-red-only-on-a-real-failure:
   - gate:.github/scripts/automerge_gate.py
   - test:.github/scripts/test_automerge_gate.py::test_a_job_that_got_no_machine_says_nothing
@@ -49,6 +77,20 @@ enforcement:
   stalled-merging-raises-an-alarm:
   - test:.github/scripts/test_ci_slots.py::test_green_pull_requests_and_no_merge_is_a_stall
   - workflow:.github/workflows/ci-sweep.yml::Open an issue when green pull requests wait and nothing merges
+  a-red-scheduled-job-has-one-issue:
+  - gate:.github/scripts/nightly.py
+  - test:.github/scripts/test_nightly.py::test_red_days_have_one_issue_and_no_comment
+  - test:.github/scripts/test_nightly.py::test_a_cancelled_run_opens_nothing_and_closes_nothing
+  - test:.github/scripts/test_nightly.py::test_every_workflow_that_runs_by_the_clock_is_watched
+  - workflow:.github/workflows/nightly.yml::Open, write or close its issue
+  a-long-daily-job-runs-only-for-something-new:
+  - test:.github/scripts/test_nightly.py::test_a_commit_that_passed_is_not_run_again
+  - test:.github/scripts/test_nightly.py::test_a_long_daily_job_asks_whether_it_is_needed
+  outside-projects-are-built-before-a-release:
+  - gate:.github/scripts/outside_projects.py
+  - test:.github/scripts/test_outside_projects.py::test_worse_holds_the_release
+  - test:.github/scripts/test_outside_projects.py::test_the_job_that_runs_their_code_has_no_right_and_no_secret
+  - workflow:.github/workflows/outside-projects.yml::no project is worse
 body:
   every-job-has-a-time-limit: Every job sets timeout-minutes, so a hung run never holds a free runner for six hours.
   every-workflow-has-a-concurrency-group: Every workflow has a concurrency group, so a new push replaces the run it makes stale.
@@ -56,9 +98,17 @@ body:
   closed-prs-stop-their-runs: Runs for a closed pull request are cancelled; the head of an open one never is.
   repo-check-scripts-are-tested: The repo-check scripts have unit tests, and each planted bug in ci_controls.py fails exactly its named tests.
   merge-only-the-reviewed-head: A maintainer lands a pull request at the commit they reviewed, after the full check list passes.
+  a-standing-request-holds-every-merge: A request for changes from the owner, a core maintainer or a maintainer holds the pull request, for every way of merging and for every author, until that reviewer approves, or until 7 days after a new review request another core maintainer who did not write the change approves the exact head and answers each blocking point; that approval outlives only a merge of the base branch that no hand touched, which the script proves by making the merge of each changed file again; a new commit, the author's word, silence and a dismissal by the author's side never end it.
+  an-approval-of-the-exact-head-lets-the-bot-merge: The merge bot merges a pull request that asks for a person's look once a core maintainer with no commit in it approved its newest commit; no approval answers a red check, an objection, an open conversation or a missing proof run.
   every-workflow-is-in-the-ci-budget: Every workflow has a kind in .github/ci-budget.yaml; a job over long_minutes lives only in a long workflow, and every matrix sets max-parallel.
-  one-pusher-holds-a-bounded-share-of-ci: One pusher runs at most author_runs pull request test runs at once, the owner's account included, and maintainers never take the last contributor slot.
+  a-cached-compiler-is-named-by-its-sources: The cache of main holds compilers that runs of bootstrap.yml built, each under the key that compiler_key.py makes of its sources; a workflow only restores one, and says so when it was built from other sources.
+  a-proof-counts-at-its-own-commit: prove-crates.yml proves named crates with the compiler of the same commit; a crate has passed only when a machine says so for that commit, and is failed or NOT RUN otherwise. A compiler built from source is taken only from a passed bootstrap.yml run of this repository for that commit. A fork's commit never runs on main, whose cache every branch reads.
+  one-pusher-holds-a-bounded-share-of-ci: One pusher runs at most author_runs pull request test runs at once, the owner's account included, and maintainers never take the last contributor slot; the sweep ends a run beyond that share, but one that holds a machine only while a contributor waits for one.
   long-jobs-start-after-the-tests-pass: A long job on a pull request is started by the sweep, only after that commit's tests passed; antt code still never merges without it.
+  no-merge-waits-for-a-mac: No required check runs on a Mac; the Mac build runs the same checks as the Linux one four times a day, and a release workflow calls it first.
   main-is-red-only-on-a-real-failure: Main is red when a job failed or ran out of time, never because a machine did not come or a run was cancelled.
   limits-are-twice-the-slowest-run: A required job's time limit is at least twice its slowest run; the daily report opens an issue for one that is not.
   stalled-merging-raises-an-alarm: Green pull requests waiting stall_hours with no merge open one issue, which closes at the next merge.
+  a-red-scheduled-job-has-one-issue: A workflow that the clock starts once a day or less often has one issue while its newest scheduled run on main is red; it is written again after each run and closed by a green one, and a cancelled run changes nothing.
+  a-long-daily-job-runs-only-for-something-new: A daily job over light_minutes does not run on the commit its last scheduled run passed on; a red commit is always tried again.
+  outside-projects-are-built-before-a-release: Before a release, outside-projects.yml builds the public projects of .github/outside-projects.json with the last compiler and the new one, without a secret. One that is worse holds the release until its looked_at line says why it may go on.
