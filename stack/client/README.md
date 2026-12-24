@@ -51,7 +51,7 @@ let request = Request::new("GET", "http://10.0.0.5:8080/notes")?;
 let answer = pool.send(&request, &Options::default())?;
 ```
 
-Not here yet: certificate paths that are built (a chain in another order is refused), the system's roots, AES-256-GCM for servers that have nothing else, a request body that streams, proxies. Looking up a host name has no deadline (`std` cannot bound it); an address needs none.
+Not here yet: certificate paths that are built (a chain in another order is refused), the system's roots, AES-256-GCM for servers that have nothing else, a request body that streams, proxies. Looking up a host name counts against the deadline too ([`runtime::dial`](../runtime/README.md)); an address needs no lookup.
 
 ```sh
 stack/test.sh client

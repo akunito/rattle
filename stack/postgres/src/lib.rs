@@ -78,9 +78,9 @@ pub use value::{Bytea, CivilTime, Date, DateDay, FromText, TimestampTz};
 use exchange::{Exchange, Limits, Outcome};
 use login::{Login, Step};
 use message::{Backend, Decoder};
+use runtime::dial::dial;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::net::{Shutdown, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tls::client::{ClientConfig, ServerName};
@@ -243,19 +243,6 @@ fn failure(e: io::Error) -> Error {
     match e.kind() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Error::Timeout,
         kind => Error::Io(kind),
-    }
-}
-
-/// Runs `look`, a lookup of a host's addresses, and waits for it only until
-/// `deadline`. The system's lookup cannot be given a time limit, so it runs
-/// in a thread of its own; one that is too slow is left to finish alone.
-fn resolve(deadline: Instant, look: impl FnOnce() -> io::Result<Vec<SocketAddr>> + Send + 'static) -> Result<Vec<SocketAddr>, Error> {
-    let (done, answer) = channel();
-    std::thread::Builder::new().spawn(move || drop(done.send(look()))).map_err(|e| Error::Connect(e.kind()))?;
-    match answer.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(found) => found.map_err(|e| Error::Connect(e.kind())),
-        Err(RecvTimeoutError::Timeout) => Err(Error::Timeout),
-        Err(RecvTimeoutError::Disconnected) => Err(Error::Connect(io::ErrorKind::Other)),
     }
 }
 
@@ -460,21 +447,10 @@ impl Connection {
             }
             frontend::startup(&pairs)?
         };
-        let (host, port) = (config.host.clone(), config.port);
-        let mut addresses = resolve(deadline, move || (host.as_str(), port).to_socket_addrs().map(Iterator::collect))?.into_iter();
-        let mut failed = io::ErrorKind::NotFound;
-        let stream = loop {
-            let Some(address) = addresses.next() else { return Err(Error::Connect(failed)) };
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::Timeout);
-            }
-            match TcpStream::connect_timeout(&address, left) {
-                Ok(stream) => break stream,
-                Err(e) if e.kind() == io::ErrorKind::TimedOut => return Err(Error::Timeout),
-                Err(e) => failed = e.kind(),
-            }
-        };
+        let stream = dial(&config.host, config.port, deadline).map_err(|e| match e.kind() {
+            io::ErrorKind::TimedOut => Error::Timeout,
+            kind => Error::Connect(kind),
+        })?;
         let _ = stream.set_nodelay(true);
         // TLS comes first and carries everything else: the start-up message, which names the user, and the
         // password proof only go out once the server's certificate has been checked.

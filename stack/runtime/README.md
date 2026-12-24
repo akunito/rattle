@@ -8,6 +8,7 @@ An async runtime in plain Rust: a single-thread executor with spawned tasks, tim
 | `future` | `join`, `join_all`, `select`, `select_all`, `Either` | Wait for all futures or for the first to finish; `select` and `select_all` drop the losing futures where they wait |
 | `time` | `sleep`, `sleep_until`, `timeout`, `Elapsed` | `timeout(d, future).await` gives `Err(Elapsed)` and drops the future where it waits |
 | `net` | `TcpListener`, `TcpStream` | `bind`, `accept`, `connect`, `read`, `read_exact`, `read_to_end`, `write`, `write_all`, `shutdown`; `from_std` takes a socket that `std` made (a listener, or a clone of one) and makes it non-blocking, and `TcpStream::into_std` gives it back, blocking again, for code that blocks |
+| `dial` | `dial`, `MAX_LOOKUPS` | For clients that block: a `std` connection to a host by one deadline, for the lookup and every address. It needs no `block_on` |
 
 ```rust
 use runtime::{block_on, spawn, timeout, net::TcpListener};
@@ -44,6 +45,10 @@ A waker may be called from any thread: it writes a byte to a socket pair the run
 
 ## Timers and sockets
 
-Timers wait together: three sleeps of 200, 400 and 600 ms end at those times, in that order, in 600 ms in all. A dropped sleep or socket wait leaves nothing registered. Sockets are non-blocking; a read or write that would block waits for `poll(2)` to report the socket ready. `connect` runs on a short-lived helper thread, since a blocking connect has no portable non-blocking form in the standard library.
+Timers wait together: three sleeps of 200, 400 and 600 ms end at those times, in that order, in 600 ms in all. A dropped sleep or socket wait leaves nothing registered. Sockets are non-blocking; a read or write that would block waits for `poll(2)` to report the socket ready. `connect` runs on a helper thread, since a blocking connect has no portable non-blocking form in the standard library.
+
+## Work that only blocks
+
+The system gives a name lookup no time limit, so `dial` runs it on a helper thread and stops waiting at the deadline. The thread is left to finish alone, so there is a limit on them: 64 lookups (`dial::MAX_LOOKUPS`) and 256 connects (`net::MAX_CONNECTS`) run at once in a process. The next waits for one to end, and one that is given up while it waits is never started. An address written as numbers needs no lookup, so `dial` reaches it even when every lookup hangs.
 
 `poll(2)` is the crate's only `unsafe` code, declared with `unsafe extern "C"`. On Windows it is `WSAPoll` ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsapoll)), declared with `unsafe extern "system"`. Windows has no socket pair, so the wake pair is a loopback TCP connection that only this process can have made (the accepted peer must be the connector's own address). Windows 10 version 2004 or later: before it, `WSAPoll` never reported a failed non-blocking connect. The runtime does not use it for that, since `connect` runs on a helper thread with a blocking connect, so only the socket calls below are waited on. A closed socket in the set gets `POLLNVAL`, which counts as ready like `POLLERR` and `POLLHUP`, and the task sees the error on its retry. One thread runs one `block_on`; a program that wants several (the [server](../server/README.md)'s async mode runs one on each of a few event-loop threads) starts a thread for each and hands sockets over with `from_std`, and a waker may be called from any of them. Not yet: tasks that move between threads, UDP, Unix sockets, files, or IOCP (the faster way on Windows).

@@ -761,3 +761,11 @@ fn malformed_reply_lines_are_protocol_errors() {
         assert!(matches!(result, Err(crate::smtp::Error::Protocol(_))), "{bad}: {:?}", result.err());
     }
 }
+
+#[test]
+fn reaching_the_host_has_the_deadline_too() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let late = Options { timeout: std::time::Duration::ZERO, ..Options::default() };
+    let result = Client::connect("127.0.0.1", listener.local_addr().unwrap().port(), late);
+    assert!(matches!(result, Err(crate::smtp::Error::Timeout)));
+}

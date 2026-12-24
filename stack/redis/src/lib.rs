@@ -35,9 +35,9 @@ pub use error::Error;
 pub use resp::{Limits, Parser, Value};
 
 use resp::command;
+use runtime::dial::dial;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::net::{Shutdown, TcpStream};
 use std::time::{Duration, Instant};
 
 /// Where and who.
@@ -114,19 +114,6 @@ fn failure(e: io::Error) -> Error {
     match e.kind() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Error::Timeout,
         kind => Error::Io(kind),
-    }
-}
-
-/// Runs `look`, a lookup of a host's addresses, and waits for it only until
-/// `deadline`. The system's lookup cannot be given a time limit, so it runs
-/// in a thread of its own; one that is too slow is left to finish alone.
-fn resolve(deadline: Instant, look: impl FnOnce() -> io::Result<Vec<SocketAddr>> + Send + 'static) -> Result<Vec<SocketAddr>, Error> {
-    let (done, answer) = channel();
-    std::thread::Builder::new().spawn(move || drop(done.send(look()))).map_err(|e| Error::Connect(e.kind()))?;
-    match answer.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(found) => found.map_err(|e| Error::Connect(e.kind())),
-        Err(RecvTimeoutError::Timeout) => Err(Error::Timeout),
-        Err(RecvTimeoutError::Disconnected) => Err(Error::Connect(io::ErrorKind::Other)),
     }
 }
 
@@ -212,21 +199,10 @@ impl Connection {
     /// One deadline, `connect_timeout`, covers connecting and all of them.
     pub fn connect(config: &Config, options: &Options) -> Result<Connection, Error> {
         let deadline = Instant::now().checked_add(options.connect_timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
-        let (host, port) = (config.host.clone(), config.port);
-        let mut addresses = resolve(deadline, move || (host.as_str(), port).to_socket_addrs().map(Iterator::collect))?.into_iter();
-        let mut failed = io::ErrorKind::NotFound;
-        let stream = loop {
-            let Some(address) = addresses.next() else { return Err(Error::Connect(failed)) };
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::Timeout);
-            }
-            match TcpStream::connect_timeout(&address, left) {
-                Ok(stream) => break stream,
-                Err(e) if e.kind() == io::ErrorKind::TimedOut => return Err(Error::Timeout),
-                Err(e) => failed = e.kind(),
-            }
-        };
+        let stream = dial(&config.host, config.port, deadline).map_err(|e| match e.kind() {
+            io::ErrorKind::TimedOut => Error::Timeout,
+            kind => Error::Connect(kind),
+        })?;
         let _ = stream.set_nodelay(true);
         let mut conn = Connection {
             wire: Wire { stream, parser: Parser::new(options.limits) },

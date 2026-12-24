@@ -25,17 +25,17 @@
 //!   or bytes that are not UTF-8.
 
 use crate::encoding::base64;
+use runtime::dial::dial;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 /// The options for connecting and sending.
 #[derive(Clone)]
 pub struct Options {
-    /// The deadline for the conversation once the host is resolved:
-    /// connect, EHLO, send, QUIT. When it passes, the operation fails
-    /// with `Error::Timeout`. Name resolution (`to_socket_addrs`) is a
-    /// blocking std call and is not bounded by the deadline.
+    /// The deadline for the conversation: looking the host up, connect,
+    /// EHLO, send, QUIT. When it passes, the operation fails with
+    /// `Error::Timeout`.
     pub timeout: Duration,
     /// Credentials for `AUTH PLAIN`: `(username, password)`. The password
     /// goes in clear text (base64 does not encrypt); see the security
@@ -124,33 +124,23 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects to `host`:`port` and says `EHLO`. The conversation after
-    /// name resolution must finish within `options.timeout` (name
-    /// resolution itself is a blocking std call, not bounded by it).
+    /// Connects to `host`:`port` and says `EHLO`. The conversation, with
+    /// looking the host up, must finish within `options.timeout`.
     pub fn connect(host: &str, port: u16, options: Options) -> Result<Client, Error> {
         let deadline = Instant::now().checked_add(options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
-        let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs().map_err(|e| Error::Connect(e.kind()))?.collect();
-        let mut last_error = None;
-        for addr in addrs {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::Timeout);
-            }
-            match TcpStream::connect_timeout(&addr, left) {
-                Ok(stream) => {
-                    let mut client = Client { stream, peer: addr, options, deadline };
-                    client.read_reply()?; // the 220 greeting
-                    client.ehlo()?;
-                    let auth = client.options.auth.clone();
-                    if let Some((user, password)) = auth {
-                        client.auth_plain(&user, &password)?;
-                    }
-                    return Ok(client);
-                }
-                Err(e) => last_error = Some(e),
-            }
+        let stream = dial(host, port, deadline).map_err(|e| match e.kind() {
+            io::ErrorKind::TimedOut => Error::Timeout,
+            kind => Error::Connect(kind),
+        })?;
+        let peer = stream.peer_addr().map_err(|e| Error::Io(e.kind()))?;
+        let mut client = Client { stream, peer, options, deadline };
+        client.read_reply()?; // the 220 greeting
+        client.ehlo()?;
+        let auth = client.options.auth.clone();
+        if let Some((user, password)) = auth {
+            client.auth_plain(&user, &password)?;
         }
-        Err(Error::Connect(last_error.map_or(io::ErrorKind::NotFound, |e| e.kind())))
+        Ok(client)
     }
 
     /// Sends one message: `MAIL FROM`, `RCPT TO` for each recipient,

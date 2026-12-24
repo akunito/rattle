@@ -10,11 +10,16 @@ use std::future::Future;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, ToSocketAddrs};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll};
 
 use crate::executor::{current, with_current};
+use crate::helper::Helpers;
 use crate::reactor::{Interest, Raw};
+
+/// The most connects that run at once in this process. The next one waits for one of them to end.
+pub const MAX_CONNECTS: usize = 256;
+
+static CONNECTS: Helpers = Helpers::new(MAX_CONNECTS);
 
 #[cfg(unix)]
 fn raw(socket: &impl std::os::fd::AsRawFd) -> Raw {
@@ -121,34 +126,7 @@ impl TcpStream {
     /// Connects to `address` on a helper thread, so the runtime's thread
     /// never blocks; resolves once connected or refused.
     pub async fn connect(address: impl ToSocketAddrs + Send + 'static) -> io::Result<TcpStream> {
-        struct Slot {
-            result: Option<io::Result<std::net::TcpStream>>,
-            waker: Option<Waker>,
-        }
-        let slot = Arc::new(Mutex::new(Slot { result: None, waker: None }));
-        let theirs = Arc::clone(&slot);
-        std::thread::Builder::new().name("runtime-connect".into()).spawn(move || {
-            let result = std::net::TcpStream::connect(address);
-            let waker = {
-                let mut slot = theirs.lock().unwrap_or_else(|e| e.into_inner());
-                slot.result = Some(result);
-                slot.waker.take()
-            };
-            if let Some(waker) = waker {
-                waker.wake();
-            }
-        })?;
-        let stream = std::future::poll_fn(|cx| {
-            let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
-            match slot.result.take() {
-                Some(result) => Poll::Ready(result),
-                None => {
-                    slot.waker = Some(cx.waker().clone());
-                    Poll::Pending
-                }
-            }
-        })
-        .await?;
+        let stream = CONNECTS.ask(move || std::net::TcpStream::connect(address))?.await?;
         stream.set_nonblocking(true)?;
         Ok(TcpStream { inner: stream })
     }

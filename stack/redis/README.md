@@ -71,7 +71,7 @@ Commands are written as an array of bulk strings, each argument with its own len
 
 `Options`: `connect_timeout` 10 s for connecting and the start-up commands together; `timeout` 30 s for one command or a whole `pipe` batch (writing and reading the replies under one deadline, so a server that sends a byte now and then cannot hold the caller); `limits` for the parser: `max_depth` 64, `max_elements` 1,000,000 (the most elements in one reply value: every element of every aggregate in it, a map or attribute entry counting as a key and a value), `max_bulk` 64 MiB, `max_line` 64 KiB (one line: a simple string, an error, a number or a header), `max_reply` 128 MiB (one whole reply value, headers and bodies together; keep it above `max_bulk` plus a header line, or a single bulk at the bulk limit is refused).
 
-Looking up a host name has no deadline (`std` cannot bound it); an address needs none.
+Looking up a host name counts against the `connect_timeout` too ([`runtime::dial`](../runtime/README.md)); an address needs no lookup.
 
 ## Not here yet
 

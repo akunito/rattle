@@ -5,8 +5,8 @@
 //! HTML parts, attachments), `encoding` (base64, quoted-printable,
 //! encoded-words) and `smtp` (the client conversation over plain TCP).
 //! Never absorbs: reading the clock (the `Date` header is given by the
-//! caller), TLS (there is none: see the security note below), or any
-//! other crate.
+//! caller), TLS (there is none: see the security note below), or looking
+//! the server up and connecting by a deadline (`runtime::dial`).
 //!
 //! **There is no TLS.** The SMTP client speaks plain TCP, so a password
 //! sent with `AUTH PLAIN` crosses the network in clear text (base64 does

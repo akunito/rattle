@@ -4,8 +4,11 @@
 //! `yield_now`), `future` (`join`, `join_all`, `select`, `select_all` and
 //! `Either`), `time` (`sleep`, `sleep_until` and `timeout`), `reactor`
 //! (waiting for the next timer, a readable or writable socket, or a wake
-//! from another thread, in one `poll(2)`) and `net` (non-blocking TCP
-//! listeners and streams, on Unix and Windows). Never absorbs: several worker threads
+//! from another thread, in one `poll(2)`), `net` (non-blocking TCP
+//! listeners and streams, on Unix and Windows), `helper` (threads for work
+//! that can only block, never more than a limit) and `dial` (a blocking
+//! connection to a host by a deadline, for the clients that hold their
+//! thread). Never absorbs: several worker threads
 //! stealing tasks, files, or protocols on top of the sockets; those belong
 //! to the crates that use it. No crates; `unsafe` only for the one
 //! `poll(2)` call (`WSAPoll` on Windows), in `reactor`.
@@ -20,8 +23,10 @@
 //! `select` and `select_all` return the first winner, alternate poll order,
 //! and drop every loser.
 
+pub mod dial;
 pub mod executor;
 pub mod future;
+mod helper;
 #[cfg(any(unix, windows))]
 pub mod net;
 mod reactor;

@@ -72,8 +72,7 @@ use url::Url;
 use http::chunked::{Decoder, Limits};
 use response::{chunk_error, chunk_limits, framing, parse_head, Framing, Head, Parsed};
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tls::client::{ClientConfig, ServerName};
@@ -298,21 +297,10 @@ fn secure_config(url: &Url, options: &Options) -> Result<Arc<ClientConfig>, Erro
 
 /// Connects to the host of `url` by `deadline`, trying each address.
 fn connect(url: &Url, deadline: Instant) -> Result<TcpStream, Error> {
-    let (host, port) = (url.host.clone(), url.port);
-    let mut addresses = resolve(deadline, move || (host.as_str(), port).to_socket_addrs().map(Iterator::collect))?.into_iter();
-    let mut failed = io::ErrorKind::NotFound;
-    loop {
-        let Some(address) = addresses.next() else { return Err(Error::Connect(failed)) };
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(Error::Timeout);
-        }
-        match TcpStream::connect_timeout(&address, left) {
-            Ok(stream) => return Ok(stream),
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => return Err(Error::Timeout),
-            Err(e) => failed = e.kind(),
-        }
-    }
+    runtime::dial::dial(&url.host, url.port, deadline).map_err(|e| match e.kind() {
+        io::ErrorKind::TimedOut => Error::Timeout,
+        kind => Error::Connect(kind),
+    })
 }
 
 /// An answer whose body is read as it arrives, not held whole: from `open`.
@@ -422,19 +410,6 @@ pub fn open(request: &Request, options: &Options) -> Result<Opened, Error> {
         (None, None) => early,
     };
     Ok(Opened { head, body: Body { stream, early, left, chunks, idle: options.timeout } })
-}
-
-/// Runs `look`, a lookup of a host's addresses, and waits for it only until
-/// `deadline`. The system's lookup cannot be given a time limit, so it runs
-/// in a thread of its own; one that is too slow is left to finish alone.
-fn resolve(deadline: Instant, look: impl FnOnce() -> io::Result<Vec<SocketAddr>> + Send + 'static) -> Result<Vec<SocketAddr>, Error> {
-    let (done, answer) = channel();
-    std::thread::Builder::new().spawn(move || drop(done.send(look()))).map_err(|e| Error::Connect(e.kind()))?;
-    match answer.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(found) => found.map_err(|e| Error::Connect(e.kind())),
-        Err(RecvTimeoutError::Timeout) => Err(Error::Timeout),
-        Err(RecvTimeoutError::Disconnected) => Err(Error::Connect(io::ErrorKind::Other)),
-    }
 }
 
 /// The most that one `write` is given. The timeout of a socket is meant for

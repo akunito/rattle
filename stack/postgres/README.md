@@ -236,7 +236,7 @@ fn main() {
 
 A `COPY TO STDOUT` is bounded by `max_result_bytes` and `max_rows` (rows counted by newline) as well as `max_message` per `CopyData`, and the `timeout` covers the whole copy. Each `write`, `finish` and `fail` of a `COPY FROM STDIN` gets one `timeout` deadline of its own, and reading what the copy has already sent is bounded too, so a server that keeps sending cannot hold the caller past the deadline or grow the buffer without bound.
 
-Looking up a host name has no deadline (`std` cannot bound it); an address needs none.
+Looking up a host name counts against the `connect_timeout` too ([`runtime::dial`](../runtime/README.md)); an address needs no lookup.
 
 ## Not here yet
 

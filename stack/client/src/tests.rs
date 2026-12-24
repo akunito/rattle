@@ -6,7 +6,7 @@ use crate::request::Request;
 use crate::response::{chunk_error, chunk_limits, framing, parse_head, Framing, Head, Parsed};
 use http::chunked::Decoder;
 use crate::url::Url;
-use crate::{open, receive, resolve, send, Error, Options, Response, Within, MAX_INTERIM, WRITE_SLICE};
+use crate::{open, receive, send, Error, Options, Response, Within, MAX_INTERIM, WRITE_SLICE};
 use http::response::Response as Served;
 use http::router::Router;
 use server::{serve, Call, Handler};
@@ -860,22 +860,10 @@ fn a_peer_that_reads_slowly_cannot_hold_a_request_past_the_deadline() {
 }
 
 #[test]
-fn looking_up_a_host_has_the_deadline_too() {
-    // A lookup that ends only after the caller, against a deadline in 200 ms.
-    let (gave_up, wait) = channel::<()>();
-    let started = Instant::now();
-    let slow = resolve(started + Duration::from_millis(200), move || {
-        let _ = wait.recv_timeout(HOLD);
-        Ok(Vec::new())
-    });
-    assert_eq!(slow, Err(Error::Timeout));
-    assert!(started.elapsed() < WELL_UNDER, "{:?}", started.elapsed());
-    drop(gave_up);
-    // A quick one is found, and its failure is told as a failure to connect.
-    let address: SocketAddr = "127.0.0.1:80".parse().unwrap();
-    assert_eq!(resolve(Instant::now() + Duration::from_secs(30), move || Ok(vec![address])), Ok(vec![address]));
-    let refused = resolve(Instant::now() + Duration::from_secs(30), || Err(std::io::ErrorKind::NotFound.into()));
-    assert_eq!(refused, Err(Error::Connect(std::io::ErrorKind::NotFound)));
+fn connecting_has_the_deadline_too() {
+    let (_listener, address) = bind();
+    let late = Options { timeout: Duration::ZERO, ..options() };
+    assert_eq!(send(&get(&format!("http://{address}/")), &late), Err(Error::Timeout));
 }
 mod secure;
 // The live tests start `openssl`, and Rattle's std has no `process::Child`: they are built where a panic unwinds.

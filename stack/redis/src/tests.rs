@@ -1070,3 +1070,11 @@ fn a_large_reply_in_many_pieces_is_read_once() {
     assert_eq!(values[199_999], Value::Integer(199_999));
     assert!(!parser.has_pending());
 }
+
+#[test]
+fn reaching_the_host_has_the_connect_deadline_too() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = Config::new("127.0.0.1", listener.local_addr().unwrap().port());
+    let late = Options { connect_timeout: Duration::ZERO, ..options() };
+    assert_eq!(Connection::connect(&config, &late).err(), Some(Error::Timeout));
+}

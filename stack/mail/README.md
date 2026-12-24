@@ -1,6 +1,6 @@
 # mail
 
-Sending e-mail in plain Rust: a message builder (RFC 5322, with MIME per RFC 2045-2047) and a blocking SMTP client (RFC 5321). Standard library only, no crates, no TLS.
+Sending e-mail in plain Rust: a message builder (RFC 5322, with MIME per RFC 2045-2047) and a blocking SMTP client (RFC 5321). No TLS. Its only crate is [`runtime`](../runtime/README.md), which looks the server up and connects by the deadline.
 
 | Module | What it does |
 |---|---|

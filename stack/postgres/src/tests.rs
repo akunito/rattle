@@ -13,7 +13,7 @@ use crate::login::{Login, Step};
 use crate::message::{decode_body, Backend, Column, Decoder, TxStatus};
 use crate::scram::{pbkdf2_sha256, Scram, MECHANISM};
 use crate::reuse::{self, Next, PoolOptions, Why};
-use crate::{resolve, Config, Connection, Options, Pool, PoolError};
+use crate::{Config, Connection, Options, Pool, PoolError};
 use crypto::{ct, hmac_sha256, sha256};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -1464,22 +1464,11 @@ fn a_session_is_ended_with_terminate_when_it_is_closed_or_dropped() {
 }
 
 #[test]
-fn looking_up_a_host_has_the_connect_deadline_too() {
-    // A lookup that ends only after the caller, against a deadline in 200 ms.
-    let (gave_up, wait) = std::sync::mpsc::channel::<()>();
-    let start = Instant::now();
-    let slow = resolve(start + Duration::from_millis(200), move || {
-        let _ = wait.recv_timeout(HOLD);
-        Ok(Vec::new())
-    });
-    assert_eq!(slow, Err(Error::Timeout));
-    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
-    drop(gave_up);
-    // A quick one is found, and its failure is told as a failure to connect.
-    let address: std::net::SocketAddr = "127.0.0.1:5432".parse().unwrap();
-    assert_eq!(resolve(Instant::now() + Duration::from_secs(30), move || Ok(vec![address])), Ok(vec![address]));
-    let refused = resolve(Instant::now() + Duration::from_secs(30), || Err(std::io::ErrorKind::NotFound.into()));
-    assert_eq!(refused, Err(Error::Connect(std::io::ErrorKind::NotFound)));
+fn reaching_the_host_has_the_connect_deadline_too() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = Config::new("127.0.0.1", listener.local_addr().unwrap().port(), "u");
+    let late = Options { connect_timeout: Duration::ZERO, ..options() };
+    assert_eq!(Connection::connect(&config, &late).err(), Some(Error::Timeout));
 }
 
 #[cfg(any(unix, windows))]
