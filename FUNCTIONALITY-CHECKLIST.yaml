@@ -427,8 +427,8 @@ rows:
     rust: "allocator_api (nightly)"
     openrattle: "No"
     issue: 238
-    reason: "REFERENCE.md: Vec and Box take an allocator; String, the maps, VecDeque, Rc and Arc don't."
-    done_steps: [Vec, Box]
+    reason: "REFERENCE.md: Vec, Box and BinaryHeap take an allocator; String, the maps, VecDeque, Rc and Arc don't."
+    done_steps: [Vec, Box, BinaryHeap]
     open_steps: [String, the maps, VecDeque, Rc, Arc]
   - id: lib-linux-mmap-io-uring
     area: library

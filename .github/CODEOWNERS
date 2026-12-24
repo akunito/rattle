@@ -28,6 +28,9 @@
 /fork-changes/
 /FUNCTIONALITY-CHECKLIST.yaml
 /REDTEST-CHECKLIST.yaml
+# Anyone may add an entry; the bot holds a pull request that removes or rewrites one.
+/MISTAKES.yaml
+/NAMING.yaml
 
 # The trusted base. The core-maintainers team, which only the owner can
 # change, is a second code owner on the core and on everything `*` covers:
