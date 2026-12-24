@@ -29,8 +29,11 @@ fn group_v4() -> io::Result<()> {
     let port = member.local_addr()?.port();
     member.set_read_timeout(Some(Duration::from_secs(5)))?;
 
-    // Only the second datagram reaches it.
-    sender.send_to(&[1], (group, port))?;
+    // Only the second datagram reaches it. While nobody on the loopback is in the group, Windows knows no way to it and says so.
+    match sender.send_to(&[1], (group, port)) {
+        Err(error) if error.kind() == io::ErrorKind::NetworkUnreachable => {}
+        sent => assert_eq!(sent?, 1),
+    }
     member.join_multicast_v4(&group, &Ipv4Addr::LOCALHOST)?;
     sender.send_to(&[2], (group, port))?;
     let mut received = [0; 1];

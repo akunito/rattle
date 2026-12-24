@@ -1,0 +1,5 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/tests/library/net/options.rt", "change": "edited", "why": "Windows knows no way to a multicast group that nobody on the loopback is in, and says so (#294)"}
