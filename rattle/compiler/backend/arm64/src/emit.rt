@@ -11,8 +11,8 @@ use crate::ops::*;
 use base::ItemId;
 use layout::{Concrete, Environment, Types, View};
 use mir::{
-    AbortKind, BinaryOp, Body, BulkOp, Declaration, Entry, Format, Function, FunctionRef,
-    GenericArg, ImplConstant, IntTy, Intrinsic, Local, Mask, Operand, Place, Projection, Rvalue,
+    AbortKind, Arm, BinaryOp, Body, BulkOp, Declaration, Entry, Format, Function, FunctionRef,
+    GenericArg, ImplConstant, IntTy, Intrinsic, List, Local, Mask, Operand, Place, Projection, Rvalue,
     Statement, Ty, VectorOp,
 };
 use std::collections::HashSet;
@@ -2211,261 +2211,305 @@ impl<'a, 'b> FnCtx<'a, 'b> {
     }
 
     #[partial]
+    #[inline(never)]
+    fn emit_bulk(&mut self, to: Local, bop: BulkOp, args: &List<'_, Operand>) -> Result<(), String> {
+        let mut ops = Vec::new();
+        for a in args.clone() {
+            ops.push(a);
+        }
+        match bop {
+            BulkOp::CopyBytes => {
+                if let (Some(&dst), Some(&src), Some(&cnt)) =
+                    (ops.get(0), ops.get(1), ops.get(2))
+                {
+                    self.load_word(dst, X10);
+                    self.load_word(src, X11);
+                    self.load_word(cnt, X12);
+                    self.b.emit_memmove(X10, X11, X12);
+                }
+            }
+            BulkOp::CopyNonoverlapping => {
+                if let (Some(&dst), Some(&src), Some(&cnt)) =
+                    (ops.get(0), ops.get(1), ops.get(2))
+                {
+                    self.load_word(dst, X10);
+                    self.load_word(src, X11);
+                    self.load_word(cnt, X12);
+                    self.b.emit_memcpy_up(X10, X11, X12);
+                }
+            }
+            BulkOp::FillBytes => {
+                if let (Some(&dst), Some(&val), Some(&cnt)) =
+                    (ops.get(0), ops.get(1), ops.get(2))
+                {
+                    self.load_word(dst, X10);
+                    self.load_word(val, X11);
+                    self.load_word(cnt, X12);
+                    self.b.emit_memset(X10, X11, X12);
+                }
+            }
+            BulkOp::CompareBytes => {
+                if let (Some(&a), Some(&b_op), Some(&cnt)) =
+                    (ops.get(0), ops.get(1), ops.get(2))
+                {
+                    self.load_word(a, X10);
+                    self.load_word(b_op, X11);
+                    self.load_word(cnt, X12);
+                    self.b.emit_memcmp(X10, X11, X12);
+                    self.store_word(to, X0);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[partial]
+    #[inline(never)]
+    fn emit_call(
+        &mut self,
+        to: Local,
+        fref: &FunctionRef<'_>,
+        args: &List<'_, Operand>,
+        cur_depth: u64,
+    ) -> Result<(), String> {
+        // Prepare arguments; place constant non-word args in temp stack above `cur_depth`
+        let mut tmp_depth = cur_depth;
+        let mut arg_ops: Vec<Operand> = Vec::new();
+        for a in args.clone() {
+            arg_ops.push(a);
+        }
+        // Pre-materialize any non-word constant args into stack slots
+        let mut const_depths: Vec<Option<u64>> = Vec::with_capacity(arg_ops.len());
+        let mut ai: usize = 0;
+        while ai < arg_ops.len() {
+            let op = *arg_ops.get(ai).unwrap_or(&Operand::Copy(0));
+            let mut slot = None;
+            if matches!(op, Operand::Constant(..) | Operand::WideConstant(..)) {
+                let ty = self.operand_ty(op)?;
+                if !is_word_type(self.types, ty) {
+                    let sz = self.size_of(ty);
+                    tmp_depth = align_up(tmp_depth.wrapping_add(sz.max(8)), 16);
+                    self.write_operand_to(op, FP, neg_off(tmp_depth))?;
+                    slot = Some(tmp_depth);
+                }
+            }
+            const_depths.push(slot);
+            ai = ai.wrapping_add(1);
+        }
+
+        // Dynamic calls need X16 before argument setup. Direct calls need no scratch.
+        let direct = self.resolve_callee(&fref)?;
+
+        // Load stack args (index >= 6) into [SP + 8*(i - 6)]
+        ai = 6;
+        while ai < arg_ops.len() {
+            let op = *arg_ops.get(ai).unwrap_or(&Operand::Copy(0));
+            let ty = self.operand_ty(op)?;
+            if is_word_type(self.types, ty) {
+                self.load_word(op, X9);
+            } else if let Some(Some(cd)) = const_depths.get(ai).copied() {
+                self.b.sub_const(X9, FP, cd);
+            } else if let Operand::Copy(l) = op {
+                let depth = self.home(l).depth;
+                self.b.sub_const(X9, FP, depth);
+            }
+            self.b
+                .store_at(Width::B64, X9, SP, ((ai.wrapping_sub(6)) as i64).wrapping_mul(8));
+            ai = ai.wrapping_add(1);
+        }
+
+        // Load register args (index 0..6) into X0..X5
+        let rcount = arg_ops.len().min(6);
+        ai = 0;
+        while ai < rcount {
+            let op = *arg_ops.get(ai).unwrap_or(&Operand::Copy(0));
+            let ty = self.operand_ty(op)?;
+            let reg = arg_reg(ai);
+            if is_word_type(self.types, ty) {
+                self.load_word(op, reg);
+            } else if let Some(Some(cd)) = const_depths.get(ai).copied() {
+                self.b.sub_const(reg, FP, cd);
+            } else if let Operand::Copy(l) = op {
+                let depth = self.home(l).depth;
+                self.b.sub_const(reg, FP, depth);
+            }
+            ai = ai.wrapping_add(1);
+        }
+
+        // Hidden indirect-return pointer in X8 (RES_REG)
+        let rh = self.home(to);
+        if !rh.is_word && rh.size > 0 {
+            self.b.sub_const(RES_REG, FP, rh.depth);
+        }
+        if let Some(key) = direct {
+            self.b.call_item(key);
+        } else {
+            self.b.emit(blr(X16));
+        }
+        if rh.is_word && rh.size > 0 {
+            self.store_word(to, X0);
+        }
+        Ok(())
+    }
+
+    /// Points a local to fresh stack memory, and gives the depth below it.
+    #[partial]
+    #[inline(never)]
+    fn emit_storage(&mut self, ptr_local: Local, ty: Ty, cur_depth: u64) -> Result<u64, String> {
+        let c = self.resolve_ty(ty)?;
+        let (sz, al) = match self.types.layout(c) {
+            Ok(l) => (l.size(), l.align().max(8)),
+            Err(_) => {
+                self.b.refuse(NO_LAYOUT);
+                (8, 8)
+            }
+        };
+        let mut next_depth = align_up(cur_depth.wrapping_add(sz.max(8)), al.min(16));
+        if al > 16 {
+            next_depth = next_depth.wrapping_add(al);
+            self.b.sub_const(X9, FP, next_depth);
+            self.b.load_imm(X10, al.wrapping_sub(1));
+            self.b.emit(add_reg(X9, X9, X10));
+            self.b.load_imm(X10, !al.wrapping_sub(1));
+            self.b.emit(and_reg(X9, X9, X10));
+        } else {
+            self.b.sub_const(X9, FP, next_depth);
+        }
+        self.store_word(ptr_local, X9);
+        Ok(next_depth)
+    }
+
+    /// Jumps to the arm that has the value, if one does. Gives each arm's label.
+    #[partial]
+    #[inline(never)]
+    fn emit_switch(&mut self, scrut: Operand, arms: &List<'_, Arm<'_>>) -> Result<Vec<usize>, String> {
+        let sty = self.operand_ty(scrut)?;
+        let is_128 = matches!(
+            self.scalar_ty_of(sty),
+            Ty::Int(IntTy::U128 | IntTy::I128)
+        );
+        let mut arm_labels: Vec<usize> = Vec::new();
+        for _ in arms.clone() {
+            arm_labels.push(self.b.new_label());
+        }
+
+        if is_128 {
+            self.load_128(scrut, X0, X1);
+        } else {
+            self.load_word(scrut, X0);
+        }
+
+        let mut ai: usize = 0;
+        for arm in arms.clone() {
+            if let Some(&albl) = arm_labels.get(ai) {
+                for key in arm.keys.clone() {
+                    if is_128 {
+                        let skip = self.b.new_label();
+                        self.b.load_imm(X9, key as u64);
+                        self.b.emit(cmp_reg(X0, X9));
+                        self.b.b_cond(Cond::Ne, skip);
+                        self.b.load_imm(X9, (key >> 64) as u64);
+                        self.b.emit(cmp_reg(X1, X9));
+                        self.b.b_cond(Cond::Eq, albl);
+                        self.b.bind(skip);
+                    } else {
+                        self.b.load_imm(X9, key as u64);
+                        self.b.emit(cmp_reg(X0, X9));
+                        self.b.b_cond(Cond::Eq, albl);
+                    }
+                }
+            }
+            ai = ai.wrapping_add(1);
+        }
+        Ok(arm_labels)
+    }
+
+    #[partial]
+    #[inline(never)]
+    fn emit_return(&mut self, op: Operand) -> Result<(), String> {
+        if self.result_is_word {
+            self.load_word(op, X0);
+        } else if self.result_size > 0 {
+            self.b.load_at(Width::B64, X14, FP, -8);
+            self.write_operand_to(op, X14, 0)?;
+        }
+        self.b.emit(mov_sp(SP, FP));
+        self.b.emit(ldp_post(FP, LR, SP, 2));
+        self.b.emit(RET);
+        Ok(())
+    }
+
+    /// Bodies nest deeply, so this keeps no more on the stack than it needs: the rest is in functions of its own.
+    #[partial]
     fn emit_body(&mut self, body: &Body<'_>, cur_depth: u64) -> Result<(), String> {
         for stmt in body.clone() {
-            match stmt {
+            match &stmt {
                 Statement::Assign(to, rval) => {
-                    self.emit_assign(to, &rval)?;
+                    self.emit_assign(*to, rval)?;
                 }
                 Statement::Store(place, op) => {
-                    let _ = self.eval_place(&place, X10)?;
-                    self.write_operand_to(op, X10, 0)?;
+                    let _ = self.eval_place(place, X10)?;
+                    self.write_operand_to(*op, X10, 0)?;
                 }
                 Statement::Vector(to, vop) => {
-                    self.emit_vector(to, &vop)?;
+                    self.emit_vector(*to, vop)?;
                 }
-                Statement::Bulk(to, bop, args) => {
-                    let mut ops = Vec::new();
-                    for a in args.clone() {
-                        ops.push(a);
-                    }
-                    match bop {
-                        BulkOp::CopyBytes => {
-                            if let (Some(&dst), Some(&src), Some(&cnt)) =
-                                (ops.get(0), ops.get(1), ops.get(2))
-                            {
-                                self.load_word(dst, X10);
-                                self.load_word(src, X11);
-                                self.load_word(cnt, X12);
-                                self.b.emit_memmove(X10, X11, X12);
-                            }
-                        }
-                        BulkOp::CopyNonoverlapping => {
-                            if let (Some(&dst), Some(&src), Some(&cnt)) =
-                                (ops.get(0), ops.get(1), ops.get(2))
-                            {
-                                self.load_word(dst, X10);
-                                self.load_word(src, X11);
-                                self.load_word(cnt, X12);
-                                self.b.emit_memcpy_up(X10, X11, X12);
-                            }
-                        }
-                        BulkOp::FillBytes => {
-                            if let (Some(&dst), Some(&val), Some(&cnt)) =
-                                (ops.get(0), ops.get(1), ops.get(2))
-                            {
-                                self.load_word(dst, X10);
-                                self.load_word(val, X11);
-                                self.load_word(cnt, X12);
-                                self.b.emit_memset(X10, X11, X12);
-                            }
-                        }
-                        BulkOp::CompareBytes => {
-                            if let (Some(&a), Some(&b_op), Some(&cnt)) =
-                                (ops.get(0), ops.get(1), ops.get(2))
-                            {
-                                self.load_word(a, X10);
-                                self.load_word(b_op, X11);
-                                self.load_word(cnt, X12);
-                                self.b.emit_memcmp(X10, X11, X12);
-                                self.store_word(to, X0);
-                            }
-                        }
-                    }
-                }
-                Statement::Call(to, fref, args) => {
-                    // Prepare arguments; place constant non-word args in temp stack above `cur_depth`
-                    let mut tmp_depth = cur_depth;
-                    let mut arg_ops: Vec<Operand> = Vec::new();
-                    for a in args.clone() {
-                        arg_ops.push(a);
-                    }
-                    // Pre-materialize any non-word constant args into stack slots
-                    let mut const_depths: Vec<Option<u64>> = Vec::with_capacity(arg_ops.len());
-                    let mut ai: usize = 0;
-                    while ai < arg_ops.len() {
-                        let op = *arg_ops.get(ai).unwrap_or(&Operand::Copy(0));
-                        let mut slot = None;
-                        if matches!(op, Operand::Constant(..) | Operand::WideConstant(..)) {
-                            let ty = self.operand_ty(op)?;
-                            if !is_word_type(self.types, ty) {
-                                let sz = self.size_of(ty);
-                                tmp_depth = align_up(tmp_depth.wrapping_add(sz.max(8)), 16);
-                                self.write_operand_to(op, FP, neg_off(tmp_depth))?;
-                                slot = Some(tmp_depth);
-                            }
-                        }
-                        const_depths.push(slot);
-                        ai = ai.wrapping_add(1);
-                    }
-
-                    // Dynamic calls need X16 before argument setup. Direct calls need no scratch.
-                    let direct = self.resolve_callee(&fref)?;
-
-                    // Load stack args (index >= 6) into [SP + 8*(i - 6)]
-                    ai = 6;
-                    while ai < arg_ops.len() {
-                        let op = *arg_ops.get(ai).unwrap_or(&Operand::Copy(0));
-                        let ty = self.operand_ty(op)?;
-                        if is_word_type(self.types, ty) {
-                            self.load_word(op, X9);
-                        } else if let Some(Some(cd)) = const_depths.get(ai).copied() {
-                            self.b.sub_const(X9, FP, cd);
-                        } else if let Operand::Copy(l) = op {
-                            let depth = self.home(l).depth;
-                            self.b.sub_const(X9, FP, depth);
-                        }
-                        self.b
-                            .store_at(Width::B64, X9, SP, ((ai.wrapping_sub(6)) as i64).wrapping_mul(8));
-                        ai = ai.wrapping_add(1);
-                    }
-
-                    // Load register args (index 0..6) into X0..X5
-                    let rcount = arg_ops.len().min(6);
-                    ai = 0;
-                    while ai < rcount {
-                        let op = *arg_ops.get(ai).unwrap_or(&Operand::Copy(0));
-                        let ty = self.operand_ty(op)?;
-                        let reg = arg_reg(ai);
-                        if is_word_type(self.types, ty) {
-                            self.load_word(op, reg);
-                        } else if let Some(Some(cd)) = const_depths.get(ai).copied() {
-                            self.b.sub_const(reg, FP, cd);
-                        } else if let Operand::Copy(l) = op {
-                            let depth = self.home(l).depth;
-                            self.b.sub_const(reg, FP, depth);
-                        }
-                        ai = ai.wrapping_add(1);
-                    }
-
-                    // Hidden indirect-return pointer in X8 (RES_REG)
-                    let rh = self.home(to);
-                    if !rh.is_word && rh.size > 0 {
-                        self.b.sub_const(RES_REG, FP, rh.depth);
-                    }
-                    if let Some(key) = direct {
-                        self.b.call_item(key);
-                    } else {
-                        self.b.emit(blr(X16));
-                    }
-                    if rh.is_word && rh.size > 0 {
-                        self.store_word(to, X0);
-                    }
-                }
+                Statement::Bulk(to, bop, args) => self.emit_bulk(*to, *bop, args)?,
+                Statement::Call(to, fref, args) => self.emit_call(*to, fref, args, cur_depth)?,
                 Statement::ReadConstant(to, warg, _, idx) => {
                     if let GenericArg::Known(widx) = warg {
                         let witness = self
                             .env
-                            .lookup(widx)
+                            .lookup(*widx)
                             .map_err(|_| String::from("arm64: ReadConstant witness lookup failed"))?;
-                        self.emit_read_constant(to, witness, idx, 0)?;
+                        self.emit_read_constant(*to, witness, *idx, 0)?;
                     }
                 }
                 Statement::WithStorage(ptr_local, ty, inner) => {
-                    let c = self.resolve_ty(ty)?;
-                    let (sz, al) = match self.types.layout(c) {
-                        Ok(l) => (l.size(), l.align().max(8)),
-                        Err(_) => {
-                            self.b.refuse(NO_LAYOUT);
-                            (8, 8)
-                        }
-                    };
-                    let mut next_depth = align_up(cur_depth.wrapping_add(sz.max(8)), al.min(16));
-                    if al > 16 {
-                        next_depth = next_depth.wrapping_add(al);
-                        self.b.sub_const(X9, FP, next_depth);
-                        self.b.load_imm(X10, al.wrapping_sub(1));
-                        self.b.emit(add_reg(X9, X9, X10));
-                        self.b.load_imm(X10, !al.wrapping_sub(1));
-                        self.b.emit(and_reg(X9, X9, X10));
-                    } else {
-                        self.b.sub_const(X9, FP, next_depth);
-                    }
-                    self.store_word(ptr_local, X9);
-                    self.emit_body(&inner, next_depth)?;
+                    let next_depth = self.emit_storage(*ptr_local, *ty, cur_depth)?;
+                    self.emit_body(inner, next_depth)?;
                 }
                 Statement::WithWitness(..) => {
                     self.b.refuse("the type that a `dyn` value hides");
                 }
                 Statement::Cond(test, t_body, f_body) => {
                     let end = self.b.new_label();
-                    self.load_word(test, X0);
+                    self.load_word(*test, X0);
                     if f_body.is_empty() {
                         self.b.test(false, end);
-                        self.emit_body(&t_body, cur_depth)?;
+                        self.emit_body(t_body, cur_depth)?;
                     } else if t_body.is_empty() {
                         self.b.test(true, end);
-                        self.emit_body(&f_body, cur_depth)?;
+                        self.emit_body(f_body, cur_depth)?;
                     } else {
                         let other = self.b.new_label();
                         self.b.test(false, other);
-                        self.emit_body(&t_body, cur_depth)?;
+                        self.emit_body(t_body, cur_depth)?;
                         self.b.b(end);
                         self.b.bind(other);
-                        self.emit_body(&f_body, cur_depth)?;
+                        self.emit_body(f_body, cur_depth)?;
                     }
                     self.b.bind(end);
                 }
                 Statement::Switch(scrut, arms, otherwise) => {
-                    let sty = self.operand_ty(scrut)?;
-                    let is_128 = matches!(
-                        self.scalar_ty_of(sty),
-                        Ty::Int(IntTy::U128 | IntTy::I128)
-                    );
                     let l_end = self.b.new_label();
-                    let mut arm_labels: Vec<usize> = Vec::new();
-                    for _ in arms.clone() {
-                        arm_labels.push(self.b.new_label());
-                    }
-
-                    if is_128 {
-                        self.load_128(scrut, X0, X1);
-                    } else {
-                        self.load_word(scrut, X0);
-                    }
-
-                    let mut ai: usize = 0;
-                    for arm in arms.clone() {
-                        if let Some(&albl) = arm_labels.get(ai) {
-                            for key in arm.keys.clone() {
-                                if is_128 {
-                                    let skip = self.b.new_label();
-                                    self.b.load_imm(X9, key as u64);
-                                    self.b.emit(cmp_reg(X0, X9));
-                                    self.b.b_cond(Cond::Ne, skip);
-                                    self.b.load_imm(X9, (key >> 64) as u64);
-                                    self.b.emit(cmp_reg(X1, X9));
-                                    self.b.b_cond(Cond::Eq, albl);
-                                    self.b.bind(skip);
-                                } else {
-                                    self.b.load_imm(X9, key as u64);
-                                    self.b.emit(cmp_reg(X0, X9));
-                                    self.b.b_cond(Cond::Eq, albl);
-                                }
-                            }
-                        }
-                        ai = ai.wrapping_add(1);
-                    }
+                    let arm_labels = self.emit_switch(*scrut, arms)?;
 
                     // Fall through to `otherwise`
-                    self.emit_body(&otherwise, cur_depth)?;
+                    self.emit_body(otherwise, cur_depth)?;
                     self.b.b(l_end);
 
-                    ai = 0;
-                    for arm in arms.clone() {
-                        if let Some(&albl) = arm_labels.get(ai) {
-                            self.b.bind(albl);
-                            self.emit_body(&arm.body, cur_depth)?;
-                            self.b.b(l_end);
-                        }
-                        ai = ai.wrapping_add(1);
+                    for (arm, label) in arms.clone().zip(&arm_labels) {
+                        self.b.bind(*label);
+                        self.emit_body(&arm.body, cur_depth)?;
+                        self.b.b(l_end);
                     }
                     self.b.bind(l_end);
                 }
                 Statement::Block(inner) => {
                     let l_end = self.b.new_label();
                     self.exits.push(l_end);
-                    self.emit_body(&inner, cur_depth)?;
+                    self.emit_body(inner, cur_depth)?;
                     let _ = self.exits.pop();
                     self.b.bind(l_end);
                 }
@@ -2473,30 +2517,22 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     let l_top = self.b.new_label();
                     self.b.bind(l_top);
                     self.exits.push(l_top);
-                    self.emit_body(&inner, cur_depth)?;
+                    self.emit_body(inner, cur_depth)?;
                     let _ = self.exits.pop();
                     self.b.b(l_top);
                 }
                 Statement::Exit(depth) => {
-                    let idx = self.exits.len().wrapping_sub(1).wrapping_sub(depth as usize);
+                    let idx = self.exits.len().wrapping_sub(1).wrapping_sub(*depth as usize);
                     match self.exits.get(idx) {
                         Some(&target) => self.b.b(target),
                         None => self.b.refuse(NO_TARGET),
                     }
                 }
                 Statement::Return(op) => {
-                    if self.result_is_word {
-                        self.load_word(op, X0);
-                    } else if self.result_size > 0 {
-                        self.b.load_at(Width::B64, X14, FP, -8);
-                        self.write_operand_to(op, X14, 0)?;
-                    }
-                    self.b.emit(mov_sp(SP, FP));
-                    self.b.emit(ldp_post(FP, LR, SP, 2));
-                    self.b.emit(RET);
+                    self.emit_return(*op)?;
                 }
                 Statement::Label(n) => {
-                    match self.resume_labels.get(n as usize) {
+                    match self.resume_labels.get(*n as usize) {
                         Some(&lbl) => self.b.bind(lbl),
                         None => self.b.refuse(NO_TARGET),
                     }
