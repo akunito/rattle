@@ -206,7 +206,7 @@ CONTROLS = [
     (CHECK, "if not base or tree.returncode:", "if not base or (tree.returncode and not args.before_ci):",
      "test_check.Report", "test_a_branch_that_conflicts_with_main_gets_no_line"),
     # The line of the lighter run says that the whole check ran.
-    (CHECK, "pr_box.receipt(head, args.before_ci, merged)", "pr_box.receipt(head, main=merged)",
+    (CHECK, "pr_box.receipt(head, was_before_ci, merged)", "pr_box.receipt(head, main=merged)",
      "test_check.Report", "test_before_ci_runs_no_stack_step"),
     # A branch checked merged with main: the line takes over whatever commit it is told,
     # a merge that is not what git makes of the two, or one with a commit that never was main.
@@ -223,8 +223,29 @@ CONTROLS = [
     ("workflows/check-branch.yml", "  group: check-branch-${{ inputs.branch && format('refs/heads/{0}', inputs.branch) || github.ref }}",
      "  group: check-branch-${{ github.ref }}", "test_check_branch", "test_one_checked_branch_does_not_cancel_another"),
     # The run checks whatever the branch's head is by then, under the name of another commit.
-    ("workflows/check-branch.yml", 'if [ "$head" != "$COMMIT" ]; then', 'if [ -z "$head" ]; then',
+    ("scripts/merge_branch.sh", 'if [ "$head" != "$COMMIT" ]; then', 'if [ -z "$head" ]; then',
      "test_check_branch.Merge", "test_only_the_named_head_of_a_branch_is_checked"),
+    # The machines that share the planted stack bugs each merge with main as it is by then.
+    ("scripts/merge_branch.sh", '"${MAIN:-origin/main}"', "origin/main",
+     "test_check_branch.Merge", "test_a_later_job_takes_the_main_of_the_first"),
+    ("workflows/check-branch.yml", "          MAIN: ${{ needs.check.outputs.main }}\n", "",
+     "test_check_branch.Parts", "test_every_machine_checks_the_same_merge"),
+    # One of those machines is not counted, or says that it passed before it ran.
+    ("workflows/check-branch.yml", "      part-4: ${{ steps.bugs.outputs.part-4 }}\n", "",
+     "test_check_branch.Parts", "test_the_parts_are_all_run_and_all_counted"),
+    ("workflows/check-branch.yml", '--shard "$PART/$PARTS"\n', '--shard "$PART/$PARTS" || true\n',
+     "test_check_branch.Parts", "test_a_part_names_its_tree_only_after_it_passed"),
+    # A cancelled part skips the job that says the result.
+    ("workflows/check-branch.yml", "always() && needs.check.outputs.parts != ''", "needs.check.outputs.parts != ''",
+     "test_check_branch.Parts", "test_a_part_that_did_not_pass_does_not_skip_the_result"),
+    # The result: a part that did not run is no failure, nor is one that failed after it named its tree.
+    (CHECK, 'if bugs["outputs"].get(f"part-{n}") != found["tree"]]', 'if bugs["outputs"].get(f"part-{n}", found["tree"]) != found["tree"]]',
+     "test_check.BugsApart", "test_a_part_that_is_missing_or_ran_on_something_else_is_red"),
+    (CHECK, 'if lacking or [rest["result"], bugs["result"]] != ["success", "success"]:', "if lacking:",
+     "test_check.BugsApart", "test_a_job_that_failed_or_was_cancelled_is_red"),
+    # The first machine leaves the planted bugs of a few crates to nobody.
+    (CHECK, 's.cmd != [*PY, "stack/controls.py"]]', 's.cmd[:len(PY) + 1] != [*PY, "stack/controls.py"]]',
+     "test_check.BugsApart", "test_a_list_of_crates_runs_here"),
     # A run of the quick checks alone counts as the whole check.
     ("scripts/pr_box.py", '(?!{BEFORE_CI[2:]}\\b)[a-z]', '(?!{BEFORE_CI[2:]}\\b)[A-Z]',
      "test_pr_box", "test_a_run_of_only_a_part_does_not_count"),

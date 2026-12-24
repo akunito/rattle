@@ -8,16 +8,23 @@ import unittest
 from pathlib import Path
 
 import ci_slots
+from test_check import C as check
 
 ROOT = Path(__file__).resolve().parents[2]
 FLOW = (ROOT / ".github/workflows/check-branch.yml").read_text(encoding="utf-8")
 CODE = "\n".join(line for line in FLOW.splitlines() if not line.lstrip().startswith("#"))
 
+MERGE = (ROOT / ".github/scripts/merge_branch.sh").read_text(encoding="utf-8")
+
 
 def step(name):
     """The shell text of one step, as the runner gets it."""
-    text = CODE.split(f"      - name: {name}\n", 1)[1].split("\n      - ", 1)[0]
+    text = re.split(r"\n      - |\n\n  \S", CODE.split(f"      - name: {name}\n", 1)[1], maxsplit=1)[0]
     return textwrap.dedent(text.split("        run: |\n", 1)[1])
+
+
+def job(name):
+    return re.split(r"\n\n  \S", CODE.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
 
 
 def bash(text, cwd, **env):
@@ -48,8 +55,10 @@ class CheckBranch(unittest.TestCase):
         self.assertNotIn("github.token", CODE)
 
     def test_no_input_is_a_part_of_a_shell_text(self):
-        for name in ("Merge the branch into main", "The check"):
-            self.assertNotIn("$" + "{{", step(name))
+        texts = re.findall(r"^        run: (?:\|\n((?:          .*\n)+)|(.+))", CODE + "\n", re.M)
+        self.assertGreater(len(texts), 8)
+        for text in texts:
+            self.assertNotIn("$" + "{{", "".join(text))
 
     def test_one_checked_branch_does_not_cancel_another(self):
         # Started on main for every branch, the ref alone would be the same for all of them.
@@ -60,12 +69,13 @@ class CheckBranch(unittest.TestCase):
     def test_the_check_gets_the_options_that_were_asked_for(self):
         with tempfile.TemporaryDirectory() as at:
             (Path(at) / "tools").mkdir()
-            (Path(at) / "tools/check.py").write_text("import sys\nprint(sys.argv[1:])\nsys.exit(len(sys.argv) == 2)\n")
+            (Path(at) / "tools/check.py").write_text("import sys\nprint(sys.argv[1:])\nsys.exit(len(sys.argv) == 4)\n")
+            env = {"GITHUB_OUTPUT": "out"}
             for check, commit, wanted in (("whole", "", []), ("whole", "abc", ["--merge-of", "abc"]),
                                           ("before-ci", "abc", ["--before-ci", "--merge-of", "abc"])):
-                self.assertEqual(bash(step("The check"), at, CHECK=check, COMMIT=commit), (0, f"{wanted}\n"))
+                self.assertEqual(bash(step("The check"), at, CHECK=check, COMMIT=commit, **env), (0, f"{['--bugs-apart', 'out', *wanted]}\n"))
             # The answer of the check is the answer of the step.
-            self.assertEqual(bash(step("The check"), at, CHECK="before-ci", COMMIT="")[0], 1)
+            self.assertEqual(bash(step("The check"), at, CHECK="before-ci", COMMIT="", **env)[0], 1)
 
     def test_a_stall_is_told_within_two_hours(self):
         limits, _ = ci_slots.load_budget(ci_slots.BUDGET.read_text(encoding="utf-8"))
@@ -75,8 +85,48 @@ class CheckBranch(unittest.TestCase):
         self.assertIn("check-branch.yml", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
 
 
+class Parts(unittest.TestCase):
+    """The whole list of planted stack bugs is shared by some machines, and all of them count."""
+
+    def test_the_parts_are_all_run_and_all_counted(self):
+        text = job("planted-bugs")
+        numbers = [str(n) for n in range(1, check.PARTS + 1)]
+        self.assertEqual(re.findall(r"^      part-(\d+): \$\{\{ steps\.bugs\.outputs\.part-(\d+) \}\}$", text, re.M), [(n, n) for n in numbers])
+        self.assertIn("part: ${{ fromJSON(needs.check.outputs.parts) }}", text)
+        self.assertIn("PARTS: ${{ strategy.job-total }}", text)
+        self.assertIn("fail-fast: false", text)
+
+    def test_no_more_than_four_machines(self):
+        self.assertLessEqual(check.PARTS, 4)
+
+    def test_a_part_names_its_tree_only_after_it_passed(self):
+        with tempfile.TemporaryDirectory() as at:
+            who = ["-c", "user.name=test", "-c", "user.email=test@localhost"]
+            subprocess.run(["git", "init", "--quiet"], cwd=at, check=True)
+            subprocess.run(["git", *who, "commit", "--quiet", "--allow-empty", "-m", "x"], cwd=at, check=True)
+            tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=at, check=True, capture_output=True, text=True).stdout
+            (Path(at) / "stack").mkdir()
+            for code, wanted in ((0, f"part-3={tree}"), (1, "")):
+                (Path(at) / "stack/controls.py").write_text(f"import sys\nprint(sys.argv[1:])\nsys.exit({code})\n")
+                (Path(at) / "out").write_text("")
+                done = bash(step("Run this part"), at, PART="3", PARTS="4", GITHUB_OUTPUT="out")
+                self.assertEqual((done, (Path(at) / "out").read_text()), ((code, "['--shard', '3/4']\n"), wanted))
+
+    def test_every_machine_checks_the_same_merge(self):
+        self.assertIn("main: ${{ steps.main.outputs.main }}", job("check"))
+        self.assertIn("MAIN: ${{ needs.check.outputs.main }}", job("planted-bugs"))
+
+    def test_a_part_that_did_not_pass_does_not_skip_the_result(self):
+        # Without always() a cancelled part skips this job, and nothing then says that the check did not pass.
+        self.assertRegex(job("result"), r"needs: \[check, planted-bugs\]\n    if: \$\{\{ always\(\) && needs\.check\.outputs\.parts != '' \}\}")
+        with tempfile.TemporaryDirectory() as at:
+            (Path(at) / "tools").mkdir()
+            (Path(at) / "tools/check.py").write_text("import sys\nsys.exit(sys.argv[1:] == ['--sum-up'])\n")
+            self.assertEqual(bash(step("Put the parts together"), at)[0], 1)
+
+
 class Merge(unittest.TestCase):
-    """The step that merges a branch into main, run in a repository made for the test."""
+    """The script that merges a branch into main, run in a repository made for the test."""
 
     def setUp(self):
         made = tempfile.TemporaryDirectory()
@@ -101,14 +151,20 @@ class Merge(unittest.TestCase):
             self.git("update-ref", ref, "HEAD")
             self.git("reset", "--quiet", "--hard", "HEAD~")
 
-    def merge(self, branch, commit=None):
+    def merge(self, branch, commit=None, main=""):
         commit = self.git("rev-parse", f"origin/{branch}") if commit is None else commit
-        return bash(step("Merge the branch into main"), self.at, BRANCH=branch, COMMIT=commit)
+        return bash(MERGE, self.at, BRANCH=branch, COMMIT=commit, MAIN=main)
 
     def test_the_branch_is_merged_into_main(self):
         self.assertEqual(self.merge("some/topic")[0], 0)
         self.assertEqual(self.git("rev-parse", "HEAD^1", "HEAD^2"), self.git("rev-parse", "origin/main", "origin/some/topic"))
         self.assertEqual(self.git("ls-files").split(), ["a", "only-in-branch", "only-in-main"])
+
+    def test_a_later_job_takes_the_main_of_the_first(self):
+        main = self.git("rev-parse", "origin/main")
+        self.commit("later", "x\n", "refs/remotes/origin/main")
+        self.assertEqual(self.merge("some/topic", main=main)[0], 0)
+        self.assertEqual(self.git("rev-parse", "HEAD^1"), main)
 
     def test_a_conflict_is_red_and_says_so(self):
         code, said = self.merge("conflict")

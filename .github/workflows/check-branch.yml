@@ -13,6 +13,11 @@
 # the run merges that branch into main on the runner, as CI does, and checks the
 # merge; nothing is pushed. The run is named "check BRANCH at FULL_SHA", so a
 # script finds the run of a commit by its displayTitle.
+#
+# A change of the runner of the planted stack bugs runs their whole list, which
+# took 3.5 hours on one machine (24 Dec 2026). When everything else passed, four
+# machines share that list, and the last job prints the result: it passes only
+# when each part passed on the same tree.
 name: check a branch
 run-name: "check ${{ inputs.branch && format('{0} at {1}', inputs.branch, inputs.commit) || github.ref_name }}"
 
@@ -45,7 +50,12 @@ jobs:
   check:
     name: tools/check.py
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    # The planted bugs of the changed crates run here, however many they are; GitHub stops a job at 360.
+    timeout-minutes: 350
+    outputs:
+      main: ${{ steps.main.outputs.main }}
+      parts: ${{ steps.check.outputs.parts }}   # empty when no other machine has to run anything
+      found: ${{ steps.check.outputs.found }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,20 +67,11 @@ jobs:
         env:
           BRANCH: ${{ inputs.branch }}
           COMMIT: ${{ inputs.commit }}
-        run: |
-          if ! head=$(git show-ref --verify --hash "refs/remotes/origin/$BRANCH"); then
-            echo "::error::This repository has no branch of the name given as 'branch'."
-            exit 1
-          fi
-          if [ "$head" != "$COMMIT" ]; then
-            echo "::error::The head of the branch is $head, not the commit given as 'commit'. Start the check again with its head."
-            exit 1
-          fi
-          git switch --quiet --detach origin/main
-          if ! git -c user.name=check-branch -c user.email=check-branch@localhost merge --no-ff -m "Merge $COMMIT into main" "$COMMIT"; then
-            echo "::error::The branch does not merge cleanly into main, so nothing was checked. Merge main into it first."
-            exit 1
-          fi
+        run: bash .github/scripts/merge_branch.sh
+      - name: Name the commit of main
+        id: main
+        if: ${{ inputs.branch != '' || inputs.commit != '' }}
+        run: echo "main=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
       - name: Install the pinned toolchain
         working-directory: antt
         run: |
@@ -86,7 +87,7 @@ jobs:
           COMMIT: ${{ inputs.commit }}
         run: |
           set -o pipefail
-          options=()
+          options=(--bugs-apart "$GITHUB_OUTPUT")
           if [ "$CHECK" = before-ci ]; then options+=(--before-ci); fi
           if [ -n "$COMMIT" ]; then options+=(--merge-of "$COMMIT"); fi
           python3 -u -B tools/check.py "${options[@]}" 2>&1 | tee check.log
@@ -94,3 +95,64 @@ jobs:
         if: ${{ !cancelled() && steps.check.outcome != 'skipped' }}
         run: |
           { echo '````text'; tail -n 40 check.log; echo '````'; } >> "$GITHUB_STEP_SUMMARY"
+
+  planted-bugs:
+    name: planted stack bugs (part ${{ matrix.part }})
+    needs: check
+    if: ${{ needs.check.outputs.parts != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        part: ${{ fromJSON(needs.check.outputs.parts) }}
+    # Each part sets its own, so the last job sees which one is lacking.
+    outputs:
+      part-1: ${{ steps.bugs.outputs.part-1 }}
+      part-2: ${{ steps.bugs.outputs.part-2 }}
+      part-3: ${{ steps.bugs.outputs.part-3 }}
+      part-4: ${{ steps.bugs.outputs.part-4 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The branch is compared with main, and with upstream's history.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge the branch into main
+        if: ${{ inputs.branch != '' || inputs.commit != '' }}
+        env:
+          BRANCH: ${{ inputs.branch }}
+          COMMIT: ${{ inputs.commit }}
+          MAIN: ${{ needs.check.outputs.main }}
+        run: bash .github/scripts/merge_branch.sh
+      - name: Run this part
+        id: bugs
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
+        run: |
+          python3 -u -B stack/controls.py --shard "$PART/$PARTS"
+          echo "part-$PART=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+  result:
+    name: the result of all parts
+    needs: [check, planted-bugs]
+    # Also after a part that failed, was cancelled or ran out of time: a job that is skipped is no red one.
+    if: ${{ always() && needs.check.outputs.parts != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Put the parts together
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -o pipefail
+          python3 -u -B tools/check.py --sum-up 2>&1 | tee check.log
+      - name: Show the result and the line for the description
+        if: ${{ !cancelled() }}
+        run: |
+          { echo '````text'; cat check.log; echo '````'; } >> "$GITHUB_STEP_SUMMARY"

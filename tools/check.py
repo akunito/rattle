@@ -8,6 +8,8 @@
     python3 tools/check.py --before-ci   # only what CI does not run for your pull request, and the repo checks
     python3 tools/check.py --list     # name the steps, run nothing
     python3 tools/check.py --merge-of COMMIT   # HEAD is COMMIT merged with main: name COMMIT in the result
+    python3 tools/check.py --bugs-apart FILE   # leave the whole list of planted stack bugs to other machines
+    python3 tools/check.py --sum-up   # the result of those machines and of the run with --bugs-apart
 
 It compares your last commit with main, picks the checks that a required CI
 job would run for those files, and stops at nothing: every failure is shown in
@@ -20,6 +22,10 @@ description: without it CI starts no long job and nothing merges (pr_box.py).
 request (test_check.py compares the two), and its line says so. A failure in
 one of those then shows on the pull request and not here.
 
+--bugs-apart and --sum-up are for check-branch.yml. The whole list of planted
+stack bugs runs for hours on one machine, so PARTS machines share it. The first
+run then prints no line for the description: --sum-up does, when every part passed.
+
 A step that cannot run on this machine (no Chrome, no bash on Windows) is
 printed as NOT RUN. Copy those lines into "What I could not check" in the pull
 request; CI runs them. Exit status: 0 passed, 1 failed, 2 could not start.
@@ -27,6 +33,7 @@ request; CI runs them. Exit status: 0 passed, 1 failed, 2 could not start.
 Standard library only; Python 3.9 or newer on Linux, macOS or Windows.
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -46,6 +53,8 @@ import tree_checks  # noqa: E402  (the list of the quick checks)
 # Their tests need more memory or time than a check before each push should
 # take, and no required job runs them.
 LONG_TESTS = {"antt", "antt-elab"}
+# So many machines share the whole list of planted stack bugs with --bugs-apart. check-branch.yml has an output for each.
+PARTS = 4
 # How much of a failed step's output is shown: its end, and before that the lines that name what failed.
 END, NAMED = 40, 30
 # (stack/controls.py says on the lines after its FAIL what went wrong, and what the tests that failed said)
@@ -165,6 +174,12 @@ def before_ci(steps):
     return [s for s in steps if not s.job], [s for s in steps if s.job]
 
 
+def bugs_apart(steps):
+    """(the steps without the whole list of planted stack bugs, whether it was among them). A list of crates stays."""
+    rest = [s for s in steps if s.missing or s.cmd != [*PY, "stack/controls.py"]]
+    return rest, len(rest) < len(steps)
+
+
 def git(*args, check=True):
     return subprocess.run(["git", *args], cwd=ROOT, check=check, capture_output=True, text=True)
 
@@ -231,14 +246,46 @@ def report(steps, runner=None, say=None):
     return failed, skipped
 
 
+def passed(head, merged, skipped, was_before_ci=False):
+    """Print the result of a check that passed, and the lines for the pull request's description."""
+    print(f"check: passed at {place(head, merged)}\n\nPut this line under Checklist in the pull request's description:\n")
+    print(pr_box.receipt(head, was_before_ci, merged))
+    print(f"\nAn agent that writes or sends the pull request also ticks this one under LLM use, with its own name:\n\n{pr_box.agent_line()}")
+    if skipped:
+        print(f"\nand this under What I could not check:\n\nNot run here: {', '.join(skipped)}")
+
+
+def place(head, merged):
+    return f"{head}, merged with main at {merged}" if merged else head
+
+
+def sum_up(needs):
+    """The result of a check with --bugs-apart; needs says how the jobs of check-branch.yml before this one ended."""
+    rest, bugs = needs["check"], needs["planted-bugs"]
+    found = json.loads(rest["outputs"]["found"])
+    # Each part names the tree it ran on, so one that did not run, or ran on another main, is not taken for a pass.
+    lacking = [str(n) for n in range(1, PARTS + 1) if bugs["outputs"].get(f"part-{n}") != found["tree"]]
+    if lacking or [rest["result"], bugs["result"]] != ["success", "success"]:
+        print(f"check: FAILED at {place(found['head'], found['merged'])}: planted stack bugs are caught "
+              f"(parts that did not pass: {', '.join(lacking) or 'none'}; the jobs: {rest['result']}, {bugs['result']})\n\n{pr_box.HELP}")
+        return 1
+    passed(found["head"], found["merged"], found["skipped"])
+    return 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     how_much = ap.add_mutually_exclusive_group()
     how_much.add_argument("--quick", action="store_true", help="only the repo checks")
     how_much.add_argument("--before-ci", action="store_true", help="leave out what CI runs on the pull request")
     ap.add_argument("--list", action="store_true", help="name the steps, run nothing")
+    how_much.add_argument("--sum-up", action="store_true", help="the result of a run with --bugs-apart; reads $NEEDS")
+    ap.add_argument("--bugs-apart", metavar="FILE", help="leave the whole list of planted stack bugs to other machines: write to "
+                    "FILE what those and --sum-up need")
     ap.add_argument("--merge-of", metavar="COMMIT", help="HEAD is this commit (its full id) merged with main; name it in the result")
     args = ap.parse_args(argv)
+    if args.sum_up:
+        return sum_up(json.loads(os.environ["NEEDS"]))
     if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
         print("check: commit your changes first; CI sees commits, not your working tree", file=sys.stderr)
         return 2
@@ -261,6 +308,9 @@ def main(argv):
     left = []
     if args.before_ci:
         steps, left = before_ci(steps)
+    apart = False
+    if args.bugs_apart:
+        steps, apart = bugs_apart(steps)
     if args.list:
         for step in steps:
             print(f"{step.name}: {step.missing or ' '.join(step.cmd)}")
@@ -272,7 +322,7 @@ def main(argv):
     failed, skipped = report(steps)
     head = (args.merge_of or git("rev-parse", "HEAD").stdout.strip())[:12]
     merged = merged and merged[:12]
-    where = f"{head}, merged with main at {merged}" if merged else head
+    where = place(head, merged)
     if behind != "0":
         print(f"note: main has {behind} commit(s) your branch lacks; CI tests the two merged")
     if failed:
@@ -281,11 +331,13 @@ def main(argv):
     if args.quick:
         print(f"check: the quick checks passed at {where}; run it without --quick before you tick the box")
         return 0
-    print(f"check: passed at {where}\n\nPut this line under Checklist in the pull request's description:\n")
-    print(pr_box.receipt(head, args.before_ci, merged))
-    print(f"\nAn agent that writes or sends the pull request also ticks this one under LLM use, with its own name:\n\n{pr_box.agent_line()}")
-    if skipped:
-        print(f"\nand this under What I could not check:\n\nNot run here: {', '.join(skipped)}")
+    if apart:
+        found = {"head": head, "merged": merged, "skipped": skipped, "tree": git("rev-parse", "HEAD^{tree}").stdout.strip()}
+        with open(args.bugs_apart, "a", encoding="utf-8") as out:
+            out.write(f"parts={list(range(1, PARTS + 1))}\nfound={json.dumps(found)}\n")
+        print(f"check: all but the planted stack bugs is done at {where}; {PARTS} machines run those next, and the last job says the result")
+        return 0
+    passed(head, merged, skipped, args.before_ci)
     return 0
 
 

@@ -1,5 +1,7 @@
 """Tests for tools/check.py: it runs what the required CI jobs run."""
 import importlib.util
+import json
+import os
 import re
 import shlex
 import subprocess
@@ -257,6 +259,64 @@ class Report(unittest.TestCase):
                 code, said = self.run_main(0, "--merge-of", commit)
             self.assertEqual((code, self.ran, pr_box.named(said)), (2, [], []))
             self.assertIn("is not the clean merge of", said)
+
+
+class BugsApart(unittest.TestCase):
+    """--bugs-apart leaves the whole list of planted stack bugs to other machines, and --sum-up says how it all ended."""
+    LIST = "planted stack bugs are caught"
+    run_main = Report.run_main
+
+    def apart(self, codes, *argv, files="stack/controls.py"):
+        """(exit code, what was printed, what the other jobs get, whether the list ran here)"""
+        with tempfile.TemporaryDirectory() as at:
+            out = Path(at) / "out"
+            out.touch()
+            code, said = self.run_main(codes, "--bugs-apart", str(out), *argv, files=files)
+            outputs = dict(line.split("=", 1) for line in out.read_text().splitlines())
+        return code, said, outputs, any(name.startswith(self.LIST) for name in self.ran)
+
+    def sum_up(self, outputs, parts, check="success", bugs="success"):
+        needs = {"check": {"result": check, "outputs": outputs}, "planted-bugs": {"result": bugs, "outputs": parts}}
+        said = []
+        with mock.patch.dict(os.environ, {"NEEDS": json.dumps(needs)}), \
+                mock.patch("builtins.print", lambda *a, **k: said.append(" ".join(map(str, a)))):
+            return C.main(["--sum-up"]), "\n".join(said)
+
+    def test_the_whole_list_goes_to_other_machines_and_no_line_is_printed_yet(self):
+        code, said, outputs, here = self.apart(0)
+        self.assertEqual((code, here, pr_box.named(said)), (0, False, []))
+        self.assertNotIn("check: passed", said)
+        self.assertEqual(json.loads(outputs["parts"]), [1, 2, 3, 4])
+
+    def test_a_list_of_crates_runs_here(self):
+        code, said, outputs, here = self.apart(0, files="stack/ui-web/src/lib.rs")
+        self.assertEqual((code, here, outputs, pr_box.named(said)), (0, True, {}, ["0123456789ab"]))
+
+    def test_nothing_goes_to_other_machines_after_a_failure_or_before_ci(self):
+        self.assertEqual(self.apart(1)[::2], (1, {}))
+        code, said, outputs, _ = self.apart(0, "--before-ci")
+        self.assertEqual((code, outputs, pr_box.named(said)), (0, {}, ["0123456789ab"]))
+
+    def test_the_line_is_printed_when_every_part_passed(self):
+        outputs = self.apart(0)[2]
+        code, said = self.sum_up(outputs, {f"part-{n}": "0123456789ab" for n in range(1, 5)})
+        self.assertEqual((code, pr_box.named(said)), (0, ["0123456789ab"]))
+        self.assertIn("check: passed at 0123456789ab", said)
+
+    def test_a_part_that_is_missing_or_ran_on_something_else_is_red(self):
+        outputs, good = self.apart(0)[2], {f"part-{n}": "0123456789ab" for n in range(1, 5)}
+        for n in range(1, 5):
+            for parts in ({k: v for k, v in good.items() if k != f"part-{n}"}, {**good, f"part-{n}": ""}, {**good, f"part-{n}": "f" * 12}):
+                code, said = self.sum_up(outputs, parts)
+                self.assertEqual((code, pr_box.named(said)), (1, []), parts)
+                self.assertIn(f"parts that did not pass: {n};", said)
+
+    def test_a_job_that_failed_or_was_cancelled_is_red(self):
+        outputs, good = self.apart(0)[2], {f"part-{n}": "0123456789ab" for n in range(1, 5)}
+        for how in ("failure", "cancelled", "skipped"):
+            for jobs_ended in ({"check": how}, {"bugs": how}):
+                code, said = self.sum_up(outputs, good, **jobs_ended)
+                self.assertEqual((code, pr_box.named(said)), (1, []), jobs_ended)
 
 
 class MergeOf(unittest.TestCase):
