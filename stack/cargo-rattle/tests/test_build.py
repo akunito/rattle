@@ -756,6 +756,35 @@ class Build(Base):
         self.run_in(folder, "check", "--compiler", str(self.compiler))
         self.assertEqual(len(self.fake.calls), 6)  # three crates, two steps; fresh the second time
 
+    def named(self, command):
+        """The crates of the standard library whose interfaces one command names."""
+        given = [Path(command[at + 1]) for at, word in enumerate(command) if word == "--interface"]
+        layouts = [Path(command[at + 1]) for at, word in enumerate(command) if word == "--codegen-interface"]
+        self.assertEqual([file.with_suffix(".rtc") for file in given], layouts)
+        return [file.stem for file in given if file.parent == self.compiler / "std"]
+
+    def test_check_names_the_same_library_crates_as_build(self):
+        folder = self.two_crates()
+        for app, below in ((["std"], ["std"]), (["std", "os"], ["std"]), (["std"], ["std", "os", "heap"]),
+                           (["std", "alloc", "access"], ["global"]), ([], [])):
+            with self.subTest(app=app, below=below):
+                self.change(folder, lambda crates: (crates["app"].update(deps=app + ["app_a"]),
+                                                    crates["app_a"].update(deps=below)))
+                self.fake.calls.clear()
+                for command in ("build", "check"):
+                    code, _, err = self.run_in(folder, command, "--compiler", str(self.compiler))
+                    self.assertEqual(code, 0, err)
+                build, = self.fake.commands("build")
+                listed = dict(word.split("=", 1) for word in build if word.startswith(("app=", "app_a=")))
+                for step in ("interface", "bodies"):
+                    for command in self.fake.commands(step):
+                        name = command[command.index("--crate-name") + 1]
+                        if name in listed:
+                            self.assertEqual(self.named(command), [
+                                crate for crate in listed[name].split(",")[1:] if crate in STD], (name, step))
+                self.assertEqual(listed["app"].split(",")[1:3], ["core", "std"])
+                self.assertTrue(set(app) - {"app_a"} <= set(listed["app"].split(",")))
+
     def test_a_failed_check_exits_101(self):
         folder = self.project()
         self.fake.fail_on = "bodies"
@@ -1201,6 +1230,18 @@ class RealCompiler(unittest.TestCase):
                 "app_shout": {"path": "crates/app_shout", "deps": ["std"]}}}))
             done = self.cargo(folder, "run")
             self.assertEqual((done.returncode, done.stdout), (0, "HELLO, TWO CRATES\n"), done.stderr)
+
+    def test_check_and_build_agree_on_the_crates_of_the_standard_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "app"
+            self.assertEqual(self.cargo(Path(tmp), "new", "app").returncode, 0)
+            for name, status in (("os", 0), ("heap", 0), ("alloc", 101)):
+                write(folder / "src/main.rt", "use %s as below;\nfn main() {}\n" % name)
+                write(folder / "Rattle.json", json.dumps({"name": "app", "version": "0.1.0", "crates": {
+                    "app": {"path": ".", "deps": ["std"] + [name] * (status == 0)}}}))
+                for command in ("build", "check"):
+                    done = self.cargo(folder, command)
+                    self.assertEqual(done.returncode, status, (name, command, done.stderr))
 
 
 if __name__ == "__main__":

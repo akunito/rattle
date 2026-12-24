@@ -189,7 +189,7 @@ macro_rules! wire_struct {
     ($ty:ident { $($field:ident),* $(,)? }) => {
         impl $crate::Wire for $ty {
             fn to_value(&self) -> $crate::Value {
-                $crate::Value::Object(vec![$(($crate::wire::identifier_name(stringify!($field)).to_string(), $crate::Wire::to_value(&self.$field))),*])
+                $crate::Value::Object(vec![$(($crate::wire::identifier_name(stringify!($field)).to_string(), $crate::Wire::to_value(&self.$field))),*].into())
             }
             fn from_value(value: &$crate::Value) -> Result<Self, $crate::Mismatch> {
                 const FIELDS: $crate::wire::Fields = $crate::wire::Fields(&[$(stringify!($field)),*]);
