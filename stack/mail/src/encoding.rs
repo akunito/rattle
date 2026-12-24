@@ -1,15 +1,12 @@
-//! Text encodings for e-mail: base64 (RFC 4648), quoted-printable
-//! (RFC 2045 section 6.7) and encoded-words (RFC 2047). Pure functions,
-//! no I/O.
+//! Text encodings for e-mail: base64 in lines, quoted-printable (RFC 2045
+//! section 6.7) and encoded-words (RFC 2047). Pure functions, no I/O.
 //!
-//! Owns: `base64`, `base64_wrapped`, `quoted_printable`, `encoded_word`.
-//! Never absorbs: the message structure around them (`message`), the SMTP
+//! Owns: `base64_wrapped`, `quoted_printable`, `encoded_word`.
+//! Never absorbs: base64 itself (the crate `base64`), the message structure around them (`message`), the SMTP
 //! conversation (`smtp`).
 //!
 //! The properties kept, tested in `tests.rs`:
-//! - `base64` produces the RFC 4648 alphabet with `=` padding, and its
-//!   output is the canonical form (zero in the unused bits);
-//! - `base64_wrapped` wraps that output in lines of at most 76
+//! - `base64_wrapped` writes standard base64 in lines of at most 76
 //!   characters (RFC 2045 section 6.8);
 //! - `quoted_printable` encodes bytes outside 33..=60 and 62..=126 as
 //!   `=XX` (uppercase hex), keeps printable ASCII, encodes trailing
@@ -26,31 +23,11 @@
 //!   with the spaces of the text encoded inside a word so none is
 //!   lost; pure ASCII is left alone.
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// `data` in base64, padded with `=` (RFC 4648 section 4).
-pub fn base64(data: &[u8]) -> String {
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let n = (chunk[0] as u32) << 16
-            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
-            | *chunk.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 /// `data` in base64, wrapped in lines of at most 76 characters
 /// (RFC 2045 section 6.8), joined with CRLF. The last line has no
 /// trailing CRLF.
 pub fn base64_wrapped(data: &[u8]) -> String {
-    let encoded = base64(data);
+    let encoded = base64::encode(data);
     let mut out = String::with_capacity(encoded.len() + encoded.len() / 76 * 2);
     let mut line_len = 0;
     for c in encoded.chars() {
@@ -174,7 +151,7 @@ fn encoded_len(text: &str) -> usize {
 /// whichever is shorter. Unlike `encoded_word`, the text is always
 /// encoded, even when it is pure ASCII.
 fn encode_one(text: &str) -> String {
-    let b64 = format!("=?UTF-8?B?{}?=", base64(text.as_bytes()));
+    let b64 = format!("=?UTF-8?B?{}?=", base64::encode(text.as_bytes()));
     // Q encoding (RFC 2047 section 4.2), with the characters a phrase
     // allows as they are and space as `_`.
     let mut q_body = String::new();

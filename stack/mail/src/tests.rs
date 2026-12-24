@@ -2,7 +2,7 @@
 //! contracts. The guards that `stack/controls.py` could plant bugs in
 //! are each checked by one test alone.
 
-use crate::encoding::{base64, base64_wrapped, encoded_word, quoted_printable};
+use crate::encoding::{base64_wrapped, encoded_word, quoted_printable};
 use crate::message::{Attachment, Error as MessageError, Message};
 use crate::smtp::{Client, Options};
 use std::io::{Read, Write};
@@ -10,17 +10,6 @@ use std::net::TcpListener;
 use std::time::Duration;
 
 // ---------- encoding ----------
-
-#[test]
-fn base64_matches_rfc4648_examples() {
-    assert_eq!(base64(b""), "");
-    assert_eq!(base64(b"f"), "Zg==");
-    assert_eq!(base64(b"fo"), "Zm8=");
-    assert_eq!(base64(b"foo"), "Zm9v");
-    assert_eq!(base64(b"foob"), "Zm9vYg==");
-    assert_eq!(base64(b"fooba"), "Zm9vYmE=");
-    assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-}
 
 #[test]
 fn quoted_printable_encodes_and_wraps() {
@@ -52,7 +41,7 @@ fn base64_wrapped_lines_at_76_characters() {
         assert!(line.len() <= 76, "line too long: {}", line.len());
     }
     // Wrapping does not change the content.
-    assert_eq!(encoded.replace("\r\n", ""), base64(&data));
+    assert_eq!(encoded.replace("\r\n", ""), base64::encode(&data));
 }
 
 #[test]
