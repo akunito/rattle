@@ -12,7 +12,7 @@ import bootstrap_half as half
 
 class Halves(unittest.TestCase):
     def test_the_halves_have_every_line_of_the_script(self):
-        text = half.SCRIPT.read_text()
+        text = (half.ROOT / half.SCRIPT).read_text()
         first, second = half.halves(text)
         self.assertTrue(text.startswith(first))
         rest = text[len(first):]
@@ -22,7 +22,7 @@ class Halves(unittest.TestCase):
         self.assertEqual(setup, text[: text.index(half.START)].replace(half.CLEAR + "\n", ""))
 
     def test_a_script_that_can_not_be_cut_is_refused(self):
-        text = half.SCRIPT.read_text()
+        text = (half.ROOT / half.SCRIPT).read_text()
         for line in (half.START, half.CLEAR, half.CUT):
             with self.assertRaisesRegex(ValueError, "no line of its own"):
                 half.halves(text.replace(line, "true"))
@@ -58,14 +58,14 @@ class Given(unittest.TestCase):
     def main(self, script, compiler=True):
         with tempfile.TemporaryDirectory() as folder:
             here = Path(folder)
-            (here / "bootstrap.sh").write_text(script)
+            (here / "rattle/build").mkdir(parents=True)
+            (here / half.SCRIPT).write_text(script)
             if compiler:
-                (here / "rattle").write_text("the last one")
+                (here / half.COMPILER).write_text("the last one")
             said = io.StringIO()
-            with unittest.mock.patch.multiple(half, SCRIPT=here / "bootstrap.sh", COMPILER=here / "rattle"), \
-                    unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(here / "summary")}), \
+            with unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(here / "summary")}), \
                     contextlib.redirect_stdout(said):
-                status = half.main(["given", "1"])
+                status = half.main(["given", "1", folder])
             summary = here / "summary"
             return status, said.getvalue(), summary.read_text() if summary.exists() else ""
 
