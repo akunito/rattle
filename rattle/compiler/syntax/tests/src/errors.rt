@@ -24,7 +24,7 @@ fn mistakes() {
     );
     check("{ a..b..c }", "..", Error::Expected(TokenKind::CloseParen));
     check("{ m! a }", "a", Error::ExpectedGroup);
-    check("{ &pin a }", "pin", Error::Expected(TokenKind::Const));
+    check("{ &pin a }", "a", Error::Expected(TokenKind::Semicolon));
     check("{ const A: u8 = 1 }", "const", Error::UnendedItem);
     check("{ a + }", "}", Error::ExpectedExpression);
     check("{ let + }", "+", Error::ExpectedPattern);

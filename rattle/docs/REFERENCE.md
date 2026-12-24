@@ -548,10 +548,16 @@ Code that is generic in the count needs `LaneCount<N>: SupportedLaneCount`. Code
 
 The READMEs of [`core`](../library/core/README.md) and [`std`](../library/std/README.md) describe the libraries.
 
+### Warnings
+
+`rattle lint ROOT --crate-name NAME --output FILE` warns about a variable or a parameter that its function never uses (`unused_variables`), and about a private or `pub(crate)` item that the crate never uses (`dead_code`). No other step warns. It only parses the crate, so it needs no `--interface`. A name counts as used if its word is anywhere else in the function, or in the crate for an item, even in a string, a contract or a macro's arguments. So it misses some unused things, such as a variable that another one with its name hides. A use in a `proofs/` file doesn't count.
+
+`#[allow(..)]`, `#[warn(..)]`, `#[deny(..)]` and `#[forbid(..)]` set these lints for an item, a statement or a parameter, and with `#![..]` for a file or a module and the files below it. They also take `unused`, for both lints, and `warnings`. The step fails if it finds what a `deny` or a `forbid` is about. An `#[expect(..)]` is the same as an `allow`, and nothing says that it expects too much. A lint of any other name is ignored.
+
 ## What is missing
 
 - **Some of the language.** There is no 128-bit `repr` on an enum, `asm!` or `core::arch`, and no procedural macro or build script. `cargo rattle` packs crates into archives, but there is no full package manager with an index and dependency resolution yet. `GlobalAlloc`, `#[link]` and statics in `extern` blocks other than `extern "C"` are refused too.
-- **A full standard library.** It has most of the usual types, but lacks their rarer methods, and can't start a process. `Vec` and `Box` take an allocator, but `String`, the maps, `VecDeque`, `Rc` and `Arc` don't. `os::linux` has only some system calls, and not `mmap`, `mprotect`, `sigaltstack` or `io_uring`.
+- **A full standard library.** It has most of the usual types, but lacks their rarer methods, and can't start a process. `Vec`, `Box` and `BinaryHeap` take an allocator, but `String`, the maps, `VecDeque`, `Rc` and `Arc` don't. `os::linux` has only some system calls, and not `mmap`, `mprotect`, `sigaltstack` or `io_uring`.
 - **Contracts for most of that library.** It is proved safe, but for a few modules that its READMEs name. Nothing yet says what some iterators yield, or what the collections' rarer methods do. So you can't prove a claim that depends on those.
 - **Proofs of foreign code.** A program that calls [a foreign function](../compiler/backend/abi/ffi/README.md#with-a-verdict) takes its contract as an axiom, and no theorem covers its executable. One that foreign code calls needs `proved = False`.
 - **Generated proofs for [some safe code](../compiler/proving/proof-terms/README.md#what-is-unsupported).** The compiler names the statement and the reason.
