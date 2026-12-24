@@ -60,7 +60,7 @@ for other in linux windows; do
     if cmp -s twin.$other twin.macos; then echo "the macOS target read the same files as $other"; exit 1; fi
 done
 for proof in contracts theorem; do
-    refuses 'makes or checks a proof' $proof --target arm64-macos twin/app.rt
+    refuses 'nor a proof take an ARM64 target' $proof --target arm64-macos twin/app.rt
 done
 
 # Only a `rattle` that runs on Windows builds for Windows (tests/windows/build), so this one refuses the target, names

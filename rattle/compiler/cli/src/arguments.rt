@@ -181,8 +181,9 @@ mir, bodies, expand, test-list, and object with --baseline or -O3), and of link:
                     The other programs refuse the target. For object -O3 it only makes
                     the optimizing generator keep nothing below the stack pointer, since Windows
                     has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`.
-                    With arm64-macos, a file NAME.macos.rt takes the place of NAME.rt in the same way,
-                    and contracts and theorem refuse it
+                    With arm64-macos, a file NAME.macos.rt takes the place of NAME.rt in the same way.
+                    arm64-macos and aarch64-linux are for build, arm64-link, verdict and the steps
+                    above, but not for object and link, which write x86-64 code alone
 
 option of theorem, and of verdict with no --image:
   --processor NAME  x86-64-v3 (default) or x86-64-v4+vbmi2+vnni+vpopcntdq, which needs VBMI
@@ -642,8 +643,10 @@ impl<'a> Arguments<'a> {
     /// is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or without an
     /// `--image`, which for Windows is a DLL.
     ///
-    /// Of the proof steps, those that read source refuse macOS for the same reason. A verdict takes it, since it
-    /// reads a theorem's crates, which are compiled without a target.
+    /// Of the steps that write machine code or link it, `object`, `link` and those between them do so for x86-64
+    /// alone, so they refuse an ARM64 target and don't ignore it.
+    /// `contracts` and `theorem` are among those that refuse it, so no `.macos.rt` file stands behind a verdict,
+    /// which itself takes the target, since a theorem's crates are compiled without one.
     fn check_target(&self, links_windows: bool) -> Result<(), String> {
         let reads_source = match self.step {
             Step::Build
@@ -667,13 +670,22 @@ impl<'a> Arguments<'a> {
             | Step::Typing
             | Step::Verdict => false,
         };
+        if self.arm64().is_some() {
+            let takes_arm64 = match self.step {
+                Step::Object => false,
+                Step::Arm64Link | Step::Verdict => true,
+                _ => reads_source,
+            };
+            return if takes_arm64 {
+                Ok(())
+            } else {
+                Err(String::from(
+                    "error: only `build`, `arm64-link`, `verdict` and the steps that read source and write neither machine code nor a proof take an ARM64 target",
+                ))
+            };
+        }
         if self.is_windows() && matches!(self.step, Step::Build) {
             self.check_windows_build(links_windows)?;
-        }
-        if matches!(self.system(), System::Macos) && matches!(self.step, Step::Contracts | Step::Theorem) {
-            return Err(String::from(
-                "error: this step makes or checks a proof and reads source, and a `.macos.rt` file calls macOS functions that nothing models yet, so it refuses `--target arm64-macos`",
-            ));
         }
         if !self.is_windows() || reads_source || matches!(self.step, Step::Link) {
             return Ok(());
