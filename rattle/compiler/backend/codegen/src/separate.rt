@@ -7,7 +7,7 @@ ghost { from RattleLemmas.Quantifiers use All };
 ghost { from RattleLemmas.Results use IfOk };
 
 use crate::define::{can_define, define_declaration, define_function, laid_out_terms, own_term};
-use crate::{Header, Named, Part, Scratch};
+use crate::{Defined, Header, Named, Part, Scratch};
 use base::ItemId;
 use layout::{Item, Items, Layouts, Missing};
 use limits::CompilationConfig;
@@ -50,7 +50,7 @@ impl From<Refusal> for Error {
 /// An object has all of its crate's functions first, and then its declarations.
 #[derive(Drop)]
 pub struct Definitions {
-    functions: Vec<Definition>,
+    functions: Defined,
     declarations: Vec<Definition>,
 }
 
@@ -58,7 +58,7 @@ impl Definitions {
     #[never_panics]
     pub fn new() -> Self {
         Definitions {
-            functions: Vec::new(),
+            functions: Defined::new(),
             declarations: Vec::new(),
         }
     }
@@ -71,12 +71,12 @@ impl Definitions {
             functions = functions.saturating_add(item.functions.len());
             declarations = declarations.saturating_add(item.declarations.len());
         }
-        self.functions.reserve(functions.saturating_mul(4));
+        self.functions.definitions.reserve(functions.saturating_mul(4));
         self.declarations.reserve(declarations);
     }
 
     #[never_panics]
-    pub fn into_parts(self) -> (Vec<Definition>, Vec<Definition>) {
+    pub fn into_parts(self) -> (Defined, Vec<Definition>) {
         let Definitions {
             functions,
             declarations,
@@ -272,7 +272,7 @@ fn compile_function<'a: 'b, 'b, C: Context<'a>>(
     scope: &mut Scope<'b>,
     layouts: &mut Layouts<'b>,
     scratch: &mut Scratch,
-    out: &mut Vec<Definition>,
+    out: &mut Defined,
 ) -> Result<(), Error> {
     let (id, function) = (named.id(), named.item().get());
     load(&function.generics, context, scope, layouts)?;
@@ -297,7 +297,7 @@ fn define_loaded(
     layouts: &Layouts<'_>,
     signatures: &Signatures<'_>,
     scratch: &mut Scratch,
-    out: &mut Vec<Definition>,
+    out: &mut Defined,
 ) -> Result<(), Refusal> {
     define_function(declared, id, &function, layouts, signatures, scratch, out)
 }

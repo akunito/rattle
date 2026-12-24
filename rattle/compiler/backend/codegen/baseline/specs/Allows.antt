@@ -68,6 +68,7 @@ allowances = [
   ("statics::Writer::impl-Drop::drop", fallible_allocations),
   ("statics::tables::Tables::impl-Drop::drop", fallible_allocations),
   ("thunks::Conversion::impl-Clone::clone", no_more),
+  ("thunks::Thunk::impl-Drop::drop", fallible_allocations),
   ("thunks::short::Move::impl-Clone::clone", no_more),
   ("vector::buffer::Buffer::impl-Clone::clone", no_more),
   ("vector::eights::Words::impl-Clone::clone", no_more),

@@ -37,7 +37,7 @@ pub mod need;
 mod short;
 
 use crate::call::slots::{Slot, Slots, float_register, result_register, stack_slot, word_register};
-use crate::frame::{Repr, at, at_depth};
+use crate::frame::{Repr, at, at_depth, opened};
 use crate::generic;
 use crate::generic::needs;
 use crate::refusal::Refusal;
@@ -86,25 +86,44 @@ pub enum Returning {
     SpilledIfSmall(TermIndex),
 }
 
-/// Gives `None` if the function can be its own thunk, which then has to have the same address.
+/// How a call through a descriptor enters a function.
+#[derive(Drop)]
+pub struct Thunk {
+    /// The code, and whether it needs the function's recipe. `None` if the function can be its own thunk,
+    /// which then has to have the same address.
+    pub code: Option<(Code, bool)>,
+    pub frame: unwind::Frame,
+}
+
 pub fn thunk(
     id: ItemId,
     function: &Function<'_>,
     layouts: &Layouts<'_>,
     table: &recipes::Slots,
     scratch: &mut Scratch,
-) -> Result<Option<(Code, bool)>, Refusal>
-    ensures fits { IfOk result λ it. IsThunk it id function.now layouts.now table.now }
-    ensures has_bytes { IfOk result λ thunk. IfSome thunk λ it. 0 < length it.0.bytes }
+) -> Result<Thunk, Refusal>
+    ensures fits { IfOk result λ it. IsThunk it.code id function.now layouts.now table.now }
+    ensures has_bytes { IfOk result λ thunk. IfSome thunk.code λ it. 0 < length it.0.bytes }
 {
     if ways_agree(function, layouts) {
-        return Ok(None);
+        return Ok(Thunk {
+            code: None,
+            frame: unwind::Frame::leaf(),
+        });
     }
     if !has_few_parameters(function) {
         return Err(Refusal::LargeFrame);
     }
     if let Some(code) = short::thunk(id, function, layouts, scratch) {
-        return Ok(Some((code, false)));
+        // One that only moves words and jumps leaves the stack alone.
+        let frame = match returning(function, layouts) {
+            Returning::AsItIs => unwind::Frame::leaf(),
+            _ => opened(),
+        };
+        return Ok(Thunk {
+            code: Some((code, false)),
+            frame,
+        });
     }
 
     // If it does, it needs the function's recipe.
@@ -112,7 +131,10 @@ pub fn thunk(
     check_slots(function, layouts, table, instantiates)?;
 
     let code = assemble(id, function, layouts, table, scratch, instantiates)?;
-    Ok(Some((code, instantiates)))
+    Ok(Thunk {
+        code: Some((code, instantiates)),
+        frame: opened(),
+    })
 }
 
 fn check_slots(

@@ -15,6 +15,7 @@ use tables::Slots;
 use test_programs::{
     Backend, Descent, FIRST_DENSE_SEED, Program, descent, executable, is_tested, samples, save,
 };
+use unwind::Frame;
 use x64_backend::{Compiled, Signatures};
 
 const FIRST_SPECIALIZED_SEED: u64 = 2 * FIRST_DENSE_SEED;
@@ -72,6 +73,7 @@ impl Backend for Flat {
             return Some(Compiled {
                 code,
                 slots: Slots::new(),
+                frame: Frame::Unstated,
             });
         }
         if !is_tested(id) || function.generics.parameter_count > 0 {

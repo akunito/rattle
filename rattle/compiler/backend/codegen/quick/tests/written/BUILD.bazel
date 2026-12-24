@@ -17,6 +17,7 @@ printing_test(
         "//compiler/backend/codegen/quick:flat",
         "//compiler/backend/object",
         "//compiler/backend/passes/quick-specialize:specializer",
+        "//compiler/backend/unwind",
         "//compiler/base",
         "//compiler/interpreter",
         "//compiler/limits",

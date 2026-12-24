@@ -1,0 +1,12 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::Symbol;
+use unwind::Frame;
+
+/// The frame of the code that defines a symbol.
+#[derive(Clone, Drop)]
+pub struct Framed {
+    pub symbol: Symbol,
+    pub frame: Frame,
+}

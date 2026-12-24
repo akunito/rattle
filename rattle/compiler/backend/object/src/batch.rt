@@ -6,17 +6,21 @@ ghost { from Rattle.object.specs.Formats.Batch use format as format_of_Batch };
 ghost { use Rattle.object.specs.Object as spec };
 ghost { from RattleLemmas.Lists use slice as slice_range };
 
-use crate::Definition;
+use crate::{Definition, Framed};
 use encoding::{DecodeError, Decoder, Encode, Encoder};
 use std::marker::Model;
 use std::sync::Arc;
 
 /// Definitions that were compiled together. A clone shares them, so making an object copies no code.
+///
+/// It also has the frames of the functions among them, until it is written: a file has none, and the target
+/// whose system wants them writes them as definitions of their own.
 #[derive(Drop)]
 pub struct Batch {
     all: Arc<Vec<Definition>>,
     start: usize,
     end: usize,
+    frames: Arc<Vec<Framed>>,
     ghost invariant: {
         (start ≤ end) × (end ≤ length all)
     },
@@ -26,7 +30,7 @@ impl Model for Batch {
     ghost Value = { List spec.Definition };
 
     ghost Batch = {
-        λ all start end. slice_range all start end
+        λ all start end _. slice_range all start end
     };
 }
 
@@ -34,10 +38,17 @@ impl Batch {
     pub fn new(definitions: Vec<Definition>) -> Self
         ensures { result ≡ definitions }
     {
+        Batch::with_frames(definitions, Vec::new())
+    }
+
+    pub fn with_frames(definitions: Vec<Definition>, frames: Vec<Framed>) -> Self
+        ensures { result ≡ definitions }
+    {
         Batch {
             start: 0,
             end: definitions.len(),
             all: Arc::new(definitions),
+            frames: Arc::new(frames),
         }
     }
 
@@ -46,10 +57,12 @@ impl Batch {
         requires { (start ≤ end) × (end ≤ length self.now) }
         ensures { result ≡ slice_range self.now start end }
     {
+        let frames = self.frames.clone();
         Batch {
             all: self.all.clone(),
             start: self.start + start,
             end: self.start + end,
+            frames,
         }
     }
 
@@ -58,6 +71,11 @@ impl Batch {
         ensures { result.now ≡ self.now }
     {
         &self.all.as_slice()[self.start..self.end]
+    }
+
+    /// All that `with_frames` took, also those of definitions that are not in this part.
+    pub fn frames(&self) -> &[Framed] {
+        self.frames.as_slice()
     }
 
     /// Whether both are the same part of what one call of `new` took.
@@ -77,6 +95,7 @@ impl Clone for Batch {
             all: self.all.clone(),
             start: self.start,
             end: self.end,
+            frames: self.frames.clone(),
         }
     }
 }

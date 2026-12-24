@@ -18,6 +18,7 @@ use object::Code;
 use specializer::{DEFAULT_FUEL, Defined, Hint, Library, Policy, Session, Shelf};
 use tables::Slots;
 use test_programs::{Backend, Fixed, Program, executable, save};
+use unwind::Frame;
 use x64_backend::{Compiled, Signatures};
 
 const WORD: Ty = Ty::Int(IntTy::U64);
@@ -239,8 +240,11 @@ impl Backend for Flat {
             let compiled = flat::Backend::new().compile(id, function, layouts, signatures);
             return Some(compiled.expect("it is compiled"));
         };
-        let slots = Slots::new();
-        Some(Compiled { code, slots })
+        Some(Compiled {
+            code,
+            slots: Slots::new(),
+            frame: Frame::Unstated,
+        })
     }
 }
 

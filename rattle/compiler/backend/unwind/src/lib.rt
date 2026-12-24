@@ -1,0 +1,46 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a function's prologue does to the stack, step by step, so that a system can walk past the
+//! function or leave it. The code that writes a prologue also gives its frame, and only a target whose
+//! system wants one reads it.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+#![total(derives)]
+#![never_panics]
+
+/// One instruction of a prologue. Registers have their numbers in the instruction set.
+#[derive(Clone, Copy)]
+pub enum Action {
+    /// It pushes the register.
+    Push(u8),
+    /// It moves `rsp` down by this many bytes.
+    Lower(u32),
+    /// It stores the register this far above `rsp`.
+    Save(u8, u32),
+    /// It stores all of the vector register this far above `rsp`.
+    SaveVector(u8, u32),
+    /// From here `rbp` holds what `rsp` does now, and `rsp` may move at any time.
+    SetBase,
+}
+
+#[derive(Clone, Copy)]
+pub struct Step {
+    /// Where its instruction ends, from the start of the code.
+    pub end: u32,
+    pub action: Action,
+}
+
+#[derive(Clone, Drop)]
+pub enum Frame {
+    /// In the order of the code. A leaf has no step: it never moves `rsp`, and saves nothing.
+    Stated(Vec<Step>),
+    /// The generator doesn't say what its prologues do, so nothing can walk past the function.
+    Unstated,
+}
+
+impl Frame {
+    pub fn leaf() -> Self {
+        Frame::Stated(Vec::new())
+    }
+}

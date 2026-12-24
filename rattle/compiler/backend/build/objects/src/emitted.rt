@@ -6,16 +6,18 @@
 use crate::claims::Described;
 use crate::linking::{add_targets, symbols_in};
 use base::ItemId;
+use codegen::Defined;
 use fallback::Fallback;
 use mir::PackedFunction;
-use object::{Code, Contents, Declaration, Definition, Symbol};
+use object::{Code, Declaration, Symbol};
 use specializer::Use;
+use unwind::Frame;
 
 /// One item's or instance's part of the object.
 #[derive(Drop)]
 pub struct Emitted {
     pub id: ItemId,
-    pub definitions: Vec<Definition>,
+    pub defined: Defined,
     /// Whether it is code that isn't shared.
     pub is_hot: bool,
     /// Only the link's tables may refer to a declared instance.
@@ -33,22 +35,29 @@ pub struct Bare {
     pub(crate) declared: Declaration,
     pub(crate) header: PackedFunction,
     pub(crate) code: Code,
+    pub(crate) frame: Frame,
 }
 
 impl Bare {
-    pub fn into_definition(self) -> Definition {
-        let Bare { declared, code, .. } = self;
-        Definition::new(declared, Contents::Code(code))
+    pub fn add_to(self, out: &mut Defined) {
+        let Bare {
+            declared,
+            code,
+            frame,
+            ..
+        } = self;
+        out.add_code(declared, code, frame);
     }
 }
 
 impl Emitted {
-    pub(crate) fn new(id: ItemId, mut definitions: Vec<Definition>, is_hot: bool) -> Self {
-        definitions.shrink_to_fit();
-        let symbols = symbols_in(&definitions);
+    pub(crate) fn new(id: ItemId, mut defined: Defined, is_hot: bool) -> Self {
+        defined.definitions.shrink_to_fit();
+        defined.frames.shrink_to_fit();
+        let symbols = symbols_in(&defined.definitions);
         Self {
             id,
-            definitions,
+            defined,
             is_hot,
             is_declared: false,
             symbols,
@@ -61,7 +70,7 @@ impl Emitted {
         add_targets(bare.code.relocations(), &mut symbols);
         Self {
             id: bare.id,
-            definitions: Vec::new(),
+            defined: Defined::new(),
             is_hot: true,
             is_declared: false,
             symbols,

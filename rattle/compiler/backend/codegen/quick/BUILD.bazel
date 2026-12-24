@@ -42,6 +42,7 @@ rattle_library(
         "//compiler/backend/passes/quick-specialize/rules:specializer_rules",
         "//compiler/backend/passes/quick-specialize:specializer",
         "//compiler/backend/refinement/x86:x86_processor",
+        "//compiler/backend/unwind",
         "//compiler/backend/x86/assembler",
         "//compiler/backend/x86/assembler/theory:assembler_theory",
         "//compiler/backend/x86/encode/parts",

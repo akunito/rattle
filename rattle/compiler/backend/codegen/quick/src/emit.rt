@@ -173,7 +173,8 @@ fn latest_call(op: Op, position: u32, call: u32) -> u32
 }
 
 impl<'a> Emitter<'a> {
-    pub fn run<level l>(&mut self)
+    /// Gives what the prologue does to the stack.
+    pub fn run<level l>(&mut self) -> unwind::Frame
     where
         l >= 1,
         logic l
@@ -197,7 +198,7 @@ impl<'a> Emitter<'a> {
         }
     {
         self.moves.clear();
-        frame::prologue(self);
+        let frame = frame::prologue(self);
         let first = turns::first_mark(self);
         let mut walk = walking(true, NONE);
         for position in 1..self.count {
@@ -206,6 +207,7 @@ impl<'a> Emitter<'a> {
         if walk.is_reached || self.out.is_empty() {
             control::trap(self.out);
         }
+        frame
     }
 
     #[inline(always)]

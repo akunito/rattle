@@ -14,10 +14,10 @@ ghost { from RattleLemmas.Quantifiers use All };
 use crate::Afterward;
 use crate::emitted::{Bare, Emitted};
 use base::{ItemId, Name};
-use codegen::{Named, Piece, Room, Scratch, declare_copy};
+use codegen::{Defined, Named, Piece, Room, Scratch, declare_copy};
 use limits::{FUNCTIONS_PER_LINK_BATCH, SCANNED_ITEMS_PER_TASK};
 use mir::PackedFunction;
-use object::{Batch, Declaration, Definition, Object, Relocation, Symbol};
+use object::{Batch, Contents, Declaration, Definition, Framed, Object, Relocation, Symbol};
 use parallel::{Cut, Job};
 use pool::Pool;
 use specializer::Library;
@@ -163,7 +163,23 @@ pub fn of_pieces(
     'symbols: for (id, symbol) in symbols_in(&definitions) {
         add_foreign(library, id, symbol, &mut foreign);
     }
-    Object::new(definitions, imports(library, &foreign))
+    let frames = unstated(&definitions);
+    let batch = Batch::with_frames(definitions, frames);
+    Object::from_batches(vec![batch], imports(library, &foreign))
+}
+
+/// The pieces are the optimizing backend's, and don't say which of their functions another one compiled.
+fn unstated(definitions: &[Definition]) -> Vec<Framed> {
+    let mut frames = Vec::new();
+    for definition in definitions {
+        let symbol = definition.symbol();
+        if let Symbol::Function(_) | Symbol::Thunk(_) = symbol
+            && let Contents::Code(_) = definition.contents()
+        {
+            frames.push(Framed { symbol, frame: o3::frame() });
+        }
+    }
+    frames
 }
 
 /// Every caller inlines most instances, and each link would pay for them.
@@ -454,7 +470,7 @@ fn gather_all(emitted: &mut [Emitted], order: &[usize], pool: &Pool) -> Vec<Batc
 
 /// What the items of one batch define.
 #[derive(Drop)]
-struct Gathering(Vec<(Vec<Definition>, Option<Box<Bare>>)>);
+struct Gathering(Vec<(Defined, Option<Box<Bare>>)>);
 
 impl Gathering {
     fn new(emitted: &mut [Emitted], order: &[usize], cut: Cut) -> Self
@@ -463,7 +479,7 @@ impl Gathering {
         let mut items = Vec::with_capacity(cut.end() - cut.start());
         for index in cut.start()..cut.end() {
             let item = &mut emitted[order[index]];
-            items.push((std::mem::take(&mut item.definitions), item.bare.take()));
+            items.push((std::mem::replace(&mut item.defined, Defined::new()), item.bare.take()));
         }
         Gathering(items)
     }
@@ -474,12 +490,16 @@ impl Job for Gathering {
 
     fn run(self) -> Batch {
         let Gathering(items) = self;
-        let mut definitions = Vec::with_capacity(items.len());
+        let mut all = Defined::new();
+        all.definitions.reserve(items.len());
+        all.frames.reserve(items.len());
         for (mut whole, bare) in items {
-            definitions.append(&mut whole);
-            definitions.extend(bare.map(|it| Box::into_inner(it).into_definition()));
+            all.append(&mut whole);
+            if let Some(bare) = bare {
+                Box::into_inner(bare).add_to(&mut all);
+            }
         }
-        Batch::new(definitions)
+        all.into_batch()
     }
 }
 

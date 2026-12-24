@@ -16,8 +16,8 @@ from std.Path use ap, sym, ◌≡◌
 pub batch-impl-Batch-definitions-returns : goal.batch-impl-Batch-definitions-returns-goal
 batch-impl-Batch-definitions-returns known = grind common_steps
 
-pub batch-impl-Batch-new-returns : goal.batch-impl-Batch-new-returns-goal
-batch-impl-Batch-new-returns known = grind (usual, common_steps)
+pub batch-impl-Batch-with_frames-returns : goal.batch-impl-Batch-with_frames-returns-goal
+batch-impl-Batch-with_frames-returns known = grind (usual, common_steps)
 
 within : {X : Type 0} (all : List X) (low high start end : ℕ)
     → low ≤ high

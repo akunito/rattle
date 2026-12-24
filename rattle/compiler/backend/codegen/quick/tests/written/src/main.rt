@@ -18,6 +18,7 @@ use object::Code;
 use std::collections::HashMap;
 use tables::Slots;
 use test_programs::{Backend, executable, is_tested, save};
+use unwind::Frame;
 use x64_backend::{Compiled, Signatures};
 
 const CASTS: [(&str, IntTy, Format); 4] = [
@@ -48,6 +49,7 @@ impl Backend for Flat {
             return Some(Compiled {
                 code,
                 slots: Slots::new(),
+                frame: Frame::Unstated,
             });
         }
         if !is_tested(id) || function.generics.parameter_count > 0 {

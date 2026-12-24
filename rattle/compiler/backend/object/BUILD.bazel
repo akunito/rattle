@@ -11,6 +11,7 @@ rattle_library(
     logic = "//compiler:front_logic",
     threads = 8,
     deps = [
+        "//compiler/backend/unwind",
         "//compiler/base",
         "//compiler/encoding",
         "//compiler/lemmas/goals:goal_lemmas",

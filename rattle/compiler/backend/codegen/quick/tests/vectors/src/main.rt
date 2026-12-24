@@ -26,6 +26,7 @@ use object::Code;
 use std::collections::HashMap;
 use tables::Slots;
 use test_programs::{Backend, Fixed, Program, executable, samples, save};
+use unwind::Frame;
 use x64_backend::{Compiled, Signatures};
 
 /// Generated programs from here on have every kind of vector.
@@ -61,6 +62,7 @@ impl Backend for Flat {
             Way::Code => Compiled {
                 code: self.done.remove(&id)?,
                 slots: Slots::new(),
+                frame: Frame::Unstated,
             },
             Way::Mir if self.tested.has(id) && function.generics.parameter_count == 0 => {
                 self.backend.compile(id, function, layouts, signatures)?

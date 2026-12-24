@@ -15,17 +15,18 @@ use codegen::define::{
     can_compile, can_define, define_compiled, define_declaration, define_function, define_private,
     laid_out_terms, own_term,
 };
-use codegen::{BuildError, Scratch};
+use codegen::{BuildError, Defined, Scratch};
 use fallback::{Cause, Fallback, Loss};
 use layout::{Item, Items, Layouts};
 use limits::{CompilationConfig, PARAMETERS_OF_A_SAFE_THUNK};
 use mir::{Function, Generics, PackedDeclaration, PackedFunction};
-use object::{Code, Contents, Declaration, Definition, Symbol};
+use object::{Code, Declaration, Symbol};
 use parallel::Cut;
 use specializer::{Instance, Library, Origins, Policy, Reason, Session, Written, causes};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tables::Slots;
+use unwind::Frame;
 use x64_backend::{Compiled, Refusal, Signature, Signatures};
 
 #[derive(Drop)]
@@ -53,9 +54,9 @@ pub struct Needs {
 pub enum Draft<'a> {
     Declaration(&'a PackedDeclaration),
     Unspecialized(&'a PackedFunction),
-    Private(Code),
+    Private(Code, Frame),
     /// With its header and its number of parameters.
-    Compiled(Code, PackedFunction, u32),
+    Compiled(Code, Frame, PackedFunction, u32),
     Declined(PackedFunction, Needs),
 }
 
@@ -75,7 +76,7 @@ pub fn complete<'a>(
     policy: Policy,
     pointees: &[(usize, Box<Bare>)],
     cut: Cut,
-) -> Result<Vec<(usize, Vec<Definition>)>, BuildError>
+) -> Result<Vec<(usize, Defined)>, BuildError>
     requires { cut.end ≤ length pointees.now }
     ensures { (count : ℕ) → HaveBelow count pointees.now → IfOk result (HaveBelow count) }
 {
@@ -83,9 +84,9 @@ pub fn complete<'a>(
     let mut completed = Vec::with_capacity(cut.end() - cut.start());
     for index in cut.start()..cut.end() {
         let (position, bare) = &pointees[index];
-        let code = bare.code.clone();
-        let definitions = emitter.with_entries(bare.id, &bare.declared, &bare.header, code)?;
-        completed.push((*position, definitions));
+        let (code, frame) = (bare.code.clone(), bare.frame.clone());
+        let defined = emitter.with_entries(bare.id, &bare.declared, &bare.header, code, frame)?;
+        completed.push((*position, defined));
     }
     Ok(completed)
 }
@@ -124,7 +125,7 @@ impl<'a> Emitter<'a> {
             return Err(BuildError::TypeTooLarge(declared.name().clone()));
         }
 
-        let mut definitions = Vec::new();
+        let mut defined = Defined::new();
         let (layouts, scratch) = (&self.layouts, &mut self.scratch);
         define_declaration(
             declared,
@@ -132,10 +133,10 @@ impl<'a> Emitter<'a> {
             &declaration,
             layouts,
             scratch,
-            &mut definitions,
+            &mut defined.definitions,
         )
         .map_err(|refusal| BuildError::refused(declared.name(), refusal))?;
-        Ok(Emitted::new(id, definitions, false))
+        Ok(Emitted::new(id, defined, false))
     }
 
     /// Says whether the instance is this thread's to compile.
@@ -200,24 +201,24 @@ impl<'a> Emitter<'a> {
             Name::new("_declare_copy"),
             Vec::new(),
         );
-        let mut definitions = Vec::new();
+        let mut defined = Defined::new();
         let id = codegen::define_copy(
             &declared,
             copy,
             &description.get(),
             &mut self.scratch,
-            &mut definitions,
+            &mut defined.definitions,
         )
         .map_err(|refusal| BuildError::refused(declared.name(), refusal))?;
 
-        let mut emitted = Emitted::new(id, definitions, false);
+        let mut emitted = Emitted::new(id, defined, false);
         emitted.is_declared = true;
         Ok(emitted)
     }
 
     /// The flat backend reads most code as it is. The rest goes back to MIR first.
     pub fn draft(&mut self, subject: &Subject, written: &mut Written<'_, '_>) -> Draft<'a> {
-        let Some(code) = self.flat.compile_code(written) else {
+        let Some((code, frame)) = self.flat.compile_framed(written) else {
             let function = written.pack();
             let needs = Needs {
                 shared_code: written.calls_shared(),
@@ -226,22 +227,23 @@ impl<'a> Emitter<'a> {
             return Draft::Declined(function, needs);
         };
         if subject.is_private {
-            return Draft::Private(code);
+            return Draft::Private(code, frame);
         }
         // A thunk needs only the function's header.
-        Draft::Compiled(code, written.header(), written.code().parameter_count)
+        Draft::Compiled(code, frame, written.header(), written.code().parameter_count)
     }
 
     pub fn emit(&mut self, subject: &Subject, draft: Draft<'a>) -> Result<Emitted, BuildError> {
         match draft {
             Draft::Declaration(it) => self.declaration(subject.id, &subject.declared, it),
             Draft::Unspecialized(original) => self.unspecialized(subject, original),
-            Draft::Private(code) => {
-                let own = Definition::new(subject.declared.clone(), Contents::Code(code));
-                Ok(Emitted::new(subject.id, vec![own], true))
+            Draft::Private(code, frame) => {
+                let mut defined = Defined::new();
+                defined.add_code(subject.declared.clone(), code, frame);
+                Ok(Emitted::new(subject.id, defined, true))
             }
-            Draft::Compiled(code, header, parameters) => {
-                self.emit_code(subject, code, header, parameters)
+            Draft::Compiled(code, frame, header, parameters) => {
+                self.emit_code(subject, code, frame, header, parameters)
             }
             Draft::Declined(function, needs) => {
                 if needs.shared_code {
@@ -298,13 +300,14 @@ impl<'a> Emitter<'a> {
         &mut self,
         subject: &Subject,
         code: Code,
+        frame: Frame,
         header: PackedFunction,
         parameters: u32,
     ) -> Result<Emitted, BuildError> {
         let (id, declared) = (subject.id, &subject.declared);
         if matches!(self.scope, Scope::Crate) || parameters > PARAMETERS_OF_A_SAFE_THUNK {
-            let definitions = self.with_entries(id, declared, &header, code)?;
-            return Ok(Emitted::new(id, definitions, true));
+            let defined = self.with_entries(id, declared, &header, code, frame)?;
+            return Ok(Emitted::new(id, defined, true));
         }
 
         // Its types have to be within the limits even if it never gets a thunk.
@@ -314,6 +317,7 @@ impl<'a> Emitter<'a> {
             declared: declared.clone(),
             header,
             code,
+            frame,
         }))
     }
 
@@ -323,15 +327,17 @@ impl<'a> Emitter<'a> {
         declared: &Declaration,
         header: &PackedFunction,
         code: Code,
-    ) -> Result<Vec<Definition>, BuildError> {
+        frame: Frame,
+    ) -> Result<Defined, BuildError> {
         let function = header.get();
         self.load(&function.generics, declared.name())?;
 
         let whole = Compiled {
             code,
             slots: Slots::new(),
+            frame,
         };
-        let mut definitions = Vec::new();
+        let mut defined = Defined::new();
         define_compiled(
             declared,
             id,
@@ -339,10 +345,10 @@ impl<'a> Emitter<'a> {
             &self.layouts,
             whole,
             &mut self.scratch,
-            &mut definitions,
+            &mut defined,
         )
         .map_err(|refusal| BuildError::refused(declared.name(), refusal))?;
-        Ok(definitions)
+        Ok(defined)
     }
 
     fn function(
@@ -363,11 +369,11 @@ impl<'a> Emitter<'a> {
             return Err(BuildError::TypeTooLarge(name.clone()));
         }
 
-        let mut definitions = Vec::new();
-        self.define(subject, packed, &by_id(&callees), needs, &mut definitions)
+        let mut defined = Defined::new();
+        self.define(subject, packed, &by_id(&callees), needs, &mut defined)
             .map_err(|refusal| BuildError::refused(name, refusal))?;
         let is_hot = function.generics.parameter_count == 0;
-        Ok(Emitted::new(subject.id, definitions, is_hot))
+        Ok(Emitted::new(subject.id, defined, is_hot))
     }
 
     /// The baseline generator takes shared code, and whatever the flat one declines.
@@ -377,7 +383,7 @@ impl<'a> Emitter<'a> {
         packed: &PackedFunction,
         signatures: &Signatures<'_>,
         needs: Needs,
-        out: &mut Vec<Definition>,
+        out: &mut Defined,
     ) -> Result<(), Refusal> {
         let (id, declared, function) = (subject.id, &subject.declared, packed.get());
         let is_offered = self.has_fuel && function.generics.parameter_count == 0;
@@ -506,7 +512,7 @@ fn define_in_one_pass(
     layouts: &Layouts<'_>,
     signatures: &Signatures<'_>,
     scratch: &mut Scratch,
-    out: &mut Vec<Definition>,
+    out: &mut Defined,
 ) -> Result<(), Refusal> {
     let function = packed.get();
     define_function(
