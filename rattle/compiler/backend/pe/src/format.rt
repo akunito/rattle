@@ -59,8 +59,8 @@ pub const HEAP_COMMIT: u64 = 0x1000;
 /// "Optional Header Data Directories (Image Only)": the table has 16 entries.
 pub const DIRECTORY_COUNT: u32 = 16;
 
-/// The indices of the directories that this writer fills: the import table, the base relocation table, the debug
-/// directory and the IAT.
+/// The indices of the directories that this writer fills: the import table, the exception table, the base
+/// relocation table, the debug directory and the IAT.
 pub const DIRECTORY_IMPORT: usize = 1;
 pub const DIRECTORY_EXCEPTION: usize = 3;
 pub const DIRECTORY_RELOCATION: usize = 5;
