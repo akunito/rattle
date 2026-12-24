@@ -183,6 +183,18 @@ cc_binary(name = "image", srcs = ["main.c"], deps = [":exports"])
 rattle_join(name = "app", crate = ":parser", image = ":image")
 ```
 
+`rattle_shared_library(name = "libparser.so", crate = ":parser")` is all three for a shared object with no C of its own.
+
+`rattle_static_library(name = "parser_c", crate = ":parser")` makes `libparser_c.a`, which any linker for x86-64 Linux takes like C's own, with no image and no join. By hand, that is `rattle archive --unproved --output libparser_c.a OBJECT...`. It has all the Rattle code, as one object. These points are the archive's own:
+
+- It lacks the crate's foreign code, so link the crate's `cc_deps` and libc beside it.
+- An executable or a shared object can hold only one, and only one that calls an export, unless it is linked with `--whole-archive` or `--undefined`.
+- As the library starts, it makes its own data writable with `mprotect`, which has to be allowed. Pages have 4 KiB.
+- The file holds the program's zeros, so a large `static` makes it large.
+- A debugger or a profiler finds none of the names in the Rattle code.
+
+For both kinds, and for an image that is joined by hand:
+
 - Run or load the joined file, and not the image. An executable that isn't joined dies before its `main`.
 - An image holds one library, which exports the functions of all its crates.
 - Only a crate with `main` gets the default allocator, so a library that uses `std` marks a `#[global_allocator]`.
