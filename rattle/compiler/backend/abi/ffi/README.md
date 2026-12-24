@@ -22,7 +22,7 @@ A function is `unsafe` unless it is marked `safe`. It takes and returns:
 
 The check of this list is tested, and no spec states it.
 
-A block of `"C"`, `"system"` or `"win64"` may have one `#[link(name = "library")]`, with `kind = "dylib"` or `"raw-dylib"` or no `kind`, so that a file which `rustc` builds too needs no second version. Rattle checks its form and does not use the library's name: the link finds a function by the function's own name, in the `--image` or, for Windows, in [the closed list](../../windows/src/known_imports.rt), which has the DLL of each. So a wrong library's name is not an error here. Any other `link` is refused, like one with `kind = "static"`.
+A block of `"win64"`, or of `"system"` in a build for Windows, may have one `#[link(name = "kernel32")]`, with `kind = "dylib"` or `"raw-dylib"` or no `kind`, so that a file which `rustc` builds too needs no second version. The compiler checks the name against [the closed list](foreign/src/windows/known_imports.rt), which has the DLL of each function that a program may import: a library or a function that is not there, and a function of another library, are errors. A `link` on any other block is refused too, since our link finds those functions by name in the `--image`, whatever library they came from. So is one that asks for more, like `kind = "static"`.
 
 Rattle masks a `bool` that comes from foreign code, but not an enum. If the other side leaves stray high bits in one, the import's or callback's result is invalid, and an import's axiom is false. For two values, use a `bool`, or `repr(u32)`, on both sides.
 

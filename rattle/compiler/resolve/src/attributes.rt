@@ -260,17 +260,15 @@ pub(crate) fn string<'s>(attributes: Attributes<'s>, name: &str) -> Outcome<Opti
     Err((attribute.name().span(), Error::MalformedAttribute))
 }
 
-/// `#[link(name = "library")]`, which may add `kind = "dylib"` or `"raw-dylib"`. It tells `rustc`
-/// where a function is. Rattle's own link finds each function by its name, in the image or in the
-/// closed list for Windows, so it needs no library's name. Any other `link` asks for what that link
-/// doesn't do.
-pub(crate) fn check_link(attribute: Attribute<'_>) -> Outcome<()> {
+/// The library that `#[link(name = "library")]` names. It may add `kind = "dylib"` or `"raw-dylib"`,
+/// which both mean a DLL. Any other `link` asks for what Rattle's link doesn't do.
+pub(crate) fn linked_library<'s>(attribute: Attribute<'s>) -> Outcome<&'s str> {
     let span = attribute.name().span();
     if attribute.value().is_some() {
         return Err((span, Error::MalformedAttribute));
     }
 
-    let (mut has_name, mut has_kind) = (false, false);
+    let (mut library, mut has_kind) = (None, false);
     for index in 0..attribute.arguments().len() {
         let ExprKind::Assign {
             op: None,
@@ -281,19 +279,15 @@ pub(crate) fn check_link(attribute: Attribute<'_>) -> Outcome<()> {
             return Err((span, Error::MalformedAttribute));
         };
         let text = string_in(value).ok_or((span, Error::MalformedAttribute))?;
-        if is_word(place, "name") && !has_name && !text.is_empty() {
-            has_name = true;
+        if is_word(place, "name") && library.is_none() {
+            library = Some(text);
         } else if is_word(place, "kind") && !has_kind && matches!(text, "dylib" | "raw-dylib") {
             has_kind = true;
         } else {
             return Err((span, Error::Unsupported(Feature::Link)));
         }
     }
-    if has_name {
-        Ok(())
-    } else {
-        Err((span, Error::MalformedAttribute))
-    }
+    library.ok_or((span, Error::MalformedAttribute))
 }
 
 pub(crate) fn string_in(value: Expr<'_>) -> Option<&str> {

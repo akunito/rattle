@@ -32,7 +32,7 @@ filegroup(
     name = "windows_imports",
     srcs = [
         "check/windows_imports.py",
-        "src/known_imports.rt",
+        "//compiler/backend/abi/ffi/foreign:src/windows/known_imports.rt",
     ],
     visibility = ["//tests/unproved:__pkg__", "//tests/windows:__pkg__"],
 )
