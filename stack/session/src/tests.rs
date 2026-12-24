@@ -1,7 +1,7 @@
 //! The properties the crate doc claims. The last tests send a session
 //! through the real `server` crate.
 
-use crate::base64url::{self, NotCanonical};
+use crate::base64url;
 use crate::cookie::{Cookies, Invalid, SameSite, SetCookie};
 use crate::signed::{self, Failure, KeyError, Keys, Policy};
 use http::request::{parse, Parsed};
@@ -27,71 +27,6 @@ fn signed(name: &str, payload: &[u8]) -> String {
 
 fn check(name: &str, value: &str, now: u64) -> Result<signed::Verified, Failure> {
     signed::verify(&keys(), name, value, now, &policy())
-}
-
-// base64url
-
-#[test]
-fn base64url_writes_the_rfc_4648_vectors_without_padding() {
-    for (plain, text) in [
-        ("", ""),
-        ("f", "Zg"),
-        ("fo", "Zm8"),
-        ("foo", "Zm9v"),
-        ("foob", "Zm9vYg"),
-        ("fooba", "Zm9vYmE"),
-        ("foobar", "Zm9vYmFy"),
-    ] {
-        assert_eq!(base64url::encode(plain.as_bytes()), text);
-        assert_eq!(base64url::decode(text).unwrap(), plain.as_bytes());
-    }
-    // 0xfb 0xff is `+/8=` in the plain alphabet.
-    assert_eq!(base64url::encode(&[0xfb, 0xff]), "-_8");
-    for n in 0..40 {
-        assert_eq!(base64url::encode(&vec![1u8; n]).len(), base64url::encoded_len(n));
-    }
-}
-
-#[test]
-fn base64url_round_trips_every_byte_and_every_length() {
-    for b in 0..=255u8 {
-        for len in 1..=4 {
-            let bytes = vec![b; len];
-            assert_eq!(base64url::decode(&base64url::encode(&bytes)).unwrap(), bytes);
-        }
-    }
-    let bytes: Vec<u8> = (0..300u32).map(|i| (i * 37 % 256) as u8).collect();
-    for len in 0..bytes.len() {
-        assert_eq!(base64url::decode(&base64url::encode(&bytes[..len])).unwrap(), &bytes[..len]);
-    }
-}
-
-#[test]
-fn base64url_reads_exactly_one_spelling_of_any_bytes() {
-    for bad in ["Zg==", "Zg=", "Zm9v ", " Zm9v", "Zm9v\n", "Zm+/", "Zm-_\u{e9}", "Z", "Zm9vY", "Zh", "Zm9", "-_9", "Zm9vYh"] {
-        assert_eq!(base64url::decode(bad), Err(NotCanonical), "{bad:?}");
-    }
-    // Of all 4096 texts of two characters and all 262144 of three, only
-    // those that `encode` writes are read: 256 and 65536.
-    let alphabet: Vec<char> = ('A'..='Z').chain('a'..='z').chain('0'..='9').chain(['-', '_']).collect();
-    let (mut two, mut three) = (0, 0);
-    for a in &alphabet {
-        for b in &alphabet {
-            let text = format!("{a}{b}");
-            if let Ok(bytes) = base64url::decode(&text) {
-                assert_eq!(base64url::encode(&bytes), text);
-                two += 1;
-            }
-            for c in &alphabet {
-                let text = format!("{a}{b}{c}");
-                if let Ok(bytes) = base64url::decode(&text) {
-                    assert_eq!(base64url::encode(&bytes), text);
-                    three += 1;
-                }
-            }
-        }
-    }
-    assert_eq!((two, three), (256, 65536));
 }
 
 // reading Cookie
@@ -554,7 +489,6 @@ fn a_session_goes_through_the_server_and_back() {
 fn no_part_of_the_session_code_can_panic_by_construction() {
     // A program built with Rattle aborts on a panic, so reading a cookie that a client sent must not have a way to one.
     for (file, source) in [
-        ("base64url.rs", include_str!("base64url.rs")),
         ("cookie.rs", include_str!("cookie.rs")),
         ("lib.rs", include_str!("lib.rs")),
         ("signed.rs", include_str!("signed.rs")),

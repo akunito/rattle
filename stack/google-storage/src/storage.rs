@@ -52,7 +52,7 @@ impl Bucket {
     /// address of another machine is refused, since the token would cross the network for all to read.
     pub fn at(address: &str, name: &str, tokens: Arc<Tokens>, options: Options) -> Result<Bucket, Error> {
         let url = Url::parse(address).map_err(|_| Error::BadName("the address is not a URL"))?;
-        if !safe(&url) {
+        if !url.is_private() {
             return Err(Error::BadName("a token goes out over https only"));
         }
         if url.target != "/" {
@@ -149,11 +149,6 @@ impl Bucket {
         }
         Err(Error::TokenRefused)
     }
-}
-
-/// Whether a secret can go there: over TLS, or without leaving this machine.
-pub(crate) fn safe(url: &Url) -> bool {
-    url.secure || url.host == "localhost" || url.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// The name as one part of a path or a query, so that a `/`, a `..` or a `&` in it stays a part of the name.
