@@ -105,8 +105,7 @@ impl Exporter {
     /// Starts the thread that sends the metrics of `registry` and the lines that `copy` collects.
     pub fn start(settings: Settings, registry: &Registry) -> Result<Exporter, Error> {
         let url = Url::parse(&settings.address).map_err(|_| Error::BadAddress("the address is not a URL"))?;
-        let here = url.host == "localhost" || url.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
-        if !url.secure && !here {
+        if !url.is_private() {
             return Err(Error::BadAddress("plain http is for a collector on this machine only"));
         }
         if url.secure && settings.roots.is_none() {

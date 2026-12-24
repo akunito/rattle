@@ -110,7 +110,7 @@
 //!                            check the modules at DIR, and write what they show into FILE (docs/tooling.md)
 //! antt init --project-notes [DIR]
 //!                            write the project notes (TODO.yaml, MISTAKES.yaml and the rest) that the Git repository holding DIR,
-//!                            or the working directory, lacks at its root; no other command writes them
+//!                            or the working directory, lacks at its root, as `antt check` of a project does
 //! antt print --json FILE.oantt…|FILE.iantt…|DIR…
 //!                            modules' checked files, out of the cache, as JSON: one line for each file, or for each part of an interface (docs/tooling.md); it takes -j
 //! antt help                  this text, with the native extensions this build offers listed
@@ -1932,6 +1932,7 @@ fn run_project(
             return Err(ExitCode::from(2));
         }
     };
+    let outside_before = project.outside_dependencies();
     say_unread_keys(&project);
     // (first remove temporaries left in the cache by interrupted checks)
     if let Some(cache) = &opts.cache {
@@ -1980,8 +1981,9 @@ fn run_project(
             });
             tell_where_names_are(|| Some(project.clone()), stack, modules);
             // (a library that is checked by its own folder is held in full, whoever wrote it)
-            for lib in project.outside_dependencies() {
-                if only != Some(lib) {
+            let outside_after = project.outside_dependencies();
+            for lib in outside_before {
+                if only != Some(lib) && outside_after.contains(&lib) {
                     (checked.session).count_by_use(&project.libraries[lib].name);
                 }
             }
@@ -2073,6 +2075,20 @@ fn is_a_record(at: &str) -> std::io::Result<bool> {
 
 /// `antt interface DIR FILE`: checks the modules at DIR, and writes what they show into FILE ([`antt_elab::interface`]).
 fn interface(dir: &str, to: &str, opts: CheckOptions, jobs: &Jobs) -> ExitCode {
+    // (else the check would run for nothing, and leave a record in the working folder or beside the folder. A link
+    // to a folder is replaced, not written through.)
+    if to.is_empty() {
+        say(format_args!(
+            "antt: FILE is empty, so no interface is written. Choose a name like `lib.iantt`."
+        ));
+        return ExitCode::from(CALLED_INCORRECTLY);
+    }
+    if to.ends_with('/') || std::fs::symlink_metadata(to).is_ok_and(|it| it.is_dir()) {
+        say(format_args!(
+            "antt: {to} names a folder, so no interface is written there. Choose a name like `lib.iantt`."
+        ));
+        return ExitCode::from(CALLED_INCORRECTLY);
+    }
     // (a file system may ignore case)
     let name = to.to_ascii_lowercase();
     if name.ends_with(".antt") || name.ends_with("antt-project.json") {
@@ -6473,6 +6489,8 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
             Err(code) => return code,
         };
         if let Some((pf, only)) = project_file {
+            // the notes a project keeps (TODO.yaml, MISTAKES.yaml and the rest), each written once if missing
+            project_yaml::ensure_for(&pf);
             if timings {
                 say(format_args!(
                     "antt: `check --timings` is not available for a project"

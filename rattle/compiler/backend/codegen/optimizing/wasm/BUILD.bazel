@@ -1,0 +1,22 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "mid_wasm",
+    proves_on_build = False,
+    const_eval = True,
+    logic = "//compiler:backend_logic",
+    deps = [
+        "//compiler/backend/codegen/common/graph:o3_graph",
+        "//compiler/backend/codegen/optimizing/ir/ids",
+        "//compiler/backend/codegen/optimizing/ir/mid",
+        "//compiler/backend/codegen/optimizing/ir/mid_flow",
+        "//compiler/backend/codegen/optimizing/ir/mid_func",
+        "//compiler/backend/codegen/optimizing/support",
+        "//compiler/backend/object",
+        "//compiler/backend/x86/machine",
+        "//library/std",
+    ],
+)

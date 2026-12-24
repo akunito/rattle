@@ -30,6 +30,7 @@ mod docs;
 mod erase;
 mod fragment;
 mod matcher;
+mod older_text;
 mod print;
 mod program;
 mod rs_text;
