@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -82,6 +83,10 @@ class Tree(unittest.TestCase):
         for folder in {it.split(":")[0] for it in seen} | set(libraries):
             self.assertTrue(K.counts(f"rattle/{folder}/src/lib.rt"), folder)
 
+    def test_a_workflow_reads_both_names(self):
+        said = subprocess.run([sys.executable, "-B", K.__file__], check=True, capture_output=True, text=True).stdout
+        self.assertRegex(said, r"^key=compiler-Linux-([0-9a-f]{64})\ntrial=trial-compiler-\1\n$")
+
 
 class Workflows(unittest.TestCase):
     def test_a_push_starts_the_build_for_exactly_the_sources(self):
@@ -98,12 +103,40 @@ class Workflows(unittest.TestCase):
                      and "path: rattle/build/rattle\n" in it]
             for step in steps:
                 users.append(path.name)
-                self.assertRegex(step, r"\n          key: \$\{\{ steps\.sources\.outputs\.key \}\}\n", path.name)
-                self.assertNotRegex(step, r"restore-keys: (?!compiler-Linux-\n)", path.name)
+                key = re.search(r"\n          key: \$\{\{ (?:steps\.sources|needs\.compiler)\.outputs(\.key|\[inputs\.name\]) \}\}\n", step)
+                self.assertIsNotNone(key, path.name)
+                # Only last-compiler.yml builds for a commit that may not be on main, under the name its caller says.
+                if key[1] != ".key":
+                    self.assertIn("actions/cache/save", step)
+                    self.assertEqual(path.name, "last-compiler.yml")
+                self.assertNotRegex(step, r"restore-keys: (?!compiler-Linux-\n|\|\n            \$\{\{ steps\.sources\.outputs"
+                                          r"\.trial \}\}\n            compiler-Linux-\n)", path.name)
             if steps:
                 self.assertRegex(text, r"\n        id: sources\n(?:        if: .*\n)?        run: python3 -B "
-                                       r"\.github/scripts/compiler_key\.py >> \"\$GITHUB_OUTPUT\"\n", path.name)
-        self.assertLessEqual({"bootstrap.yml", "crypto-proofs.yml", "rattle-programs.yml"}, set(users))
+                                       r"(own/)?\.github/scripts/compiler_key\.py( \.)? >> \"\$GITHUB_OUTPUT\"\n", path.name)
+        self.assertLessEqual({"bootstrap.yml", "crypto-proofs.yml", "last-compiler.yml", "rattle-programs.yml"}, set(users))
+
+    def test_main_keeps_its_own_compiler_and_no_trial(self):
+        """A compiler of a commit that is not on main, under main's name, would be taken for main's."""
+        names = {path.name: found[1] for path in WORKFLOWS.glob("*.yml")
+                 if (found := re.search(r"uses: \./\.github/workflows/last-compiler\.yml\n(?:    .*\n)*?      name: (\w+)\n",
+                                        path.read_text()))}
+        self.assertEqual(names, {"bootstrap.yml": "key", "prove-crates.yml": "trial"})
+        self.assertFalse(K.TRIAL.startswith(K.PREFIX))
+
+    def test_the_programs_run_only_with_the_compiler_of_these_sources(self):
+        """An older compiler made the job red for programs that need a newer one, whatever the change was."""
+        text = (WORKFLOWS / "rattle-programs.yml").read_text()
+        self.assertNotIn("restore-keys", text)
+        self.assertIn("    needs: [ready, compiler]\n    if: needs.compiler.outputs.found == 'true'\n", text)
+        self.assertIn("      key: ${{ steps.sources.outputs.key }}\n", text)
+        step = text[text.index("- name: Name the compiler that is missing\n"):]
+        script = re.search(r"        run: \|\n((?:          .*\n)+)", step)[1]
+        for event, code, word in (("pull_request", 0, "notice"), ("workflow_dispatch", 1, "error"), ("schedule", 1, "error")):
+            out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True,
+                                 env=dict(os.environ, EVENT=event, KEY="compiler-Linux-1", GITHUB_STEP_SUMMARY=os.devnull))
+            self.assertEqual((out.returncode, out.stdout[:len(word) + 4]), (code, f"::{word}::"), event)
+            self.assertIn("(compiler-Linux-1) is not in the cache", out.stdout)
 
 
 if __name__ == "__main__":

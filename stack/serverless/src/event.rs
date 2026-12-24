@@ -116,9 +116,9 @@ fn answer_value(answer: &client::Response) -> Value {
     };
     Value::Object(vec![
         ("statusCode".into(), Value::Number(answer.status.into())),
-        ("headers".into(), Value::Object(headers)),
+        ("headers".into(), Value::Object(headers.into())),
         ("cookies".into(), Value::Array(cookies)),
         ("body".into(), Value::String(body)),
         ("isBase64Encoded".into(), Value::Bool(encoded)),
-    ])
+    ].into())
 }

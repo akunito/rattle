@@ -45,6 +45,7 @@ let back: Pin = json::from_str(&text)?;
 | A number beyond ±(2^53 - 1) written with a point or an exponent is not read as an integer | It is an `f64`, and 2^53 + 1 as an `f64` is 2^53 |
 | A program in another language may round an integer beyond ±(2^53 - 1), as JavaScript's `JSON.parse` does | Send it a `String` instead |
 | An enum is its variant's name, spelled exactly | `"park"` is not `Park` |
+| A raw identifier is written and read without `r#` | `r#` is how Rust spells a keyword as a name; the name of `r#type` is `type` |
 
 For a type declared somewhere else, `json::wire_struct!(Ty { fields })` and `json::wire_enum!(Ty { variants })` add the same JSON form to it.
 

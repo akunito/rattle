@@ -110,7 +110,7 @@
 //!                            check the modules at DIR, and write what they show into FILE (docs/tooling.md)
 //! antt init --project-notes [DIR]
 //!                            write the project notes (TODO.yaml, MISTAKES.yaml and the rest) that the Git repository holding DIR,
-//!                            or the working directory, lacks at its root; no other command writes them
+//!                            or the working directory, lacks at its root, as `antt check` of a project does
 //! antt print --json FILE.oantt…|FILE.iantt…|DIR…
 //!                            modules' checked files, out of the cache, as JSON: one line for each file, or for each part of an interface (docs/tooling.md); it takes -j
 //! antt help                  this text, with the native extensions this build offers listed
@@ -1932,6 +1932,7 @@ fn run_project(
             return Err(ExitCode::from(2));
         }
     };
+    let outside_before = project.outside_dependencies();
     say_unread_keys(&project);
     // (first remove temporaries left in the cache by interrupted checks)
     if let Some(cache) = &opts.cache {
@@ -1980,8 +1981,9 @@ fn run_project(
             });
             tell_where_names_are(|| Some(project.clone()), stack, modules);
             // (a library that is checked by its own folder is held in full, whoever wrote it)
-            for lib in project.outside_dependencies() {
-                if only != Some(lib) {
+            let outside_after = project.outside_dependencies();
+            for lib in outside_before {
+                if only != Some(lib) && outside_after.contains(&lib) {
                     (checked.session).count_by_use(&project.libraries[lib].name);
                 }
             }
@@ -4969,19 +4971,20 @@ fn info(
         ExitCode::from(2)
     };
     let stretch = a_stretch(spec);
-    // (the colon of a drive letter, as in `C:\dir\f.antt`, is part of the file)
+    // (a colon in a folder name before `/`, or of a drive letter as in `C:\dir\f.antt`, is part of the file)
     let from = stretch.map_or(spec, |(from, _)| from);
-    let (drive, named) = from.split_at(drive_len(from));
+    let prefix_len = from.rfind('/').map_or_else(|| drive_len(from), |i| i + 1);
+    let (prefix, named) = from.split_at(prefix_len);
     let mut parts = named.rsplitn(3, ':');
     let (col, line, file) = match (parts.next(), parts.next(), parts.next()) {
         (Some(c), Some(l), Some(f)) => match (l.parse::<usize>(), c.parse::<usize>()) {
-            (Ok(l), Ok(c)) => (c, l, format!("{drive}{f}")),
+            (Ok(l), Ok(c)) => (c, l, format!("{prefix}{f}")),
             _ => return malformed(),
         },
         // (no colon: a file)
         (Some(f), None, None) if stretch.is_none() => {
             return info_of_file(
-                &format!("{drive}{f}"),
+                &format!("{prefix}{f}"),
                 json,
                 no_cache,
                 step_limit,
@@ -6487,6 +6490,8 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
             Err(code) => return code,
         };
         if let Some((pf, only)) = project_file {
+            // the notes a project keeps (TODO.yaml, MISTAKES.yaml and the rest), each written once if missing
+            project_yaml::ensure_for(&pf);
             if timings {
                 say(format_args!(
                     "antt: `check --timings` is not available for a project"

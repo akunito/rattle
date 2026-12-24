@@ -31,6 +31,10 @@ pub struct Out {
     bytes: Vec<u8>,
     /// the shared values written so far, each with its number: by address and type, since empty lists of several types may lie at one address
     shared: Map<(usize, std::any::TypeId), u64>,
+    /// one holder of each shared value, kept until the writing is done: a value
+    /// written from a temporary would otherwise be freed, and a different value
+    /// of the same type could take its address and be read as the first
+    kept: Vec<Box<dyn std::any::Any>>,
     /// shared texts go by what they say, so that the bytes do not show which holders happened to share one
     texts: TextMap<Arc<str>, usize>,
     depth: u32,
@@ -101,12 +105,14 @@ impl Out {
     fn shared<T: ?Sized + 'static>(
         &mut self,
         address: usize,
+        keep: Box<dyn std::any::Any>,
         put: impl FnOnce(&mut Out) -> Option<()>,
     ) -> Option<()> {
         let address = (address, std::any::TypeId::of::<T>());
         if let Some(&number) = self.shared.get(&address) {
             return number.put(self);
         }
+        self.kept.push(keep);
         0u64.put(self)?;
         put(self)?;
         self.shared.insert(address, self.shared.len() as u64 + 1);
@@ -242,7 +248,7 @@ impl Wire for Arc<str> {
     fn put(&self, to: &mut Out) -> Option<()> {
         let address = Arc::as_ptr(self).cast::<u8>().addr();
         let first = *to.texts.entry(Arc::clone(self)).or_insert(address);
-        to.shared::<str>(first, |to| to.text(self))
+        to.shared::<str>(first, Box::new(Arc::clone(self)), |to| to.text(self))
     }
 
     fn take(from: &mut In<'_>) -> Option<Arc<str>> {
@@ -262,7 +268,11 @@ impl Wire for antt_bytes::reads::ReadKind {
 
 impl<T: Wire + 'static> Wire for Arc<[T]> {
     fn put(&self, to: &mut Out) -> Option<()> {
-        to.shared::<[T]>(Arc::as_ptr(self).cast::<u8>().addr(), |to| to.list(self))
+        to.shared::<[T]>(
+            Arc::as_ptr(self).cast::<u8>().addr(),
+            Box::new(Arc::clone(self)),
+            |to| to.list(self),
+        )
     }
 
     fn take(from: &mut In<'_>) -> Option<Arc<[T]>> {
@@ -272,7 +282,7 @@ impl<T: Wire + 'static> Wire for Arc<[T]> {
 
 impl<T: Wire + 'static> Wire for Arc<T> {
     fn put(&self, to: &mut Out) -> Option<()> {
-        to.shared::<T>(Arc::as_ptr(self).addr(), |to| {
+        to.shared::<T>(Arc::as_ptr(self).addr(), Box::new(Arc::clone(self)), |to| {
             to.one_deeper(|to| T::put(self, to))
         })
     }
@@ -544,5 +554,26 @@ mod tests {
         assert!(value_of::<u64>(&two_pow_64).is_none());
         let u64_max = [0xffu8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
         assert_eq!(value_of::<u64>(&u64_max), Some(u64::MAX));
+    }
+
+    #[test]
+    fn a_freed_temporary_does_not_alias_the_next_shared_value() {
+        // Each temporary is dropped as soon as it is written. The second may
+        // land at the first one's address; it must still be written in full.
+        struct TwoTemporaries;
+        impl Wire for TwoTemporaries {
+            fn put(&self, to: &mut Out) -> Option<()> {
+                Arc::<[u64]>::from([111; 4]).put(to)?;
+                Arc::<[u64]>::from([222; 4]).put(to)
+            }
+            fn take(from: &mut In<'_>) -> Option<Self> {
+                let _ = <(Arc<[u64]>, Arc<[u64]>)>::take(from)?;
+                Some(TwoTemporaries)
+            }
+        }
+        let bytes = bytes_of(&TwoTemporaries).expect("carried");
+        let (first, second): (Arc<[u64]>, Arc<[u64]>) = value_of(&bytes).expect("read back");
+        assert_eq!(&*first, [111; 4]);
+        assert_eq!(&*second, [222; 4]);
     }
 }
