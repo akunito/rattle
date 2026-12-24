@@ -113,6 +113,11 @@ jobs:
         working-directory: rattle
         run: |
           set -euo pipefail
+          # The linker takes only files with its own compiler's hash, which that compiler writes in each file's first line.
+          hash=$RUNNER_TEMP/core.interface
+          build/rattle interface --library-crates core --crate-name core --output "$hash" library/core/src/lib.rt
+          mkdir -p build/compiler/cli/source-hash/src
+          head -n 1 "$hash" | cut -d ' ' -f 2 | tr -d '\n' | compiler/cli/source-hash/quote.sh > build/compiler/cli/source-hash/src/lib.rt
           source bootstrap/steps.sh
           mkdir -p "$RUNNER_TEMP/linker"
           compile "$PWD/build/rattle" "$RUNNER_TEMP/linker" compiler/cli/link_windows
