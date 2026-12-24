@@ -292,7 +292,8 @@ fn each_module_has_one_file() {
         (vec![("src/lib.rs", "/* /* */")], "a comment has no end"),
         (vec![("src/lib.rs", "#[path = \"b.rs\"] mod a;")], "module a: no src/b.rs"),
     ] {
-        let error = read(&files).err().unwrap_or_default();
+        // The message writes a path as the system does.
+        let error = read(&files).err().unwrap_or_default().replace('\\', "/");
         assert!(error.contains(reason), "{error}");
     }
 }

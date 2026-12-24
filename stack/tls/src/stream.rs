@@ -15,8 +15,7 @@
 //!   `close` waits as long as the deadline of the stream allows: with `None`, as long as the socket does.) Nothing
 //!   waits for the peer's `close_notify` (section 6.1 allows that).
 //! - **A deadline reaches the socket.** With `Some(deadline)`, every read and write on the socket is given a
-//!   timeout of what is left before it (a write of at most 64 KiB at a time, since the timeout of a socket counts
-//!   each wait and not the whole call on some systems), and the call fails with `ErrorKind::TimedOut` once it has
+//!   timeout of what is left before it, and the call fails with `ErrorKind::TimedOut` once it has
 //!   passed. A caller that wants each read to wait at most some time sets a new deadline before the read
 //!   (`set_deadline`). With `None` the stream does not touch the timeouts of the socket at all.
 //! - **A failure stays a failure.** After a handshake or channel error every call gives the same error again;
@@ -27,7 +26,8 @@
 //!   the structured error does not travel inside it.)
 //! - **Nothing is lost on a timeout.** Bytes that the state machine wants to send are kept until the socket has
 //!   taken them, so a write that timed out does not leave a hole in the stream; bytes that came in and are not yet
-//!   handled are kept as well.
+//!   handled are kept as well. On Windows nobody knows how much of such a write was sent: with a new deadline
+//!   every later call that has something to send is a `BrokenPipe` ([`crate::outbox`]).
 //!
 //! Nothing here branches on a secret; it handles lengths and statuses. The input is a stranger's: one buffer
 //! of 16 KiB is read at a time, and what the state machine does not take yet (its read queue is full) waits in
@@ -44,9 +44,8 @@ use std::time::{Duration, Instant};
 
 use crate::client::{ClientConfig, ClientConnection, StartError, Status};
 use crate::connection::{Failed, Random, SystemRandom};
+use crate::outbox::{Outbox, TIMED_OUT_WRITE_SENT_NOTHING};
 
-/// The most bytes given to the socket in one `write`.
-const WRITE_SLICE: usize = 64 * 1024;
 /// The bytes read from the socket at a time.
 const READ_SIZE: usize = 16 * 1024;
 /// The most that dropping a stream waits for the socket to take its `close_notify`.
@@ -145,6 +144,24 @@ fn io_error(error: Error) -> io::Error {
     io::Error::new(kind, error)
 }
 
+/// What is left before `deadline`, or `TimedOut`.
+fn left(deadline: Option<Instant>) -> io::Result<Option<Duration>> {
+    match deadline {
+        None => Ok(None),
+        Some(deadline) => {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() { Err(io::ErrorKind::TimedOut.into()) } else { Ok(Some(left)) }
+        }
+    }
+}
+
+fn arm_write(socket: &impl Timeouts, deadline: Option<Instant>) -> io::Result<()> {
+    match left(deadline)? {
+        Some(left) => socket.set_write_timeout(Some(left)),
+        None => Ok(()),
+    }
+}
+
 /// A TLS 1.3 client connection over `S` (see the module doc).
 pub struct TlsStream<S: Read + Write + Timeouts> {
     inner: S,
@@ -152,9 +169,7 @@ pub struct TlsStream<S: Read + Write + Timeouts> {
     deadline: Option<Instant>,
     /// Bytes from the socket that the connection has not taken yet.
     pending: Vec<u8>,
-    /// Bytes for the socket that it has not taken yet, from `sent` on.
-    outbox: Vec<u8>,
-    sent: usize,
+    outbox: Outbox,
     failed: Option<Failed>,
     /// The last failure or truncation that a call gave.
     error: Option<Error>,
@@ -182,8 +197,7 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
             conn,
             deadline,
             pending: Vec::new(),
-            outbox: Vec::new(),
-            sent: 0,
+            outbox: Outbox::new(TIMED_OUT_WRITE_SENT_NOTHING),
             failed: None,
             error: None,
             closed: false,
@@ -250,7 +264,7 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
         self.closed = true;
         self.conn.close();
         self.flush_output()?;
-        self.arm_write()?;
+        arm_write(&self.inner, self.deadline)?;
         self.inner.flush()
     }
 
@@ -272,49 +286,17 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
         self.failure(failed)
     }
 
-    fn left(&self) -> io::Result<Option<Duration>> {
-        match self.deadline {
-            None => Ok(None),
-            Some(deadline) => {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() { Err(io::ErrorKind::TimedOut.into()) } else { Ok(Some(left)) }
-            }
-        }
-    }
-
     fn arm_read(&self) -> io::Result<()> {
-        match self.left()? {
+        match left(self.deadline)? {
             Some(left) => self.inner.set_read_timeout(Some(left)),
-            None => Ok(()),
-        }
-    }
-
-    fn arm_write(&self) -> io::Result<()> {
-        match self.left()? {
-            Some(left) => self.inner.set_write_timeout(Some(left)),
             None => Ok(()),
         }
     }
 
     /// Gives the socket what the connection has to send.
     fn flush_output(&mut self) -> io::Result<()> {
-        let more = self.conn.output();
-        if self.sent == self.outbox.len() {
-            self.outbox.clear();
-            self.sent = 0;
-        }
-        self.outbox.extend_from_slice(&more);
-        while self.sent < self.outbox.len() {
-            self.arm_write()?;
-            let end = self.outbox.len().min(self.sent + WRITE_SLICE);
-            match self.inner.write(&self.outbox[self.sent..end]) {
-                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(n) => self.sent += n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(())
+        let deadline = self.deadline;
+        self.outbox.send(&self.conn.output(), &mut self.inner, |inner| arm_write(inner, deadline))
     }
 
     /// Hands what is in `pending` to the connection, as far as it takes it.
@@ -406,7 +388,7 @@ impl<S: Read + Write + Timeouts> Write for TlsStream<S> {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the TLS stream was closed"));
         }
         // A deadline that has passed refuses the data before the connection takes it.
-        self.left()?;
+        left(self.deadline)?;
         self.flush_output()?;
         let n = match self.conn.write(buf) {
             Ok(0) => return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the TLS connection takes no more data")),
@@ -421,7 +403,7 @@ impl<S: Read + Write + Timeouts> Write for TlsStream<S> {
 
     fn flush(&mut self) -> io::Result<()> {
         self.flush_output()?;
-        self.arm_write()?;
+        arm_write(&self.inner, self.deadline)?;
         self.inner.flush()
     }
 }

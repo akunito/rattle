@@ -26,7 +26,9 @@
 //!   before it has sent any data has not made a connection: `accept` says `UnexpectedEof`.
 //! * A timeout, from the socket's read or write timeout, is passed on as it is (`TimedOut` or `WouldBlock`), and
 //!   nothing is lost: the stream keeps the half record that it has read and the bytes that the socket did not take,
-//!   and goes on when the call is made again. So the server's own timeouts and ticks work on it unchanged.
+//!   and goes on when the call is made again. So the server's own timeouts and ticks work on it unchanged. (On
+//!   Windows nobody knows how much of a write that timed out was sent: every later call that has something to send
+//!   is a `BrokenPipe`, and the connection ends. [`tls::outbox`])
 //! * `write` takes what the connection takes (at most 2^16 bytes at a time) and says how many; the records are
 //!   written before it returns, unless the socket times out first, then they are written by the next call or by
 //!   `flush`.
@@ -65,6 +67,7 @@ use http::response::Wire;
 use http::router::Router;
 use server::{Handler, Server, Transport};
 use tls::connection::{EcdsaP256, Failed, Limits, ServerConfig, ServerConnection, Status, SystemRandom};
+use tls::outbox::{Outbox, TIMED_OUT_WRITE_SENT_NOTHING};
 use tls::pem::{self, PemError};
 
 /// The largest PEM file that `from_pem_files` reads.
@@ -170,7 +173,7 @@ impl Transport for Tls {
 
     fn accept(&self, socket: &Arc<TcpStream>, deadline: Instant) -> io::Result<TlsStream> {
         let connection = ServerConnection::new(Arc::clone(&self.config), Box::new(SystemRandom));
-        let mut stream = TlsStream { socket: Arc::clone(socket), connection, unread: Vec::new(), unsent: Vec::new(), early: Vec::new(), eof: false, http2: false };
+        let mut stream = TlsStream { socket: Arc::clone(socket), connection, unread: Vec::new(), unsent: Outbox::new(TIMED_OUT_WRITE_SENT_NOTHING), early: Vec::new(), eof: false, http2: false };
         // The handshake sets the socket's timeouts to the time left; the socket goes back as it was found.
         let before = (socket.read_timeout().ok().flatten(), socket.write_timeout().ok().flatten());
         let done = stream.handshake(deadline);
@@ -210,7 +213,7 @@ pub struct TlsStream {
     /// What the socket gave and the connection has not taken yet.
     unread: Vec<u8>,
     /// What the connection wants written and the socket has not taken yet.
-    unsent: Vec<u8>,
+    unsent: Outbox,
     /// Application data that came before a `close_notify` in the handshake's last flight: read first.
     early: Vec<u8>,
     /// The socket has ended.
@@ -233,29 +236,12 @@ impl TlsStream {
     /// Writes what the connection has queued, and what the socket did not take before. With a `deadline`, each
     /// write waits at most what is left of it. On an error nothing is lost: what was not written stays.
     fn send(&mut self, deadline: Option<Instant>) -> io::Result<()> {
-        self.unsent.extend(self.connection.output());
-        let mut at = 0;
-        let result = loop {
-            if at == self.unsent.len() {
-                break Ok(());
-            }
+        self.unsent.send(&self.connection.output(), &mut &*self.socket, |socket| {
             if let Some(deadline) = deadline {
-                match time_left(deadline) {
-                    Ok(left) => {
-                        let _ = self.socket.set_write_timeout(Some(left));
-                    }
-                    Err(e) => break Err(e),
-                }
+                let _ = socket.set_write_timeout(Some(time_left(deadline)?));
             }
-            match (&*self.socket).write(&self.unsent[at..]) {
-                Ok(0) => break Err(ErrorKind::WriteZero.into()),
-                Ok(n) => at += n,
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => break Err(e),
-            }
-        };
-        self.unsent.drain(..at);
-        result
+            Ok(())
+        })
     }
 
     /// Reads once from the socket into `unread`. With a `deadline`, waits at most what is left of it.

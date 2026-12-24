@@ -15,6 +15,7 @@ mod tests {
     use crate::connection::harness::{self as server_harness, Scripted};
     use crate::connection::{EcdsaP256, Failed, Limits, ServerConfig, ServerConnection, Status as ServerStatus};
     use crate::error::AlertDescription;
+    use crate::outbox::TIMED_OUT_WRITE_SENT_NOTHING;
     use crate::stream::{ConnectError, Error, TlsStream};
 
     fn pinned() -> Box<dyn CertVerifier> {
@@ -366,14 +367,23 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         drop(gave_up);
         assert!(matches!(stuck.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock), "{stuck}");
-        // The bytes accepted are all of them that the server may get: flush the rest, then close.
+        let expected: Vec<u8> = pattern.iter().cycle().take(accepted).copied().collect();
         stream.set_deadline(soon(60));
+        if !TIMED_OUT_WRITE_SENT_NOTHING {
+            // Nothing follows: the server gets a beginning of the data, and no `close_notify` that calls it whole.
+            assert_eq!(stream.flush().unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+            assert_eq!(stream.close().unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+            drop(stream);
+            let (got, closed) = server.join().unwrap();
+            assert!(!closed && got.len() < accepted && got == expected[..got.len()], "{} of {accepted} bytes", got.len());
+            return;
+        }
+        // The bytes accepted are all of them that the server may get: flush the rest, then close.
         stream.flush().unwrap();
         stream.close().unwrap();
         let (got, closed) = server.join().unwrap();
         assert!(closed);
         assert_eq!(got.len(), accepted);
-        let expected: Vec<u8> = pattern.iter().cycle().take(accepted).copied().collect();
         assert!(got == expected, "the bytes that arrived are not the bytes that were accepted");
     }
 
