@@ -106,7 +106,7 @@ fn without_sec_fetch_site_the_origin_must_have_the_host() {
     let answer = send(&handler, "POST", "/x", &with("https://evil.example"));
     assert_eq!(answer.status, 403);
     assert_eq!(
-        String::from_utf8(answer.body).unwrap(),
+        String::from_utf8(answer.body.clone()).unwrap(),
         "cross-origin request detected, and/or browser is out of date: Sec-Fetch-Site is missing, and Origin does not match Host"
     );
     for origin in [

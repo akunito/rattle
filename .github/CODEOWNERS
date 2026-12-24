@@ -70,6 +70,9 @@
 /stack/crypto/                 @noler-projects @openrattleorg/core-maintainers
 /stack/tls/                    @noler-projects @openrattleorg/core-maintainers
 /stack/controls.py             @noler-projects @openrattleorg/core-maintainers
+/stack/rattle.sh               @noler-projects @openrattleorg/core-maintainers
+/stack/rattle-std.sh           @noler-projects @openrattleorg/core-maintainers
+/stack/rattle-compiler.sh      @noler-projects @openrattleorg/core-maintainers
 /.github/                      @noler-projects
 /tools/                        @noler-projects
 /skills/                       @noler-projects @openrattleorg/core-maintainers
