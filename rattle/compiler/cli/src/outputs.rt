@@ -7,10 +7,10 @@
 //! Two names of a file that doesn't exist yet are told apart by how they are spelled once their folder's links
 //! are resolved. So a link to a missing file isn't known to be that file, and neither is a name that differs only
 //! in case on a disk that ignores case. Nor is a file in the folder of a `--logic` or a `--checked-logic` known to
-//! be an input, unless it is an `.antt` file.
+//! be an input, unless it is an `.antt` file or the list of a checked logic's libraries.
 
 use crate::arguments::{Arguments, Step, writes_unproved};
-use crate::{disk, paths};
+use crate::{beside, disk, paths};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
@@ -32,7 +32,12 @@ fn written_by(arguments: &Arguments<'_>) -> Vec<String> {
 
     // An executable with no verdict has no such list, and an old one would pass for its own.
     if matches!(arguments.step, Step::Verdict) || writes_unproved(arguments.step) {
-        written.push(disk::axioms_beside(arguments.output));
+        written.push(beside::axioms_of(arguments.output));
+    }
+    if matches!(arguments.step, Step::Contracts) {
+        for &extension in &beside::OF_CONTRACTS {
+            written.push(beside::contracts_file(arguments.output, extension));
+        }
     }
     if let Some(path) = arguments.codegen_output.or(arguments.export_output) {
         written.push(String::from(path));
@@ -44,6 +49,9 @@ fn written_by(arguments: &Arguments<'_>) -> Vec<String> {
 fn check(arguments: &Arguments<'_>, written: &[String]) -> Result<(), String> {
     let mut read = Vec::new();
     for path in &named_inputs(arguments) {
+        read.push(place_of(path));
+    }
+    for path in &beside_inputs(arguments) {
         read.push(place_of(path));
     }
 
@@ -93,6 +101,20 @@ fn named_inputs<'a>(arguments: &Arguments<'a>) -> Vec<&'a str> {
         if let Some(path) = *file {
             inputs.push(path);
         }
+    }
+    inputs
+}
+
+/// Not every step reads all of these, but none may write over one.
+fn beside_inputs(arguments: &Arguments<'_>) -> Vec<String> {
+    let mut inputs = Vec::new();
+    for contracts in &arguments.contracts {
+        for &extension in &beside::OF_CONTRACTS {
+            inputs.push(beside::contracts_file(contracts, extension));
+        }
+    }
+    if let Some(checked) = arguments.checked_logic {
+        inputs.push(beside::libraries_in(checked));
     }
     inputs
 }

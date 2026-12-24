@@ -169,6 +169,21 @@ for name in given-logic ./given-logic "$PWD/given-logic"; do
     refuses "writing $name would overwrite an input" theorem --checked-logic given-logic --output "$name" app.rt
     [[ $(cat given-logic/list) == kept ]]
 done
+
+# A step reads these with what it is given, though no argument names them.
+echo kept > given-logic/libraries
+for extension in below records layouts; do
+    echo kept > "given.$extension"
+done
+for name in given-logic/libraries ./given-logic/libraries "$PWD/given-logic/libraries"; do
+    refuses "writing $name would overwrite an input" theorem --checked-logic given-logic --output "$name" app.rt
+    [[ $(cat given-logic/libraries) == kept ]]
+done
+for extension in below records layouts; do
+    refuses "writing given.$extension would overwrite an input" theorem --contracts given --output "given.$extension" app.rt
+    refuses "writing given.$extension would overwrite an input" contracts --antt "app=given.$extension" --output given app.rt
+    [[ $(cat "given.$extension") == kept ]]
+done
 refuses 'writing absent would overwrite an input' theorem --spec app=./absent --output absent app.rt
 
 # The `--axiom` of a verdict is a function's path or a crate, so it may be spelled like the output.

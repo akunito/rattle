@@ -358,11 +358,6 @@ pub fn remove_old(path: &str) -> Result<(), String> {
     }
 }
 
-/// The file that lists an executable's axioms.
-pub fn axioms_beside(executable: &str) -> String {
-    format!("{executable}.axioms")
-}
-
 #[unconfined]
 pub fn write_executable(path: &str, bytes: &Rope) -> Result<(), String> {
     let (mut file, partial) = begin_executable(path)?;

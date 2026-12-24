@@ -14,6 +14,7 @@
 #![never_panics]
 
 pub mod arguments;
+pub mod beside;
 pub mod disk;
 mod explanations;
 pub mod exports;
