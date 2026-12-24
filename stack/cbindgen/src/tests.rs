@@ -987,3 +987,81 @@ int main(void) {
     return 0;
 }
 "#;
+
+#[test]
+fn a_bracket_beside_a_literal_is_code_again() {
+    let text = header(
+        r##"
+        fn a(c: char) -> char { if c == 'a'{'b'}else{'c'} }
+        #[unsafe(no_mangle)] extern "C" fn first() {}
+        const B: &[u8] = br"\"; #[unsafe(no_mangle)] extern "C" fn second() {}
+        "##,
+    );
+    has(&text, "void first(void);");
+    has(&text, "void second(void);");
+}
+
+#[test]
+fn a_constant_is_found_through_modules_and_many_uses() {
+    let mut source = String::from("mod a { pub mod b { pub const N: usize = 3; } } pub const X: usize = a::b::N;\n");
+    for module in 0..30 {
+        source.push_str(&format!("mod m{module} {{ pub use super::m{}::Last; }}\n", module + 1));
+    }
+    source.push_str("mod m30 { pub struct Last; } #[unsafe(no_mangle)] extern \"C\" fn f(a: &m0::Last) {}");
+    let text = header(&source);
+    has(&text, "#define X 3ull");
+    has(&text, "void f(const Last *a);");
+}
+
+#[test]
+fn a_constant_that_may_not_be_that_number_has_no_macro() {
+    // Another crate's u8 is not this one's, and 300 has no room in the type of 100u8.
+    assert_eq!(constant("other::u8", "1"), None);
+    assert_eq!(constant("u16", "(200 + 100u8) as u16"), None);
+    let text =
+        header("#[cfg(unix)] pub const X: u8 = 1; pub const Y: u8 = 2; #[unsafe(no_mangle)] extern \"C\" fn f() {}");
+    assert!(text.contains("#define Y 2") && !text.contains("#define X"), "{text}");
+}
+
+#[test]
+fn a_use_of_another_crate_is_not_a_module_of_that_name() {
+    for path in ["::other::It", "{::other::It}"] {
+        let source = format!(
+            "mod other {{ #[repr(C)] pub struct It {{ x: u8 }} }} use {path}; #[unsafe(no_mangle)] extern \"C\" fn f(a: It) {{}}"
+        );
+        let written = header_of(&[("src/lib.rs", &source)]);
+        assert!(written.left_out[0].1.contains("`other::It`, which is another crate's"), "{:?}", written.left_out);
+    }
+}
+
+#[test]
+fn a_reason_names_the_type_and_the_condition_as_they_are_written() {
+    left_out("(a: <Pair as Clone>::It)", "<Pair as Clone>::It");
+    let source = "#[cfg_attr(unix, repr(C))] struct It { x: u8 } #[unsafe(no_mangle)] extern \"C\" fn f(a: It) {}";
+    let written = header_of(&[("src/lib.rs", source)]);
+    assert!(written.left_out[0].1.contains("only there under `cfg(unix)`"), "{:?}", written.left_out);
+}
+
+#[test]
+fn a_comment_inside_the_crate_is_not_the_first_items() {
+    let text = header("#![doc = \"Of the crate.\"]\npub const X: u8 = 1; #[unsafe(no_mangle)] extern \"C\" fn f() {}");
+    assert!(text.contains("#define X 1") && !text.contains("Of the crate"), "{text}");
+}
+
+#[test]
+fn a_type_that_only_a_result_names_is_declared() {
+    let text = header(
+        "
+        pub struct Behind; #[repr(C)] pub struct Whole { x: u8 }
+        #[unsafe(no_mangle)] extern \"C\" fn f(a: extern \"C\" fn() -> *const Behind) -> Whole {}
+        ",
+    );
+    has(&text, "typedef struct Behind Behind;");
+    has(&text, "struct Whole {");
+    has(&text, "Whole f(const Behind *(*a)(void));");
+}
+
+#[test]
+fn the_first_word_c_keeps_and_a_type_of_stdint_get_an_underscore() {
+    assert_eq!(declared("(alignas: u8, uint_fast8_t: u8)"), "void f(uint8_t alignas_, uint8_t uint_fast8_t_);");
+}

@@ -171,3 +171,39 @@ fn the_limits_are_enforced() {
     assert_eq!(parse_item(&format!("1;{}", keys(MAX_PARAMETERS + 1, ";"))), Err(Error::TooLarge));
     assert_eq!(parse_item(&"1".repeat(MAX_INPUT + 1)), Err(Error::TooLarge));
 }
+
+#[test]
+fn the_limits_are_the_numbers_they_say() {
+    let text = |n: usize| format!("\"{}\"", "x".repeat(n - 2));
+    assert!(parse_item(&text(65_536)).is_ok());
+    assert_eq!(parse_item(&text(65_537)), Err(Error::TooLarge));
+    let list = |n: usize| vec!["1"; n].join(",");
+    assert_eq!(parse_list(&list(1024)).map(|members| members.len()), Ok(1024));
+    assert_eq!(parse_list(&list(1025)), Err(Error::TooLarge));
+    let item = |n: usize| (0..n).fold("1".to_string(), |text, i| format!("{text};k{i}"));
+    assert_eq!(parse_item(&item(256)).map(|item| item.parameters.len()), Ok(256));
+    assert_eq!(parse_item(&item(257)), Err(Error::TooLarge));
+}
+
+#[test]
+fn a_star_starts_a_key_and_a_token_and_a_key_may_hold_a_point() {
+    assert_eq!(dictionary_again("*a.b=*c, d.e"), "*a.b=*c, d.e");
+    assert_eq!(value_of("*"), token("*"));
+}
+
+#[test]
+fn blanks_may_stand_around_the_items_of_an_inner_list_and_must_stand_between_them() {
+    assert_eq!(list_again("(  1   \"a\"  ),  2"), "(1 \"a\"), 2");
+    assert_eq!(list_again("1 , 2"), "1, 2");
+    for text in ["(1\"a\")", "(\"a\"\"b\")", "(1?1)"] {
+        assert_eq!(parse_list(text), Err(Error::Malformed), "{text:?}");
+    }
+}
+
+#[test]
+fn bytes_use_the_whole_alphabet_and_two_padding_signs_at_most() {
+    assert_eq!(value_of(":+/+/:"), BareItem::Bytes(vec![0xfb, 0xff, 0xbf]));
+    for text in [":====:", ":YQ======:"] {
+        assert_eq!(parse_item(text), Err(Error::Malformed), "{text:?}");
+    }
+}

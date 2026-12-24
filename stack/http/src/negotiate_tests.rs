@@ -3,7 +3,7 @@
 
 use crate::negotiate::{
     choose_encoding, choose_language, choose_media, encoding_weight, language_weight, media_weight, parse,
-    Weight, MAX_ELEMENTS,
+    Element, Weight, MAX_ELEMENTS,
 };
 
 fn w(n: u16) -> Weight {
@@ -372,4 +372,42 @@ fn a_coding_the_client_names_beats_identity_it_did_not() {
     assert_eq!(choose_encoding(&parse("br, gzip;q=0.8"), &offers), Some("gzip"));
     assert_eq!(choose_encoding(&parse("br"), &offers), Some("identity"));
     assert_eq!(choose_encoding(&parse("identity, gzip;q=0.8"), &offers), Some("identity"));
+}
+
+#[test]
+fn exactly_a_hundred_elements_are_read() {
+    assert_eq!(parse(&"a,".repeat(100)).len(), 100);
+    assert_eq!(parse(&"a,".repeat(101)).len(), 100);
+}
+
+#[test]
+fn blanks_around_a_range_a_name_and_a_value_do_not_count() {
+    let element = &parse("text/html ; level = 1 ; Q = 0.5 ; q=1")[0];
+    assert_eq!(element.range, "text/html");
+    assert_eq!(element.params, [("level".to_string(), "1".to_string())]);
+    // The first weight counts, under either case of its name.
+    assert_eq!(element.weight, w(500));
+    assert_eq!(media_weight(&parse("text/html;Level=1"), " text/html ; level=1"), w(1000));
+}
+
+#[test]
+fn a_quoted_string_ends_at_its_second_quote() {
+    let elements = parse("a/b;x=\"1,2\", c/d;y=\"3\";q=0.5");
+    assert_eq!(elements.len(), 2);
+    assert_eq!((elements[1].range.as_str(), elements[1].weight), ("c/d", w(500)));
+}
+
+#[test]
+fn a_weight_has_a_point_and_digits_only() {
+    for value in ["0x5", "1x0", "0.a", "0.5a", "0./"] {
+        assert_eq!(parse(&format!("gzip;q={value}")), [], "{value}");
+    }
+}
+
+#[test]
+fn an_element_made_by_hand_with_no_media_range_is_ignored_too() {
+    for range in ["text/", "/html", "text/html/x", "text"] {
+        let element = Element { range: range.to_string(), weight: Weight::ZERO, params: Vec::new() };
+        assert_eq!(media_weight(&[element], "text/html"), Weight::ONE, "{range}");
+    }
 }

@@ -1173,3 +1173,247 @@ fn a_large_table_setting_does_not_make_the_server_keep_a_large_table() {
     let mut decoder = Decoder::new(4096, 1 << 20);
     assert_eq!(decoder.decode(&block).as_deref(), Ok(&fields[..]));
 }
+
+#[test]
+fn the_numbers_on_the_wire_are_those_of_rfc_9113() {
+    let codes = [
+        (ErrorCode::NO_ERROR, 0x0),
+        (ErrorCode::PROTOCOL_ERROR, 0x1),
+        (ErrorCode::INTERNAL_ERROR, 0x2),
+        (ErrorCode::FLOW_CONTROL_ERROR, 0x3),
+        (ErrorCode::STREAM_CLOSED, 0x5),
+        (ErrorCode::FRAME_SIZE_ERROR, 0x6),
+        (ErrorCode::REFUSED_STREAM, 0x7),
+        (ErrorCode::CANCEL, 0x8),
+        (ErrorCode::COMPRESSION_ERROR, 0x9),
+        (ErrorCode::ENHANCE_YOUR_CALM, 0xb),
+    ];
+    for (code, number) in codes {
+        assert_eq!(code, ErrorCode(number));
+    }
+    let settings = [
+        setting::HEADER_TABLE_SIZE,
+        setting::ENABLE_PUSH,
+        setting::MAX_CONCURRENT_STREAMS,
+        setting::INITIAL_WINDOW_SIZE,
+        setting::MAX_FRAME_SIZE,
+        setting::MAX_HEADER_LIST_SIZE,
+    ];
+    assert_eq!(settings, [1, 2, 3, 4, 5, 6]);
+    // An error code nobody has defined is handed on, not refused (section 7).
+    assert_eq!(one(&raw(4, 0x3, 0, 1, &[0, 0, 1, 0])), Ok(Frame::RstStream { stream: 1, code: ErrorCode(0x100) }));
+}
+
+#[test]
+fn the_reserved_bit_inside_a_payload_is_ignored_and_sent_as_zero() {
+    let promise = Frame::PushPromise { stream: 1, end_headers: true, promised: 2, block: vec![] };
+    assert_eq!(one(&raw(4, 0x5, 0x4, 1, &[0x80, 0, 0, 2])), Ok(promise));
+    assert_eq!(one(&raw(8, 0x7, 0, 0, &[0x80, 0, 0, 3, 0, 0, 0, 0])), Ok(goaway(ErrorCode::NO_ERROR, 3)));
+    let high = 0x8000_0002;
+    let sent = enc(&[
+        Frame::PushPromise { stream: 1, end_headers: true, promised: high, block: vec![] },
+        goaway(ErrorCode::NO_ERROR, high),
+        Frame::Priority { stream: 1, priority: Priority { exclusive: false, depends_on: high, weight: 7 } },
+    ]);
+    let want = [
+        raw(4, 0x5, 0x4, 1, &[0, 0, 0, 2]),
+        raw(8, 0x7, 0, 0, &[0, 0, 0, 2, 0, 0, 0, 0]),
+        raw(5, 0x2, 0, 1, &[0, 0, 0, 2, 7]),
+    ];
+    assert_eq!(sent, want.concat());
+}
+
+#[test]
+fn an_integer_at_an_edge_of_its_prefix_or_its_type_is_exact() {
+    let written = |prefix, value| {
+        let mut out = Vec::new();
+        integer::encode(prefix, 0, value, &mut out).unwrap();
+        out
+    };
+    assert_eq!(written(5, 31 + 127), [31, 0x7f]);
+    assert_eq!(written(5, 31 + 128), [31, 0x80, 0x01]);
+    assert_eq!(written(8, 254), [254]);
+    assert_eq!(written(8, 255), [255, 0]);
+    // 2^64 - 1 after the prefix is 30 too much.
+    let mut most = vec![31];
+    most.extend([0xff; 9]);
+    most.push(1);
+    assert_eq!(integer::decode(5, &most), Err(Error::IntegerOverflow));
+}
+
+#[test]
+fn a_table_keeps_what_just_fits_and_names_its_newest_entry() {
+    let mut table = DynamicTable::new(34);
+    table.insert(b"a".to_vec(), b"1".to_vec());
+    assert_eq!(table.len(), 1);
+    table.set_max_size(68);
+    table.insert(b"a".to_vec(), b"2".to_vec());
+    assert_eq!((table.len(), table.size()), (2, 68));
+    assert_eq!(table.find(b"a", b"3"), Lookup::NameOnly(62));
+    assert_eq!(table.find(b"a", b"1"), Lookup::Exact(63));
+}
+
+#[test]
+fn a_size_update_after_any_kind_of_field_is_refused() {
+    for field in [&[0x82][..], &[0x40, 1, b'a', 1, b'b'], &[0x00, 1, b'a', 1, b'b'], &[0x10, 1, b'a', 1, b'b']] {
+        let mut decoder = Decoder::new(4096, 1000);
+        assert_eq!(decoder.decode(&[&[0x20], field].concat()).map(|fields| fields.len()), Ok(1));
+        assert_eq!(decoder.decode(&[field, &[0x20]].concat()), Err(Error::MisplacedSizeUpdate), "{field:?}");
+    }
+}
+
+#[test]
+fn a_size_update_names_the_smallest_size_in_between_and_is_sent_once() {
+    let updates = |sizes: &[usize]| {
+        let mut encoder = Encoder::new(false);
+        sizes.iter().for_each(|&size| encoder.set_max_table_size(size));
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        encoder.encode(&[], &mut first);
+        encoder.encode(&[], &mut second);
+        assert_eq!(second, []);
+        first
+    };
+    assert_eq!(updates(&[20]), [0x20 | 20]);
+    assert_eq!(updates(&[10, 30, 20]), [0x20 | 10, 0x20 | 20]);
+}
+
+#[test]
+fn a_string_is_huffman_coded_only_when_that_is_shorter() {
+    let mut encoder = Encoder::new(true);
+    for value in ["a", "\u{1}\u{2}"] {
+        let mut block = Vec::new();
+        encoder.encode(&[Header::sensitive(b"cookie", value.as_bytes())], &mut block);
+        assert_eq!(block[2], value.len() as u8, "{value:?}");
+        assert_eq!(&block[3..], value.as_bytes());
+    }
+}
+
+#[test]
+fn a_stream_the_client_cannot_open_stays_idle() {
+    let mut s = Streams::new(100, DEFAULT_WINDOW);
+    s.recv_headers(5, true).unwrap();
+    assert_eq!((s.state(2), s.state(3), s.state(7)), (State::Idle, State::Closed, State::Idle));
+    assert_eq!(s.recv_reset(2), conn_err(ErrorCode::PROTOCOL_ERROR));
+}
+
+#[test]
+fn each_side_ends_a_stream_for_itself() {
+    let mut s = Streams::new(100, DEFAULT_WINDOW);
+    // The client's body ends first; the response may still go out.
+    s.recv_headers(1, false).unwrap();
+    assert_eq!(s.send_capacity(1), 65_535);
+    s.recv_data(1, 1, true).unwrap();
+    assert_eq!(s.state(1), State::HalfClosedRemote);
+    s.send_headers(1, true).unwrap();
+    assert_eq!(s.state(1), State::Closed);
+    // The response ends first; nothing more is sent, and trailers close the stream.
+    s.recv_headers(3, false).unwrap();
+    s.send_headers(3, true).unwrap();
+    assert_eq!(s.send_headers(3, false), conn_err(ErrorCode::INTERNAL_ERROR));
+    s.recv_headers(3, true).unwrap();
+    assert_eq!((s.state(3), s.active()), (State::Closed, 0));
+}
+
+#[test]
+fn released_bytes_open_the_connection_window_again() {
+    let mut s = Streams::new(100, DEFAULT_WINDOW);
+    for id in [1, 3] {
+        s.recv_headers(id, false).unwrap();
+        s.recv_data(id, DEFAULT_WINDOW, true).unwrap();
+        s.release(id, DEFAULT_WINDOW).unwrap();
+    }
+}
+
+#[test]
+fn a_config_out_of_range_is_refused_at_both_ends() {
+    let config = Config { initial_window_size: 0x8000_0000, ..Config::default() };
+    assert!(Connection::new(config).is_none());
+    let config = Config { initial_window_size: 0x7fff_ffff, ..Config::default() };
+    assert!(Connection::new(config).is_some());
+    let config = Config { max_frame_size: 16_383, ..Config::default() };
+    assert!(Connection::new(config).is_none());
+}
+
+#[test]
+fn what_the_config_allows_is_what_the_client_may_send() {
+    let config = Config { max_frame_size: 20_000, max_header_list_size: 100, ..Config::default() };
+    let mut conn = ready(config, vec![]);
+    let payload = vec![0; 20_000];
+    assert_eq!(conn.recv(&enc(&[Frame::Unknown { kind: 0xee, flags: 0, stream: 0, payload }])), vec![]);
+    assert!(!conn.is_closed());
+    // Two fields of 32 + 1 + 17 octets are the 100 allowed.
+    for (length, code) in [(17, None), (18, Some(ErrorCode::COMPRESSION_ERROR))] {
+        let mut conn = ready(config, vec![]);
+        let block = Client::new().block(&[("a", &"x".repeat(17)), ("b", &"y".repeat(length))]);
+        conn.recv(&enc(&[Frame::Headers { stream: 1, end_stream: true, end_headers: true, priority: None, block }]));
+        assert_eq!(frames_of(&conn.take_output()), Vec::from_iter(code.map(|code| goaway(code, 0))));
+    }
+}
+
+#[test]
+fn the_first_bytes_are_the_whole_preface_and_then_settings_of_the_clients_own() {
+    let mut conn = Connection::new(Config::default()).unwrap();
+    assert_eq!(conn.recv(b"PRI * HTTP/2.0\r\n\r\nSN"), vec![]);
+    assert!(conn.is_closed());
+    let mut conn = Connection::new(Config::default()).unwrap();
+    let mut bytes = frame::PREFACE.to_vec();
+    bytes.extend(enc(&[Frame::Settings { ack: true, params: vec![] }]));
+    conn.recv(&bytes);
+    assert!(conn.is_closed());
+}
+
+#[test]
+fn what_says_nothing_is_no_event() {
+    let mut conn = ready(Config::default(), vec![]);
+    let block = Client::new().block(&[(":method", "POST"), (":path", "/")]);
+    let post = Frame::Headers { stream: 1, end_stream: false, end_headers: true, priority: None, block };
+    let trailers = Frame::Headers {
+        stream: 1,
+        end_stream: true,
+        end_headers: true,
+        priority: None,
+        block: Client::new().block(&[("x-sum", "7")]),
+    };
+    let reset = Frame::RstStream { stream: 1, code: ErrorCode::CANCEL };
+    let events = conn.recv(&enc(&[
+        post,
+        Frame::Data { stream: 1, end_stream: false, data: vec![] },
+        trailers,
+        reset.clone(),
+        reset,
+    ]));
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[1], Event::Trailers { stream: 1, headers: heads(&[("x-sum", "7")]) });
+    assert_eq!(events[2], Event::Reset { stream: 1, code: ErrorCode::CANCEL });
+}
+
+#[test]
+fn an_empty_body_is_sent_only_to_end_a_stream_and_a_reset_closes_it() {
+    let mut conn = ready(Config::default(), vec![]);
+    conn.recv(&enc(&[get(1), get(3)]));
+    conn.send_headers(1, &heads(&[(":status", "200")]), false).unwrap();
+    conn.take_output();
+    assert_eq!(conn.send_data(1, b"", false), Ok(0));
+    assert_eq!(conn.take_output(), []);
+    assert_eq!(conn.send_data(1, b"", true), Ok(0));
+    conn.reset(3, ErrorCode::INTERNAL_ERROR);
+    assert_eq!(conn.state(3), State::Closed);
+    let want = [
+        Frame::Data { stream: 1, end_stream: true, data: vec![] },
+        Frame::RstStream { stream: 3, code: ErrorCode::INTERNAL_ERROR },
+    ];
+    assert_eq!(frames_of(&conn.take_output()), want);
+}
+
+#[test]
+fn a_client_with_no_room_for_a_table_gets_none() {
+    let mut conn = ready(Config::default(), vec![(setting::HEADER_TABLE_SIZE, 0)]);
+    conn.recv(&enc(&[get(1), get(3)]));
+    for stream in [1, 3] {
+        conn.send_headers(stream, &heads(&[("x-a", "1")]), true).unwrap();
+        let out = frames_of(&conn.take_output());
+        let Frame::Headers { block, .. } = &out[0] else { panic!("{out:?}") };
+        // A decoder that allows no table reads both blocks.
+        assert_eq!(Decoder::new(0, 1000).decode(block), Ok(heads(&[("x-a", "1")])));
+    }
+}

@@ -737,3 +737,136 @@ fn srcset_takes_only_names_with_a_plain_width() {
     assert_eq!(manifest.srcset("", "LICENSE"), None);
     assert_eq!(width_name("img/a.b.jpg", 5), "img/a.b.5w.jpg");
 }
+
+#[test]
+fn a_name_starts_and_ends_where_a_browser_ends_it() {
+    // Each of these is a longer name, or none, that a url( must not be read out of.
+    for sheet in [
+        "a{b:éurl(a.png)}", "a{b:_url(a.png)}", "a{b:-\\75rl(a.png)}", "a{b:#\\75rl(a.png)}", "a{b:url(a(b)}", "a{b:url(a'b)}",
+        "a{b:url(a\\\nb)}", "a{b:url(a b\\) url(c.png)}", "a{b:image-set([ \"x.png\" ])}",
+    ] {
+        assert_eq!(named(sheet), [""; 0], "{sheet:?}");
+    }
+    for control in [1, 8, 0x0b, 0x0e, 0x1f, 0x7f] {
+        assert_eq!(named(&format!("a{{b:url(a{}b)}}", char::from(control))), [""; 0], "{control:#x}");
+    }
+    for (sheet, name) in [
+        // A string is cut at a form feed too, and ends with its own quote only.
+        ("a{b:\"x\u{c}c:url(y.png)", "y.png"),
+        ("@import 'a\"b.png';", "a\"b.png"),
+        // A newline after a backslash goes on with the string, a CR LF as one.
+        ("@import \"x\\\ny.png\";", "xy.png"),
+        ("@import \"x\\\r\ny.png\";", "xy.png"),
+        // An escape has at most six digits and takes one space or CR LF with it.
+        ("a{b:url(\\0000612.png)}", "a2.png"),
+        ("a{b:url(\\61\r\nb.png)}", "ab.png"),
+        ("a{b:url(\\0.png)}", "\u{fffd}.png"),
+        ("a{b:url(\\d800.png)}", "\u{fffd}.png"),
+        ("a{b:url(x\\", "x\u{fffd}"),
+        ("a{b:url(x.png  ", "x.png"),
+        ("a{b:url(    \"x.png\")}", "x.png"),
+        // A bad url takes its own bracket with it, and no other.
+        ("a{b:image-set(url(x y) \"f.png\" 1x)}", "f.png"),
+        ("<!--url(a.png)", "a.png"),
+        ("@import/* x */'a.css';", "a.css"),
+        ("a{}@import 'b.css';", "b.css"),
+        ("a(b)@import 'c.css';", "c.css"),
+    ] {
+        assert_eq!(named(sheet), [name], "{sheet:?}");
+    }
+    assert_eq!(css::quoted("\t\u{7f}"), "\"\\9 \\7f \"");
+}
+
+#[test]
+fn a_comment_stays_exactly_where_two_tokens_would_become_others() {
+    // Together these are one number, name or mark.
+    for sheet in ["+/**/.5", "+/**/1", "-/**/1", "./**/5", "1E/**/+5", "1e-5/**/%", "50/**/%", "#/**/1", "--/**/>", "@/**/-->", "a/**/-->"] {
+        assert_eq!(minified(sheet), sheet);
+    }
+    for (sheet, short) in [("a+/**/.c{}", "a+.c{}"), ("1/**/.a", "1.a"), ("a/**/.5", "a.5"), ("1e/**/+a", "1e+a"), ("a/*!l*/b{}", "a/*!l*/b{}")] {
+        assert_eq!(minified(sheet), short);
+    }
+}
+
+#[test]
+fn minifying_reads_each_statement_for_itself() {
+    for (sheet, short) in [
+        // What never ends is read to the end of the sheet.
+        ("a\\", "a\\"),
+        ("a{b:\"cut", "a{b:\"cut"),
+        ("a{b:\"cut\\", "a{b:\"cut\\"),
+        // An at sign without a name starts no at-rule, so the colon may be a selector's.
+        ("@(a: b){}", "@(a: b){}"),
+        // A name with two dashes is a custom property only before a colon.
+        ("--x b { c: hover { e: f } }", "--x b{c: hover{e:f}}"),
+        ("a { b : attr( x ) }", "a{b : attr( x )}"),
+        ("a { & : var( --x ) }", "a{& :var(--x)}"),
+        ("a { b var( --x ) }", "a{b var(--x)}"),
+        ("@supports  ( a : b ) { }", "@supports ( a : b ){}"),
+        ("a { b: c; --x :  1  2 }", "a{b:c;--x :  1  2}"),
+        ("a { b: c; d { } }", "a{b:c;d{}}"),
+        ("/*!a*/ /*!b*/ c { }", "/*!a*//*!b*/c{}"),
+        ("@media ( color ) { }", "@media (color){}"),
+        ("a { b: c(d) e }", "a{b:c(d) e}"),
+        ("\n@media x { }", "@media x{}"),
+        ("/*!l*/@charset \"u\";", "/*!l*/@charset \"u\";"),
+        ("a { b: c, }", "a{b:c,}"),
+    ] {
+        assert_eq!(minified(sheet), short, "{sheet:?}");
+    }
+}
+
+#[test]
+fn each_token_of_a_script_is_read_whole() {
+    for (script, short) in [
+        ("_a + $b + a1", "_a+$b+a1"),
+        ("0XaF + 0b1 + 0B1 + 0o7 + 0O7", "0XaF+0b1+0B1+0o7+0O7"),
+        ("1E5 + 1e+5", "1E5+1e+5"),
+        ("x = .5.toFixed ( )", "x=.5 .toFixed()"),
+        ("a ?.5 : 1", "a? .5:1"),
+        ("while (a --> 0) b", "while(a-- >0)b"),
+        ("x = 'a\\\r\nb'", "x='a\\\r\nb'"),
+        ("{ `a` }", "{`a`}"),
+        ("x = `\\`  `", "x=`\\`  `"),
+        ("x = `${ { a : 1 } }`", "x=`${{a:1}}`"),
+        ("{ `${ a }` }", "{`${a}`}"),
+        ("x = `${ /a  b/ }`", "x=`${/a  b/}`"),
+        ("x = /\\/  a/", "x=/\\/  a/"),
+        ("a ?. return / b  /c", "a?.return/b/c"),
+        ("a // x\rb", "a\nb"),
+        ("/*!a*/ /*!b*/ c /*!d*/", "/*!a*//*!b*/c/*!d*/"),
+    ] {
+        assert_eq!(js_minified(script), short, "{script:?}");
+    }
+}
+
+#[test]
+fn a_slash_after_a_keyword_or_a_condition_starts_a_regular_expression() {
+    for word in ["return", "typeof", "instanceof", "in", "new", "delete", "void", "throw", "case", "do", "else"] {
+        assert_eq!(js_minified(&format!("{word} /a  b/.c")), format!("{word}/a  b/.c"));
+    }
+    for word in ["if", "while", "for", "with"] {
+        assert_eq!(js_minified(&format!("{word} ( a ) /b  c/.d")), format!("{word}(a)/b  c/.d"));
+    }
+    for word in ["of", "yield", "await", "let", "async", "get", "set", "static"] {
+        assert_eq!(js::minify(format!("{word} / a / b").as_bytes()), None, "{word}");
+    }
+}
+
+#[test]
+fn a_line_end_goes_only_beside_the_marks_that_need_none() {
+    for (script, short) in [("[\na\n]", "[a]"), ("a\n;", "a;"), ("a\n, b", "a,b"), ("{ }\na", "{}\na"), ("a\n( b )", "a\n(b)"), ("a\n[ b ]", "a\n[b]")] {
+        assert_eq!(js_minified(script), short, "{script:?}");
+    }
+}
+
+#[test]
+fn a_script_with_a_token_that_is_none_is_left_as_it_is() {
+    for script in [
+        "a++ / b / c", "a-- / b / c", "--> b", "a\n--> b", "a\\x0061", "\\u006", "'a\nb'", "'a\rb'", "x = /a\nb/", "(a}", "[a)",
+        // Without the space the two marks would be one.
+        "a / = b",
+    ] {
+        assert_eq!(js::minify(script.as_bytes()), None, "{script:?}");
+    }
+}

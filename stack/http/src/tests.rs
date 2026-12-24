@@ -641,3 +641,98 @@ fn a_response_built_again_can_carry_the_takeover_of_another_101() {
     assert!(!Response::new(200).with_takeover_of(&Response::new(101).switching(|_, _| {})).is_switching());
     assert!(!Response::new(101).with_takeover_of(&Response::new(101)).is_switching());
 }
+
+#[test]
+fn the_limits_of_a_chunked_body_are_exact() {
+    let room = Limits::new(1 << 20);
+    let line = |n: usize| format!("1;{}\r\nx\r\n0\r\n\r\n", "x".repeat(n - 4));
+    assert_eq!(decode(line(1024).as_bytes(), room).map(|r| r.0.len()), Ok(1));
+    assert_eq!(Decoder::new(room).feed(line(1025).as_bytes()), Err(Error::LineTooLong));
+    // The trailer section counts with its last CRLF.
+    let trailer = |n: usize| format!("0\r\nA: {}\r\n\r\n", "x".repeat(n - 7));
+    assert_eq!(decode(trailer(8192).as_bytes(), room).map(|r| r.0.len()), Ok(0));
+    assert_eq!(Decoder::new(room).feed(trailer(8193).as_bytes()), Err(Error::LineTooLong));
+    let fields = |n: usize| format!("0\r\n{}\r\n", "A: 1\r\n".repeat(n));
+    assert_eq!(decode(fields(32).as_bytes(), room).map(|r| r.0.len()), Ok(0));
+    assert_eq!(Decoder::new(room).feed(fields(33).as_bytes()), Err(Error::LineTooLong));
+    // Two bytes of a size line for each byte of data are fair, however often they come.
+    let body = format!("{:x};{}\r\n{}\r\n", 500, "x".repeat(994), "y".repeat(500)).repeat(50) + "0\r\n\r\n";
+    assert_eq!(decode(body.as_bytes(), room).map(|r| r.0.len()), Ok(25_000));
+}
+
+#[test]
+fn a_chunked_body_is_refused_at_the_byte_that_is_wrong() {
+    // Nothing but a digit starts a size, and no line end is another byte.
+    for input in [
+        " ",
+        ";",
+        "5;a\u{7f}",
+        "0\r\nX: a\u{7f}",
+        "5\r\nhello\n",
+        "5\r\nhello\rX",
+        "5\r\nhello\r\n\r",
+        "0\r\nX: a\rb",
+        "0\r\n\rX",
+    ] {
+        let mut decoder = Decoder::new(limits());
+        let (last, before) = input.as_bytes().split_last().unwrap();
+        assert_eq!(decoder.feed(before), Ok(before.len()), "{input:?}");
+        assert_eq!(decoder.feed(&[*last]), Err(Error::Malformed), "{input:?}");
+    }
+    assert_eq!(decode(b"5 \t\r\nhello\r\n0 \r\n\r\n", limits()).map(|r| r.0), Ok(b"hello".to_vec()));
+}
+
+#[test]
+fn the_data_that_was_taken_is_not_given_again() {
+    let mut decoder = Decoder::new(Limits::new(5));
+    decoder.feed(b"5\r\nhello\r\n").unwrap();
+    assert_eq!(decoder.take_body(), b"hello");
+    assert_eq!(decoder.take_body(), b"");
+    decoder.feed(b"5\r\nworld\r\n0\r\n\r\n").unwrap();
+    assert_eq!(decoder.into_body(), b"world");
+}
+
+#[test]
+fn a_head_of_exactly_the_limits_is_read() {
+    let long = |n: usize| {
+        let start = "GET / HTTP/1.1\r\nHost: a\r\nX: ";
+        format!("{start}{}\r\n\r\n", "x".repeat(n - start.len() - 4))
+    };
+    assert_eq!(done(&long(16_384)).1, 16_384);
+    assert_eq!(parse(long(16_385).as_bytes()), Err(Refused::TooLarge));
+    let many = |n: usize| format!("GET / HTTP/1.1\r\nHost: a\r\n{}\r\n", "X: a\r\n".repeat(n - 1));
+    assert_eq!(done(&many(100)).0.headers.len(), 100);
+    assert_eq!(parse(many(101).as_bytes()), Err(Refused::TooLarge));
+}
+
+#[test]
+fn the_fields_that_frame_a_body_are_read_in_any_case_and_with_blanks_between_codings() {
+    assert_eq!(done("POST / HTTP/1.1\r\nHost: a\r\ncontent-LENGTH: 5\r\n\r\n").0.framing(), Ok(Framing::Length(5)));
+    // Seen with its blanks away, chunked is not the last coding.
+    let head = "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip, \tchunked , br\r\n\r\n";
+    assert_eq!(parse(head.as_bytes()), Err(Refused::Malformed));
+}
+
+#[test]
+fn a_method_is_compared_as_it_is_written_and_a_parameter_is_never_empty() {
+    let router = Router::new().route("GET", "/users/:id/posts", 1);
+    assert_eq!(router.find("get", "/users/7/posts"), Found::NotAllowed(vec!["GET".to_string()]));
+    assert_eq!(router.find("GET", "/users//posts"), Found::NotFound);
+}
+
+#[test]
+fn a_header_value_holds_no_line_end_and_no_zero_byte() {
+    for value in ["a\rb", "a\nb", "a\0b"] {
+        assert_eq!(Response::new(200).header("X", value), Err(BadHeader("X".to_string())), "{value:?}");
+    }
+}
+
+#[test]
+fn only_a_101_is_taken_over_and_100_is_a_head_alone() {
+    assert!(Response::new(101).switching(|_, _| {}).is_switching());
+    assert!(!Response::new(200).switching(|_, _| {}).is_switching());
+    let mut response = Response::new(100);
+    response.body = b"x".to_vec();
+    assert_eq!(response.to_bytes(), b"HTTP/1.1 100 \r\n\r\n");
+    assert!(Response::new(404).to_bytes().starts_with(b"HTTP/1.1 404 Not Found\r\n"));
+}
