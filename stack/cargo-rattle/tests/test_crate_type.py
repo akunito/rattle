@@ -82,7 +82,7 @@ class CBase(ForeignBase):
     def setUp(self):
         super().setUp()
         self.fake = Library()
-        patcher = mock.patch.object(cargo_rattle, "run_compiler", self.fake)
+        patcher = mock.patch.object(cargo_rattle.building, "run_compiler", self.fake)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -200,9 +200,9 @@ class Plan(CBase):
             with self.subTest(types):
                 folder = self.library(types)
                 write(folder / "examples/show.rt", "fn main() {}\n")
-                project = cargo_rattle.load_project(mock.Mock(manifest_path=str(folder / "Rattle.json")))
+                project = cargo_rattle.projects.load_project(mock.Mock(manifest_path=str(folder / "Rattle.json")))
                 self.assertEqual("adder" in project.crates["example_show"].deps, seen)
-                self.assertEqual([c[0] for c in cargo_rattle.doc_crates(folder)], ["adder"] if seen else [])
+                self.assertEqual([c[0] for c in cargo_rattle.package_programs.doc_crates(folder)], ["adder"] if seen else [])
 
 
 class Refusals(CBase):
@@ -273,13 +273,13 @@ class Refusals(CBase):
         whole = elf_object(["add"])
         for data in (b"", b"MZ", whole[:80], whole[:-1]):
             with self.subTest(len(data)), self.assertRaises(SystemExit):
-                cargo_rattle.exported_names(data)
-        self.assertEqual(cargo_rattle.exported_names(whole), ["add"])
+                cargo_rattle.elf_symbols.exported_names(data)
+        self.assertEqual(cargo_rattle.elf_symbols.exported_names(whole), ["add"])
 
     def test_a_package_with_it_is_not_published(self):
         manifest = {"crates": {"adder": {"path": ".", "crate-type": ["cdylib"]}}}
-        with self.assertRaises(cargo_rattle.Refusal) as caught:
-            cargo_rattle.refuse_other_packages(manifest, ["std"])
+        with self.assertRaises(cargo_rattle.index_records.Refusal) as caught:
+            cargo_rattle.publish.refuse_other_packages(manifest, ["std"])
         self.assertIn("crates.bzl refuses", str(caught.exception))
 
 

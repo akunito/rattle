@@ -62,7 +62,7 @@ class Targets(Base):
 
     def scripts(self, **texts):
         fake = ByName(texts)
-        patcher = mock.patch.object(cargo_rattle, "run_compiler", fake)
+        patcher = mock.patch.object(cargo_rattle.building, "run_compiler", fake)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.fake = fake
@@ -223,7 +223,7 @@ class Run(Targets):
 @unittest.skipUnless(POSIX, "the stand-in writes shell scripts")
 class Test(Targets):
     def test_it_builds_and_runs_the_test_with_no_bazel(self):
-        with mock.patch.object(cargo_rattle, "run_bazel", side_effect=AssertionError("Bazel ran")):
+        with mock.patch.object(cargo_rattle.bazel, "run_bazel", side_effect=AssertionError("Bazel ran")):
             code, out, err = self.cargo("test")
         self.assertEqual(code, 0, out + err)
         self.assertEqual(self.programs_built(), ["test_api"])
@@ -295,7 +295,7 @@ class Test(Targets):
         def bazel(args, cwd, capture=False):
             verbs.append(args[0])
             return 0, "//:tiny_test\n" if args[0] == "query" else ""
-        with mock.patch.object(cargo_rattle, "run_bazel", bazel):
+        with mock.patch.object(cargo_rattle.bazel, "run_bazel", bazel):
             code, out, err = self.cargo("test")
             self.assertEqual(code, 0, out + err)
             self.assertEqual(verbs, ["query", "test", "info"])

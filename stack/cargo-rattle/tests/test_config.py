@@ -27,7 +27,7 @@ class ConfigTests(unittest.TestCase):
         self.dir = self.top / "work" / "program"
         self.home.mkdir()
         self.dir.mkdir(parents=True)
-        home = mock.patch.object(cargo_rattle, "_home", lambda: self.home)
+        home = mock.patch.object(cargo_rattle.settings_file, "_home", lambda: self.home)
         home.start()
         self.addCleanup(home.stop)
 
@@ -74,21 +74,27 @@ class ConfigTests(unittest.TestCase):
             asked.append(where)
             raise SystemExit(0)
 
-        with mock.patch.object(cargo_rattle, "IndexSource", source):
+        with mock.patch.object(cargo_rattle.package_index, "IndexSource", source):
             self.run_in("search")
             self.run_in("yank", "http", "0.1.0", "broken", "--owner", "1=me")
-        self.assertEqual(asked, [cargo_rattle.SEARCH_INDEX, cargo_rattle.INDEX])
+        self.assertEqual(asked, [cargo_rattle.search_index.SEARCH_INDEX, cargo_rattle.index_records.INDEX])
 
     def test_the_nearest_file_wins_key_by_key_and_home_is_last(self):
         self.config(self.home, '[alias]\na = "home"\nb = "home"\nc = "home"\n')
         self.config(self.dir.parent, '[alias]\na = "above"\nb = "above"\n')
         self.config(self.dir, '[alias]\na = "here"\n')
-        got = cargo_rattle.read_config(self.dir, self.home)["alias"]
+        got = cargo_rattle.settings_file.read_config(self.dir, self.home)["alias"]
         self.assertEqual(got, {"a": ["here"], "b": ["above"], "c": ["home"]})
+
+    def test_the_nearest_file_wins_for_a_registry_and_for_the_default(self):
+        self.config(self.dir.parent, '[registry]\ndefault = "far"\n[registries.mine]\nindex = "https://far.example/"\n')
+        self.config(self.dir, '[registry]\ndefault = "near"\n[registries.mine]\nindex = "https://near.example/"\n')
+        got = cargo_rattle.settings_file.read_config(self.dir, self.home)
+        self.assertEqual((got["registries"], got["default"]), ({"mine": "https://near.example/"}, "near"))
 
     def test_a_home_above_the_folder_is_read_once(self):
         self.config(self.top, "")
-        self.assertEqual(cargo_rattle.config_files(self.dir, self.top),
+        self.assertEqual(cargo_rattle.settings_file.config_files(self.dir, self.top),
                          [self.top / ".rattle" / "config.toml"])
 
     def test_a_registry_that_no_file_names(self):
@@ -111,9 +117,9 @@ class ConfigTests(unittest.TestCase):
         def never(*_a, **_k):
             raise AssertionError("something was asked or sent")
 
-        with mock.patch.object(cargo_rattle, "run_gh", never), \
-                mock.patch.object(cargo_rattle, "fetch", never), \
-                mock.patch.object(cargo_rattle, "IndexSource", never):
+        with mock.patch.object(cargo_rattle.publish, "run_gh", never), \
+                mock.patch.object(cargo_rattle.network, "fetch", never), \
+                mock.patch.object(cargo_rattle.package_index, "IndexSource", never):
             for argv in (["publish"], ["yank", "secret", "0.1.0", "broken"],
                          ["unyank", "secret", "0.1.0"]):
                 for flag in ([], ["--registry", "mine"]):
@@ -134,7 +140,7 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("no package matches", self.run_in("t", "json")[1])
 
     def test_a_command_is_never_replaced(self):
-        self.assertEqual(cargo_rattle.expand_alias(["search", "x"], {"search"},
+        self.assertEqual(cargo_rattle.settings_file.expand_alias(["search", "x"], {"search"},
                                                    {"search": ["yank"]}), ["search", "x"])
 
     def test_an_alias_that_goes_round(self):
@@ -160,6 +166,13 @@ class ConfigTests(unittest.TestCase):
                 self.config(self.dir, "[alias]\nb = %s\n" % json.dumps(words))
                 self.refused("b", words=["the alias `b` of", "home folder"])
                 self.assertTrue(kept.is_dir())
+
+    def test_an_alias_of_a_project_may_not_leave_it_by_the_value_of_an_option(self):
+        (self.dir / "Rattle.json").write_text('{"packages": {}}', encoding="utf-8")
+        for value in ("../kept", "/kept", "~/kept", "C:kept"):
+            with self.subTest(value=value):
+                self.config(self.dir, '[alias]\nb = ["clean", "--target-dir=%s"]\n' % value)
+                self.refused("b", words=["the alias `b` of", "home folder"])
 
     def test_an_alias_of_a_project_through_one_of_the_home_folder(self):
         self.config(self.home, '[alias]\nmine = "theirs"\n')

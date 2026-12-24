@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -144,7 +145,7 @@ class LinksInAProject(unittest.TestCase):
         def plan(folder, *_args):
             planned.append(folder)
             return [(folder / "Rattle.json", {"packages": {}})], {"packages": []}, []
-        with mock.patch.object(cargo_rattle, "plan_update", plan), _cwd(self.here):
+        with mock.patch.object(cargo_rattle.update_dependencies, "plan_update", plan), _cwd(self.here):
             code, _, err = run_cargo_rattle("update")
         self.assertEqual(planned, [self.here])
         self.assertNotEqual(code, 0)
@@ -301,7 +302,7 @@ class LinksInABuild(Base):
                 path = self.folder / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.symlink_to(to)
-                with mock.patch.object(cargo_rattle.subprocess, "run", compile_nothing):
+                with mock.patch.object(subprocess, "run", compile_nothing):
                     self.refused(*command)
                 path.unlink()
         self.assertEqual(calls, [])
@@ -309,7 +310,7 @@ class LinksInABuild(Base):
     def test_the_input_of_a_fuzz_run_is_not_written_through_a_link(self):
         (self.folder / "input").symlink_to(self.mine)
         with self.assertRaises(SystemExit):
-            cargo_rattle.fuzz_run_input(Path("/usr/bin/true"), self.folder, b"data", 5)
+            cargo_rattle.fuzz.fuzz_run_input(Path("/usr/bin/true"), self.folder, b"data", 5)
         self.assertEqual(self.mine.read_text(encoding="utf-8"), MINE)
 
     def test_a_crate_of_a_bench_stays_inside_the_package(self):
@@ -335,7 +336,7 @@ class ProgramsOfTheUser(unittest.TestCase):
         def run(command, **_kwargs):
             self.started.append(command[0])
             return mock.Mock(returncode=0, stdout="", stderr="")
-        for patch in (mock.patch.object(cargo_rattle.subprocess, "run", run), _cwd(self.here)):
+        for patch in (mock.patch.object(subprocess, "run", run), _cwd(self.here)):
             patch.__enter__()
             self.addCleanup(patch.__exit__, None, None, None)
 
@@ -345,14 +346,14 @@ class ProgramsOfTheUser(unittest.TestCase):
         return path
 
     def both(self, suffix):
-        for start, name in ((lambda: cargo_rattle.run_gh(["api", "user"]), "gh"),
-                            (lambda: cargo_rattle.run_bazel(["query"], self.here), "bazel")):
+        for start, name in ((lambda: cargo_rattle.publish.run_gh(["api", "user"]), "gh"),
+                            (lambda: cargo_rattle.bazel.run_bazel(["query"], self.here), "bazel")):
             for place in (self.here, self.here / "bin"):
                 self.program(place / (name + suffix))
             path = os.pathsep.join(["", ".", "bin", str(self.good)])
             with self.subTest(name), mock.patch.dict(os.environ, {"PATH": path}):
                 os.environ.pop("BAZEL", None)
-                with self.assertRaises((cargo_rattle.Refusal, SystemExit)):
+                with self.assertRaises((cargo_rattle.index_records.Refusal, SystemExit)):
                     start()
                 self.assertEqual(self.started, [])
                 good = self.program(self.good / (name + suffix))
@@ -361,22 +362,22 @@ class ProgramsOfTheUser(unittest.TestCase):
                 self.started.clear()
 
     def test_not_from_the_project(self):
-        with mock.patch.object(cargo_rattle, "IS_WINDOWS", False):
+        with mock.patch.object(cargo_rattle.system_programs, "IS_WINDOWS", False):
             self.both("")
 
     def test_not_from_the_project_on_windows(self):
-        with mock.patch.object(cargo_rattle, "IS_WINDOWS", True):
+        with mock.patch.object(cargo_rattle.system_programs, "IS_WINDOWS", True):
             self.both(".exe")
 
     def test_the_bazel_that_the_user_names(self):
         named = self.program(self.tmp / "my/bazel-9")
-        with mock.patch.object(cargo_rattle, "IS_WINDOWS", False):
+        with mock.patch.object(cargo_rattle.system_programs, "IS_WINDOWS", False):
             for value in (str(named), os.path.join("..", "my", "bazel-9")):
                 with self.subTest(value), mock.patch.dict(os.environ, {"BAZEL": value}):
-                    cargo_rattle.run_bazel(["query"], self.good)
+                    cargo_rattle.bazel.run_bazel(["query"], self.good)
                     self.assertEqual(self.started.pop(), str(named))
             with mock.patch.dict(os.environ, {"BAZEL": "bazel-9", "PATH": str(named.parent)}):
-                cargo_rattle.run_bazel(["query"], self.good)
+                cargo_rattle.bazel.run_bazel(["query"], self.good)
                 self.assertEqual(self.started.pop(), str(named))
 
 

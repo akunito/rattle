@@ -8,6 +8,7 @@ Run: python3 -m unittest discover -s tests -v
 """
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -141,15 +142,15 @@ class TreeTests(unittest.TestCase):
     def test_the_default_charset_falls_back_when_the_output_cannot_show_boxes(self):
         class Narrow:
             encoding = "ascii"
-        old = cargo_rattle.sys.stdout
-        cargo_rattle.sys.stdout = Narrow()
+        old = sys.stdout
+        sys.stdout = Narrow()
         try:
-            self.assertEqual(cargo_rattle._tree_charset(None), "ascii")
+            self.assertEqual(cargo_rattle.dependency_tree._tree_charset(None), "ascii")
             Narrow.encoding = "utf-8"
-            self.assertEqual(cargo_rattle._tree_charset(None), "utf8")
-            self.assertEqual(cargo_rattle._tree_charset("ascii"), "ascii")
+            self.assertEqual(cargo_rattle.dependency_tree._tree_charset(None), "utf8")
+            self.assertEqual(cargo_rattle.dependency_tree._tree_charset("ascii"), "ascii")
         finally:
-            cargo_rattle.sys.stdout = old
+            sys.stdout = old
 
     def test_tree_refuses_what_metadata_refuses(self):
         code, _, err = run_cargo_rattle("tree", str(self.dir / "nowhere"))

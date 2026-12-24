@@ -48,7 +48,7 @@ class Targets(unittest.TestCase):
 
     def names(self):
         return [(n, f.relative_to(self.package).as_posix())
-                for n, f in cargo_rattle.bench_targets(self.package)]
+                for n, f in cargo_rattle.bench.bench_targets(self.package)]
 
     def test_no_benches_folder_is_no_targets(self):
         write(self.package, {"Rattle.json": MANIFEST})
@@ -65,13 +65,13 @@ class Targets(unittest.TestCase):
     def test_two_targets_with_one_name_are_refused(self):
         write(self.package, {"benches/a.rt": "", "benches/a/main.rt": ""})
         with self.assertRaises(SystemExit) as caught:
-            cargo_rattle.bench_targets(self.package)
+            cargo_rattle.bench.bench_targets(self.package)
         self.assertIn("two bench targets are named `a`", str(caught.exception))
 
 
 class Statistics(unittest.TestCase):
     def test_the_time_uses_the_unit_that_keeps_the_number_between_1_and_1000(self):
-        f = cargo_rattle.format_time
+        f = cargo_rattle.bench_statistics.format_time
         self.assertEqual(f(12.5), "12.500 ns")
         self.assertEqual(f(2_509_400), "2.5094 ms")
         self.assertEqual(f(999), "999.00 ns")
@@ -82,63 +82,67 @@ class Statistics(unittest.TestCase):
         self.assertEqual(f(0.5), "0.5000 ns")
 
     def test_the_interval_holds_the_mean_and_shrinks_with_less_spread(self):
-        wide = cargo_rattle.bench_estimate(spread(1e8, step=0.05))
-        narrow = cargo_rattle.bench_estimate(spread(1e8, step=0.001))
+        wide = cargo_rattle.bench_statistics.bench_estimate(spread(1e8, step=0.05))
+        narrow = cargo_rattle.bench_statistics.bench_estimate(spread(1e8, step=0.001))
         for low, mean, high in (wide, narrow):
             self.assertLessEqual(low, mean)
             self.assertLessEqual(mean, high)
         self.assertGreater(wide[2] - wide[0], narrow[2] - narrow[0])
-        self.assertEqual(cargo_rattle.bench_estimate([5.0] * 12), (5.0, 5.0, 5.0))
+        self.assertEqual(cargo_rattle.bench_statistics.bench_estimate([5.0] * 12), (5.0, 5.0, 5.0))
 
     def test_the_estimate_is_the_same_every_time(self):
         samples = spread(3e7, step=0.03)
-        self.assertEqual(cargo_rattle.bench_estimate(samples),
-                         cargo_rattle.bench_estimate(samples))
+        self.assertEqual(cargo_rattle.bench_statistics.bench_estimate(samples),
+                         cargo_rattle.bench_statistics.bench_estimate(samples))
 
     def test_outliers_are_counted_by_tukeys_fences_and_none_in_even_data(self):
-        counts = cargo_rattle.bench_outliers(spread(100, count=20, step=0.01))
+        counts = cargo_rattle.bench_statistics.bench_outliers(spread(100, count=20, step=0.01))
         self.assertEqual(sum(counts.values()), 0)
         base = [100.0 + i for i in range(20)]
-        counts = cargo_rattle.bench_outliers(base + [1000.0, 124.0 + 5, 2.0])
+        counts = cargo_rattle.bench_statistics.bench_outliers(base + [1000.0, 124.0 + 5, 2.0])
         self.assertEqual(counts["high severe"], 1)
         self.assertEqual(counts["low severe"], 1)
         self.assertEqual(counts["low mild"] + counts["high mild"], counts["high mild"])
 
     def test_a_mild_outlier_is_between_the_fences(self):
         base = [100.0 + i for i in range(20)]  # q1 104.75, q3 114.25, iqr 9.5
-        counts = cargo_rattle.bench_outliers(base + [135.0])  # q3 + 1.5 iqr is 128.5
+        counts = cargo_rattle.bench_statistics.bench_outliers(base + [135.0])  # q3 + 1.5 iqr is 128.5
         self.assertEqual((counts["high mild"], counts["high severe"]), (1, 0))
+        counts = cargo_rattle.bench_statistics.bench_outliers(base + [85.0])  # q1 is 104.5 and iqr 10: 74.5 to 89.5 is mild
+        self.assertEqual((counts["low mild"], counts["low severe"]), (1, 0))
+        counts = cargo_rattle.bench_statistics.bench_outliers(base + [60.0])
+        self.assertEqual((counts["low mild"], counts["low severe"]), (0, 1))
 
     def test_a_slower_run_is_a_regression_and_a_faster_one_an_improvement(self):
         old = spread(100e6, step=0.002)
         for factor, words in ((1.5, "Performance has regressed."),
                               (0.5, "Performance has improved.")):
             new = spread(100e6 * factor, step=0.002)
-            low, change, high, p = cargo_rattle.bench_change(new, old)
+            low, change, high, p = cargo_rattle.bench_statistics.bench_change(new, old)
             self.assertAlmostEqual(change, factor - 1, delta=0.01)
             self.assertLess(low, change)
             self.assertLess(change, high)
             self.assertLess(p, 0.05)
-            self.assertEqual(cargo_rattle.bench_verdict(low, high, p), words)
+            self.assertEqual(cargo_rattle.bench_statistics.bench_verdict(low, high, p), words)
 
     def test_the_same_program_twice_is_no_change(self):
         a = spread(100e6, step=0.01)
         b = list(reversed(a))
-        low, change, high, p = cargo_rattle.bench_change(a, b)
+        low, change, high, p = cargo_rattle.bench_statistics.bench_change(a, b)
         self.assertEqual(change, 0)
         self.assertGreaterEqual(p, 0.05)
-        self.assertEqual(cargo_rattle.bench_verdict(low, high, p),
+        self.assertEqual(cargo_rattle.bench_statistics.bench_verdict(low, high, p),
                          "No change in performance detected.")
 
     def test_a_small_but_certain_change_is_within_the_noise_threshold(self):
         old = spread(100e6, step=0.0005)
         new = spread(101e6, step=0.0005)
-        low, change, high, p = cargo_rattle.bench_change(new, old)
+        low, change, high, p = cargo_rattle.bench_statistics.bench_change(new, old)
         self.assertLess(p, 0.05)
-        self.assertEqual(cargo_rattle.bench_verdict(low, high, p), "Change within noise threshold.")
+        self.assertEqual(cargo_rattle.bench_statistics.bench_verdict(low, high, p), "Change within noise threshold.")
 
     def test_the_words_of_the_verdict_by_the_rules(self):
-        v = cargo_rattle.bench_verdict
+        v = cargo_rattle.bench_statistics.bench_verdict
         self.assertEqual(v(0.05, 0.09, 0.50), "No change in performance detected.")
         self.assertEqual(v(0.05, 0.09, 0.01), "Performance has regressed.")
         self.assertEqual(v(-0.09, -0.05, 0.01), "Performance has improved.")
@@ -146,31 +150,31 @@ class Statistics(unittest.TestCase):
         self.assertEqual(v(-0.01, 0.01, 0.01), "Change within noise threshold.")
 
     def test_a_change_below_the_measured_noise_is_no_regression(self):
-        self.assertEqual(cargo_rattle.bench_verdict(0.05, 0.09, 0.01, noise=0.06),
+        self.assertEqual(cargo_rattle.bench_statistics.bench_verdict(0.05, 0.09, 0.01, noise=0.06),
                          "Change within noise threshold.")
-        self.assertEqual(cargo_rattle.bench_verdict(-0.09, -0.05, 0.01, noise=0.06),
+        self.assertEqual(cargo_rattle.bench_statistics.bench_verdict(-0.09, -0.05, 0.01, noise=0.06),
                          "Change within noise threshold.")
-        self.assertEqual(cargo_rattle.bench_verdict(0.07, 0.09, 0.01, noise=0.06),
+        self.assertEqual(cargo_rattle.bench_statistics.bench_verdict(0.07, 0.09, 0.01, noise=0.06),
                          "Performance has regressed.")
 
     def test_the_noise_is_the_spread_of_the_means_of_five_parts_in_time_order(self):
         steps = [98.0, 99.0, 100.0, 101.0, 102.0]
         slow_drift = [x for x in steps for _ in range(4)]
         # the variance of the five means is 2.5, that of their mean 0.5, and two runs have two
-        self.assertAlmostEqual(cargo_rattle.bench_noise(slow_drift), 2.776 * 1.0 / 100)
+        self.assertAlmostEqual(cargo_rattle.bench_statistics.bench_noise(slow_drift), 2.776 * 1.0 / 100)
         quiet = [100.0] * 20
-        self.assertEqual(cargo_rattle.bench_noise(quiet), 0)
-        self.assertAlmostEqual(cargo_rattle.bench_noise(quiet, slow_drift),
+        self.assertEqual(cargo_rattle.bench_statistics.bench_noise(quiet), 0)
+        self.assertAlmostEqual(cargo_rattle.bench_statistics.bench_noise(quiet, slow_drift),
                                2.776 * 0.5 ** 0.5 / 100)
-        self.assertAlmostEqual(cargo_rattle.bench_noise(slow_drift, quiet),
+        self.assertAlmostEqual(cargo_rattle.bench_statistics.bench_noise(slow_drift, quiet),
                                2.776 * 0.5 ** 0.5 / 100)
         mixed = [98.0, 99.0, 101.0, 102.0] * 5  # spread as wide, and no part differs from another
-        self.assertEqual(cargo_rattle.bench_noise(mixed), 0)
+        self.assertEqual(cargo_rattle.bench_statistics.bench_noise(mixed), 0)
 
     def test_the_noise_of_a_run_of_any_length_uses_every_sample(self):
-        self.assertGreater(cargo_rattle.bench_noise([100.0] * 12 + [200.0]), 0)
-        self.assertGreater(cargo_rattle.bench_noise([200.0] + [100.0] * 12), 0)
-        self.assertGreater(cargo_rattle.bench_noise([100.0, 110.0]), 0)
+        self.assertGreater(cargo_rattle.bench_statistics.bench_noise([100.0] * 12 + [200.0]), 0)
+        self.assertGreater(cargo_rattle.bench_statistics.bench_noise([200.0] + [100.0] * 12), 0)
+        self.assertGreater(cargo_rattle.bench_statistics.bench_noise([100.0, 110.0]), 0)
 
     def test_drift_makes_a_false_regression_only_without_the_measured_noise(self):
         """One program timed on a machine whose speed wanders: how often is a change claimed?"""
@@ -188,11 +192,11 @@ class Statistics(unittest.TestCase):
         for _ in range(60):
             old, speed = run(speed)
             new, speed = run(speed)
-            low, _, high, p = cargo_rattle.bench_change(new, old)
-            for noise in (cargo_rattle._BENCH_NOISE,
-                          max(cargo_rattle._BENCH_NOISE, cargo_rattle.bench_noise(new, old))):
-                claimed = cargo_rattle.bench_verdict(low, high, p, noise).startswith("Performance")
-                if noise == cargo_rattle._BENCH_NOISE:
+            low, _, high, p = cargo_rattle.bench_statistics.bench_change(new, old)
+            for noise in (cargo_rattle.bench_statistics._BENCH_NOISE,
+                          max(cargo_rattle.bench_statistics._BENCH_NOISE, cargo_rattle.bench_statistics.bench_noise(new, old))):
+                claimed = cargo_rattle.bench_statistics.bench_verdict(low, high, p, noise).startswith("Performance")
+                if noise == cargo_rattle.bench_statistics._BENCH_NOISE:
                     fixed += claimed
                 else:
                     measured += claimed
@@ -200,20 +204,20 @@ class Statistics(unittest.TestCase):
         self.assertLess(measured * 5, fixed)
 
     def test_the_t_of_samples_with_no_spread_is_infinite_when_they_differ(self):
-        self.assertEqual(cargo_rattle._t([1.0, 1.0], [1.0, 1.0]), 0.0)
-        self.assertEqual(cargo_rattle._t([2.0, 2.0], [1.0, 1.0]), float("inf"))
-        self.assertEqual(cargo_rattle._t([1.0, 1.0], [2.0, 2.0]), float("-inf"))
+        self.assertEqual(cargo_rattle.bench_statistics._t([1.0, 1.0], [1.0, 1.0]), 0.0)
+        self.assertEqual(cargo_rattle.bench_statistics._t([2.0, 2.0], [1.0, 1.0]), float("inf"))
+        self.assertEqual(cargo_rattle.bench_statistics._t([1.0, 1.0], [2.0, 2.0]), float("-inf"))
 
 
 class Reports(unittest.TestCase):
     def test_a_first_run_has_the_time_line_and_no_change(self):
-        lines = cargo_rattle.bench_report("fib", spread(12.5e6, step=0.002), None, micro="u")
+        lines = cargo_rattle.bench_statistics.bench_report("fib", spread(12.5e6, step=0.002), None, micro="u")
         self.assertEqual(len(lines), 2)
         self.assertRegex(lines[0], r"^fib {21}time:   \[12\.\d+ ms 12\.\d+ ms 12\.\d+ ms\]$")
         self.assertRegex(lines[1], r"^ {24}noise:  2\.\d\d% \(this run: 2\.\d\d%; at least 2%\)$")
 
     def test_a_later_run_adds_the_change_and_the_verdict(self):
-        lines = cargo_rattle.bench_report("fib", spread(20e6, step=0.002),
+        lines = cargo_rattle.bench_statistics.bench_report("fib", spread(20e6, step=0.002),
                                           spread(10e6, step=0.002))
         self.assertEqual(len(lines), 4)
         self.assertRegex(lines[1], r"^ {24}noise:  \d\.\d\d% \(this run and the last: ")
@@ -223,10 +227,10 @@ class Reports(unittest.TestCase):
 
     def test_the_noise_shown_is_the_largest_of_the_three_and_decides_the_verdict(self):
         old, new = spread(100e6, step=0.0005), spread(110e6, step=0.0005)
-        lines = cargo_rattle.bench_report("x", new, old)
+        lines = cargo_rattle.bench_statistics.bench_report("x", new, old)
         self.assertIn("noise:  2.00% (", lines[1])
         self.assertEqual(lines[3].strip(), "Performance has regressed.")
-        lines = cargo_rattle.bench_report("x", new, old, seen=[0.12, 0.31, 0.01])
+        lines = cargo_rattle.bench_statistics.bench_report("x", new, old, seen=[0.12, 0.31, 0.01])
         self.assertIn("noise:  31.00% (", lines[1])
         self.assertIn("; the same program before: 31.00%; at least 2%)", lines[1])
         self.assertEqual(lines[3].strip(), "Change within noise threshold.")
@@ -234,25 +238,25 @@ class Reports(unittest.TestCase):
     def test_the_noise_measured_in_the_samples_decides_the_verdict(self):
         old = [90e6, 95e6, 100e6, 105e6, 110e6]
         old = [x for x in old for _ in range(4)]  # slower and slower
-        lines = cargo_rattle.bench_report("x", [x * 1.12 for x in old], old)
+        lines = cargo_rattle.bench_statistics.bench_report("x", [x * 1.12 for x in old], old)
         self.assertRegex(lines[1], r"noise:  14\.\d\d% \(this run and the last: 14\.\d\d%; at least")
         self.assertIn("(p = 0.00 < 0.05)", lines[2])
         self.assertEqual(lines[3].strip(), "Change within noise threshold.")
 
     def test_a_difference_of_one_program_is_called_noise_and_never_a_change(self):
-        lines = cargo_rattle.bench_report("x", spread(200e6), spread(100e6), same_program=True)
+        lines = cargo_rattle.bench_statistics.bench_report("x", spread(200e6), spread(100e6), same_program=True)
         self.assertEqual(lines[3].strip(), "The program is the same as in the last run: "
                                            "this difference is noise.")
 
     def test_a_long_name_has_its_own_line(self):
         name = "a_name_that_is_longer_than_the_column"
-        lines = cargo_rattle.bench_report(name, spread(1e6), None)
+        lines = cargo_rattle.bench_statistics.bench_report(name, spread(1e6), None)
         self.assertEqual(lines[0], name)
         self.assertTrue(lines[1].startswith(" " * 24 + "time:"))
 
     def test_outliers_are_listed_after_the_rest(self):
         samples = [100.0 + i for i in range(20)] + [135.0, 1000.0]
-        lines = cargo_rattle.bench_report("x", samples, None)
+        lines = cargo_rattle.bench_statistics.bench_report("x", samples, None)
         self.assertEqual(lines[2], "Found 2 outliers among 22 measurements (9.09%)")
         self.assertEqual(lines[3:], ["  1 (4.55%) high mild", "  1 (4.55%) high severe"])
 
@@ -264,8 +268,8 @@ class Saved(unittest.TestCase):
         self.path = Path(self._dir.name) / "a" / "b" / "fib.json"
 
     def test_samples_survive_a_round_trip_and_the_file_has_lf_ends(self):
-        cargo_rattle.write_saved_run(self.path, "fib", [1500.4, 2500.0, 3000.0], "ab", [0, 0.25])
-        self.assertEqual(cargo_rattle.read_saved_run(self.path),
+        cargo_rattle.bench.write_saved_run(self.path, "fib", [1500.4, 2500.0, 3000.0], "ab", [0, 0.25])
+        self.assertEqual(cargo_rattle.bench.read_saved_run(self.path),
                          ({"samples": [1500.0, 2500.0, 3000.0], "program": "ab",
                            "seen": [0, 0.25]}, None))
         data = self.path.read_bytes()
@@ -273,12 +277,12 @@ class Saved(unittest.TestCase):
         self.assertEqual(json.loads(data)["bench"], "fib")
 
     def test_no_file_is_no_samples_and_no_complaint(self):
-        self.assertEqual(cargo_rattle.read_saved_run(self.path), (None, None))
+        self.assertEqual(cargo_rattle.bench.read_saved_run(self.path), (None, None))
 
     def test_a_file_of_an_earlier_version_is_read_without_program_and_differences(self):
         self.path.parent.mkdir(parents=True)
         self.path.write_text('{"format": 1, "samples_ns": [1, 2]}', encoding="utf-8")
-        self.assertEqual(cargo_rattle.read_saved_run(self.path),
+        self.assertEqual(cargo_rattle.bench.read_saved_run(self.path),
                          ({"samples": [1.0, 2.0], "program": None, "seen": []}, None))
 
     def test_a_file_that_cannot_be_used_says_why(self):
@@ -290,7 +294,7 @@ class Saved(unittest.TestCase):
                      '{"format": 1, "samples_ns": [1, 2], "same_program_differences": 3}',
                      '{"format": 1, "samples_ns": [1, 2], "same_program_differences": [-1]}'):
             self.path.write_text(text, encoding="utf-8")
-            saved, why = cargo_rattle.read_saved_run(self.path)
+            saved, why = cargo_rattle.bench.read_saved_run(self.path)
             self.assertIsNone(saved, text)
             self.assertTrue(why, text)
 
@@ -300,7 +304,7 @@ class Packing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()
             write(folder, {"target/rattle-bench/x.json": "{}", "src/target/lib.rt": ""})
-            skip = cargo_rattle._skip
+            skip = cargo_rattle.pack._skip
             self.assertTrue(skip(folder / "target" / "rattle-bench" / "x.json", folder))
             self.assertFalse(skip(folder / "src" / "target" / "lib.rt", folder))
             (folder / "docs").mkdir()
@@ -386,6 +390,17 @@ class Running(unittest.TestCase):
         self.assertEqual(len(samples), 10)
         self.assertTrue(all(s >= 4_000_000 for s in samples), samples)  # the 5 ms sleep
 
+    def test_the_program_warms_up_until_the_time_is_over(self):
+        self.benches(fib="fn main() {}\n")
+        # One run takes at least 5 ms and rarely 0.3 s, so more than one fits; a busy machine gets more time.
+        for seconds in ("0.3", "3", "20"):
+            self.log.write_text("")
+            code, out, err = self.bench("--sample-size", "10", "--warm-up-time", seconds)
+            self.assertEqual(code, 0, out + err)
+            if len(self.calls("run")) > 11:
+                return
+        self.fail("one warm-up run in 20 s")
+
     def test_the_second_run_shows_the_change_against_the_first(self):
         self.benches(fib="fn main() {}\n")
         self.bench("--sample-size", "10")
@@ -420,11 +435,11 @@ class Running(unittest.TestCase):
 
     def test_saved_slow_samples_make_this_run_an_improvement(self):
         self.benches(fib="fn main() {}\n")
-        cargo_rattle.write_saved_run(self.saved("fib"), "fib", spread(500e9, step=0.002), "", [])
+        cargo_rattle.bench.write_saved_run(self.saved("fib"), "fib", spread(500e9, step=0.002), "", [])
         code, out, _ = self.bench("--sample-size", "10")
         self.assertEqual(code, 0, out)
         self.assertIn("Performance has improved.", out)
-        saved, _ = cargo_rattle.read_saved_run(self.saved("fib"))
+        saved, _ = cargo_rattle.bench.read_saved_run(self.saved("fib"))
         self.assertLess(max(saved["samples"]), 100e9)  # this run replaced them (seconds, on however busy a machine)
 
     def test_saved_samples_that_cannot_be_read_are_said_so_and_replaced(self):
@@ -436,7 +451,7 @@ class Running(unittest.TestCase):
         self.assertIn("the saved samples", err)
         self.assertIn("unusable", err)
         self.assertNotIn("change:", out)
-        self.assertEqual(cargo_rattle.read_saved_run(self.saved("fib"))[1], None)
+        self.assertEqual(cargo_rattle.bench.read_saved_run(self.saved("fib"))[1], None)
 
     def test_the_program_runs_in_the_package_folder_and_builds_with_every_crate(self):
         self.benches(fib="fn main() {}\n")
@@ -550,9 +565,9 @@ class Running(unittest.TestCase):
 
     def test_a_program_that_never_ends_is_stopped(self):
         self.benches(a="fn main() {}\n")
-        old = cargo_rattle._BENCH_RUN_SECONDS
-        cargo_rattle._BENCH_RUN_SECONDS = 0.01
-        self.addCleanup(setattr, cargo_rattle, "_BENCH_RUN_SECONDS", old)
+        old = cargo_rattle.bench._BENCH_RUN_SECONDS
+        cargo_rattle.bench._BENCH_RUN_SECONDS = 0.01
+        self.addCleanup(setattr, cargo_rattle.bench, "_BENCH_RUN_SECONDS", old)
         (self.compiler / "rattle").write_text(FAKE_COMPILER.replace("sleep 0.005", "sleep 5"))
         code, out, _ = self.bench("--sample-size", "10")
         self.assertEqual(code, 101)

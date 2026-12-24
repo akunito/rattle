@@ -55,7 +55,7 @@ class Case(unittest.TestCase):
         self.home = self.base / "home" / ".rattle"
         self.work = self.base / "work"
         self.work.mkdir()
-        for patch in (mock.patch.object(cargo_rattle, "_toolchains_home", lambda: self.home),
+        for patch in (mock.patch.object(cargo_rattle.toolchain, "_toolchains_home", lambda: self.home),
                       mock.patch.object(urllib.request, "build_opener", self.opener),
                       mock.patch.dict(os.environ)):
             patch.start()
@@ -64,7 +64,7 @@ class Case(unittest.TestCase):
         self.served = {}
 
     def opener(self, *handlers):
-        self.assertEqual(handlers, (cargo_rattle._Redirects,))
+        self.assertEqual(handlers, (cargo_rattle.network._Redirects,))
         test = self
 
         class Opener:
@@ -184,7 +184,7 @@ class Install(Case):
 
     def test_the_limits_on_entries_and_bytes(self):
         for limit, value in (("MOST_TOOLCHAIN_ENTRIES", 1), ("MOST_TOOLCHAIN_UNPACKED", 5)):
-            with self.subTest(limit), mock.patch.object(cargo_rattle, limit, value):
+            with self.subTest(limit), mock.patch.object(cargo_rattle.toolchain, limit, value):
                 self.assertIn("it has more than", self.install(code=1))
 
     def test_force_replaces_and_a_refused_one_keeps_the_old(self):
@@ -223,7 +223,7 @@ class Install(Case):
         self.assertEqual(record, {"format_version": 1, "sha256": sha, "source": url})
         self.assertIn("has to start with https://", self.tc(
             "install", "two", "http://example.org/c.tar.gz", "--sha256", sha, code=1))
-        with mock.patch.object(cargo_rattle, "MOST_TOOLCHAIN_ARCHIVE", len(data) - 1):
+        with mock.patch.object(cargo_rattle.toolchain, "MOST_TOOLCHAIN_ARCHIVE", len(data) - 1):
             self.assertIn("dl-too-big", self.tc("install", "two", url, "--sha256", sha, code=1))
         self.assertEqual(self.left_over(), ["one"])
 
@@ -283,7 +283,7 @@ class Choose(Case):
         os.environ["RATTLE_COMPILER"] = str(self.built())
         self.assertEqual(self.shown(cwd=inner), str(self.base / "built"))
         self.assertEqual(self.shown("+two", cwd=inner), "two")
-        self.assertEqual(cargo_rattle.locate_compiler(None).exe.parent, self.folder("two"))
+        self.assertEqual(cargo_rattle.compilers.locate_compiler(None).exe.parent, self.folder("two"))
 
     def test_a_plus_lasts_for_one_run(self):
         self.shown("+two")
@@ -292,15 +292,15 @@ class Choose(Case):
     def test_the_commands_that_build_use_it_and_compiler_wins(self):
         self.tc("default", "two")
         with _cwd(self.work):
-            self.assertEqual(cargo_rattle.locate_compiler(None).exe.parent, self.folder("two"))
-            self.assertEqual(cargo_rattle.locate_compiler(str(self.folder("three"))).exe.parent,
+            self.assertEqual(cargo_rattle.compilers.locate_compiler(None).exe.parent, self.folder("two"))
+            self.assertEqual(cargo_rattle.compilers.locate_compiler(str(self.folder("three"))).exe.parent,
                              self.folder("three"))
         self.assertIn("give one", self.run_in("+one", "bench", "--compiler", "x", code=1))
 
     def test_no_choice_is_no_compiler(self):
         self.tc("uninstall", "one")
         with _cwd(self.work), no_compiler_around():
-            self.assertIsNone(cargo_rattle.locate_compiler(None))
+            self.assertIsNone(cargo_rattle.compilers.locate_compiler(None))
         self.assertIn("no toolchain is chosen", self.tc("show", code=1))
 
     def test_a_missing_toolchain_is_named_and_not_replaced_by_the_default(self):

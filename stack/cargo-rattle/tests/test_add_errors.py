@@ -83,9 +83,9 @@ class AddErrorTests(unittest.TestCase):
             asked.append((url, most))
             return data
 
-        with mock.patch.object(cargo_rattle, "fetch", fake):
+        with mock.patch.object(cargo_rattle.network, "fetch", fake):
             self.add("https://example.org/demo-0.1.0.zip", 0)
-        self.assertEqual(asked, [("https://example.org/demo-0.1.0.zip", cargo_rattle.MOST_BYTES)])
+        self.assertEqual(asked, [("https://example.org/demo-0.1.0.zip", cargo_rattle.safe_files.MOST_BYTES)])
         entry = json.loads((self.prog / "Rattle.json").read_text())["packages"]["demo"]
         self.assertEqual(entry["sha256"], hashlib.sha256(data).hexdigest())
 

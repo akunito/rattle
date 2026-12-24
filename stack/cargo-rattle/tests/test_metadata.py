@@ -205,7 +205,7 @@ class MetadataTests(unittest.TestCase):
         self.assertIn("is not a folder", err)
 
     def test_version_satisfies_follows_the_rfc(self):
-        ok = cargo_rattle.version_satisfies
+        ok = cargo_rattle.version_numbers.version_satisfies
         self.assertTrue(ok("0.2.0", "0.2.0"))
         self.assertTrue(ok("0.2.9", "0.2.1"))
         self.assertFalse(ok("0.3.0", "0.2.0"), "same first two when the first is 0")

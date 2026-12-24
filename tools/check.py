@@ -94,8 +94,15 @@ def repo_steps(base, upstream):
     ]
 
 
+TOOL = "stack/cargo-rattle/"
+
+
 def controls_step():
     return Step("planted CI bugs are caught", script("ci_controls.py"))
+
+
+def tool_controls_step():
+    return Step("planted cargo rattle bugs are caught", script("ci_controls.py", "--only", TOOL))
 
 
 def antt_crates(files):
@@ -114,11 +121,10 @@ def antt_crates(files):
 def antt_steps(files):
     cargo = None if shutil.which("cargo") else "cargo is not installed (rustup.rs)"
     exe = "target/release/antt" + (".exe" if os.name == "nt" else "")
-    antt = str(ROOT / "antt" / exe)
     steps = [
         Step("cargo fmt", ["cargo", "fmt", "--all", "--check"], "antt", cargo),
         Step("release build", ["cargo", "build", "--release", "-p", "antt", "-p", "antt-core"], "antt", cargo),
-        Step("antt check lib", [antt, "check", "lib"], "antt", cargo),
+        Step("antt check lib", PY + [f"../{SCRIPTS}/antt_std_check.py", exe], "antt", cargo),
         Step("first-proof tutorial", PY + [f"../{SCRIPTS}/first_proof.py", exe], "antt", cargo),
     ]
     for crate in antt_crates(files):
@@ -163,7 +169,9 @@ def steps_for(files, base, upstream, quick=False):
     """What a pull request changing `files` must pass."""
     steps = repo_steps(base, upstream)
     if any(f.startswith(".github/") for f in files):
-        steps.append(controls_step())
+        steps.append(controls_step())  # those of cargo rattle too
+    elif any(f.startswith(TOOL) for f in files):
+        steps.append(tool_controls_step())
     if quick:
         return steps
     ci = ".github/workflows/antt.yml" in files

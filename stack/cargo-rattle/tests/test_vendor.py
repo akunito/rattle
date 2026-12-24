@@ -179,7 +179,7 @@ class VendorTests(unittest.TestCase):
             replies.append(Endless())
             return replies[-1]
 
-        with mock.patch.object(cargo_rattle, "MOST_BYTES", 1000), \
+        with mock.patch.object(cargo_rattle.safe_files, "MOST_BYTES", 1000), \
                 mock.patch.object(urllib.request.OpenerDirector, "open", open_), \
                 _cwd(self.prog):
             code, _, err = run_cargo_rattle("vendor")

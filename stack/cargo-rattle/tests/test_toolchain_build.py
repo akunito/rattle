@@ -20,7 +20,7 @@ from test_cargo_rattle import cargo_rattle
 class ToolchainBuildTests(Base):
     def setUp(self):
         super().setUp()
-        home = mock.patch.object(cargo_rattle, "_toolchains_home", lambda: self.tmp / "home" / ".rattle")
+        home = mock.patch.object(cargo_rattle.toolchain, "_toolchains_home", lambda: self.tmp / "home" / ".rattle")
         home.start()
         self.addCleanup(home.stop)
         self.mine = make_compiler(self.tmp / "mine")

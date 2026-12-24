@@ -7,6 +7,7 @@ repository is made here and read through a file:/// address, so no test opens a 
 Run: python3 -m unittest discover -s tests -v
 """
 
+import argparse
 import json
 import os
 import shutil
@@ -75,7 +76,7 @@ class GitTests(unittest.TestCase):
         self.assertIn("added tiny 0.1.0 (%s#%s)" % (self.url, commit[:12]), out)
         with _cwd(self.dir):
             run_cargo_rattle("pack", str(self.repo))
-        packed = cargo_rattle.sha256_file(self.dir / "tiny-0.1.0.zip")
+        packed = cargo_rattle.safe_files.sha256_file(self.dir / "tiny-0.1.0.zip")
         self.assertEqual(self.entries(), {"tiny": {
             "version": "0.1.0", "git": self.url, "commit": commit, "sha256": packed}})
 
@@ -149,6 +150,15 @@ class GitTests(unittest.TestCase):
                                 for p in (self.prog / "vendor").rglob("*") if p.is_file()),
                          ["tiny/.cargo-checksum.json", "tiny/Rattle.json", "tiny/src/lib.rt"])
 
+    def test_a_folder_whose_name_starts_with_the_packages_is_not_in_the_archive(self):
+        make_package(self.repo / "crates/tiny-extra", name="extra")
+        self.tiny(folder="crates/tiny")
+        self.add("tiny")
+        self.rattle("vendor")
+        self.assertEqual(sorted(p.relative_to(self.prog / "vendor").as_posix()
+                                for p in (self.prog / "vendor").rglob("*") if p.is_file()),
+                         ["tiny/.cargo-checksum.json", "tiny/Rattle.json", "tiny/src/lib.rt"])
+
     def test_two_packages_of_one_name_and_a_repository_without_any_are_refused(self):
         (self.repo / "README").write_text("x")
         self.commit()
@@ -187,7 +197,7 @@ class GitTests(unittest.TestCase):
         self.assertFalse((self.dir / "nowhere").exists())
 
     def test_an_address_that_is_not_https_or_has_a_token_is_refused_before_git_runs(self):
-        with mock.patch.object(cargo_rattle.subprocess, "run", side_effect=AssertionError("git ran")):
+        with mock.patch.object(subprocess, "run", side_effect=AssertionError("git ran")):
             for url in ("http://example.org/a", "ssh://git@example.org/a", "git@example.org:a", "ext::sh -c x",
                         "--upload-pack=x", "https://", "https://u:secret@example.org/a", "https://example.org/a?b",
                         "https://example.org/a\nb", "file://host/a", "https://-/" + "a" * 2000):
@@ -196,7 +206,7 @@ class GitTests(unittest.TestCase):
                     self.assertNotIn("secret", err)
 
     def test_a_missing_git_is_said(self):
-        with mock.patch.object(cargo_rattle, "program_on_path", return_value=None):
+        with mock.patch.object(cargo_rattle.system_programs, "program_on_path", return_value=None):
             self.refused("git-missing")
 
     # --- the entry in the other commands
@@ -254,7 +264,7 @@ class GitTests(unittest.TestCase):
         self.add()
         with _cwd(self.dir):
             run_cargo_rattle("pack", str(self.repo))
-        with mock.patch.object(cargo_rattle, "program_on_path", return_value=None):
+        with mock.patch.object(cargo_rattle.system_programs, "program_on_path", return_value=None):
             self.rattle("vendor", "--offline", "--archives", str(self.dir))
         self.assertTrue((self.prog / "vendor/tiny/src/lib.rt").is_file())
 
@@ -269,7 +279,7 @@ class GitTests(unittest.TestCase):
         make_package(self.prog, name="app")
         self.add()
         with _cwd(self.prog):
-            project = cargo_rattle.load_project(cargo_rattle.argparse.Namespace())
+            project = cargo_rattle.projects.load_project(argparse.Namespace())
         package = next(p for p in project.packages if p.name == "tiny")
         self.assertTrue((package.folder / "src/lib.rt").is_file())
         self.assertTrue(package.source.startswith(self.url + "#"))

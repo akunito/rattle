@@ -217,6 +217,13 @@ class Members(Case):
         self.assertTrue((stray / "Rattle.lock.json").is_file())
         self.assertFalse((self.ws / "Rattle.lock.json").exists())
 
+    def test_a_folder_below_an_excluded_one_is_a_program_of_its_own(self):
+        self.root(["a"], exclude=["stray"])
+        self.write("a", {"packages": {}})
+        below = self.write("stray/deep/program", {"packages": {}})
+        out, _ = self.run_in(below, "metadata")
+        self.assertNotIn("workspace", json.loads(out))
+
     def test_default_members_are_the_ones_at_the_root(self):
         self.root(["*"], **{"default-members": ["b"]})
         self.write("a", {"packages": {}})
@@ -593,11 +600,11 @@ class TestCommand(Case):
         self.write("apps/a", {"name": "alpha", "version": "1.0.0", "crates": {}})
         self.write("apps/b", {"packages": {}})
         self.write("libs/core", {"name": "core", "version": "0.1.0", "crates": {}})
-        self._run_bazel = cargo_rattle.run_bazel
-        self.addCleanup(setattr, cargo_rattle, "run_bazel", self._run_bazel)
+        self._run_bazel = cargo_rattle.bazel.run_bazel
+        self.addCleanup(setattr, cargo_rattle.bazel, "run_bazel", self._run_bazel)
         self.fake = FakeBazel(self.dir, listed=self.TARGETS, logs={
             t: log_text(1, 0) for t in self.TARGETS})
-        cargo_rattle.run_bazel = self.fake
+        cargo_rattle.bazel.run_bazel = self.fake
 
     def run_scoped(self, folder, *argv, code=0):
         self.fake.calls.clear()

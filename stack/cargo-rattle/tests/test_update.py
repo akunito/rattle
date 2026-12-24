@@ -330,7 +330,7 @@ class UpdateTests(unittest.TestCase):
         self.index.add("http", {"0.1.0": {}, "0.1.1": {}})
         self.program({"http": entry("http", "0.1.1")}, requires={"http": "0.1.1"})
         before = self.manifest.read_text()
-        with mock.patch.object(cargo_rattle._Resolver, "run", return_value={"http": "0.1.0"}):
+        with mock.patch.object(cargo_rattle.update_dependencies._Resolver, "run", return_value={"http": "0.1.0"}):
             _, err = self.run_update(code=1)
         self.assertIn("the program requires http 0.1.1, and `packages` lists 0.1.0", err)
         self.assert_untouched(before)
@@ -355,8 +355,8 @@ class UpdateTests(unittest.TestCase):
             json.dumps({"name": "mine", "version": "0.1.0", "crates": {"mine": {"path": "."}}}))
         self.program({"mine": {"version": "0.1.0", "path": "../mine"}})
         asked = []
-        real = cargo_rattle.read_package
-        with mock.patch.object(cargo_rattle, "read_package",
+        real = cargo_rattle.package_index.read_package
+        with mock.patch.object(cargo_rattle.package_index, "read_package",
                                side_effect=lambda index, name: asked.append(name) or real(
                                    index, name)):
             self.run_update()

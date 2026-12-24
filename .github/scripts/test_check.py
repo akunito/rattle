@@ -37,8 +37,8 @@ class SameAsCi(unittest.TestCase):
 
     def test_every_command_of_the_build_job_runs_here(self):
         here = words(C.antt_steps([]))
-        for cmd in ("cargo build --release -p antt -p antt-core", "check lib", "first_proof.py"):
-            self.assertIn(cmd, self.jobs["macos"])
+        for cmd in ("cargo build --release -p antt -p antt-core", "antt_std_check.py", "first_proof.py"):
+            self.assertIn(cmd, self.jobs["antt"])
             self.assertIn(cmd, here)
 
     def test_every_stack_test_of_ci_runs_here(self):
@@ -76,6 +76,14 @@ class Scope(unittest.TestCase):
 
     def test_quick_leaves_the_builds_out(self):
         self.assertNotIn("release build", self.names("antt/lib/x.antt", quick=True))
+
+    def test_a_cargo_rattle_change_runs_its_planted_bugs_once(self):
+        tool, every = C.tool_controls_step().name, C.controls_step().name
+        for quick in (False, True):
+            alone = self.names("stack/cargo-rattle/cargo-rattle", quick=quick)
+            both = self.names("stack/cargo-rattle/cargo-rattle", ".github/scripts/check.py", quick=quick)
+            self.assertEqual([n for n in alone if n in (tool, every)], [tool])
+            self.assertEqual([n for n in both if n in (tool, every)], [every])
 
     def test_the_long_test_programs_are_named_and_not_run(self):
         step = [s for s in C.antt_steps(["antt/crates/antt-elab/src/lib.rs"]) if "antt-elab" in s.name][0]
