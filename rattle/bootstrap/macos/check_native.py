@@ -8,8 +8,11 @@ import tempfile
 
 TESTS = Path(__file__).resolve().parent / 'tests'
 
-DEPTH = TESTS.parents[2] / 'tests/config/type_depth.rt'
-# How a program ends on a Mac when a type in it is too deep.
+# Programs that Bazel runs on x86-64, so that both backends agree.
+SHARED = TESTS.parents[2] / 'tests'
+DEPTH = SHARED / 'config/type_depth.rt'
+# How a program ends when it panics, and when a type in it is too deep or its stack is full.
+PANIC = -signal.SIGILL
 OVERFLOW = -signal.SIGTRAP
 
 # Programs with the real library, and their exit codes. The comment at the top of each says what it checks.
@@ -19,6 +22,8 @@ PROGRAMS = {
     'thread_stack/src/main.rt': 42,
     'casts/src/main.rt': 55,
     'casts/src/rust.rs': 55,
+    # Panics.
+    SHARED / 'dialect/panics/add.rt': PANIC,
 }
 
 # An unproved build's `as` keeps the low bits, as in Rust, through these items of `core` (#943). The minimal
@@ -108,6 +113,10 @@ def build(compiler, folder, source, *args):
     return built, binary
 
 
+def name_of(source):
+    return source.relative_to(SHARED) if isinstance(source, Path) else source
+
+
 def check_program(compiler, folder, args, source, expected, *arguments):
     """A program whose exit code is `expected` with these arguments, or says which of its checks failed."""
     built, binary = build(compiler, folder, source, '--target', 'arm64-macos', *args)
@@ -116,7 +125,7 @@ def check_program(compiler, folder, args, source, expected, *arguments):
     run = sp.run([binary, *arguments], cwd=folder, capture_output=True, timeout=30)
     if run.returncode != expected:
         raise SystemExit(f'{source} {args} {arguments}: exit={run.returncode}, not {expected}, {run.stderr!r}')
-    print(f'{source} {args[0]} OK', flush=True)
+    print(f'{name_of(source)} {args[0]} OK', flush=True)
 
 
 def check_system_calls(compiler, folder, args):

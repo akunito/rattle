@@ -497,6 +497,9 @@ pub fn brk(imm16: u32) -> u32 {
     0xD420_0000 | ((imm16 & 0xFFFF) << 5)
 }
 
+/// An instruction that no processor has: `udf #0`.
+pub const UDF: u32 = 0;
+
 // ---- Atomics (ARMv8.0-A LL/SC and ARMv8.1 LSE)
 
 pub fn ldar(w: Width, rt: u32, rn: u32) -> u32 {

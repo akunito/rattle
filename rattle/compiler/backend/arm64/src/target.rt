@@ -49,8 +49,8 @@ impl Arm64Os {
     #[partial]
     pub(crate) fn routine(self, id: u64, library: Option<LinuxLibc>) -> Option<CodeBuf> {
         Some(match (id, self) {
-            (RT_PANIC, _) => runtime::emit_trap(1),
-            (RT_OVERFLOW, _) => runtime::emit_trap(2),
+            (RT_PANIC, _) => runtime::emit_panic(),
+            (RT_OVERFLOW, _) => runtime::emit_overflow(),
             (RT_START, Arm64Os::Macos) => darwin_runtime::emit_start(runtime::MAIN),
             (RT_START, Arm64Os::Linux) => match library {
                 Some(library) => {
