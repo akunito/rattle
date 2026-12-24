@@ -34,6 +34,7 @@ CLOSED = "workflows/pr-closed.yml"
 CHECK = "../tools/check.py"
 SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
+N = "scripts/nightly.py"
 
 CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
@@ -333,8 +334,13 @@ CONTROLS = [
      'tree = git("rev-parse", head + "^{tree}", cwd=root)', "test_tree_checks.Merged",
      ("test_two_changes_that_are_green_apart_fail_together", "test_a_conflict_is_no_pass")),
     # A head that nobody reviewed runs its own scripts in the merge bot.
-    ("scripts/tree_checks.py", '        if reviewed:\n', '        if True:\n',
-     "test_tree_checks.Merged", "test_only_a_reviewed_head_runs_its_own_scripts"),
+    ("scripts/tree_checks.py", '        if not reviewed:\n', '        if False:\n',
+     "test_tree_checks.Merged", ("test_only_a_reviewed_head_runs_its_own_scripts", "test_only_a_reviewed_head_brings_the_code_its_scripts_load")),
+    # It loads the YAML reader that the head brings.
+    ("scripts/tree_checks.py", 'CODE = (SCRIPTS, "docs/templates/project-yaml/check_project_yaml.py")', 'CODE = (SCRIPTS, "docs/templates/project-yaml/no.py")',
+     "test_tree_checks.Code", "test_the_scripts_load_no_code_from_elsewhere"),
+    ("scripts/tree_checks.py", 'base, "--", *CODE, cwd=root)', 'base, "--", SCRIPTS, cwd=root)',
+     "test_tree_checks.Merged", "test_only_a_reviewed_head_brings_the_code_its_scripts_load"),
     # A check leaves the list, and its step in the workflow is still there.
     ("scripts/tree_checks.py", '    Check("names follow Rust", script("naming.py", "--check")),\n', "",
      "test_tree_checks.OneList.test_a_lesson_that_names_the_step_has_its_program_in_the_list",
@@ -440,10 +446,25 @@ CONTROLS = [
     # A run that only waits for a Mac lets the next one in, and the sweep then cancels that one.
     (S, 'over = over_share(going, now, limits)', 'over = over_share(tests, now, limits)',
      "test_ci_slots", "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits"),
-    # A run that has only a Mac to wait for keeps a slot while GitHub has no Mac.
-    (S, 'return bool(left) and all(', 'return False and all(',
-     "test_ci_slots", ("test_runs_that_only_wait_for_a_mac_take_no_slot",
+    # A run with only a Mac job left keeps a slot as soon as the Mac starts, though it uses none of our machines.
+    (S, 'left = [j for j in jobs if j.get("status") != "completed"]\n    return bool(left) and all(',
+     'left = [j for j in jobs if j.get("status") != "completed"]\n'
+     '    return bool(left) and all(j.get("status") == "queued" for j in left) and all(',
+     "test_ci_slots", ("test_a_run_with_only_mac_jobs_left_takes_no_slot",
+                       "test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left",
                        "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
+    # One Mac job gives a run its slot back while its Linux jobs still hold machines.
+    (S, 'return bool(left) and all(', 'return bool(left) and any(',
+     "test_ci_slots", ("test_a_mac_job_beside_a_linux_job_takes_a_slot",
+                       "test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left")),
+    # A run whose jobs GitHub does not tell passes for one that takes no slot.
+    (S, 'return bool(left) and all(', 'return all(',
+     "test_ci_slots", ("test_a_run_whose_jobs_cannot_be_read_takes_a_slot",
+                       "test_a_mac_job_beside_a_linux_job_takes_a_slot",
+                       "test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left")),
+    # The admit step counts by a rule of its own.
+    (S, 'in_the_way(runs["workflow_runs"], jobs_of), limits)', 'runs["workflow_runs"], limits)',
+     "test_ci_slots", "test_a_run_with_only_mac_jobs_left_takes_no_slot"),
     # A cancelled job beside a failed one makes the pump start failed tests again, for ever.
     (S, 'return "no-machine" if cancelled and not failed else "real"', 'return "no-machine" if cancelled else "real"',
      "test_ci_slots", "test_a_run_that_waits_is_told_from_one_that_failed"),
@@ -610,6 +631,29 @@ CONTROLS = [
     ("scripts/fork_changes.py", "for name, part in found[1:] for m in part_problems(name, part)]",
         "for name, part in found[:0] for m in part_problems(name, part)]",
      "test_fork_changes_parts", "test_a_line_the_reader_would_skip_is_refused"),
+    # A scheduled run that a person stopped is taken for a red one, so an issue opens for nothing.
+    (N, 'if said == "cancelled" and S.ended_by_limit(text, jobs_of(run["id"])):', 'if said == "cancelled":',
+     "test_nightly", "test_a_cancelled_run_opens_nothing_and_closes_nothing"),
+    # A job that its time limit ended is taken for one that a person stopped, so nobody hears of it.
+    (S, "and minutes(job)[0] >= limit\n", "and minutes(job)[0] > limit\n",
+     "test_nightly", "test_a_run_its_time_limit_ended_is_red"),
+    # Runs without an answer count as green, so a stopped run closes the issue.
+    (N, "return bool(red), red", "return True, red",
+     "test_nightly", "test_a_cancelled_run_opens_nothing_and_closes_nothing"),
+    # A red commit is not tried again, and its skipped run closes the issue as if it were green.
+    (N, '"status=success&per_page=1"', '"status=completed&per_page=1"',
+     "test_nightly", "test_a_new_commit_a_red_one_and_an_unknown_one_run"),
+    # A workflow that the clock starts is on nobody's list.
+    ("workflows/nightly.yml", "slow-kernel, ", "", "test_nightly", "test_every_workflow_that_runs_by_the_clock_is_watched"),
+    # The long daily job runs whatever the question's answer is.
+    ("workflows/windows-tests.yml", " && needs.ready.outputs.go != 'false')", ")",
+     "test_nightly", "test_a_long_daily_job_asks_whether_it_is_needed"),
+    # No answer skips the long job, and the scheduled run is green.
+    ("workflows/windows-tests.yml", "needs.ready.outputs.go != 'false'", "needs.ready.outputs.go == 'true'",
+     "test_nightly", "test_a_question_that_crashes_is_red_and_only_a_no_skips_the_job"),
+    # A crash of the question is hidden by the program that prints its answer.
+    ("workflows/crypto-proofs.yml", "        shell: bash   # with pipefail, so a crash of the question is red\n", "",
+     "test_nightly", "test_a_question_that_crashes_is_red_and_only_a_no_skips_the_job"),
     # A compiler is found under sources that it was not built from.
     ("scripts/compiler_key.py", 'FOLDERS = ("antt", "rattle", "x86-model")', 'FOLDERS = ("antt", "rattle")',
      "test_compiler_key.Key", "test_the_key_changes_with_a_source_and_not_with_a_page"),

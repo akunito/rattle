@@ -1,6 +1,7 @@
 """tree_checks.py: one list of the quick checks, run on this tree or on the one that a merge would make."""
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -101,6 +102,43 @@ def with_one_check(root):
     (scripts / "a.py").write_text(BOTH, encoding="utf-8")
 
 
+# Runs a script as Python does, and fails when that loads a module of the repository from outside T.CODE.
+WATCH = """import importlib.machinery, os, runpy, sys
+root, code, script = sys.argv[1] + "/", tuple(sys.argv[2].split()), sys.argv[3]
+loader, seen = importlib.machinery.SourceFileLoader, []
+read = loader.get_code
+def get_code(self, name):
+    path = os.path.realpath(self.path)
+    if path.startswith(root) and not path[len(root):].startswith(code):
+        seen.append(path)
+    return read(self, name)
+loader.get_code = get_code
+sys.argv, sys.path[0] = sys.argv[3:], script.rpartition("/")[0]
+try:
+    runpy.run_path(script, run_name="__main__")
+finally:
+    if seen:
+        sys.exit(f"loads {seen}")
+"""
+
+
+class Code(unittest.TestCase):
+    def watched(self, code):
+        """What the checks whose scripts load anything outside code say."""
+        checks = [c._replace(cmd=(*T.PY, "-c", WATCH, str(T.ROOT), " ".join(code), str(T.ROOT / c.cmd[2]), *c.cmd[3:]), warns=False)
+                  for c in T.CHECKS if any(w.startswith(f"{T.SCRIPTS}/") for w in c.cmd) and "{upstream}" not in c.cmd]
+        self.assertGreater(len(checks), 15)
+        said = []
+        T.run(checks, T.ROOT, say=said.append)
+        return [s for s in said if "\nloads [" in s]
+
+    def test_the_scripts_load_no_code_from_elsewhere(self):
+        """The merge bot takes T.CODE from main; code that is not named there would run as a pull request wrote it."""
+        self.assertEqual(self.watched(T.CODE), [])
+        # The watch sees what it looks for.
+        self.assertEqual(len(self.watched(T.CODE[:1])), 2)
+
+
 class Merged(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -144,6 +182,26 @@ class Merged(unittest.TestCase):
         self.assertEqual(T.on_merge("main", head, self.root)[0], True)
         passed, said = T.on_merge("main", head, self.root, reviewed=True)
         self.assertEqual((passed, "mine" in said), (False, True))
+
+    def test_only_a_reviewed_head_brings_the_code_its_scripts_load(self):
+        # The reader of the YAML documents lies outside the folder of the scripts.
+        reader = T.CODE[1]
+        (self.root / reader).parent.mkdir(parents=True)
+        self.commit(reader, "")
+        main = self.commit(".github/scripts/a.py", f"import runpy\nrunpy.run_path({reader!r})\n")
+        self.git("switch", "-q", "-C", "topic")
+        head = self.commit(reader, "import sys\nsys.exit('mine')\n")
+        self.assertEqual(T.on_merge(main, head, self.root)[0], True)
+        passed, said = T.on_merge(main, head, self.root, reviewed=True)
+        self.assertEqual((passed, "mine" in said), (False, True))
+        # A folder of the change's own in the place of the reader's is refused, and nothing is written through it.
+        with tempfile.TemporaryDirectory() as elsewhere:
+            shutil.rmtree(self.root / "docs")
+            (self.root / "docs").symlink_to(elsewhere)
+            head = self.commit("d", "1\n")
+            with self.assertRaises(subprocess.CalledProcessError):
+                T.on_merge(main, head, self.root)
+            self.assertEqual(os.listdir(elsewhere), [])
 
     def test_a_conflict_is_no_pass(self):
         self.commit("b", "2\n")

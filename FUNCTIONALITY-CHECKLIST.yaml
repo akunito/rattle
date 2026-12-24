@@ -3770,9 +3770,14 @@ rows:
     area: frontend
     feature: "Dark mode that follows the system"
     rust: "Rust UI libraries: system theme hooks"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1467
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-state/src/window.rs, stack/ui-web/src/window.rs]
+    test_file: stack/ui-web/test_theme.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "The window reports its size, dark or light color scheme and wish for less motion to a ui_state::window::Window; stack/ui-web/test_theme.py follows all three in Chrome."
   - id: ui-right-to-left
     area: frontend
     feature: "Right-to-left languages"

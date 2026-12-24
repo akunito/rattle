@@ -673,7 +673,9 @@ def cmd_proof_status(args):
     rows = [(name, proved, proof)]
     if args.json:
         out = [{"package": n, "proved": p, "proof": pr} for n, p, pr in rows]
-        print(json.dumps(out, indent=2))
+        # TOML reads a bare date or time as one, and a receipt may hold one: the
+        # table prints it, so JSON shows the same text instead of failing.
+        print(json.dumps(out, indent=2, default=str))
         return
     marks = {True: "✓ proved", False: "✗ unproved"}
     try:  # a Windows pipe is often cp1252, which has no check mark
