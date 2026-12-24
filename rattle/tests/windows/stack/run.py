@@ -6,7 +6,8 @@ with an empty folder as its temporary one, and at most 60 seconds.
 
 KNOWN (default: known.txt beside this file) lists what does not work on Windows yet. It has to stay true in both directions: what fails
 and is not listed is an error, and what is listed and works is an error, so that whoever fixes it also deletes its line. The exit
-status is 0 only if both hold.
+status is 0 only if both hold. FOLDER/known_everywhere.txt has the lists of stack/rattle.sh. What they name may fail here too; whether they
+are still true is for rattle.sh to say, so a line of theirs that works here is no error, and one that KNOWN repeats is.
 """
 import argparse, concurrent.futures, json, os, subprocess, sys, tempfile
 from pathlib import Path
@@ -19,7 +20,8 @@ SAID = {PANICKED: "panicked", FULL: "ran out of room", 51: "returned an error", 
 
 def run_test(folder, name, line):
     """The test's path, and why it failed (or None)."""
-    number, path, expected, *text = line.split(" ")
+    number, path, *rest = line.split(" ")
+    expected, *text = rest or [""]
     if expected == "ignored":
         return path, None
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
@@ -56,7 +58,7 @@ def main():
     options = parser.parse_args()
     folder = options.folder.resolve()
     built = json.loads((folder / "built.json").read_text(encoding="utf-8"))
-    known = known_lines(options.known)
+    known, everywhere = known_lines(options.known), known_lines(folder / "known_everywhere.txt")
 
     worked, failed = set(), {}
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
@@ -74,10 +76,11 @@ def main():
                 worked.add(path) if why is None else failed.update({path: why})
             print(f"{name}: {sum(why is None for _, why in results)} of {len(results)} passed", flush=True)
 
-    problems = [f"{what} fails and is not listed: {why}" for what, why in failed.items() if what not in known]
+    problems = [f"{what} fails and is not listed: {why}" for what, why in failed.items() if what not in known and what not in everywhere]
     problems += [f"{what} works now: delete its line ({known[what]})" for what in known if what in worked]
     problems += [f"{what} is listed, and there is no such thing" for what in known if what not in worked and what not in failed
                  and what.split("::")[0].split(" ")[0] in built]
+    problems += [f"{what} is listed in stack/rattle.sh too: delete its line here" for what in known if what in everywhere]
     for problem in problems:
         print("ERROR:", problem)
     print(f"{len(worked)} worked, {len(failed)} failed, {len(problems)} problems")

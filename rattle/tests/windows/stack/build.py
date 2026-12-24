@@ -5,8 +5,9 @@
 of each one its tests and its program (src/main.rs). Without a CRATE it builds all of them.
 
 COMPILER is a `rattle` and LINKER the program `link_windows`, both for the machine that this runs on. OUT/std gets the standard library
-for Windows. OUT/run is what run.py needs on a Windows machine: NAME_tests.exe with the list of its tests, NAME_main.exe, and
-built.json, which says for each crate what was built and the first error of what was not. OUT/log has the output of every step.
+for Windows. OUT/run is what run.py needs on a Windows machine: NAME_tests.exe with the list of its tests, NAME_main.exe,
+built.json, which says for each crate what was built and the first error of what was not, and known_everywhere.txt, the lists of
+rattle.sh in the form of known.txt. OUT/log has the output of every step.
 
 It is ../../../../stack/rattle.sh for another target, with the same crates in the same order (the list in stack/test.sh) and the same
 harness (bazel/harness). Nothing is proved, and only the baseline generator is used: nothing else is there for Windows.
@@ -37,6 +38,20 @@ def listed_crates(stack):
         folder, name, below = entry.replace(" ", "").split(":")
         crates[name] = (folder, [it for it in below.split(",") if it])
     return crates
+
+
+def known_everywhere(stack):
+    """What rattle.sh lists as not working with Rattle on any system, as lines of known.txt."""
+    text = (stack / "rattle.sh").read_text(encoding="utf-8")
+    lines = []
+    arrays = {"KNOWN_LIBRARY": " library", "KNOWN_TESTS_DO_NOT_BUILD": " tests", "KNOWN_PROGRAM": " program", "KNOWN_TEST_FAILS": ""}
+    for array, what in arrays.items():
+        # An empty one is `NAME=()`, on one line.
+        block = re.search(rf"^{array}=\((\)|\n.*?^\))", text, re.M | re.S)
+        for entry in re.findall(r'^  "(.*)"$', block.group(1), re.M):
+            name, _, why = entry.partition("|")
+            lines.append(f"{name}{what}|{why}\n")
+    return "".join(lines)
 
 
 class Build:
@@ -160,6 +175,7 @@ def main():
 
     result = {name: {"folder": build.crates[name][0], **state[name]} for name in build.crates if name in chosen}
     (build.out / "run" / "built.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    (build.out / "run" / "known_everywhere.txt").write_text(known_everywhere(build.stack), encoding="utf-8")
     for name, it in result.items():
         print(f"{name}: " + ", ".join(f"{what} {it[what]}" for what in ("library", "program", "tests") if what in it))
 
