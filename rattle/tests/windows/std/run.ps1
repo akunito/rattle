@@ -29,6 +29,10 @@ public static class Runner {
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint c);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateFileW(string n, uint acc, uint share, ref SA sa, uint disp, uint attr, IntPtr t);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool SetEnvironmentVariableW(string n, string v);
+  // Windows keeps a variable with no text, but PowerShell and .NET take the empty text as "remove it".
+  public static void SetVariable(string n, string v) { if (!SetEnvironmentVariableW(n, v)) throw new Exception("variable " + n + " " + Marshal.GetLastWin32Error()); }
+  public static void RemoveVariable(string n) { if (!SetEnvironmentVariableW(n, null)) throw new Exception("variable " + n + " " + Marshal.GetLastWin32Error()); }
   static IntPtr Open(string path, bool write) { SA sa = new SA(); sa.n = Marshal.SizeOf(sa); sa.inherit = 1;
     IntPtr h = CreateFileW(path, write ? 0x40000000u : 0x80000000u, 3, ref sa, write ? 2u : 3u, 0x80, IntPtr.Zero);
     if (h == new IntPtr(-1)) throw new Exception("open " + path + " " + Marshal.GetLastWin32Error()); return h; }
@@ -73,13 +77,13 @@ try {
     $args_ = Quote $scratch
     if ($x -and $null -ne $x.arguments) { $args_ = ($x.arguments | ForEach-Object { Quote $_ }) -join ' ' }
     $set = @{}; if ($x -and $x.variables) { foreach ($v in $x.variables.PSObject.Properties) { $set[$v.Name] = $v.Value } }
-    foreach ($k in $set.Keys) { Set-Item -Path "Env:$k" -Value $set[$k] }
+    foreach ($k in $set.Keys) { [Runner]::SetVariable($k, $set[$k]) }
     $limit = [uint64]0; if ($limited.ContainsKey($name)) { $limit = $limited[$name] * 1024 }
     $timedOut = $false
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $code = [Runner]::Run($e.FullName, $args_, "$Folder\cwd", $out, $err, $in, $limit, 60000, [ref]$timedOut)
     $sw.Stop()
-    foreach ($k in $set.Keys) { Remove-Item -Path "Env:$k" }
+    foreach ($k in $set.Keys) { [Runner]::RemoveVariable($k) }
     if ($timedOut) { $code = "TIMEOUT"; Start-Sleep -Seconds 3 }
     $o = [Convert]::ToBase64String([IO.File]::ReadAllBytes($out)); $r = [Convert]::ToBase64String([IO.File]::ReadAllBytes($err))
     Write-Output "RESULT $name $code $($sw.ElapsedMilliseconds) $o $r"
