@@ -557,7 +557,7 @@ The READMEs of [`core`](../library/core/README.md) and [`std`](../library/std/RE
 ## What is missing
 
 - **Some of the language.** There is no 128-bit `repr` on an enum, `asm!` or `core::arch`, and no procedural macro or build script. `cargo rattle` packs crates into archives, but there is no full package manager with an index and dependency resolution yet. `GlobalAlloc`, `#[link]` and statics in `extern` blocks other than `extern "C"` are refused too.
-- **A full standard library.** It has most of the usual types, but lacks their rarer methods, and can't start a process. `Vec` and `Box` take an allocator, but `String`, the maps, `VecDeque`, `Rc` and `Arc` don't. `os::linux` has only some system calls, and not `mmap`, `mprotect`, `sigaltstack` or `io_uring`.
+- **A full standard library.** It has most of the usual types, but lacks their rarer methods, and can't start a process. `Vec`, `Box` and `BinaryHeap` take an allocator, but `String`, the maps, `VecDeque`, `Rc` and `Arc` don't. `os::linux` has only some system calls, and not `mmap`, `mprotect`, `sigaltstack` or `io_uring`.
 - **Contracts for most of that library.** It is proved safe, but for a few modules that its READMEs name. Nothing yet says what some iterators yield, or what the collections' rarer methods do. So you can't prove a claim that depends on those.
 - **Proofs of foreign code.** A program that calls [a foreign function](../compiler/backend/abi/ffi/README.md#with-a-verdict) takes its contract as an axiom, and no theorem covers its executable. One that foreign code calls needs `proved = False`.
 - **Generated proofs for [some safe code](../compiler/proving/proof-terms/README.md#what-is-unsupported).** The compiler names the statement and the reason.

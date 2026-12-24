@@ -223,6 +223,9 @@ enforcement:
   - test:.github/scripts/test_trusted_base.py::test_what_could_take_the_repo_over_stays_the_owners
   - gate:.github/scripts/trusted_base.py
   - workflow:.github/workflows/trusted-base.yml::A change to the trusted base says why it is sound
+  page-shown-before-it-hears-a-click:
+  - test:stack/app/src/tests.rs::the_starter_button_can_be_pressed_only_once_its_script_listens
+  - gate:stack/app/test.py
   pair-of-changes-merged-untested:
   - test:.github/scripts/test_automerge_bot.py::test_two_changes_that_only_break_together_are_held
   - gate:tools/maintainer/land-pr.sh
@@ -587,6 +590,10 @@ lessons:
     cause: The ruleset lets the core team merge any PR past code-owner review, but trusted_base.py held a PR to the owner's paths only when its author was a core maintainer, so a core maintainer could merge a second account's PR, or push to the owner's own PR, that rewrote .github/workflows, CODEOWNERS or MAINTAINERS (21 Dec 2026)
     prevention: Judge the files, never the author; a PR touching a path whose CODEOWNERS line lacks the core team fails for everyone, the owner included, and only the owner's admin merge (land-pr) lands it; widen the core team's paths in CODEOWNERS instead of trusting who wrote the PR
     guards: [.github/scripts/test_trusted_base.py test_the_owners_paths_fail_whoever_wrote_the_pr in the repo checks job, trusted-base workflow]
+  page-shown-before-it-hears-a-click:
+    cause: 'The page of app new showed an enabled button while the scripts that listen to it were still loading, so a click then was lost, for people too; stack/app/test.py clicked as soon as the text showed and lost three clicks on a slow runner (24 Dec 2026)'
+    prevention: A control that needs a script is disabled in the markup and enabled by that script after it listens; a browser test waits for that state, not for the text, and holds a script back once to prove it
+    guards: [first_click in stack/app/test.py, the control on app/src/template.rs in stack/controls.py]
   pair-of-changes-merged-untested:
     cause: A pull request was green on its own base and merged after main had moved a file it linked to, so main failed on a broken link that neither change had alone
     prevention: The merge bot runs the quick checks of the whole tree on what the merge would make, with main's own scripts, and holds the pull request when one fails; land-pr.sh does the same for a maintainer

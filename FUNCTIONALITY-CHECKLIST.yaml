@@ -427,8 +427,8 @@ rows:
     rust: "allocator_api (nightly)"
     openrattle: "No"
     issue: 238
-    reason: "REFERENCE.md: Vec and Box take an allocator; String, the maps, VecDeque, Rc and Arc don't."
-    done_steps: [Vec, Box]
+    reason: "REFERENCE.md: Vec, Box and BinaryHeap take an allocator; String, the maps, VecDeque, Rc and Arc don't."
+    done_steps: [Vec, Box, BinaryHeap]
     open_steps: [String, the maps, VecDeque, Rc, Arc]
   - id: lib-linux-mmap-io-uring
     area: library
@@ -543,14 +543,14 @@ rows:
     evidence: [antt/editors/tree-sitter, antt/editors/antt.tmLanguage.json]
   - id: tool-project-yaml
     area: tooling
-    feature: "antt init --project-notes writes the project YAML notes a repository lacks, only when asked"
+    feature: "antt check of a project writes the project YAML notes its repository lacks; they are mandatory"
     rust: "cargo new"
     openrattle: "Owner added function"
     origin: fork
     evidence: [antt/crates/antt-cli/src/project_yaml.rs, docs/templates/project-yaml]
     test_file: antt/crates/antt/tests/cli_init.rs
-    test_name: a_check_writes_no_project_notes
-    owner_decision: "we can put blank in the repo? so people that pick up our language, have their own development checklist etc? to be filled in by their own repo agent (22 Dec 2026: only when the user asks for them, never from antt check)"
+    test_name: a_check_of_a_project_writes_the_missing_notes
+    owner_decision: "we can put blank in the repo? so people that pick up our language, have their own development checklist etc? to be filled in by their own repo agent (24 Dec 2026: mandatory, written by antt check, with nothing to turn it off; the opt-in of 22 Dec is taken back)"
     achieved_at: 2026-12-22
   - id: tool-agent-toolkit
     area: tooling

@@ -231,6 +231,30 @@ CONTROLS = [
     # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
     ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
      "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
+    # An approval of an older commit lets a newer one merge.
+    (G, ' and r.get("commit_id") == head:', ':',
+     "test_automerge_gate", "test_an_approval_of_an_older_commit_does_not_free_an_owned_path"),
+    # An author who is a core maintainer approves their own work.
+    (G, "if who in core - author_side and", "if who in core and",
+     "test_automerge_gate", "test_nobody_approves_their_own_work"),
+    # A core maintainer's approval opens the paths that are the owner's alone.
+    (G, 'for f in files) and not pr.get("approved_by_owner"):', "for f in files) and False:",
+     "test_automerge_gate", "test_the_owners_own_paths_need_the_owner_too"),
+    # The bot merges proved Rattle code that no proof run has read.
+    (G, '        reasons.add("unproved")\n', "        pass\n",
+     "test_automerge_gate", "test_proved_code_waits_for_its_proof_run_whoever_approved"),
+    # A lesson loses the test that guards it, and nobody looks.
+    (G, "    if path in SHARED_LISTS and removed_lines(f):\n", "    if False:\n",
+     "test_automerge_gate", "test_a_lesson_that_loses_its_guard_is_held"),
+    # A check that passed hides the failure of another run of the same name.
+    (G, 'return [c for c in checks if c.get("conclusion") != "cancelled"', 'return [c for c in checks if c.get("conclusion") == "success"',
+     "test_automerge_gate", "test_a_newer_run_of_that_name_does_not_hide_a_failure"),
+    # GitHub lists only some of the commits, and one of their authors approves.
+    ("scripts/automerge_bot.py", "    if count != len(commits):\n", "    if False:\n",
+     "test_automerge_bot", "test_an_incomplete_list_of_commits_approves_nothing"),
+    # The comment promises that an approval is enough where a proof run is missing.
+    ("scripts/automerge_bot.py", "if set(reasons) <= G.BY_APPROVAL else", "if True else",
+     "test_automerge_bot", "test_the_comment_offers_an_approval_only_where_one_is_enough"),
     # The merge bot merges unsafe Rust that a crate's own ban on it does not see.
     (G, '    if path.endswith(".rs") and any(', '    if False and any(',
      "test_automerge_gate", ("test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held",
