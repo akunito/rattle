@@ -83,6 +83,7 @@ words:
   - {"word": "runtime", "meaning": "Async runtime, as in Rust"}
   - {"word": "rust", "meaning": "Rust"}
   - {"word": "safety", "meaning": "Safety checks"}
+  - {"word": "save", "meaning": "What an app keeps for a person, such as a game's progress"}
   - {"word": "secret", "meaning": "A password or key that only its owner may read"}
   - {"word": "server", "meaning": "The side that answers requests"}
   - {"word": "serverless", "meaning": "Functions run by a cloud on demand"}
@@ -93,6 +94,7 @@ words:
   - {"word": "telemetry", "meaning": "Logs, spans and metrics sent to a monitoring service"}
   - {"word": "terminal", "meaning": "A text terminal"}
   - {"word": "tls", "meaning": "TLS"}
+  - {"word": "token", "meaning": "A short-lived text that proves who signs in"}
   - {"word": "toml", "meaning": "TOML, a configuration file format"}
   - {"word": "trusted", "meaning": "Trusted code"}
   - {"word": "ui", "meaning": "User interface"}
