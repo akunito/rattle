@@ -1,0 +1,26 @@
+name: windows-stack-base-trial
+on:
+  push:
+    branches: [windows-stack-base-trial]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      STACK_KEEP_GOING: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tests of tls, https and cbindgen
+        shell: pwsh
+        run: |
+          $env:STACK_OUT = "$pwd\out"
+          & stack/test.ps1 tls https cbindgen
+          exit 0
+      - name: The write that timed out, ten times
+        shell: bash
+        run: |
+          for i in $(seq 10); do timeout 120 out/tls-tests.exe a_write_that_timed_out nothing_follows 2>&1 | grep "test result\|panicked"; done
