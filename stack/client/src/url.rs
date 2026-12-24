@@ -1,6 +1,6 @@
 //! Reading an `http://` or `https://` URL into the pieces a request needs.
 //!
-//! Owns: `Url` and `Url::parse`.
+//! Owns: `Url`, `Url::parse`, and whether a secret can go to an address (`is_private`).
 //! Never absorbs: resolving the host or opening a socket, which is `lib.rs`.
 //! The properties it keeps, tested in `tests.rs`: only `http://` and `https://`
 //! are read, and `secure` says which (the port is 80 or 443 when absent);
@@ -12,7 +12,7 @@
 //! byte that could end or split the request line (space, control, non-ASCII).
 
 use crate::Error;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Url {
@@ -26,6 +26,12 @@ pub struct Url {
 }
 
 impl Url {
+    /// Whether nobody on the network can read what is sent there: it goes over TLS, or stays on this machine. Ask before
+    /// a password, a cookie or a token goes out. A name other than "localhost" is never looked up for this.
+    pub fn is_private(&self) -> bool {
+        self.secure || self.host.eq_ignore_ascii_case("localhost") || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    }
+
     pub fn parse(url: &str) -> Result<Url, Error> {
         let bad = Error::BadUrl;
         let (rest, secure) = match url.split_at_checked(7) {
