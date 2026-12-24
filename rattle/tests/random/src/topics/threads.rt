@@ -4,6 +4,8 @@
 //! Threads, locks, atomics and shared ownership, in cases whose logs don't depend on the schedule.
 //!
 //! A case either runs one thread at a time, or mutes the log and shows only totals.
+//!
+//! No `Arc` is compared with itself, since rustc's library then doesn't ask the content.
 
 pub const RULES: &str = "
 part:
@@ -25,7 +27,7 @@ run_owners:
 favorite_content: $item ($item,$item) vec![$item,$item] Some(Box::new($item)) () 7u8 [9u128;3] (1u8,$item,2u128)
 content: $favorite_content
 owner: a b c
-owning: $owner=$owner.clone(); $owner=Arc::clone(&$owner); $owner=Arc::new($content); drop($owner); show(&Arc::ptr_eq(&$owner,&$owner)); show(&Arc::into_inner($owner)); show(&Arc::into_inner($owner.clone())); show(&(*$owner).clone()); show($owner.as_ref()); *lock(&m)=$content; show(&*lock(&m)); show(&lock(&m).clone()); show(&($owner==$owner));
+owning: $owner=$owner.clone(); $owner=Arc::clone(&$owner); $owner=Arc::new($content); drop($owner); show(&Arc::ptr_eq(&$owner,&$owner)); show(&Arc::into_inner($owner)); show(&Arc::into_inner($owner.clone())); show(&(*$owner).clone()); show($owner.as_ref()); *lock(&m)=$content; show(&*lock(&m)); show(&lock(&m).clone()); show(&($owner==Arc::new($content)));
     *Arc::make_mut(&mut $owner) = $content;
     show(&Arc::make_mut(&mut $owner));
     std::mem::swap(Arc::make_mut(&mut $owner), &mut lock(&m));

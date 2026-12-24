@@ -3,3 +3,5 @@
 
 files:
   - {"path": "rattle/tests/random/README.md", "change": "edited", "why": "How random programs are compared with rustc's (#1588)"}
+  - {"path": "rattle/tests/random/src/topics/order.rt", "change": "edited", "why": "Random programs leave out an order of drops that the language doesn't promise (#1588)"}
+  - {"path": "rattle/tests/random/src/topics/threads.rt", "change": "edited", "why": "Random programs leave out how often comparing an Arc with itself asks the content (#1588)"}
