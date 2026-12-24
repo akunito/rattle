@@ -226,6 +226,18 @@ fn openssl_s_client_verifies_the_chain_gets_http_1_1_and_an_answer() {
 }
 
 #[test]
+fn a_client_that_has_only_aes_128_gcm_gets_an_answer() {
+    let Some(pki) = pki() else { return };
+    let running = up(&pki);
+    let request = b"GET /hi HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let only = ["-tls1_3", "-ciphersuites", "TLS_AES_128_GCM_SHA256"];
+    let (_, out) = s_client(&pki, running.address.port(), &only, request);
+    assert!(out.contains("TLSv1.3") && out.contains("TLS_AES_128_GCM_SHA256"), "{out}");
+    assert!(out.contains("HTTP/1.1 200 OK") && out.contains("\r\n\r\nhi"), "{out}");
+    running.stop();
+}
+
+#[test]
 fn the_server_picks_h2_when_it_is_offered_http_1_1_when_that_is_and_refuses_a_client_with_neither() {
     let Some(pki) = pki() else { return };
     let running = up(&pki);

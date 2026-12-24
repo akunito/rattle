@@ -50,6 +50,8 @@ pub enum Refused {
     Endpoint,
     /// A value is longer than its limit.
     TooLong,
+    /// An extra parameter that the request writes itself, or that is there twice.
+    Parameter,
 }
 
 /// Why the redirect back was refused.
@@ -191,6 +193,9 @@ pub struct AuthorizationRequest<'a> {
     /// The nonce of an OpenID Connect sign-in, whose `scope` holds `openid`.
     /// `None` for plain OAuth.
     pub nonce: Option<&'a Nonce>,
+    /// More parameters, for what one server wants: `&[("response_mode", "form_post")]`. One of the names above
+    /// is refused, whether or not it is used.
+    pub extra: &'a [(&'a str, &'a str)],
 }
 
 /// `text` with every byte but a letter, a digit, `-`, `.`, `_` and `~`
@@ -338,7 +343,15 @@ pub fn authorization_url(endpoint: &str, request: &AuthorizationRequest) -> Resu
     if let Some(nonce) = request.nonce {
         params.push(("nonce", percent_encode(nonce.as_str())));
     }
-    let query = params.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&");
+    for &(name, value) in request.extra {
+        check_value(name)?;
+        check_value(value)?;
+        if ["scope", "resource", "nonce"].contains(&name) || params.iter().any(|(taken, _)| *taken == name) {
+            return Err(Refused::Parameter);
+        }
+        params.push((name, percent_encode(value)));
+    }
+    let query = params.iter().map(|(k, v)| format!("{}={v}", percent_encode(k))).collect::<Vec<_>>().join("&");
     Ok(format!("{endpoint}?{query}"))
 }
 
@@ -400,6 +413,13 @@ pub fn check_redirect(
         Some(code) => Ok(RedirectResult::Code(code.to_string())),
         None => Err(RedirectRefused::Missing),
     }
+}
+
+/// Another parameter of the redirect back, such as Apple's `user`. Ask only
+/// after `check_redirect` took the same text. No signature covers it: whoever
+/// holds the browser can write anything there.
+pub fn redirect_parameter(query: &str, name: &str) -> Option<String> {
+    parse_query(query).ok()?.into_iter().find(|(key, _)| key == name).map(|(_, value)| value)
 }
 
 /// The body of the token request for a code (RFC 6749 section 4.1.3,

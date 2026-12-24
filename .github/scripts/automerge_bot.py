@@ -23,6 +23,7 @@ from pathlib import Path
 
 import automerge_gate as G
 import pr_box
+import review_hold
 
 ROOT = G.ROOT
 REPO = os.environ.get("GH_REPO", "")
@@ -126,11 +127,10 @@ def pr_facts(raw):
             break
         time.sleep(3)
         full = gh(f"repos/{REPO}/pulls/{number}")
-    reviews = gh_pages(f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
-    latest = {}
-    for r in reviews:
-        if r.get("user") and r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest[r["user"]["id"]] = r["state"]
+    held, notes = review_hold.on_pull_request(REPO, number, full["head"]["sha"],
+                                              (ROOT / "MAINTAINERS").read_text(encoding="utf-8"))
+    for line in notes + [why for _, _, why in held]:
+        log(f"  #{number}: {line}")
     commits = gh_pages(f"repos/{REPO}/pulls/{number}/commits?per_page=100")
     head = full["head"]
     user = full["user"]
@@ -142,7 +142,7 @@ def pr_facts(raw):
         "number": number, "state": full["state"], "draft": full.get("draft", False),
         "base_ref": full["base"]["ref"], "mergeable": full.get("mergeable"),
         "labels": [x["name"] for x in full.get("labels", [])],
-        "changes_requested": "CHANGES_REQUESTED" in latest.values(),
+        "changes_requested": bool(held),
         "author_id": user["id"], "author_login": user["login"], "author_type": user["type"],
         "commit_author_ids": [(c.get("author") or {}).get("id") for c in commits],
         "commits": full.get("commits", len(commits)),

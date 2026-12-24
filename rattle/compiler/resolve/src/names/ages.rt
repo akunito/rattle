@@ -1,0 +1,52 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which names of the prelude a file of an older edition has.
+//!
+//! The others are still in the library, so such a file can import them.
+
+use super::Names;
+use base::ItemId;
+use types::Item;
+
+/// When the edition of a module's file was the newest.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Age {
+    Before2021,
+    Before2024,
+    Newest,
+}
+
+impl Names {
+    pub(crate) fn set_age(&mut self, module: ItemId, age: Age) {
+        self.ages.insert(module, age);
+    }
+
+    fn age_of(&self, module: ItemId) -> Age {
+        let mut next = Some(module);
+        while !self.ages.is_empty()
+            && let Some(current) = next
+        {
+            if let Some(&own) = self.ages.get(&current) {
+                return own;
+            }
+            next = self.parent(current);
+        }
+        Age::Newest
+    }
+
+    /// Whether the prelude got this name after the edition of the module's file.
+    pub(super) fn is_too_new(&self, module: ItemId, name: &str) -> bool {
+        let last_without = match name {
+            "FromIterator" | "TryFrom" | "TryInto" => Age::Before2021,
+            "Future" | "IntoFuture" => Age::Before2024,
+            _ => return false,
+        };
+        self.age_of(module) <= last_without
+    }
+
+    /// Whether the module has this trait of the prelude only if it imports it.
+    pub(crate) fn must_import(&self, module: ItemId, declared: Option<&Item>) -> bool {
+        !self.ages.is_empty() && matches!(declared, Some(it) if self.is_too_new(module, it.name()))
+    }
+}

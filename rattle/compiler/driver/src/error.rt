@@ -171,6 +171,15 @@ impl Error {
         }
     }
 
+    /// The name that `rattle --explain` takes for it, if it has one.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Error::Borrows(error) => error.code(),
+            Error::Elaborate(elaborate::Error::LosesLinear, _) => Some("lost-value"),
+            _ => None,
+        }
+    }
+
     /// Where the borrow is that this conflicts with.
     pub fn borrow(&self) -> Option<Span> {
         match self {

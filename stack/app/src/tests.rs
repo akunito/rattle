@@ -11,6 +11,7 @@ use crate::doctor::{self, Answer, Ask, State, System};
 use crate::{complete, package, page, run, template, watch};
 
 mod deb;
+mod msi;
 mod rpm;
 
 /// A fresh empty folder under the system's temporary folder.
@@ -626,8 +627,8 @@ fn bash_completes_commands_options_folders_and_shells() {
         ("bundle shop --", "--out|"),
         ("bundle --out show", "show room|"),
         ("package sh", "shop|show room|shot.txt|"),
-        ("package shop --", "--config|--out|--sign|--dmg|--deb|--rpm|"),
-        ("package shop --dmg --", "--config|--out|--sign|--dmg|--deb|--rpm|"),
+        ("package shop --", "--config|--out|--sign|--dmg|--deb|--rpm|--msi|"),
+        ("package shop --dmg --", "--config|--out|--sign|--dmg|--deb|--rpm|--msi|"),
         ("package --dmg sho", "shop|show room|shot.txt|"),
         ("package shop --config shot", "shot.txt|"),
         ("package shop --out show", "show room|"),
@@ -663,8 +664,8 @@ fn zsh_is_asked_for_the_right_words() {
         ("new ''", "new\n2\n1:name: \n"),
         ("serve ''", "serve\n2\n--port[the port to listen on]:port: \n1:folder:_files -/\n"),
         ("bundle --out ''", "bundle\n3\n--out[the folder to write]:folder:_files -/\n1:folder:_files -/\n"),
-        ("package ''", "package\n2\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n1:file:_files\n"),
-        ("package --dmg ''", "package\n3\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n1:file:_files\n"),
+        ("package ''", "package\n2\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n--msi[make a package for Windows instead]\n1:file:_files\n"),
+        ("package --dmg ''", "package\n3\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n--msi[make a package for Windows instead]\n1:file:_files\n"),
         ("completions ''", "completions\n2\n1:shell:(bash zsh fish)\n"),
         ("doctor ''", ""),
         ("help ''", ""),
@@ -690,8 +691,8 @@ fn fish_offers_commands_options_folders_and_shells() {
         ("serve --", "--port"),
         ("bundle --", "--out"),
         ("bundle sh", "shop/|show room/"),
-        ("package --", "--config|--out|--sign|--dmg|--deb|--rpm"),
-        ("package shop --dmg --", "--config|--out|--sign|--dmg|--deb|--rpm"),
+        ("package --", "--config|--out|--sign|--dmg|--deb|--rpm|--msi"),
+        ("package shop --dmg --", "--config|--out|--sign|--dmg|--deb|--rpm|--msi"),
         ("package sh", "shop/|show room/|shot.txt"),
         ("completions ", "bash|zsh|fish"),
         ("completions z", "zsh"),

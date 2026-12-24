@@ -62,6 +62,16 @@ def run_cargo_rattle(*argv, by_cargo=True):
     return code, out.getvalue(), err.getvalue()
 
 
+@contextlib.contextmanager
+def no_compiler_around():
+    """No variable, folder of PATH or folder of a downloaded package supplies a compiler here, whoever runs this."""
+    with tempfile.TemporaryDirectory() as home, unittest.mock.patch.object(Path, "home", return_value=Path(home)), \
+            unittest.mock.patch.dict(os.environ, {"PATH": ""}):
+        for name in ("RATTLE_COMPILER", "RATTLE_STD"):
+            os.environ.pop(name, None)
+        yield
+
+
 def _cwd(folder: Path):
     """os.chdir for tests; returns a context manager that restores the cwd."""
     @contextlib.contextmanager
@@ -200,6 +210,26 @@ class PackTests(unittest.TestCase):
                 cargo_rattle.MOST_BYTES = old
             self.assertEqual(code, 1)
             self.assertIn("a package can have 3000", err)
+
+    def test_pack_refuses_a_manifest_that_is_not_valid_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            (folder / "Rattle.json").write_text("{", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("is not valid JSON", err)
+            self.assertNotIn("Traceback", err)
+
+    def test_pack_refuses_a_manifest_that_is_not_a_json_object(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            (folder / "Rattle.json").write_text("[]", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("is not a JSON object", err)
+            self.assertNotIn("Traceback", err)
 
     def test_pack_stores_the_files_so_that_no_zlib_reaches_the_bytes(self):
         with tempfile.TemporaryDirectory() as directory:

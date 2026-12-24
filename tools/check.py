@@ -39,7 +39,9 @@ PY = [sys.executable, "-B"]
 LONG_TESTS = {"antt", "antt-elab"}
 # How much of a failed step's output is shown: its end, and before that the lines that name what failed.
 END, NAMED = 40, 30
-NAMES_A_FAILURE = re.compile(r"(FAIL|ERROR|FAILED|MISSED)\b|error(\[\w+\])?:|test .* \.\.\. FAILED$")
+# (stack/controls.py says on the lines after its FAIL what went wrong, and what the tests that failed said)
+NAMES_A_FAILURE = re.compile(r"(FAIL|ERROR|FAILED|MISSED)\b|error(\[\w+\])?:|test .* \.\.\. FAILED$"
+                             r"|\s+(errored|undetected): |\S+ said:$|thread '.*' .*panicked at ")
 
 
 class Step:
@@ -75,6 +77,7 @@ def repo_steps(base, upstream):
         Step("workflow time limits", script("workflow_limits.py", "--check")),
         Step("CI budget", script("ci_slots.py", "check")),
         Step("project YAML templates", script("project_yaml.py", "--check")),
+        Step("root YAML documents", script("root_yaml.py")),
         Step("page assets", script("site_assets.py", "--check")),
         Step("page FAQ", script("site_faq.py")),
         Step("support grid", script("support_matrix.py", "--check")),
@@ -111,11 +114,10 @@ def antt_crates(files):
 def antt_steps(files):
     cargo = None if shutil.which("cargo") else "cargo is not installed (rustup.rs)"
     exe = "target/release/antt" + (".exe" if os.name == "nt" else "")
-    antt = str(ROOT / "antt" / exe)
     steps = [
         Step("cargo fmt", ["cargo", "fmt", "--all", "--check"], "antt", cargo),
         Step("release build", ["cargo", "build", "--release", "-p", "antt", "-p", "antt-core"], "antt", cargo),
-        Step("antt check lib", [antt, "check", "lib"], "antt", cargo),
+        Step("antt check lib", PY + [f"../{SCRIPTS}/antt_std_check.py", exe], "antt", cargo),
         Step("first-proof tutorial", PY + [f"../{SCRIPTS}/first_proof.py", exe], "antt", cargo),
     ]
     for crate in antt_crates(files):
@@ -151,10 +153,8 @@ def stack_steps(files, base):
     if scope["stack_controls"] == "true":
         steps.append(Step("planted stack bugs are caught", PY + ["stack/controls.py", *crates], missing=rustc or bash))
     steps.append(Step("cargo rattle", PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests"], missing=rustc))
-    for test in ("ui-web/test.py", "ui-web/test_lazy.py", "ui-web/test_stream.py", "ui-web/test_work.py",
-                 "ui-web/test_motion.py", "ui-web/test_print.py", "ui-web/test_share.py",
-                 "ui-primitives/test_touch.py", "ui-primitives/test_rtl.py", "app/test.py"):
-        steps.append(Step(f"browser: {test}", PY + [f"stack/{test}"], missing=rustc or web))
+    if browser := scope["stack_browser"].split():
+        steps.append(Step("browser tests", script("stack_browser.py", *browser), missing=rustc or web))
     return steps
 
 
@@ -168,7 +168,7 @@ def steps_for(files, base, upstream, quick=False):
     ci = ".github/workflows/antt.yml" in files
     if ci or any(f.startswith("antt/") for f in files):
         steps += antt_steps(files)
-    if ci or f"{SCRIPTS}/stack_scope.py" in files or any(f.startswith("stack/") for f in files):
+    if ci or any(f"{SCRIPTS}/{own}" in files for own in ("stack_scope.py", "stack_browser.py")) or any(f.startswith("stack/") for f in files):
         steps += stack_steps(files, base)
     return steps
 

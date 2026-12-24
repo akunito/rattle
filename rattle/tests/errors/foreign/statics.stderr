@@ -10,7 +10,7 @@ error: this needs an `unsafe` block
 17 |     changing = 1;
    |     ^^^^^^^^
 
-error: this place isn't mutable
+error[immutable-place]: this place isn't mutable
   --> statics.rt:21:14
    |
 21 |     unsafe { plain = 1 };

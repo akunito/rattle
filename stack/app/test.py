@@ -28,6 +28,9 @@ from chrome import Chrome  # noqa: E402
 def build(out):
     """The `app` command, from the same rlibs `test.sh` builds."""
     env = {**os.environ, "STACK_OUT": str(out), "STACK_BUILD_ONLY": "1"}
+    if sys.platform == "win32":
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", STACK / "test.ps1", "app"], check=True, env=env)
+        return out / "app.exe"
     subprocess.run([STACK / "test.sh", "app"], check=True, env=env, cwd=STACK)
     program = out / "app"
     externs = []
@@ -51,7 +54,8 @@ def edit(path, old, new):
 
 
 def main():
-    with tempfile.TemporaryDirectory() as work:
+    # Chrome's children may still write to its profile for a moment after it was killed.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         work = Path(work)
         program = build(work / "out")
         subprocess.run([program, "new", "shop"], check=True, cwd=work, stdout=subprocess.DEVNULL)

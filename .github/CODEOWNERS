@@ -45,6 +45,11 @@
 /antt/crates/antt-appendvec/   @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-process-sys/ @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-values/      @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-bytes/       @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-cli/         @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-ide/         @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-meter/       @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-text/        @noler-projects @openrattleorg/core-maintainers
 /antt/lib/                     @noler-projects @openrattleorg/core-maintainers
 /antt/tools/                   @noler-projects @openrattleorg/core-maintainers
 /antt/devloop.sh               @noler-projects @openrattleorg/core-maintainers
@@ -65,6 +70,9 @@
 /stack/crypto/                 @noler-projects @openrattleorg/core-maintainers
 /stack/tls/                    @noler-projects @openrattleorg/core-maintainers
 /stack/controls.py             @noler-projects @openrattleorg/core-maintainers
+/stack/rattle.sh               @noler-projects @openrattleorg/core-maintainers
+/stack/rattle-std.sh           @noler-projects @openrattleorg/core-maintainers
+/stack/rattle-compiler.sh      @noler-projects @openrattleorg/core-maintainers
 /.github/                      @noler-projects
 /tools/                        @noler-projects
 /skills/                       @noler-projects @openrattleorg/core-maintainers

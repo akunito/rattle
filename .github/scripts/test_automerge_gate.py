@@ -67,6 +67,7 @@ class Repo:
         self.write("antt/crates/antt-lsp/src/lib.rs", "pub fn f() {}\n")
         self.write("antt/crates/antt-core/src/lib.rs", "pub fn core() {}\n")
         self.write("rattle/examples/hello.rt", "fn main() {}\n")
+        self.write("docs/sealed.rs", "#![forbid(unsafe_code)]\npub fn f() {}\n")
         self.write("rattle/examples/run.py", "print(1)\n", mode=0o755)
         self.write("REDTEST-CHECKLIST.yaml", "rows: []\n")
         self.write(".github/workflows/ci.yml", "name: ci\n")
@@ -321,6 +322,20 @@ class Gate(unittest.TestCase):
         for line in ("axiom cheat : False", "  pub axiom x : T", "theorem t : P := sorry",
                      "\"axioms\": [\"x\"]", "antt check --unproved"):
             self.held("axiom", edits={"rattle/examples/x.rt": line + "\n"})
+
+    def test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held(self):
+        for line in ("macro_rules! m { () => { unsafe { f() } } }", "#[unsafe(no_mangle)]", "#[no_mangle]",
+                     "// unsafe is fine here", "#![allow(unsafe_code)]", 'include!("notes.md");',
+                     '#[path = "notes.md"] mod notes;'):
+            self.held("unsafe", edits={"docs/x.rs": line + "\n"})
+
+    def test_a_crate_that_no_longer_forbids_unsafe_code_is_held(self):
+        self.held("unsafe", edits={"docs/sealed.rs": "pub fn f() {}\n"})
+        self.held("unsafe", edits={"docs/sealed.rs": None})
+
+    def test_rust_with_no_unsafe_code_is_fine(self):
+        self.assertEqual(self.judge({"docs/sealed.rs": "#![forbid(unsafe_code)]\npub fn g() {}\n",
+                                     "docs/a.md": "This is unsafe.\n"}), ("auto", []))
 
     def test_ci_must_be_finished_and_green(self):
         pending = [dict(GOOD_CHECKS[0], status="in_progress", conclusion=None)] + GOOD_CHECKS[1:]
