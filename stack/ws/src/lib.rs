@@ -25,7 +25,6 @@
 //! Like `http`, these files are Rattle's Rust dialect (`.rs`), so rustc
 //! builds them today; contracts come when a file is renamed to `.rt`.
 
-mod base64;
 pub mod blocking;
 pub mod close;
 pub mod connection;
