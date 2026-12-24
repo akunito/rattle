@@ -30,7 +30,7 @@ an environment with nothing in it but the names in ENVIRONMENT.
 
 Usage: outside_projects.py check                  the list is well formed
        outside_projects.py matrix                 the names, as a JSON list
-       outside_projects.py pick RUNS [NEW [LAST]] the two runs of bootstrap.yml that made the compilers
+       outside_projects.py pick [NEW [LAST]]      the two runs of bootstrap.yml that hold the compilers
        outside_projects.py run NAME SIDE COMMIT COMPILER OUT
                                                   one project with one compiler (a Linux runner only)
        outside_projects.py say FOLDER NEW         the table, from the files that "run" wrote
@@ -45,6 +45,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path, PurePosixPath
+
+import source_build
 
 LIST = Path(__file__).resolve().parents[1] / "outside-projects.json"
 OURS = "https://github.com/openrattleorg/rattle"
@@ -132,29 +134,52 @@ def load(path=LIST):
 
 # ---------- the two compilers ----------
 
-def pick(runs, new="", last=""):
-    """The runs of bootstrap.yml that made the two compilers: those that are named by their number, or else the newest
-    good one on main and the newest good one before it that built another commit."""
+def pick(runs, holds, new="", last=""):
+    """The runs of bootstrap.yml whose compilers are compared: those that are named by their number, or else the
+    newest good one on main that holds a compiler, and the newest such run before it of another commit.
+
+    holds(run) gives the compilers that a run still has (source_build.held). One of last-compiler.yml is
+    compared like one from source: both are the compiler of their commit, and bootstrap.yml fails when the two
+    ways give different bytes."""
+    # The branch of a fork's pull request may be called main as well.
     good = [run for run in runs if run["conclusion"] == "success" and run["head_branch"] == "main"
+            and run["event"] in ("push", *source_build.STARTS)
             and run["path"].split("@")[0] == ".github/workflows/bootstrap.yml"]
     good.sort(key=lambda run: run["created_at"], reverse=True)
+
+    def described(run):
+        for how, artifact in holds(run).items():
+            return {"run": run["id"], "commit": run["head_sha"], "made": how, "artifact": artifact}
+        return None
 
     def named(number):
         for run in good:
             if str(run["id"]) == number:
-                return run
+                found = described(run)
+                if found:
+                    return run, found
+                raise ValueError(f"run {number} holds no compiler: it left none, or GitHub has deleted it since")
         raise ValueError(f"{number} is not a run of bootstrap.yml that passed on main")
 
-    if not good:
-        raise ValueError("no run of bootstrap.yml has passed on main")
-    newer = named(new) if new else good[0]
-    older = named(last) if last else next(
-        (run for run in good if run["created_at"] < newer["created_at"] and run["head_sha"] != newer["head_sha"]), None)
+    def newest(wanted):
+        return next(((run, found) for run in good if wanted(run) and (found := described(run))), (None, None))
+
+    newer, new_one = named(new) if new else newest(lambda run: True)
+    if newer is None:
+        raise ValueError("no run of bootstrap.yml that passed on main holds a compiler; start bootstrap.yml")
+    older, last_one = named(last) if last else newest(
+        lambda run: run["created_at"] < newer["created_at"] and run["head_sha"] != newer["head_sha"])
     if older is None:
-        raise ValueError("there is no compiler of an earlier commit to compare with")
+        raise ValueError("no earlier run holds the compiler of another commit to compare with")
     if older["head_sha"] == newer["head_sha"]:
         raise ValueError("both runs built the same commit, so there is nothing to compare")
-    return {side: {"run": run["id"], "commit": run["head_sha"]} for side, run in (("last", older), ("new", newer))}
+    return {"last": last_one, "new": new_one}
+
+
+def compilers_text(picked):
+    """What the summary says about the two compilers."""
+    return "\n".join(["## The two compilers", "", *(
+        f"- {side}: commit {picked[side]['commit']}, made {picked[side]['made']} in run {picked[side]['run']}" for side in SIDES), ""])
 
 
 # ---------- one project with one compiler ----------
@@ -283,18 +308,28 @@ def say(data, results, new):
     return "\n".join(lines) + "\n", ran and not held
 
 
+def summary(text):
+    """Puts the text on the page of the run, on GitHub."""
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as page:
+            page.write(text)
+
+
 def main(argv):
     command, rest = (argv or [""])[0], argv[1:]
     if command == "check" and not rest:
         print(f"{len(load()['projects'])} outside projects, each at a pinned commit.")
     elif command == "matrix" and not rest:
         print(json.dumps([project["name"] for project in load()["projects"]]))
-    elif command == "pick" and 1 <= len(rest) <= 3:
-        runs = json.loads(Path(rest[0]).read_text(encoding="utf-8"))
+    elif command == "pick" and len(rest) <= 2:
+        repo = os.environ["GH_REPO"]
+        runs = source_build.gh(f"repos/{repo}/actions/workflows/bootstrap.yml/runs?branch=main&status=success&per_page=100")
         try:
-            print(json.dumps(pick(runs, *rest[1:])))
+            picked = pick(runs["workflow_runs"], lambda run: source_build.held(repo, run), *rest)
         except ValueError as problem:
             sys.exit(f"::error::{problem}")
+        summary(compilers_text(picked))
+        print(json.dumps(picked))
     elif command == "run" and len(rest) == 5:
         name, side, commit, compiler, out = rest
         project = next((it for it in load()["projects"] if it["name"] == name), None)
@@ -307,9 +342,7 @@ def main(argv):
         results = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(Path(rest[0]).rglob("*.json"))]
         text, may_go_on = say(load(), results, rest[1])
         print(text)
-        if os.environ.get("GITHUB_STEP_SUMMARY"):
-            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-                summary.write(text)
+        summary(text)
         if not may_go_on:
             sys.exit("::error::the outside projects hold the release (see the job's summary)")
     else:

@@ -30,7 +30,7 @@ def result(side, passed, end, **changes):
 
 
 def bootstrap(number, commit, day, **changes):
-    return {"id": number, "head_sha": commit, "head_branch": "main", "conclusion": "success",
+    return {"id": number, "head_sha": commit, "head_branch": "main", "event": "push", "conclusion": "success",
             "path": ".github/workflows/bootstrap.yml", "created_at": f"2026-12-{day:02}T01:23:00Z", **changes}
 
 
@@ -93,26 +93,60 @@ class TheList(unittest.TestCase):
 
 
 class TheCompilers(unittest.TestCase):
+    SOURCE, LAST = {"from source": "of-source"}, {"by last-compiler.yml": "of-last"}
+
+    def pick(self, runs, *numbers, held=None):
+        """held: what a run has, by its number; the others have a compiler from source."""
+        return op.pick(runs, lambda run: (held or {}).get(run["id"], self.SOURCE), *numbers)
+
     def test_without_numbers_the_two_newest_good_runs_on_main(self):
         runs = [bootstrap(1, OLD, 1), bootstrap(3, NEW, 20), bootstrap(2, NEW, 14), bootstrap(4, "d" * 40, 21, conclusion="failure"),
                 bootstrap(5, "e" * 40, 22, head_branch="mine"), bootstrap(6, "f" * 40, 23, path=".github/workflows/other.yml")]
-        self.assertEqual(op.pick(runs), {"last": {"run": 1, "commit": OLD}, "new": {"run": 3, "commit": NEW}})
+        self.assertEqual(self.pick(runs), {"last": {"run": 1, "commit": OLD, "made": "from source", "artifact": "of-source"},
+                                           "new": {"run": 3, "commit": NEW, "made": "from source", "artifact": "of-source"}})
+
+    def test_a_run_that_holds_no_compiler_is_passed_over(self):
+        runs = [bootstrap(number, str(number) * 40, number) for number in (1, 2, 3, 4)]
+        picked = self.pick(runs, held={4: {}, 2: {}})
+        self.assertEqual((picked["last"]["run"], picked["new"]["run"]), (1, 3))
+        for held in ({4: {}, 3: {}, 2: {}, 1: {}}, {4: {}, 3: {}, 2: {}}):
+            with self.assertRaisesRegex(ValueError, "holds"):
+                self.pick(runs, held=held)
+
+    def test_a_run_that_is_named_and_holds_no_compiler_is_refused(self):
+        runs = [bootstrap(1, OLD, 1), bootstrap(2, NEW, 7), bootstrap(3, "d" * 40, 14)]
+        for numbers in (("2",), ("3", "2")):
+            with self.assertRaisesRegex(ValueError, "run 2 holds no compiler"):
+                self.pick(runs, *numbers, held={2: {}})
+
+    def test_either_kind_is_compared_and_the_summary_says_which(self):
+        runs = [bootstrap(1, OLD, 1), bootstrap(2, NEW, 7)]
+        picked = self.pick(runs, held={2: self.LAST})
+        self.assertEqual((picked["last"]["artifact"], picked["new"]["artifact"]), ("of-source", "of-last"))
+        text = op.compilers_text(picked)
+        self.assertIn(f"- last: commit {OLD}, made from source in run 1\n", text)
+        self.assertIn(f"- new: commit {NEW}, made by last-compiler.yml in run 2\n", text)
+        self.assertEqual(self.pick(runs, held={2: {**self.SOURCE, **self.LAST}})["new"]["made"], "from source")
 
     def test_the_last_one_is_older_than_the_new_one(self):
         runs = [bootstrap(1, OLD, 1), bootstrap(2, NEW, 7), bootstrap(3, "d" * 40, 14)]
-        self.assertEqual(op.pick(runs, "2")["last"]["run"], 1)
-        self.assertEqual(op.pick(runs, "3", "1")["last"]["run"], 1)
+        self.assertEqual(self.pick(runs, "2")["last"]["run"], 1)
+        self.assertEqual(self.pick(runs, "3", "1")["last"]["run"], 1)
 
     def test_a_run_that_did_not_pass_on_main_is_refused(self):
         runs = [bootstrap(1, OLD, 1), bootstrap(2, NEW, 7, head_branch="mine")]
         with self.assertRaisesRegex(ValueError, "2 is not a run"):
-            op.pick(runs, "2")
+            self.pick(runs, "2")
+
+    def test_a_pull_request_from_a_branch_called_main_does_not_count(self):
+        runs = [bootstrap(1, OLD, 1), bootstrap(2, NEW, 7, event="schedule"), bootstrap(3, "d" * 40, 14, event="pull_request")]
+        self.assertEqual(self.pick(runs)["new"]["run"], 2)
 
     def test_one_compiler_is_not_compared_with_itself(self):
         runs = [bootstrap(1, NEW, 1), bootstrap(2, NEW, 7)]
         for numbers in ((), ("2", "1")):
             with self.assertRaises(ValueError):
-                op.pick(runs, *numbers)
+                self.pick(runs, *numbers)
 
 
 class OneProject(unittest.TestCase):
@@ -213,6 +247,9 @@ class TheWorkflow(unittest.TestCase):
             self.assertNotIn(word, job)
         self.assertNotIn("secrets.", WORKFLOW)
         self.assertNotIn("secrets: inherit", WORKFLOW)
+
+    def test_the_artifact_that_was_picked_is_the_one_that_is_fetched(self):
+        self.assertIn('--name "$(jq -r ".$side.artifact" picked.json)"', self.job("compilers"))
 
     def test_only_that_job_runs_their_code(self):
         for name in ("compilers", "result"):

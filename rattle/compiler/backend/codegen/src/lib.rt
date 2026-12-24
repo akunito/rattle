@@ -42,7 +42,7 @@ pub use callees::Neighbors;
 pub use code::optimize::{NoBackend, ProvedBackend};
 pub use code::{covers_signature, has_few_terms};
 pub use compare::{check_origins, executable_for};
-pub use copies::{Room, have_values};
+pub use copies::{Room, have_values, last_name};
 pub use copies::later::{Shared, asked_by};
 pub use copies::used::Usable;
 pub use declarations::Declarations;
