@@ -1,6 +1,7 @@
 """prove_crates.py calls a crate passed only when a machine proved it at the commit that was asked for."""
 import contextlib
 import io
+import itertools
 import json
 import os
 import re
@@ -17,8 +18,24 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 ONE, TWO = "1" * 40, "2" * 40
 
 
+def setUpModule():
+    """The disk of the machine that runs the tests is not looked through, and may be full."""
+    empty = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(empty.cleanup)
+    for name, value in (("PLACES", (Path(empty.name),)), ("ROOM", 0)):
+        patch = unittest.mock.patch.object(P, name, value)
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
+
+
 def passed(*crates):
-    return {crate: {"state": P.PASSED, "why": "", "seconds": 61, "megabytes": 5120, "log": ""} for crate in crates}
+    return {crate: {"state": P.PASSED, "why": "", "seconds": 61, "megabytes": 5120, "free": 40000, "log": "", "folders": ""}
+            for crate in crates}
+
+
+def git(where, *args):
+    return subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                           "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
 class Asked(unittest.TestCase):
@@ -49,10 +66,6 @@ class Plan(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         origin, clone = Path(folder.name, "origin"), Path(folder.name, "clone")
-
-        def git(where, *args):
-            return subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.com",
-                                   "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
 
         origin.mkdir()
         git(origin, "init", "-q", "-b", "main")
@@ -136,6 +149,8 @@ case "$1 $2" in
                          echo "the proof is wrong"; exit 1 ;;
            *//big:it*) echo "Killed: Exit 137"; exit 1 ;;
            *//slow:it*) exec sleep 60 ;;
+           *//full:it*) mkdir "$PLACE/sandbox"; head -c 3000000 /dev/zero >"$PLACE/sandbox/big"
+                        trap 'rm -r "$PLACE/sandbox"; exit 8' TERM; for _ in {1..600}; do sleep 0.1; done ;;
            *) exit 37 ;;
          esac ;;
 esac
@@ -148,7 +163,7 @@ class Prove(unittest.TestCase):
             bazel = Path(folder, "bazel")
             bazel.write_text(BAZEL)
             with contextlib.redirect_stdout(io.StringIO()):
-                return P.prove(crates.split(), Path(folder), ["bash", str(bazel)], time.monotonic() + seconds)
+                return P.prove(crates.split(), Path(folder), ["bash", str(bazel)], time.monotonic() + seconds, Path(folder, "proved"))
 
     def test_only_a_proof_that_ran_and_held_has_passed(self):
         results = self.prove("wrong good big broken unread")
@@ -204,7 +219,73 @@ class Prove(unittest.TestCase):
     def test_the_time_is_shared_and_what_it_does_not_reach_has_not_run(self):
         results = self.prove("good slow good2", seconds=2)
         self.assertEqual([(it["state"], it["why"]) for it in results.values()],
-                         [(P.PASSED, ""), (P.NOT_RUN, "its time ran out"), (P.NOT_RUN, "no time was left")])
+                         [(P.PASSED, ""), (P.NOT_RUN, "no time was left"), (P.NOT_RUN, "no time was left")])
+
+    def test_a_proof_ends_while_the_disk_still_has_room_for_its_result(self):
+        """A machine whose disk is full stops at once, and what it knew about the proof is lost. Bazel clears its sandbox when it is stopped."""
+        with tempfile.TemporaryDirectory() as place, unittest.mock.patch.object(P, "ROOM", 5000), \
+                unittest.mock.patch.object(P, "PLACES", (Path(place),)), \
+                unittest.mock.patch.object(P, "free_disk", side_effect=itertools.chain([9000, 9000], itertools.repeat(4999))):
+            with unittest.mock.patch.dict(os.environ, {"PLACE": place}):
+                results = self.prove("full good", seconds=10)
+            self.assertEqual(os.listdir(place), [])
+        self.assertEqual([(it["state"], it["why"], it["free"]) for it in results.values()],
+                         [(P.NOT_RUN, "the disk is nearly full", 4999)] * 2)
+        self.assertRegex(results["full"]["folders"], r"(?m)^ +[34] \S+/sandbox$")
+        page = P.summary(ONE, results)
+        self.assertIn("| `full` | NOT RUN: the disk is nearly full |", page)
+        self.assertIn(" 4999 MB |", page)
+        self.assertIn(results["full"]["folders"], page)
+
+
+class Output(unittest.TestCase):
+    """Bazel leaves out all the output of a step that is larger than its limit, 1 MB if nobody sets one."""
+
+    BAZEL = """#!/bin/bash
+case "$1 $2" in
+  "query attr"*) ;;
+  query*) echo "_library rule //a/b:it" ;;
+  *) echo "[1 / 2] Checking the theorem of //a/b:it; 60s"
+     echo "ERROR: /w/rattle/a/b/BUILD.bazel:6:15: Checking the theorem of //a/b:it failed: (Exit 1): rattle"
+     echo
+     if grep -q -- "^common .*--experimental_ui_max_stdouterr_bytes=-1$" user.bazelrc; then
+       for number in {1..3000}; do printf 'error: goal %s is open\n  --> a/b/src/lib.rt:%s:5\n\n' $number $number; done
+     else
+       echo "stderr (/tmp/stderr-412) 1131870 exceeds maximum size of --experimental_ui_max_stdouterr_bytes=1048576 bytes; skipping"
+     fi
+     echo "INFO: Elapsed time: 9s"; exit 1 ;;
+esac
+"""
+
+    def test_a_large_proof_shows_its_first_errors_and_keeps_them_all(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sources, programs, said = Path(folder, "sources"), Path(folder, "bin"), io.StringIO()
+            Path(sources, "rattle").mkdir(parents=True)
+            programs.mkdir()
+            Path(programs, "bazel").write_text(self.BAZEL)
+            Path(programs, "bazel").chmod(0o755)
+            git(sources, "init", "-q")
+            git(sources, "commit", "-q", "--allow-empty", "-m", "one")
+            with unittest.mock.patch.dict(os.environ, {"CRATES": "a/b", "PATH": f"{programs}:{os.environ['PATH']}"}), \
+                    contextlib.redirect_stdout(said):
+                self.assertEqual(P.main(["prove", str(sources), "cache", "1", str(Path(folder, "proved"))]), 1)
+            result = json.loads(Path(folder, "proved/proved.json").read_text())["crates"]["a/b"]
+            whole = Path(folder, "proved/a/b.log").read_text()
+        self.assertEqual(result["state"], P.FAILED)
+        self.assertIn("error: goal 3000 is open\n", whole)
+        self.assertIn("error: goal 1 is open\n  --> a/b/src/lib.rt:1:5\n", result["log"])
+        self.assertIn(result["log"], said.getvalue())
+        self.assertIn("[1 / 2] Checking", said.getvalue())
+        self.assertIn("INFO: Elapsed time", said.getvalue())
+        self.assertLess(len(said.getvalue()), 8000)
+
+    def test_an_error_with_long_lines_leaves_room_for_the_next(self):
+        shown = P.first_errors("error: one\n" + ("      goal : " + "x" * 9999 + "\n") * 5 + "\nwarning: w\n\nerror: two\n")
+        self.assertIn("error: two", shown)
+        self.assertNotIn("warning", shown)
+
+    def test_without_an_error_the_last_lines_are_shown(self):
+        self.assertTrue(P.first_errors("".join(f"line {n}\n" for n in range(99))).endswith("line 97\nline 98"))
 
 
 class Report(unittest.TestCase):
@@ -224,7 +305,7 @@ class Report(unittest.TestCase):
         status, page = self.main("a b, c", {"commit": ONE, "crates": passed("a", "b")}, {"commit": ONE, "crates": passed("c")})
         self.assertEqual(status, 0)
         self.assertIn(f"## Proofs at {ONE}\n", page)
-        self.assertIn("| `c` | passed | 1 min 1 s | 5120 MB |", page)
+        self.assertIn("| `c` | passed | 1 min 1 s | 5120 MB | 40000 MB |", page)
 
     def test_without_the_librarys_proof_nothing_has_passed(self):
         core, std = P.LIBRARY
@@ -257,6 +338,11 @@ class Report(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_the_whole_output_is_uploaded_with_the_result(self):
+        text = (WORKFLOWS / "prove-crates.yml").read_text()
+        self.assertIn(' 320 "$RUNNER_TEMP/proved"\n', text)
+        self.assertIn("          path: ${{ runner.temp }}/proved\n", text)
+
     def test_it_starts_by_hand_and_can_only_read(self):
         text = (WORKFLOWS / "prove-crates.yml").read_text() + (WORKFLOWS / "last-compiler.yml").read_text()
         self.assertEqual(set(re.findall(r"(?m)^  (\w+):$", re.search(r"(?ms)^on:\n(.*?)^\S", text)[1])), {"workflow_dispatch"})
