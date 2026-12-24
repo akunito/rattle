@@ -37,6 +37,10 @@ S = "scripts/ci_slots.py"
 CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
 CONTROLS = [
+    # A test program that was killed looks like one whose bug broke the module. (The text is in two parts,
+    # because it stands in this file.)
+    ("scripts/ci_controls.py", "out.returncode" " < 0", "out.returncode > 128",
+     "test_ci_controls", "test_tests_ended_from_outside_give_no_verdict"),
     # A project that comes less far with the new compiler passes for the same.
     ("scripts/outside_projects.py", 'return "better" if new["passed"] > last["passed"] else "worse"', 'return "better" if new["passed"] > last["passed"] else "same"',
      "test_outside_projects", ("test_worse_holds_the_release", "test_somebody_who_looked_lets_this_compiler_go_on_and_no_other")),
@@ -46,12 +50,26 @@ CONTROLS = [
     # A look at one compiler lets every later one pass.
     ("scripts/outside_projects.py", 'for line in data["looked_at"] if line["new"] == new}', 'for line in data["looked_at"]}',
      "test_outside_projects", "test_somebody_who_looked_lets_this_compiler_go_on_and_no_other"),
+    # A run that left no compiler, or whose compiler is gone, is picked, and nothing can be fetched from it.
+    ("scripts/source_build.py", ' if not it["expired"]}', '}',
+     "test_source_build.Held", "test_what_is_gone_or_of_another_commit_is_not_there"),
+    ("scripts/outside_projects.py", '"artifact": artifact}\n        return None', '"artifact": artifact}\n        return {"run": run["id"]}',
+     "test_outside_projects.TheCompilers", ("test_a_run_that_holds_no_compiler_is_passed_over", "test_a_run_that_is_named_and_holds_no_compiler_is_refused")),
+    # A fork's pull request gives the compiler that the outside projects are built with.
+    ("scripts/outside_projects.py", '            and run["event"] in ("push", *source_build.STARTS)\n', "",
+     "test_outside_projects.TheCompilers", "test_a_pull_request_from_a_branch_called_main_does_not_count"),
+    # The compiler has another name in the workflow that keeps it than in the one that fetches it.
+    ("workflows/last-compiler.yml", "          name: compiler\n", "          name: last\n",
+     "test_source_build.Workflow", "test_the_workflows_keep_each_compiler_under_the_name_that_is_looked_for"),
     # The code of outside projects sees the job's environment.
     ("scripts/outside_projects.py", 'USER, "env", "-i", ', 'USER, "env", ',
      "test_outside_projects", "test_their_code_gets_another_user_and_an_empty_environment"),
     # The code of outside projects runs beside a token that can read the repository's runs.
     ("workflows/outside-projects.yml", "    permissions: {}\n", "    permissions:\n      actions: read\n",
      "test_outside_projects", "test_the_job_that_runs_their_code_has_no_right_and_no_secret"),
+    # The question whether a change needs every platform crashes, and the builds are skipped with a green gate.
+    ("workflows/platforms.yml", "        shell: bash   # with pipefail, so a crash of the question is red\n", "",
+     "test_workflow_steps", "test_an_answer_that_goes_through_a_pipe_fails_with_its_program"),
     # Of two equal ids in a list the second goes unseen, or only the lists at the top are read.
     ("scripts/root_yaml.py", "            seen.add(one)", "            seen = {one}",
      "test_root_yaml", "test_an_id_used_twice_with_another_between_is_refused"),
@@ -517,6 +535,9 @@ CONTROLS = [
     # A push that changes antt leaves main without a compiler of its own.
     ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
      "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),
+    # The programs are built with whatever compiler is in the cache, and fail for want of a newer one.
+    ("workflows/rattle-programs.yml", "          fail-on-cache-miss: true\n", "          restore-keys: compiler-Linux-\n",
+     "test_compiler_key.Workflows", "test_the_programs_run_only_with_the_compiler_of_these_sources"),
     # With an empty cache the job would build from source until its time is up.
     ("scripts/bootstrap_half.py", "elif compiler.is_file():", "elif True:",
      "test_bootstrap_half.Given", "test_without_a_compiler_nothing_is_built"),
@@ -578,6 +599,18 @@ def run(control):
             [sys.executable, "-B", "-m", "unittest", module],
             cwd=base / ".github" / "scripts", capture_output=True, text=True, timeout=600,
         )
+    return verdict(module, out)
+
+
+def verdict(module, out):
+    """The tests of module that failed and those that errored, from the finished process out.
+
+    Tests that something ended from outside, such as a Mac short of memory,
+    say nothing about any planted bug, so the script stops there.
+    """
+    if out.returncode < 0:
+        raise SystemExit(f"ci-controls: {module} was ended from outside by signal {-out.returncode}, "
+                         "so this run says nothing about the planted bugs; run it again")
     found = RESULT.findall(out.stderr)
     fails = {name for what, name in found if what == "FAIL"}
     errors = {name for what, name in found if what == "ERROR"}

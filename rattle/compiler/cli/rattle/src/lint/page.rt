@@ -4,7 +4,9 @@
 //! One file of the crate, as the lints see it.
 
 use super::crate_items::type_name;
-use super::levels::{Setting, after_attributes, attributes_in, end_of_part, token_from};
+use super::levels::{
+    Attribute, Expectation, Setting, after_attributes, attributes_in, end_of_part, token_from,
+};
 use base::{ItemId, Span};
 use driver::Module;
 use std::collections::HashMap;
@@ -23,6 +25,17 @@ pub struct Page<'a> {
     regions: Vec<Region>,
     /// What the files above this one set.
     outside: Vec<Setting>,
+    pub expected: Vec<Expected>,
+    /// The note of each `#[deprecated]`, by where the item or variant starts after its attributes.
+    pub deprecated: HashMap<usize, &'a str>,
+}
+
+/// What an `expect` in code that the crate has is about.
+#[derive(Clone, Copy)]
+pub struct Expected {
+    pub expectation: Expectation,
+    /// Where the level is read at which it is reported.
+    pub target: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -54,7 +67,11 @@ impl<'a> Page<'a> {
     /// `inherited` has what each file sets for the files below it, and gets what this one does. So a file
     /// comes after the one that declares it.
     #[never_panics]
-    pub fn new(module: &'a Module, inherited: &mut HashMap<ItemId, Vec<Setting>>) -> Self {
+    pub fn new(
+        module: &'a Module,
+        position: usize,
+        inherited: &mut HashMap<ItemId, Vec<Setting>>,
+    ) -> Self {
         let text = written(module);
         let mut page = Page {
             module,
@@ -63,6 +80,8 @@ impl<'a> Page<'a> {
             words: words_in(text),
             regions: Vec::new(),
             outside: inherited.remove(&module.id()).unwrap_or_default(),
+            expected: Vec::new(),
+            deprecated: HashMap::new(),
         };
 
         let (mut walk, mut files) = (Walk::new(
@@ -95,7 +114,7 @@ impl<'a> Page<'a> {
             }
         }
 
-        page.add_regions(text);
+        page.add_regions(attributes_in(text, position));
         for (id, declared_at) in files {
             inherited.insert(id, page.settings_at(declared_at));
         }
@@ -103,7 +122,8 @@ impl<'a> Page<'a> {
     }
 
     #[never_panics]
-    fn add_regions(&mut self, text: &str) {
+    fn add_regions(&mut self, attributes: Vec<Attribute<'a>>) {
+        let (text, kept) = (self.text, self.module.source().as_str());
         // An item starts at its first attribute that isn't erased, and an erased one may come before.
         let mut bounds = Vec::new();
         for it in &self.items {
@@ -111,9 +131,13 @@ impl<'a> Page<'a> {
             bounds.push((after_attributes(text, start_of(span)), end_of(span)));
         }
 
-        for attribute in attributes_in(text) {
-            let (mut start, mut end) = (attribute.start, text.len());
+        for attribute in attributes {
+            let (mut start, mut end, mut target) = (attribute.start, text.len(), attribute.start);
             if attribute.is_inner {
+                // The module or function around it may be left out by a condition.
+                if attribute.open.is_some_and(|it| !has_token_at(kept, it)) {
+                    continue;
+                }
                 start = 0;
                 for &(first, last) in &bounds {
                     if first <= attribute.start && attribute.start < last {
@@ -122,10 +146,21 @@ impl<'a> Page<'a> {
                 }
             } else {
                 let first = after_attributes(text, attribute.end);
+                target = first;
+                if let Some(note) = attribute.deprecated {
+                    self.deprecated.insert(first, note);
+                }
                 end = match bounds.iter().find(|it| it.0 == first) {
                     Some(&(_, last)) => last,
                     None => end_of_part(text, first),
                 };
+            }
+            if attribute.is_inner || has_token_at(kept, target) {
+                for it in &attribute.settings {
+                    if let Some(expectation) = it.expectation {
+                        self.expected.push(Expected { expectation, target });
+                    }
+                }
             }
             self.regions.push(Region {
                 start,
@@ -146,6 +181,21 @@ impl<'a> Page<'a> {
             }
         }
         settings
+    }
+
+    /// Each `expect` that is about that code or in it.
+    #[never_panics]
+    pub fn expectations_around(&self, span: Span) -> Vec<Expectation> {
+        let mut found = Vec::new();
+        for it in self.settings_at(start_of(span)) {
+            found.extend(it.expectation);
+        }
+        for it in &self.expected {
+            if start_of(span) <= it.expectation.start && it.expectation.start < end_of(span) {
+                found.push(it.expectation);
+            }
+        }
+        found
     }
 
     #[never_panics]
@@ -176,6 +226,12 @@ pub fn start_of(span: Span) -> usize {
 #[never_panics]
 pub fn end_of(span: Span) -> usize {
     start_of(span).saturating_add(span.len() as usize)
+}
+
+/// Code that a condition leaves out is only spaces in the source that the compiler keeps.
+#[never_panics]
+fn has_token_at(kept: &str, position: usize) -> bool {
+    token_from(kept, position).0 == position
 }
 
 /// The file with the attributes that the compiler erases. Only a file's first line may be cut, so
