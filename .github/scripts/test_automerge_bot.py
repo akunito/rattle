@@ -185,6 +185,42 @@ class Requests(unittest.TestCase):
             self.assertEqual(asked.call_args.args[1:3], (7, "a" * 40))
 
 
+class Approver(unittest.TestCase):
+    """approved_by(): whose approval the gate is told of."""
+
+    COMMITS = [{"author": {"login": "someone"}, "committer": {"login": "helper"}}]
+
+    def ask(self, who, count=1):
+        review = {"user": {"login": who}, "state": "APPROVED", "commit_id": "a" * 40}
+        with mock.patch.object(B, "gh_pages", lambda path: [review]):
+            return B.approved_by(7, "a" * 40, {"login": "someone"}, self.COMMITS, count, "Core maintainers: @ann @helper\n")
+
+    def test_a_core_maintainer_with_no_commit_in_it_approves(self):
+        self.assertEqual(self.ask("ann"), "ann")
+        self.assertIsNone(self.ask("bob"))
+
+    def test_someone_with_a_commit_in_it_does_not_approve_it(self):
+        self.assertIsNone(self.ask("helper"))
+
+    def test_an_incomplete_list_of_commits_approves_nothing(self):
+        self.assertIsNone(self.ask("ann", count=2))
+
+    def test_the_gate_is_told_of_the_approval(self):
+        raw = {"number": 7, "state": "open", "base": {"ref": "main"}, "mergeable": True, "created_at": "2026-12-24T00:00:00Z",
+               "head": {"sha": "a" * 40, "ref": "topic"}, "user": {"id": 1, "login": "someone", "type": "User"}}
+        for who, by_owner, told in (("ann", False, ("ann", False)), ("ann", True, ("ann", True)), (None, True, (None, False))):
+            with mock.patch.multiple(B, gh=lambda path: raw, gh_pages=lambda path: [], log=mock.DEFAULT,
+                                     open_threads=lambda number: 0, approved_by=lambda *a: who), \
+                    mock.patch.object(B.review_hold, "on_pull_request", return_value=([], [])), \
+                    mock.patch.object(B.trusted_base, "approved", return_value=by_owner):
+                facts = B.pr_facts({"number": 7})
+            self.assertEqual((facts["approved_by_core"], facts["approved_by_owner"]), told)
+
+    def test_the_comment_offers_an_approval_only_where_one_is_enough(self):
+        self.assertIn("For core maintainers", B.hold_text(["owned", "size"]))
+        self.assertNotIn("For core maintainers", B.hold_text(["owned", "unproved"]))
+
+
 class RefusedChecklist(unittest.TestCase):
     def go(self, refuse):
         """merge() with nothing to merge and a stale checklist, whose pull request GitHub may refuse."""
