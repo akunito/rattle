@@ -1,4 +1,4 @@
-# CI for AnTT on free GitHub-hosted runners (public repo: no cost).
+# CI for AnTT, stack/ and the repository's own checks, on free GitHub-hosted runners (public repo: no cost).
 # The full Rattle bootstrap needs 32 GiB and 4-6 hours on 12 cores, which a free runner cannot give, so it is not here.
 name: antt
 
@@ -320,6 +320,8 @@ jobs:
         run: python3 -B .github/scripts/rattle_compiler.py check
       - name: The project YAML templates, their samples and antt's copy agree
         run: python3 -B .github/scripts/project_yaml.py --check
+      - name: Each root YAML document is readable and in its shape, and every folder has an audit lane
+        run: python3 -B .github/scripts/root_yaml.py
       - name: The page loads each stylesheet and script by its content hash
         run: python3 -B .github/scripts/site_assets.py --check
       - name: The page's FAQ markup matches its visible questions

@@ -56,6 +56,7 @@ body:
       root files) is reviewed and merged by a maintainer, who may fix it up first; you stay the author either way. Answer
       review comments by changing the code or by explaining why not.'
   - Nobody pushes to `main` directly, maintainers included.
+  - A contributor's pull request is never closed because the project renamed something; the maintainers fix the name.
   finding-and-claiming-work:
   - 'Labels follow Rust''s scheme, so you can filter for what suits you:'
   - table:

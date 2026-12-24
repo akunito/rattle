@@ -78,6 +78,7 @@ def repo_steps(base, upstream):
         Step("CI budget", script("ci_slots.py", "check")),
         Step("the Rattle compiler of the runners", script("rattle_compiler.py", "check")),
         Step("project YAML templates", script("project_yaml.py", "--check")),
+        Step("root YAML documents", script("root_yaml.py")),
         Step("page assets", script("site_assets.py", "--check")),
         Step("page FAQ", script("site_faq.py")),
         Step("support grid", script("support_matrix.py", "--check")),

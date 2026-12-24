@@ -109,10 +109,11 @@ pub fn split_type(kind: u32) -> Result<(i32, bool, bool), u16> {
     Ok(((kind & 0xF) as i32, kind & SOCK_NONBLOCK != 0, kind & SOCK_CLOEXEC != 0))
 }
 
-/// `listen`'s backlog as the `int` that Winsock takes: above `i32::MAX` it is `i32::MAX` (`SOMAXCONN`), which the
-/// page of `listen` says is replaced by the provider's own limit.
+/// `listen`'s backlog as the `int` that Winsock takes. Above `i32::MAX` it is `SOMAXCONN_HINT(65535)`, which is -65535: the
+/// longest queue that the page of `listen` allows. `SOMAXCONN` itself lets the provider choose, and Windows Server chooses
+/// fewer than 300 connections.
 pub fn backlog_to_windows(backlog: u32) -> i32 {
-    if backlog > 0x7FFF_FFFF { 0x7FFF_FFFF } else { backlog as i32 }
+    if backlog > 0x7FFF_FFFF { -0xFFFF } else { backlog as i32 }
 }
 
 /// Linux's `poll` events as the events that `WSAPoll` accepts: `POLLIN` is `POLLRDNORM`, `POLLPRI` (urgent data, as
