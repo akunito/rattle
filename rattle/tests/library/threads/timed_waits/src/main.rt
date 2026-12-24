@@ -18,14 +18,20 @@ fn long() -> Duration {
     Duration::from_secs(60)
 }
 
-/// With no notice, the wait runs out, and not before its time.
+/// With no notice, the wait runs out, and not before its time. One wait may end for no reason, or on Windows a
+/// little early, and then says that it did not time out; ten in a row are no accident.
 #[unconfined]
 fn runs_out() -> bool {
     let (value, changed) = (Mutex::new(0u8), Condvar::new());
     let start = Instant::now();
-    let (guard, result) = changed.wait_timeout(value.lock(), short());
-    drop(guard);
-    result.timed_out() && start.elapsed() >= short()
+    for _ in 0..10u8 {
+        let (guard, result) = changed.wait_timeout(value.lock(), short());
+        drop(guard);
+        if result.timed_out() {
+            return start.elapsed() >= short();
+        }
+    }
+    false
 }
 
 /// Waits once for `ready`, and says whether the wait timed out. The notifier has to lock the mutex to set
