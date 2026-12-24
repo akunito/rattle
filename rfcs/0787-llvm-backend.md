@@ -62,7 +62,7 @@ The steps keep the numbers of the first version, so L4 and L7 to L9 are missing.
 |---|---|---|
 | ARM64 Linux | Half of L3 | The proved ARM64 plan (#1); until then the unproved ARM64 emitter of #998, still open |
 | macOS on ARM64 | L4 | The same emitter (#998), and `rfcs/0200-macos-target.md` |
-| WebAssembly | L7 | A small emitter of Rattle's own, straight from MIR, which prepares the proved one of `rfcs/0076-wasm-target.md` |
+| WebAssembly | L7 | A small emitter of Rattle's own, from the lowered form that the x86-64 backend selects from, which prepares the proved one of `rfcs/0076-wasm-target.md` |
 | Windows | L8 | The x86-64 backend with its PE writer and Win32 layer (#294), and `rfcs/0190-windows-target.md` |
 | The compiler itself on a Mac or on Windows | L9 | The two backends above for those systems (#998, #291) |
 
@@ -105,4 +105,4 @@ The threat model (`rattle/docs/THREAT_MODEL.md`) gets a section on this backend 
 # Revisions
 
 - 2026-12-20: first version, with LLVM for every platform.
-- 2026-12-24: LLVM is only for the targets that no other backend serves: iOS, Android and RISC-V. ARM64 Linux, macOS, WebAssembly, Windows and the compiler's own builds for macOS and Windows are taken out. The x86-64 backend already writes Windows programs, and an ARM64 emitter for macOS is under review. MIR has the structured control flow of wasm, so a wasm emitter needs no LLVM, no register allocation and no linker, and leaves users nothing to install. With this, `--backend llvm` is not the default for every target other than x86-64; it stays a choice that the user writes.
+- 2026-12-24: LLVM is only for the targets that no other backend serves: iOS, Android and RISC-V. ARM64 Linux, macOS, WebAssembly, Windows and the compiler's own builds for macOS and Windows are taken out. The x86-64 backend already writes Windows programs, and an ARM64 emitter for macOS is under review. That form keeps MIR's structured control flow, which is wasm's too, so a wasm emitter needs no LLVM, no register allocation and no linker, and leaves users nothing to install. With this, `--backend llvm` is not the default for every target other than x86-64; it stays a choice that the user writes.
