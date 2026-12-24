@@ -180,7 +180,9 @@ mir, bodies, expand, test-list, and object with --baseline or -O3), and of link:
                     an `--image` it is a DLL, whose functions the program calls in C's convention.
                     The other programs refuse the target. For object -O3 it only makes
                     the optimizing generator keep nothing below the stack pointer, since Windows
-                    has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`
+                    has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`.
+                    arm64-macos and aarch64-linux are for build, arm64-link, verdict and the steps
+                    above, but not for object and link, which write x86-64 code alone
 
 option of theorem, and of verdict with no --image:
   --processor NAME  x86-64-v3 (default) or x86-64-v4+vbmi2+vnni+vpopcntdq, which needs VBMI
@@ -642,6 +644,9 @@ impl<'a> Arguments<'a> {
     /// step that reads no source has nothing for the target to change, so it refuses it too, except `link`, which
     /// is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or without an
     /// `--image`, which for Windows is a DLL.
+    ///
+    /// Of the steps that write machine code or link it, `object`, `link` and those between them do so for x86-64
+    /// alone, so they refuse an ARM64 target and don't ignore it.
     fn check_target(&self, links_windows: bool) -> Result<(), String> {
         let reads_source = match self.step {
             Step::Build
@@ -665,6 +670,20 @@ impl<'a> Arguments<'a> {
             | Step::Typing
             | Step::Verdict => false,
         };
+        if self.arm64().is_some() {
+            let takes_arm64 = match self.step {
+                Step::Object => false,
+                Step::Arm64Link | Step::Verdict => true,
+                _ => reads_source,
+            };
+            return if takes_arm64 {
+                Ok(())
+            } else {
+                Err(String::from(
+                    "error: only `build`, `arm64-link`, `verdict` and the steps that read source and write neither machine code nor a proof take an ARM64 target",
+                ))
+            };
+        }
         if self.is_windows && matches!(self.step, Step::Build) {
             self.check_windows_build(links_windows)?;
         }
