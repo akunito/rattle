@@ -110,7 +110,7 @@ jobs:
       - name: Build and run the programs
         if: steps.compiler_state.outputs.cold != 'true'
         env:
-          FOLDERS: arrays,buffer_lists,config,dialect,expansion,ffi,files,first_programs,language,library,main,panic,programs,prover,random,unproved
+          FOLDERS: ../library/std/tests/system
         run: |
           python3 -B rattle/tests/windows/programs/build.py --linux --jobs 4 --folders "$FOLDERS" \
             rattle/build/rattle - rattle "$RUNNER_TEMP/programs"
