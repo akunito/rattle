@@ -1362,7 +1362,7 @@ rows:
     rust: "Rust UI libraries: app bundlers"
     openrattle: "No"
     issue: 355
-    reason: "app package makes a signed macOS .app and a .dmg from a built program (stack/app/src/package.rs, stack/app/package.py), and an unsigned .deb and .rpm (stack/app/src/deb.rs, stack/app/src/rpm.rs, stack/app/deb.py, stack/app/rpm.py); .msi, .apk, .ipa and notarising are missing."
+    reason: "app package makes a signed macOS .app and a .dmg from a built program (stack/app/src/package.rs, stack/app/package.py), and an unsigned .deb, .rpm and .msi (stack/app/src/deb.rs, stack/app/src/rpm.rs, stack/app/src/msi.rs, stack/app/deb.py, stack/app/rpm.py, stack/app/msi.py); .apk, .ipa, a signature in the .msi and notarising are missing."
   - id: ui-formatter
     area: frontend
     feature: "Formatter for markup inside the macro"
@@ -2671,9 +2671,9 @@ rows:
     rust: "-C instrument-coverage, cargo llvm-cov"
     openrattle: "No"
     issue: 880
-    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. It stays No: it covers no tests, it does not count how often a line ran, and CI does not run a marked program from the real compiler."
-    done_steps: [a report of the lines that a program ran, an lcov file, match arms and closures without braces]
-    open_steps: [coverage of tests, how often a line ran, a CI test with the real compiler]
+    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. With --test it runs the package's #[test] functions instead. It stays No: it does not count how often a line ran, and CI does not run a marked program from the real compiler."
+    done_steps: [a report of the lines that a program ran, an lcov file, match arms and closures without braces, coverage of tests]
+    open_steps: [how often a line ran, a CI test with the real compiler]
   - id: tool-fuzzing
     area: tooling
     feature: "Fuzz testing of a user's crate"
@@ -2825,7 +2825,7 @@ rows:
     openrattle: "No"
     evidence: [rattle/library/std/src/backtrace.rt]
     issue: 1494
-    reason: "Only the types exist, so that an error that carries one compiles. A backtrace has no frames, since nothing can walk the stack."
+    reason: "Only the types exist, so that an error that carries one compiles. `Backtrace::capture` follows `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE`, but a backtrace has no frames, since nothing can walk the stack."
   - id: lib-alloc-layout
     area: library
     feature: "Layouts and raw allocation"
@@ -4236,7 +4236,9 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 70
-    reason: "The Lambda runtime works (cloud-serverless); nothing handles its CDN events yet."
+    reason: "stack/serverless handles the four CDN events behind a small Node.js function, tested with events of the documented form. It has not run on the real service."
+    done_steps: [the four events with what each may change, the Node.js function that starts the program, an answer by the app's own router]
+    open_steps: [a run on the real service, another bucket as the origin, the deploy file]
   - id: infra-entra-sign-in
     area: cloud
     feature: "Azure: sign in with Entra ID"
@@ -4269,11 +4271,13 @@ rows:
     area: cloud
     feature: "GitHub: publish built programs as a release"
     rust: "community crates"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1433
-    reason: "stack/app/release.yml publishes built files and their SHA-256 sums as a release and stops when a file or a sum is missing; stack/app/release_test.py runs it with a stand-in for gh. It stays No until a run in a test repository is linked."
-    done_steps: [an example workflow that writes and checks the sums, a test of its steps with a stand-in for gh]
-    open_steps: [a run in a test repository]
+    origin: fork
+    evidence: [stack/app/release.yml, stack/app/README.md]
+    test_file: stack/app/release_test.py
+    test_name: test_every_built_file_is_published_with_its_sum
+    achieved_at: 2026-12-23
   - id: compute-launch-intel
     area: compute
     feature: "Intel: load a kernel, copy memory and launch it"

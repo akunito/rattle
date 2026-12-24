@@ -992,6 +992,24 @@ files:
   - {"path": "rattle/tests/defs.bzl", "change": "edited", "why": "`interpreter_test` expects `rattle interpret` to fail for a program that panics, and only then"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/lib.rt", "change": "edited", "why": "The tests of a derived impl's header, `derived_headers` (#113)"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "`expand` is shared with the tests of a derived impl's header (#113)"}
+  - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "Export the proofs of `as_ref_unchecked` and `as_mut_unchecked` (#881)"}
+  - {"path": "rattle/library/core/proofs/Unsafe/Memory/References.antt", "change": "edited", "why": "The proofs of `as_ref_unchecked` and `as_mut_unchecked` (#881)"}
+  - {"path": "rattle/library/core/specs/Unsafe/Layout.antt", "change": "edited", "why": "`repeated`: how many bytes `Layout::repeat` takes (#881)"}
+  - {"path": "rattle/library/core/src/ptr/addresses.rt", "change": "edited", "why": "`byte_offset`, `byte_offset_from`, `byte_offset_from_unsigned` and the wrapping byte moves (#881)"}
+  - {"path": "rattle/library/core/src/ptr/non_null.rt", "change": "edited", "why": "`without_provenance`, `with_addr` and the byte moves of `NonNull` (#881)"}
+  - {"path": "rattle/library/core/src/ptr/references.rt", "change": "edited", "why": "`as_ref_unchecked` and `as_mut_unchecked` (#881)"}
+  - {"path": "rattle/library/third_party/rust/core/src/alloc/layout.rt", "change": "edited", "why": "`repeat`, `repeat_packed`, `extend_packed` and `dangling_ptr` (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/ffi/os_string.rt", "change": "edited", "why": "`from_encoded_bytes_unchecked`, `is_ascii`, and the rest of what an `OsString` has for its room (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/path.rt", "change": "edited", "why": "`is_empty` (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/path/buffer.rt", "change": "edited", "why": "`into_string`, `leak`, and the rest of what a `PathBuf` has for its room (#881)"}
+  - {"path": "rattle/tests/library/paths/BUILD.bazel", "change": "edited", "why": "a test of rarer methods (#881)"}
+  - {"path": "rattle/tests/library/raw_memory/BUILD.bazel", "change": "edited", "why": "tests of rarer methods (#881)"}
+  - {"path": "rattle/library/third_party/once_cell/core/src/cell/lazy_cell.rt", "change": "edited", "why": "`get`, `get_mut` and `force_mut` (#881)"}
+  - {"path": "rattle/library/third_party/once_cell/std/src/sync/lazy_lock.rt", "change": "edited", "why": "`get`, `get_mut` and `force_mut` (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/lang/rust/sync/condvar.rt", "change": "edited", "why": "`wait_timeout_ms` (#881)"}
+  - {"path": "rattle/library/third_party/rust/std/src/sync/once.rt", "change": "edited", "why": "`wait`, `wait_force` and `call_once_force` (#881)"}
+  - {"path": "rattle/tests/library/threads/dialect/BUILD.bazel", "change": "edited", "why": "a test of rarer methods (#881)"}
+  - {"path": "rattle/library/core/proofs/Unsafe/Memory/NonNull.antt", "change": "edited", "why": "the proof of the private reader of a NonNull's pointer that the new address methods use"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The help for `--edition` says what an older edition changes (#1500)"}
   - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "Whether a crate's edition is older than a given one (#1500)"}
   - {"path": "rattle/compiler/resolve/src/collect/options.rt", "change": "edited", "why": "Gives a `.rs` file of an older edition that edition's captures, `into_iter`, prelude and type after a panic (#1500)"}
@@ -1016,3 +1034,6 @@ files:
   - {"path": "antt/tools/words/words.json", "change": "edited", "why": "Record the lexer readings of those six instance examples"}
   - {"path": "antt/tools/antt_words.py", "change": "edited", "why": "Match a whole let or pub before an instance keyword even across extra spaces"}
   - {"path": "antt/editors/antt.tmLanguage.json", "change": "edited", "why": "Regenerate the TextMate rules for instance and instances"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "What `Backtrace::capture` gives when the environment asks for backtraces (#1494)"}
+  - {"path": "rattle/library/std/src/backtrace.rt", "change": "edited", "why": "`Backtrace::capture` follows `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE` (#1494)"}
+  - {"path": "rattle/tests/library/errors/BUILD.bazel", "change": "edited", "why": "The tests `backtrace_variables_*`: what the two variables choose (#1494)"}
