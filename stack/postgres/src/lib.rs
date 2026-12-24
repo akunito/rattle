@@ -503,13 +503,7 @@ impl Connection {
         let mut notifications = notify::Queue::new(options.max_notifications, options.max_notification_bytes);
         let mut login = Login::new(config.password.clone(), options.nonce, options.max_iterations);
         let tx = loop {
-            let message = match wire.read_message(deadline)? {
-                Backend::Notification { pid, channel, payload } => {
-                    notifications.push(Notification { pid, channel, payload })?;
-                    continue;
-                }
-                message => message,
-            };
+            let Some(message) = notifications.keep(wire.read_message(deadline)?)? else { continue };
             match login.on_message(message)? {
                 Step::Send(bytes) => wire.write(&bytes, deadline)?,
                 Step::Continue => {}
@@ -688,17 +682,13 @@ impl Connection {
                 Err(Error::Timeout) if skipping.is_none() => return Ok(None),
                 Err(e) => return Err(e),
             };
-            match message {
-                Backend::Notification { pid, channel, payload } => {
-                    self.notifications.push(Notification { pid, channel, payload })?;
-                    if skipping.is_some() {
-                        continue;
-                    }
-                    if let Some(notification) = self.notifications.pop() {
-                        return Ok(Some(notification));
-                    }
-                    return Err(Error::Protocol("the notification queue is empty"));
+            let Some(message) = self.notifications.keep(message)? else {
+                if skipping.is_some() {
+                    continue;
                 }
+                return Ok(self.notifications.pop());
+            };
+            match message {
                 Backend::Notice(_) | Backend::ParameterStatus { .. } | Backend::NegotiateProtocolVersion => {}
                 Backend::ReadyForQuery(status) => {
                     self.tx = status;
@@ -720,19 +710,22 @@ impl Connection {
         }
     }
 
+    /// The next message of an answer. Notifications may arrive in the middle
+    /// of any answer; they are queued on the way and never returned.
+    pub(crate) fn next_message(&mut self, deadline: Instant) -> Result<Backend, Error> {
+        loop {
+            if let Some(message) = self.notifications.keep(self.wire.read_message(deadline)?)? {
+                return Ok(message);
+            }
+        }
+    }
+
     fn run(&mut self, bytes: &[u8]) -> Result<Rows, Error> {
         let deadline = Instant::now().checked_add(self.options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
         self.wire.write(bytes, deadline)?;
         let mut exchange = Exchange::new(Limits { max_rows: self.options.max_rows, max_bytes: self.options.max_result_bytes });
         loop {
-            let message = match self.wire.read_message(deadline)? {
-                Backend::Notification { pid, channel, payload } => {
-                    self.notifications.push(Notification { pid, channel, payload })?;
-                    continue;
-                }
-                message => message,
-            };
-            match exchange.on_message(message)? {
+            match exchange.on_message(self.next_message(deadline)?)? {
                 Outcome::More => {}
                 Outcome::Fatal(e) => return Err(Error::Server(e)),
                 Outcome::Done(result, status) => {
