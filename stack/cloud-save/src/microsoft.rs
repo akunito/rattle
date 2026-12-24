@@ -10,7 +10,7 @@
 use crate::apart::{File, Files};
 use crate::google::{is_word, milliseconds, not_sent, read_json};
 use crate::{wire, Error, MAX_BYTES};
-use client::bearer::{in_the_open, Bearer};
+use client::bearer::Bearer;
 use client::request::Request;
 use client::{Options, Response};
 use json::Value;
@@ -70,7 +70,7 @@ impl OneDrive {
     /// may read them, so it goes without the token, over `https://` only, and
     /// into no error.
     fn download(&self, address: &str) -> Result<Vec<u8>, Error> {
-        let request = Request::new("GET", address).ok().filter(|request| !in_the_open(request.url())).ok_or_else(no_sense)?;
+        let request = Request::new("GET", address).ok().filter(|request| request.url().is_private()).ok_or_else(no_sense)?;
         let response = client::send(&request, &self.options).map_err(|error| Error::Unavailable(format!("{error:?}")))?;
         match response.status {
             200 => Ok(response.body),
