@@ -9,7 +9,6 @@
 
 use crate::web::{escaped, is_name, now, until, Place, SOON};
 use crate::{finish, whole, Held, Job, Once, Outcome, LONGEST_RETRY};
-use aws::base64;
 use client::request::Request;
 use client::{Options, Response, Roots};
 use google_storage::{Token, Tokens};
@@ -204,7 +203,7 @@ fn read(xml: &str) -> Option<Option<Job>> {
     if !xml.contains("<QueueMessage>") {
         return Some(None);
     }
-    let body = String::from_utf8(base64::decode(element(xml, "MessageText")?)?).ok()?;
+    let body = String::from_utf8(base64::decode(element(xml, "MessageText")?).ok()?).ok()?;
     let tries = element(xml, "DequeueCount")?.parse().ok()?;
     Some(Some(Job { id: element(xml, "MessageId")?.to_string(), body, tries, receipt: element(xml, "PopReceipt")?.into() }))
 }
