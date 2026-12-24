@@ -49,7 +49,8 @@ Tested in `src/tests.rs`:
   the same counts.
 - **If the service asks for a time** (`Retry-After`, in seconds or as a date),
   nothing of any kind is sent before it, for at most an hour. Lines wait in the
-  queue meanwhile. Only `shutdown` does not wait: it tries once more.
+  queue meanwhile. Only `shutdown` does not wait:
+  it sends what was never tried, once, and tries nothing again.
 - A request ends after `Settings::timeout`, ten seconds if you set nothing.
 - What the service took only in part is counted by the number it gives, and is
   not sent again. Its text is not shown anywhere.
