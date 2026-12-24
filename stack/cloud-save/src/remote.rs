@@ -8,7 +8,6 @@ use client::request::Request;
 use client::url::Url;
 use client::{Options, Response};
 use json::Value;
-use std::net::IpAddr;
 
 /// How often `load` starts again when another device changes the slot between
 /// its requests.
@@ -30,8 +29,7 @@ impl Remote {
     /// It is a secret, so plain `http://` is only taken for this machine.
     pub fn new(address: &str, credential: (&str, &str), options: Options) -> Result<Remote, Error> {
         let url = Url::parse(address).map_err(|error| Error::Refused(format!("{error:?}")))?;
-        let here = url.host == "localhost" || url.host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback());
-        if !url.secure && !here {
+        if !url.is_private() {
             return Err(Error::Refused("the saves of a person go over https:// only".into()));
         }
         if address.contains(['?', '#']) {

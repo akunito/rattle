@@ -207,22 +207,7 @@ Not done: SASLprep (RFC 4013/7613). The password is used as its UTF-8 bytes. For
 
 ## Base64 for SCRAM
 
-The public `postgres::base64::{encode,decode}` API is exposed by `pub mod base64` in `src/lib.rs` for the Base64 used by SCRAM-SHA-256:
-
-- `encode(bytes: &[u8]) -> String` implements RFC 4648 section 4: the alphabet is `A-Z`, `a-z`, `0-9`, `+`, `/` (not base64url), and padding is canonical: each group has four characters, with `=` only at the end when needed. SCRAM uses this encoding for the random nonce, the salt (`s=`), the client proof (`p=`) and the server signature (`v=`), as required by RFC 5802 section 2.2.
-- `decode(text: &str) -> Option<Vec<u8>>` accepts only canonical RFC 4648/5802 input. It returns `None` for a length not divisible by four, padding in the middle or too much padding, characters outside the alphabet, or non-zero spare bits. Missing required padding, base64url characters, whitespace and otherwise non-canonical inputs are refused rather than silently normalized.
-
-```rust
-use postgres::base64::{encode, decode};
-
-fn main() {
-    assert_eq!(encode(b"foo"), "Zm9v");
-    assert_eq!(decode("Zm9v"), Some(b"foo".to_vec()));
-    assert_eq!(encode(b"f"), "Zg==");
-    assert_eq!(decode("Zg="), None);   // missing required padding
-    assert_eq!(decode("Zh=="), None);  // non-zero spare bits
-}
-```
+The crate [`base64`](../base64/README.md) has the standard alphabet with `=`, and one spelling for each run of bytes. SCRAM-SHA-256 uses it for the nonce, the salt (`s=`), the client's proof (`p=`) and the server's signature (`v=`), as RFC 5802 section 2.2 asks; a salt or a signature in any other spelling is refused, never put right.
 
 ## After an error
 

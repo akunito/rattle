@@ -3,9 +3,9 @@
 
 //! `aws`: one signed JSON call to a service of AWS, for the crates that speak to one (`cloud-db`, `cloud-jobs`).
 //!
-//! Owns: the keys of an account (`Keys`), a service in a region (`Api`), its signed request (`Api::call`), and
-//! `base64`, in which these services send bytes. Never absorbs: what a service can do (its own crate), or the
-//! signature itself (`object_store::sigv4`).
+//! Owns: the keys of an account (`Keys`), a service in a region (`Api`) and its signed request
+//! (`Api::call`). Never absorbs: what a service can do (its own crate), or the signature itself
+//! (`object_store::sigv4`).
 //!
 //! The properties it keeps, tested in `tests.rs`: a key or a session token is never in `Debug` output or in an
 //! error, nor is the text of an answer; requests go out over TLS or to this machine only; each is signed, with its
@@ -23,7 +23,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use object_store::Date;
 
-pub mod base64;
 #[cfg(test)]
 mod tests;
 
@@ -127,8 +126,7 @@ impl Api {
             return Err(Error::BadAddress("not the name of a region"));
         }
         let url = Url::parse(address).map_err(|_| Error::BadAddress("the address is not a URL"))?;
-        let here = url.host == "localhost" || url.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
-        if !url.secure && !here {
+        if !url.is_private() {
             return Err(Error::BadAddress("another machine is reached over https only"));
         }
         if url.target != "/" {
@@ -188,9 +186,7 @@ impl Api {
 
 /// The time of this machine, in UTC. A service refuses one that is more than 15 minutes off.
 fn now() -> Date {
-    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let (day, rest) = (datetime::calendar::Date::from_days((seconds / 86400) as i64), (seconds % 86400) as u32);
-    Date { year: day.year(), month: day.month(), day: day.day(), hour: rest / 3600, minute: rest / 60 % 60, second: rest % 60 }
+    Date::from_unix(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
 }
 
 fn read(response: &Response) -> Option<Value> {

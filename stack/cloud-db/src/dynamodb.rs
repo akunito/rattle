@@ -4,7 +4,7 @@
 //! DynamoDB: `GetItem`, `PutItem`, `DeleteItem` and `Query` on one table.
 
 use crate::Error;
-use aws::{base64, Api, Keys};
+use aws::{Api, Keys};
 use client::Roots;
 use json::Value;
 use std::collections::BTreeMap;
@@ -259,7 +259,7 @@ fn read(value: &Value) -> Option<Attribute> {
     let Value::Object(fields) = value else { return None };
     let [(name, value)] = fields.as_slice() else { return None };
     let text = |value: &Value| value.as_str().map(str::to_string);
-    let bytes = |value: &Value| base64::decode(value.as_str()?);
+    let bytes = |value: &Value| base64::decode(value.as_str()?).ok();
     Some(match (name.as_str(), value) {
         ("S", value) => Attribute::Text(text(value)?),
         ("N", value) => Attribute::Number(text(value)?),
