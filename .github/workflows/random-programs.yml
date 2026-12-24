@@ -1,0 +1,122 @@
+# Every night: random programs, built by main's newest Rattle compiler and by
+# rustc, have to behave the same (rattle/tests/random/compare.py, #1588). The
+# seeds go on from night to night, so each one brings new programs, and the same
+# seed always brings the same ones. A difference makes the run red and goes into
+# one issue with its seed; the case's source is in the artifact. Nothing closes
+# that issue by itself, since the next night has other programs.
+#
+# On a pull request that touches the comparison, only its own tests run. They
+# need no Rattle compiler.
+name: random-programs
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "The first seed (default: tonight's)"
+        required: false
+      seeds:
+        description: "How many seeds of each topic"
+        default: "3"
+  pull_request:
+    paths:
+      - ".github/workflows/random-programs.yml"
+      - "rattle/tests/random/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: random-programs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  harness:
+    if: github.event_name == 'pull_request'
+    name: tests of the comparison (no compiler)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test it with a stand-in for the compiler
+        run: python3 -B -m unittest discover -s rattle/tests/random -v
+
+  compare:
+    if: github.event_name != 'pull_request' && (github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle')
+    name: Rattle against rustc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
+        run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
+      - name: Name the compiler's sources
+        id: sources
+        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
+      # Only restored here: bootstrap.yml saves it, under the sources it was built from.
+      - name: Restore the compiler that bootstrap.yml built
+        id: compiler
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/rattle
+          key: ${{ steps.sources.outputs.key }}
+          restore-keys: compiler-Linux-
+      - name: Build the library with it
+        env:
+          MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}
+        run: |
+          [ -x rattle/build/rattle ] || { echo "::error::no compiler is cached (bootstrap.yml fills the cache)"; exit 1; }
+          echo "The compiler is \`$MATCHED\`, and rustc is $(rustc --version)." >> "$GITHUB_STEP_SUMMARY"
+          bash stack/rattle-std.sh rattle/build/rattle rattle "$RUNNER_TEMP/package"
+      - name: Compare
+        id: compare
+        env:
+          SEED: ${{ inputs.seed }}
+          SEEDS: ${{ inputs.seeds || '3' }}
+          NIGHT: ${{ github.run_number }}
+        run: |
+          status=0
+          python3 -B rattle/tests/random/compare.py "$RUNNER_TEMP/package" --seed "${SEED:-$((NIGHT * 100))}" \
+            --seeds "$SEEDS" --keep "$RUNNER_TEMP/kept" > compared.txt || status=$?
+          cat compared.txt
+          { echo '````text'; cat compared.txt; echo '````'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          exit "$status"
+      - name: Keep the cases that differ
+        if: failure() && steps.compare.outputs.status == '1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: random-programs
+          path: ${{ runner.temp }}/kept
+      - name: Say it in the issue
+        if: failure() && steps.compare.outputs.status == '1' && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='Random programs behave differently with Rattle and with rustc'
+          {
+            echo "[This run]($RUN) found cases that differ. Their sources are its artifact \`random-programs\`, and rattle/tests/random/README.md says how to run one again."
+            echo
+            echo '````text'
+            grep -v ', 0 differ$' compared.txt | cut -c1-400 | head -n 100
+            echo '````'
+          } > "$RUNNER_TEMP/body.md"
+          open=$(gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" \
+            --jq ".[] | select(.pull_request | not) | select(.user.login == \"github-actions[bot]\" and .title == \"$title\") | .number" | head -n 1)
+          if [ -z "$open" ]; then
+            gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue comment "$open" --body-file "$RUNNER_TEMP/body.md"
+          fi

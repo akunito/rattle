@@ -77,6 +77,7 @@ workflows:
   landing.yml: long
   slow-kernel.yml: paths
   codegen-bench.yml: paths
+  random-programs.yml: paths
   models.yml: paths
   crypto-proofs.yml: paths
   rattle-programs.yml: paths

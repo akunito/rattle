@@ -6,4 +6,20 @@ Names come from small pools, so that modules, imports, impls and variables compe
 
 Such a program has no floats, threads, linear types, contracts or lifetime parameters. Given one of the topics in `src/topics/`, the generator instead prints many small cases in the Rust dialect, which build on `support.rt`. A `// twin:` comment gives its line's spelling for another compiler.
 
+## Rattle against rustc
+
+`compare.py PACKAGE` prints the cases of each topic, and builds them with rustc and with Rattle, as it is and at `-O3`. PACKAGE is what `stack/rattle-std.sh` makes. It blanks the lines that one of them refuses until all accept the same text, then runs each case and compares the output and how it ends. Which lines are refused is not compared, only counted. The programs are built without proofs, since they are in the Rust dialect.
+
+A case at which Rattle ends without an error that names a line counts as a difference too. A panic and a trap are the same end, since Rattle's arithmetic traps without a message. A case that prints something else when rustc's program runs twice is left out.
+
+```
+bash stack/rattle-std.sh rattle/build/rattle rattle PACKAGE
+python3 -B rattle/tests/random/compare.py PACKAGE --topic numbers --seed 7 --keep FOLDER
+python3 -B rattle/tests/random/compare.py PACKAGE --program FOLDER/numbers-7-12.rs
+```
+
+The second line gives the same programs for the same seed, and keeps the source of each case that differs. The third runs one of those again. The workflow `random-programs` does this every night with new seeds. `test_compare.py` tests it with mistakes planted in a stand-in for the compiler.
+
+## The sample
+
 `sample/` holds one pruned program and its log. Don't regenerate the log with the compiler that it tests.
