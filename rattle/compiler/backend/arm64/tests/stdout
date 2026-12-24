@@ -51,7 +51,7 @@ funnel shift of nothing: internal error: the ARM64 generator was given an operat
 offset of nothing in lanes: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
 copy of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
 number of equal lanes: internal error: the ARM64 generator was given a repeated value whose type has no elements, which no checked program has
-system call with too much: internal error: the ARM64 generator was given a system call with more than six arguments, which no checked program has
+system call with a string's size: it is built
 atomic sum of floats: internal error: the ARM64 generator was given an operation for integers on something else, which no checked program has
 cast of nothing: internal error: the ARM64 generator was given a cast of something that is no number, which no checked program has
 wide cast of nothing: internal error: the ARM64 generator was given a cast of something that is no number, which no checked program has

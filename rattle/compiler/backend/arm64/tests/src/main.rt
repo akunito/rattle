@@ -134,7 +134,7 @@ fn operands() {
     assign("number of equal lanes", &[], Rvalue::Intrinsic(Intrinsic::Repeat(U32), List::new(&one)));
     let seven = [Copy(0); 7];
     let call = Intrinsic::SystemCall(SystemCall::new(b"getpid"));
-    show("system call with too much", &[], &[Ty::Usize], &Statement::Assign(0, Rvalue::Intrinsic(call, List::new(&seven))));
+    show("system call with a string's size", &[], &[Ty::Usize], &Statement::Assign(0, Rvalue::Intrinsic(call, List::new(&seven))));
     let fetch = Intrinsic::Fetch(BinaryOp::Add(Mode::Wrapping), Ordering::SeqCst, F32);
     let two = [NULL, Copy(0)];
     show("atomic sum of floats", &[], &[F32], &Statement::Assign(0, Rvalue::Intrinsic(fetch, List::new(&two))));
