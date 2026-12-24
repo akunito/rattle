@@ -1,6 +1,7 @@
 """prove_crates.py calls a crate passed only when a machine proved it at the commit that was asked for."""
 import contextlib
 import io
+import itertools
 import json
 import os
 import re
@@ -17,8 +18,19 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 ONE, TWO = "1" * 40, "2" * 40
 
 
+def setUpModule():
+    """The disk of the machine that runs the tests is not looked through, and may be full."""
+    empty = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(empty.cleanup)
+    for name, value in (("PLACES", (Path(empty.name),)), ("ROOM", 0)):
+        patch = unittest.mock.patch.object(P, name, value)
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
+
+
 def passed(*crates):
-    return {crate: {"state": P.PASSED, "why": "", "seconds": 61, "megabytes": 5120, "log": ""} for crate in crates}
+    return {crate: {"state": P.PASSED, "why": "", "seconds": 61, "megabytes": 5120, "free": 40000, "log": "", "folders": ""}
+            for crate in crates}
 
 
 def git(where, *args):
@@ -124,6 +136,8 @@ case "$1 $2" in
                          echo "the proof is wrong"; exit 1 ;;
            *//big:it*) echo "Killed: Exit 137"; exit 1 ;;
            *//slow:it*) exec sleep 60 ;;
+           *//full:it*) mkdir "$PLACE/sandbox"; head -c 3000000 /dev/zero >"$PLACE/sandbox/big"
+                        trap 'rm -r "$PLACE/sandbox"; exit 8' TERM; for _ in {1..600}; do sleep 0.1; done ;;
            *) exit 37 ;;
          esac ;;
 esac
@@ -182,7 +196,23 @@ class Prove(unittest.TestCase):
     def test_the_time_is_shared_and_what_it_does_not_reach_has_not_run(self):
         results = self.prove("good slow good2", seconds=2)
         self.assertEqual([(it["state"], it["why"]) for it in results.values()],
-                         [(P.PASSED, ""), (P.NOT_RUN, "its time ran out"), (P.NOT_RUN, "no time was left")])
+                         [(P.PASSED, ""), (P.NOT_RUN, "no time was left"), (P.NOT_RUN, "no time was left")])
+
+    def test_a_proof_ends_while_the_disk_still_has_room_for_its_result(self):
+        """A machine whose disk is full stops at once, and what it knew about the proof is lost. Bazel clears its sandbox when it is stopped."""
+        with tempfile.TemporaryDirectory() as place, unittest.mock.patch.object(P, "ROOM", 5000), \
+                unittest.mock.patch.object(P, "PLACES", (Path(place),)), \
+                unittest.mock.patch.object(P, "free_disk", side_effect=itertools.chain([9000, 9000], itertools.repeat(4999))):
+            with unittest.mock.patch.dict(os.environ, {"PLACE": place}):
+                results = self.prove("full good", seconds=10)
+            self.assertEqual(os.listdir(place), [])
+        self.assertEqual([(it["state"], it["why"], it["free"]) for it in results.values()],
+                         [(P.NOT_RUN, "the disk is nearly full", 4999)] * 2)
+        self.assertRegex(results["full"]["folders"], r"(?m)^ +[34] \S+/sandbox$")
+        page = P.summary(ONE, results)
+        self.assertIn("| `full` | NOT RUN: the disk is nearly full |", page)
+        self.assertIn(" 4999 MB |", page)
+        self.assertIn(results["full"]["folders"], page)
 
 
 class Output(unittest.TestCase):
@@ -251,7 +281,7 @@ class Report(unittest.TestCase):
         status, page = self.main("a b, c", {"commit": ONE, "crates": passed("a", "b")}, {"commit": ONE, "crates": passed("c")})
         self.assertEqual(status, 0)
         self.assertIn(f"## Proofs at {ONE}\n", page)
-        self.assertIn("| `c` | passed | 1 min 1 s | 5120 MB |", page)
+        self.assertIn("| `c` | passed | 1 min 1 s | 5120 MB | 40000 MB |", page)
 
     def test_a_machine_that_died_is_listed_and_red(self):
         status, page = self.main("a, b", {"commit": ONE, "crates": passed("a")})

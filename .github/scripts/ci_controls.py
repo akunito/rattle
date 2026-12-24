@@ -763,6 +763,12 @@ CONTROLS = [
     # The job's log holds megabytes of errors.
     ("scripts/prove_crates.py", "if PROGRESS.match(line):", "if True:",
      "test_prove_crates.Output", "test_a_large_proof_shows_its_first_errors_and_keeps_them_all"),
+    # A proof goes on until the disk is full, and the machine stops before it can hand over its result.
+    ("scripts/prove_crates.py", "    if free < ROOM:\n", "    if False:\n",
+     "test_prove_crates.Prove", "test_a_proof_ends_while_the_disk_still_has_room_for_its_result"),
+    # The folders are measured after Bazel has cleared away what filled the disk.
+    ("scripts/prove_crates.py", "                self.folders = largest_folders()\n", "",
+     "test_prove_crates.Prove", "test_a_proof_ends_while_the_disk_still_has_room_for_its_result"),
     # Only the result is kept, and the errors that it doesn't show are lost.
     ("workflows/prove-crates.yml", "path: ${{ runner.temp }}/proved\n", "path: ${{ runner.temp }}/proved/proved.json\n",
      "test_prove_crates.Workflow", "test_the_whole_output_is_uploaded_with_the_result"),

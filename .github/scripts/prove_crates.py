@@ -15,8 +15,8 @@ rattle/, such as compiler/cli; a comma starts another machine.
 A library's proof is its theorem. A program's is its verdict, which also needs the theorems of all the
 crates below it. A crate has passed only if a machine says so for this commit, and failed only if a step
 of its own proof did. All else is NOT RUN with the reason: no result, no time left, no memory left, no
-proofs in it, or an error before its proof was tried. The status of `prove` and of `report` is 0 only
-when every crate has passed.
+room on the disk, no proofs in it, or an error before its proof was tried. The status of `prove` and of
+`report` is 0 only when every crate has passed.
 
 The errors of one proof can be megabytes. The job's log and the results show the first of them.
 
@@ -27,14 +27,16 @@ Usage: prove_crates.py plan
 import json
 import os
 import re
-import signal
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 PASSED, FAILED, NOT_RUN = "passed", "failed", "NOT RUN"
+FULL = "the disk is nearly full"
 MOST_MACHINES = 8
 MAIN = "refs/heads/main"
 # The package that prove() adds to a checkout. It has a theorem_test for the library that is proved.
@@ -48,6 +50,10 @@ PROGRESS = re.compile(r"(?:INFO|WARNING|ERROR|FATAL|Loading|Analyzing|Computing)
 # Without this Bazel leaves out all the output of a step that prints more than 1 MB.
 OPTIONS = "common --curses=no --show_progress_rate_limit=60 --experimental_ui_max_stdouterr_bytes=-1\n"
 MEMORY = Path("/proc/meminfo")
+# The free megabytes at which a proof ends. A machine whose disk is full stops at once, and its result is lost.
+ROOM = 5000
+# Where Bazel, the workflow and the proofs keep their files.
+PLACES = (Path.home(), Path(tempfile.gettempdir()))
 
 
 def machines(crates):
@@ -161,16 +167,40 @@ def memory_in_use():
     return (free["MemTotal"] - free["MemAvailable"] + free["SwapTotal"] - free["SwapFree"]) // 1024
 
 
-class Peak(threading.Thread):
-    """Reads the machine's memory every second while a `with` runs. `most` is the largest number so far."""
+def free_disk(folder):
+    """The megabytes that are free on the disk of a folder."""
+    return shutil.disk_usage(folder).free // 1000**2
 
-    def __init__(self):
+
+def limit(end, free):
+    """Why no proof may go on at this moment, with `free` megabytes free on the disk, or "" if it may."""
+    if time.monotonic() >= end:
+        return "no time was left"
+    if free < ROOM:
+        return FULL
+    return ""
+
+
+class Watch(threading.Thread):
+    """Looks at the machine every second while a `with` runs, and ends the process when a limit is reached.
+
+    `most` is the most memory in use so far, `least` the least room on the disk of `folder`, and `why` the limit.
+    `folders` are the largest ones at the end. Bazel clears its sandbox when it is stopped, so they are read before."""
+
+    def __init__(self, process, folder, end):
         super().__init__(daemon=True)
-        self.most, self.ended = memory_in_use(), threading.Event()
+        self.process, self.folder, self.end, self.ended = process, folder, end, threading.Event()
+        self.most, self.least, self.why = memory_in_use(), free_disk(folder), ""
+        self.folders = ""
 
     def run(self):
-        while not self.ended.wait(1):
-            self.most = max(self.most, memory_in_use())
+        while not self.why and not self.ended.wait(1):
+            free = free_disk(self.folder)
+            self.most, self.least = max(self.most, memory_in_use()), min(self.least, free)
+            self.why = limit(self.end, free)
+            if self.why:
+                self.folders = largest_folders()
+                self.process.terminate()
 
     def __enter__(self):
         self.start()
@@ -179,6 +209,14 @@ class Peak(threading.Thread):
     def __exit__(self, *_):
         self.ended.set()
         self.join()
+        self.folders = self.folders or largest_folders()
+
+
+def largest_folders():
+    """The 25 largest folders in PLACES, down to the parts of Bazel's own folder, as lines of megabytes and path."""
+    said = subprocess.run(["du", "-x", "-m", "-d", "5", *map(str, PLACES)], capture_output=True, text=True, errors="replace").stdout
+    sizes = [(int(size), path) for size, _, path in (line.partition("\t") for line in said.splitlines())]
+    return "\n".join(f"{size:>7} {path}" for size, path in sorted(sizes, reverse=True)[:25])
 
 
 def first_errors(output):
@@ -187,56 +225,48 @@ def first_errors(output):
     return "\n".join(line[:300] for line in lines)[:6000]
 
 
-def run(command, folder, seconds, output):
+def run(command, folder, end, output):
     """Writes all that a command prints to the file `output`, and prints Bazel's progress as it comes.
 
-    Gives its status, or None when its time ran out."""
+    Gives its status and the Watch that saw it run."""
     print("+", " ".join(command), flush=True)
     process = subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                errors="replace")
-    late = []
-
-    def stop(*_):
-        late.append(True)
-        process.terminate()
-
-    signal.signal(signal.SIGALRM, stop)
-    signal.alarm(max(1, round(seconds)))
-    with open(output, "w") as whole:
+    with Watch(process, folder, end) as watch, open(output, "w") as whole:
         for line in process.stdout:
             whole.write(line)
             if PROGRESS.match(line):
                 print(line, end="", flush=True)
-    status = process.wait()
-    signal.alarm(0)
-    return None if late else status
+        status = process.wait()
+    return status, watch
 
 
 def prove(crates, workspace, bazel, end, folder):
-    """{crate: what became of it}, for crates that are proved one after another until the time `end`.
+    """{crate: what became of it}, for crates that are proved one after another until a limit is reached.
 
     All the output of the proof of compiler/cli is then in compiler/cli.log in `folder`."""
     results = {}
     for crate in crates:
-        begun = time.monotonic()
-        state, why, log, most = NOT_RUN, "no time was left", "", 0
-        if begun < end:
+        begun, free = time.monotonic(), free_disk(workspace)
+        result = {"state": NOT_RUN, "why": limit(end, free), "megabytes": 0, "free": free, "log": "", "folders": ""}
+        if not result["why"]:
             try:
                 kind, label = proved_target(bazel, workspace, crate)
             except ValueError as error:
-                why = str(error)
+                result["why"] = str(error)
             else:
                 output = Path(folder, crate + ".log")
                 output.parent.mkdir(parents=True, exist_ok=True)
-                with Peak() as peak:
-                    status = run([*bazel, *check(workspace, kind, label)], workspace, end - begun, output)
+                status, watch = run([*bazel, *check(workspace, kind, label)], workspace, end, output)
                 text = output.read_text()
-                state, why = (NOT_RUN, "its time ran out") if status is None else outcome(crate, status, text)
-                log = "" if state == PASSED else first_errors(text)
-                most = peak.most
-        results[crate] = {"state": state, "why": why, "seconds": round(time.monotonic() - begun), "megabytes": most,
-                          "log": log}
-        print(f"{crate}: {state} {why}", log, sep="\n", flush=True)
+                state, why = (NOT_RUN, watch.why) if watch.why else outcome(crate, status, text)
+                result |= {"state": state, "why": why, "megabytes": watch.most, "free": watch.least,
+                           "log": "" if state == PASSED else first_errors(text),
+                           "folders": watch.folders}
+        results[crate] = result | {"seconds": round(time.monotonic() - begun)}
+        print(f"{crate}: {result['state']} {result['why']}", result["log"], sep="\n", flush=True)
+        if result["folders"]:
+            print("The largest folders, in MB:", result["folders"], sep="\n", flush=True)
     return results
 
 
@@ -253,14 +283,17 @@ def compare(commit, crates, files):
 
 
 def summary(commit, results):
-    out = [f"## Proofs at {commit}", "", "| Crate | Result | Time | The machine's memory at its peak |", "|---|---|---|---|"]
+    out = [f"## Proofs at {commit}", "", "| Crate | Result | Time | The machine's memory at its peak | Its free disk at the lowest |", "|---|---|---|---|---|"]
     for crate, result in results.items():
         minutes, seconds = divmod(result.get("seconds", 0), 60)
         why = " ".join(result["why"].split()).replace("|", "\\|")[:300]
-        out.append(f"| `{crate}` | {result['state']}{': ' + why if why else ''} | {minutes} min {seconds} s | {result.get('megabytes') or '?'} MB |")
+        out.append(f"| `{crate}` | {result['state']}{': ' + why if why else ''} | {minutes} min {seconds} s | {result.get('megabytes') or '?'} MB "
+                   f"| {result.get('free', '?')} MB |")
     for crate, result in results.items():
         if result.get("log"):
             out += ["", f"The first errors of `{crate}` (its machine's artifact has all in {crate}.log):", "", "````text", result["log"].rstrip(), "````"]
+        if result["why"] == FULL and result["folders"]:
+            out += ["", f"The largest folders after `{crate}`, in MB:", "", "````text", result["folders"], "````"]
     return "\n".join(out) + "\n"
 
 
