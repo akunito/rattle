@@ -1,4 +1,4 @@
-use crate::{call, mount, BadStatus, Context, Error, Format, HttpTransport, Mismatch, Outcome, Reply, Route, Transport, Value, Wire};
+use crate::{call, mount, BadStatus, Context, Download, Error, Events, Format, HttpTransport, Mismatch, Outcome, Reply, Route, Transport, Value, Wire};
 use http::request::Request;
 use http::response::Response;
 use http::router::Router;
@@ -326,6 +326,13 @@ fn binary_formats_write_the_bytes_of_their_specifications() {
         (n(-100_000.0), "3a0001869f", "d2fffe7960"),
         (n(-1e10), "3b00000002540be3ff", "d3fffffffdabf41c00"),
         (n(1.5), "fb3ff8000000000000", "cb3ff8000000000000"),
+        (n(9_007_199_254_740_992.0), "1b0020000000000000", "cf0020000000000000"),
+        (n(-9_007_199_254_740_992.0), "3b001fffffffffffff", "d3ffe0000000000000"),
+        (n(9_007_199_254_740_994.0), "fb4340000000000001", "cb4340000000000001"),
+        (n(-0.0), "fb8000000000000000", "cb8000000000000000"),
+        (n(-128.0), "387f", "d080"),
+        (n(-32_768.0), "397fff", "d18000"),
+        (n(-2_147_483_648.0), "3a7fffffff", "d280000000"),
         (Value::Null, "f6", "c0"),
         (Value::Bool(false), "f4", "c2"),
         (Value::Bool(true), "f5", "c3"),
@@ -347,6 +354,8 @@ fn binary_formats_write_the_bytes_of_their_specifications() {
         (Format::Cbor, "f97bff", 65_504.0),
         (Format::Cbor, "f90001", 5.960464477539063e-8),
         (Format::Cbor, "f9c400", -4.0),
+        (Format::Cbor, "f97c00", f64::INFINITY),
+        (Format::Cbor, "f9fc00", f64::NEG_INFINITY),
         (Format::Cbor, "fa47c35000", 100_000.0),
         (Format::Cbor, "1b0020000000000000", 9_007_199_254_740_992.0),
         (Format::Cbor, "3b001fffffffffffff", -9_007_199_254_740_992.0),
@@ -663,4 +672,99 @@ fn a_protected_function_answers_401_until_the_caller_signs_in() {
         assert!(response.headers().iter().any(|(n, v)| n == "x-layer" && v == "balance"));
     }
     assert_eq!(BALANCE_RUNS.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn lengths_take_the_shortest_head_that_holds_them() {
+    let text = |n: usize| Value::String("a".repeat(n));
+    let list = |n: usize| Value::Array(vec![Value::Null; n]);
+    let map = |n: usize| Value::Object((0..n).map(|i| (format!("k{i}"), Value::Null)).collect());
+    for (value, cbor, msgpack) in [
+        (text(23), "77", "b7"),
+        (text(24), "7818", "b8"),
+        (text(31), "781f", "bf"),
+        (text(32), "7820", "d920"),
+        (text(255), "78ff", "d9ff"),
+        (text(256), "790100", "da0100"),
+        (list(15), "8f", "9f"),
+        (list(16), "90", "dc0010"),
+        (map(15), "af", "8f"),
+        (map(16), "b0", "de0010"),
+        // The length of a key is read as the length of any text.
+        (Value::Object(vec![("k".repeat(24), Value::Null)]), "a17818", "81b8"),
+    ] {
+        for (format, head) in [(Format::Cbor, cbor), (Format::MessagePack, msgpack)] {
+            let bytes = format.encode(&value);
+            assert!(bytes.starts_with(&hex(head)), "{format:?} {head}: {:02x?}", &bytes[..5]);
+            assert_eq!(format.decode(&bytes), Ok(value.clone()), "{format:?} {head}");
+        }
+    }
+    // A map with four bytes of length, which no value here is large enough to be written with.
+    assert_eq!(
+        Format::MessagePack.decode(&hex("df00000001a16bc0")),
+        Ok(Value::Object(vec![("k".into(), Value::Null)]))
+    );
+    // Two bytes of text with one left: more than the rest, though less than the whole input.
+    assert_eq!(Format::Cbor.decode(&hex("82016261")).map_err(|m| m.why), Err("a length longer than the input"));
+    // Half a float that is no number is none of its other forms either.
+    assert!(matches!(Format::Cbor.decode(&hex("f97e00")), Ok(Value::Number(n)) if n.is_nan()));
+}
+
+#[test]
+fn each_format_has_its_own_content_type() {
+    assert_eq!(Format::ALL.map(Format::content_type), ["application/json", "application/cbor", "application/msgpack"]);
+}
+
+#[test]
+fn an_answer_is_one_entry_named_ok_or_err() {
+    let run = |body: &str| {
+        let reply =
+            Reply { status: 200, content_type: Some("application/json".to_string()), body: body.as_bytes().to_vec() };
+        call::<u8, Refused>(&Canned(reply), "f", Format::Json, vec![])
+    };
+    assert_eq!(run(r#"{"ok":7}"#), Ok(7));
+    assert_eq!(run(r#"{"err":"Empty"}"#), Err(Error::Failed(Refused::Empty)));
+    for body in [r#"{"err":"Empty","ok":7}"#, r#"{"ok":7,"err":"Empty"}"#, r#"{"value":"Empty"}"#, "{}", "7"] {
+        assert_eq!(run(body), Err(Error::Malformed("the answer is neither ok nor err")), "{body}");
+    }
+}
+
+#[test]
+fn a_stream_and_a_download_keep_the_fields_their_body_set() {
+    let stream = Route::stream("marked", |cx, _| {
+        cx.set_header("x-marked", "stream").unwrap();
+        Ok(Ok(Events::new(std::iter::empty())))
+    });
+    let download = Route::download("marked", |cx, _| {
+        cx.set_header("x-marked", "download").unwrap();
+        Ok(Ok(Download::new(std::io::empty())))
+    });
+    for (route, want) in [(stream, "stream"), (download, "download")] {
+        let response = answer(&route, Some("application/json"), b"[]");
+        let marked: Vec<&str> =
+            response.headers().iter().filter(|(n, _)| n == "x-marked").map(|(_, v)| v.as_str()).collect();
+        assert_eq!((response.status, marked), (200, vec![want]));
+    }
+}
+
+#[test]
+fn the_layer_added_first_is_the_outermost() {
+    let named = |name: &'static str| {
+        move |inner: server::Handler| -> server::Handler {
+            Box::new(move |call: &Call| inner(call).header("x-layer", name).unwrap())
+        }
+    };
+    let (route, _) = counted(Format::Json);
+    let handler = route.layer(named("first")).layer(named("second")).handler();
+    let request = Request {
+        method: "POST".into(),
+        path: crate::path("double"),
+        query: None,
+        version: (1, 1),
+        headers: vec![("content-type".into(), "application/json".into())],
+    };
+    let response = handler(&Call { request: &request, params: Vec::new(), body: b"[2]", peer: None });
+    // The inner layer has the answer before the outer one.
+    let order: Vec<&str> = response.headers().iter().filter(|(n, _)| n == "x-layer").map(|(_, v)| v.as_str()).collect();
+    assert_eq!(order, ["second", "first"]);
 }

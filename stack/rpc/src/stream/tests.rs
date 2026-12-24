@@ -188,6 +188,7 @@ fn an_answer_that_cannot_be_read_ends_the_subscription() {
         ((403, json, "{\"err\":\"no\"}".to_string()), Err(Error::Failed("no".to_string()))),
         ((200, json, "{\"ok\":1}".to_string()), malformed("the answer is neither a stream nor an error")),
         ((200, json, "{\"err\":\"a\",\"ok\":1}".to_string()), malformed("the answer is neither a stream nor an error")),
+        ((200, json, "{\"ok\":1,\"err\":\"a\"}".to_string()), malformed("the answer is neither a stream nor an error")),
         ((500, STREAM, "é".repeat(150)), Err(Error::Status(500, "é".repeat(100)))),
     ] {
         let said = format!("{} {}", answer.0, answer.1);
@@ -211,4 +212,20 @@ fn the_server_sets_the_wait_up_to_a_bound() {
     assert_eq!(ask("retry: 60001\n"), MAX_RETRY);
     assert_eq!(ask("retry: 99999999999999999999\n"), MAX_RETRY);
     assert_eq!(crate::subscribe::<u32, String>(&Plain, "ticks", vec![]).retry(MAX_RETRY * 2).retry, MAX_RETRY);
+}
+
+#[test]
+fn a_stream_says_its_wait_first_and_reads_nothing_after_a_failure() {
+    let items = || [Ok(("1".to_string(), 1u32)), Err(io::Error::other("cut")), Ok(("2".to_string(), 2))];
+    let written = |events: Events<u32>| -> Vec<String> {
+        events
+            .into_values()
+            .into_pieces()
+            .map(|piece| piece.map_or_else(|e| e.to_string(), |bytes| String::from_utf8(bytes).unwrap()))
+            .collect()
+    };
+    let pieces = written(Events::new(items().into_iter()).retry(Duration::from_millis(1500)));
+    assert_eq!(pieces[..3], ["retry: 1500\n\n", "id: 1\ndata: 1\n\n", "cut"]);
+    assert!(!pieces.iter().any(|piece| piece.contains("data: 2")), "{pieces:?}");
+    assert_eq!(written(Events::new(items().into_iter().take(1))), ["id: 1\ndata: 1\n\n", "event: end\ndata: null\n\n"]);
 }

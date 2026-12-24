@@ -1,5 +1,5 @@
-use super::SocketError;
-use crate::{mount, HttpTransport, Socket, Value};
+use super::{blocking, Connection, Limits, SocketError, MAX_MESSAGE};
+use crate::{mount, HttpTransport, Socket, Transport, Value};
 use http::response::Response;
 use http::router::Router;
 use std::io::{Read, Write};
@@ -179,4 +179,115 @@ fn a_refused_socket_is_answered_before_any_handshake() {
         assert_eq!(post, "405");
         assert!(ENDS.lock().unwrap().is_empty());
     });
+}
+
+/// A server's end of a socket, and the raw connection to it.
+fn pair() -> (Socket<u8, u8>, TcpStream) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let raw = blocking::Socket::new(Box::new(stream) as super::Stream, Connection::server(Limits::new(MAX_MESSAGE)), Vec::new());
+    (Socket::from_raw(raw), peer)
+}
+
+/// Reads one close frame of a server: its code and its reason.
+fn close_frame(peer: &mut TcpStream) -> (u16, String) {
+    let mut head = [0u8; 4];
+    peer.read_exact(&mut head).unwrap();
+    assert_eq!(head[0], 0x88, "not a close frame: {head:02x?}");
+    let mut reason = vec![0u8; usize::from(head[1]) - 2];
+    peer.read_exact(&mut reason).unwrap();
+    (u16::from_be_bytes([head[2], head[3]]), String::from_utf8(reason).unwrap())
+}
+
+#[test]
+fn each_way_a_socket_ends_has_its_own_close_code() {
+    // A message the socket cannot take: the peer is told which rule it broke, and so is the caller.
+    for (opcode, payload, code, reason, want) in [
+        (0x81, "x", 1007, "a message of the wrong type", "not JSON at byte 0: "),
+        (0x81, "true", 1007, "a message of the wrong type", "expected a number"),
+        (0x82, "7", 1003, "messages are JSON text", "binary"),
+    ] {
+        let (mut socket, mut peer) = pair();
+        // Masked, as every frame of a client is; the mask is all zeros.
+        peer.write_all(&[&[opcode, 0x80 | payload.len() as u8, 0, 0, 0, 0][..], payload.as_bytes()].concat()).unwrap();
+        let reading = std::thread::spawn(move || match socket.recv() {
+            Err(SocketError::Malformed(why)) => why,
+            Err(SocketError::Binary) => "binary".to_string(),
+            other => format!("{other:?}"),
+        });
+        assert_eq!(close_frame(&mut peer), (code, reason.to_string()), "{payload}");
+        drop(peer);
+        let why = reading.join().unwrap();
+        assert!(why.starts_with(want), "{payload}: {why}");
+    }
+    let (mut socket, mut peer) = pair();
+    let closing = std::thread::spawn(move || {
+        let _ = socket.close();
+    });
+    assert_eq!(close_frame(&mut peer), (1000, String::new()), "closed by its owner");
+    drop(peer);
+    closing.join().unwrap();
+    let (socket, mut peer) = pair();
+    let dropping = std::thread::spawn(move || drop(socket));
+    assert_eq!(close_frame(&mut peer), (1001, String::new()), "dropped by its owner");
+    drop(peer);
+    dropping.join().unwrap();
+}
+
+#[test]
+fn the_handshake_sends_the_cookies_of_the_transport_in_one_field() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let transport = HttpTransport::new(&format!("http://{}", listener.local_addr().unwrap()));
+    // Answers three handshakes with a plain 200 and two posts with a cookie each.
+    let server = std::thread::spawn(move || {
+        ["", "a=1", "", "b=2", ""].map(|cookie| {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0u8];
+                stream.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            let field = if cookie.is_empty() { String::new() } else { format!("Set-Cookie: {cookie}\r\n") };
+            write!(stream, "HTTP/1.1 200 OK\r\n{field}Content-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            let head = String::from_utf8(head).unwrap();
+            head.lines()
+                .find_map(|line| line.to_ascii_lowercase().starts_with("cookie:").then(|| line[7..].trim().to_string()))
+        })
+    });
+    let refused = || assert!(echo::connect(&transport).is_err());
+    let post = || assert_eq!(transport.post("/", "text/plain", Vec::new()).unwrap().status, 200);
+    refused();
+    post();
+    refused();
+    post();
+    refused();
+    let sent = server.join().unwrap();
+    assert_eq!([&sent[0], &sent[2], &sent[4]], [&None, &Some("a=1".to_string()), &Some("a=1; b=2".to_string())]);
+}
+
+#[test]
+fn another_version_of_the_protocol_is_told_the_one_spoken() {
+    let fields = [
+        ("host", "h"),
+        ("upgrade", "websocket"),
+        ("connection", "Upgrade"),
+        ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
+        ("sec-websocket-version", "8"),
+    ];
+    let request = http::request::Request {
+        method: "GET".into(),
+        path: crate::path("echo"),
+        query: None,
+        version: (1, 1),
+        headers: fields.map(|(n, v)| (n.to_string(), v.to_string())).to_vec(),
+    };
+    let response = echo::route().answer(&server::Call { request: &request, params: Vec::new(), body: b"", peer: None });
+    assert_eq!((response.status, response.body.as_slice()), (426, &b"this server speaks WebSocket version 13"[..]));
+    let field =
+        |name: &str| response.headers().iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str());
+    assert_eq!((field("sec-websocket-version"), field("upgrade")), (Some("13"), Some("websocket")));
 }

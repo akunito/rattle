@@ -238,6 +238,8 @@ fn forms_read_as_browsers_write_them() {
     assert_eq!(read.fields, [("a b".into(), "c d+".into()), ("e".into(), "".into()), ("".into(), "f".into())]);
     assert_eq!(Form::read("application/x-www-form-urlencoded", b"a=%e2%98"), Err(BadForm("a bad percent escape")));
     assert_eq!(Form::read("application/x-www-form-urlencoded", b"a=\xff"), Err(BadForm("not UTF-8")));
+    // The first `=` ends the name; the rest is the value.
+    assert_eq!(Form::read("application/x-www-form-urlencoded", b"a=b=c").map(|f| f.fields), Ok(vec![("a".into(), "b=c".into())]));
     assert_eq!(Form::read("text/plain", b"a=b"), Err(BadForm("not a form encoding")));
 
     // A quoted boundary holding `;`, a part's own content type, a file with no content type.

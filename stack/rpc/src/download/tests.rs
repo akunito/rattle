@@ -106,19 +106,19 @@ fn the_functions_error_comes_back_typed() {
 }
 
 /// A transport whose answer is fixed bytes: a download as the network left it.
-struct Fixed(Vec<u8>);
+struct Fixed(u16, Vec<u8>);
 
 impl Transport for Fixed {
     fn post(&self, _: &str, _: &str, _: Vec<u8>) -> Result<Reply, String> {
         Err("not used".to_string())
     }
     fn open(&self, _: &str, _: &str, _: Vec<u8>, _: &[(&str, &str)]) -> Result<Opened, String> {
-        Ok(Opened { status: 200, content_type: Some(super::CONTENT_TYPE.to_string()), body: Box::new(io::Cursor::new(self.0.clone())) })
+        Ok(Opened { status: self.0, content_type: Some(super::CONTENT_TYPE.to_string()), body: Box::new(io::Cursor::new(self.1.clone())) })
     }
 }
 
 fn reader(bytes: Vec<u8>) -> Reader {
-    super::open::<String>(&Fixed(bytes), "made", vec![]).ok().unwrap()
+    super::open::<String>(&Fixed(200, bytes), "made", vec![]).ok().unwrap()
 }
 
 #[test]
@@ -136,4 +136,39 @@ fn a_download_cut_before_its_end_is_an_error_not_a_short_file() {
     // A frame larger than a piece is refused, not read.
     let big = [vec![b'b'], ((PIECE + 1) as u32).to_be_bytes().to_vec()].concat();
     assert_eq!(reader(big).read(&mut [0u8; 8]).unwrap_err().kind(), io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn only_a_whole_frame_of_a_2xx_answer_is_read() {
+    let refused = super::open::<String>(&Fixed(500, b"broken".to_vec()), "made", vec![]).err();
+    assert_eq!(refused, Some(Error::Status(500, "broken".to_string())));
+    // An error's text over its limit and an end that carries bytes are no frames of a download.
+    for bytes in [super::frame(b'e', &[b'x'; 4097]), super::frame(b'z', b"x"), super::frame(b'q', b"")] {
+        let tag = bytes[0] as char;
+        assert_eq!(reader(bytes).read(&mut [0u8; 8]).unwrap_err().kind(), io::ErrorKind::InvalidData, "{tag}");
+    }
+    let longest = reader(super::frame(b'e', &[b'x'; 4096])).read(&mut [0u8; 8]).unwrap_err();
+    assert_eq!(longest.to_string(), "x".repeat(4096));
+}
+
+/// A source that only fails, with this text.
+struct Broken(String);
+
+impl Read for Broken {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other(self.0.clone()))
+    }
+}
+
+#[test]
+fn a_long_error_is_cut_between_two_characters() {
+    let sent = |text: String| {
+        let mut frames = super::Frames { source: Some(Box::new(Broken(text))), buf: vec![0; 8] };
+        let frame = frames.next().unwrap().unwrap();
+        assert!(frames.next().is_none(), "the error is the last frame");
+        frame
+    };
+    assert_eq!(sent("x".repeat(5000)), super::frame(b'e', "x".repeat(4096).as_bytes()));
+    // The two bytes of the last "é" stand at 4095 and 4096.
+    assert_eq!(sent(format!("x{}", "é".repeat(2500))), super::frame(b'e', format!("x{}", "é".repeat(2047)).as_bytes()));
 }

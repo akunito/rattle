@@ -278,3 +278,15 @@ fn a_request_that_is_no_step_of_an_upload_is_refused() {
     let end = ask(&route, bytes, b"", &[("rpc-upload", &id), ("rpc-end", "3")]);
     assert_eq!(crate::read_answer::<u64, String>(crate::Format::Json, &end.body), Ok(3));
 }
+
+#[test]
+fn a_read_into_no_room_takes_nothing() {
+    let (sender, parts) = std::sync::mpsc::sync_channel(2);
+    sender.send(super::Piece::Bytes(b"abc".to_vec())).unwrap();
+    sender.send(super::Piece::End).unwrap();
+    let mut upload = super::Upload { parts, held: Vec::new(), at: 0, ended: false, state: Default::default() };
+    assert_eq!(upload.read(&mut []).unwrap(), 0);
+    let mut rest = String::new();
+    upload.read_to_string(&mut rest).unwrap();
+    assert_eq!(rest, "abc");
+}
