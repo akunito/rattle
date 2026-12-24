@@ -298,6 +298,8 @@ jobs:
         run: python3 .github/scripts/md_links.py
       - name: Unit tests for the repo-check scripts
         run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+      - name: Unit tests of the tools that carry Mathlib over
+        run: python3 -B -m unittest discover -s antt/mathlib/tools -p 'test_*.py'
       - name: Each planted CI-automation bug fails exactly its named tests
         run: python3 -B .github/scripts/ci_controls.py
       - name: FORK-CHANGES.yaml lists every upstream file we change
