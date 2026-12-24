@@ -1,5 +1,11 @@
-use super::{attrs, months, texts, words};
+use super::{attr, attrs, months, parts, texts, words};
+use crate::draw::num;
 use crate::Chart;
+use ui::element::Element;
+
+fn part(child: &Element) -> Option<&str> {
+    if let Element::Node(node) = child { attr(node, "data-part") } else { None }
+}
 
 #[test]
 fn a_line_joins_neighbours_and_leaves_a_gap_where_a_value_is_missing() {
@@ -49,4 +55,31 @@ fn labels_are_left_out_when_there_is_no_room() {
     let drawn = chart.line(&words()).unwrap();
     assert_eq!(texts(&drawn, "label"), ["1", "8", "15", "22", "29"]);
     assert_eq!(attrs(&drawn, "drawing", "viewBox"), ["0 0 400 120"], "at least so high that something shows");
+}
+
+#[test]
+fn the_first_four_series_have_a_mark_and_dashes_of_their_own() {
+    let chart = months(&[[Some(1.0), None, None, None]; 4]).line(&words()).unwrap();
+    let disc = "M-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z";
+    let marks = [disc, "M-4 -4H4V4H-4z", "M0 -5L5 4H-5z", "M0 -6L6 0L0 6L-6 0z"];
+    assert_eq!(attrs(&chart, "mark", "d")[..4], marks);
+    assert_eq!(attrs(&chart, "line", "stroke-dasharray")[..4], ["none", "8 4", "2 3", "12 4 2 4"]);
+}
+
+#[test]
+fn the_marks_lie_on_the_line_and_not_under_it() {
+    let chart = months(&[[Some(1.0); 4]]).line(&words()).unwrap();
+    let drawn: Vec<_> = parts(&chart, "series")[0].children().iter().map(|child| part(child)).collect();
+    assert_eq!(drawn, [Some("line"), Some("mark"), Some("mark"), Some("mark"), Some("mark")]);
+}
+
+#[test]
+fn a_number_far_below_zero_is_missing_like_one_far_above() {
+    let chart = months(&[[Some(-1e301), Some(-1e300), None, None]]).line(&words()).unwrap();
+    assert_eq!(attrs(&chart, "mark", "transform").len(), 1);
+}
+
+#[test]
+fn a_coordinate_just_below_zero_is_zero() {
+    assert_eq!([num(-0.001), num(-0.004), num(-0.006)], ["0", "0", "-0.01"]);
 }

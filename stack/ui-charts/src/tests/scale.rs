@@ -22,6 +22,8 @@ fn no_number_and_one_number_have_a_scale_too() {
     assert_eq!(around.ticks(), [44.0, 46.0, 48.0, 50.0, 52.0, 54.0, 56.0]);
     assert_eq!((around.share(44.0), around.share(50.0), around.share(56.0)), (0.0, 0.5, 1.0));
     assert_eq!(ticks(&[-5.0], true), [-5.0, -4.0, -3.0, -2.0, -1.0, 0.0]);
+    let hardly = ticks(&[-1e-300], true);
+    assert_eq!((hardly[0], hardly[hardly.len() - 1]), (-1.0, 0.0), "zero is an end, and nothing lies above it");
 }
 
 #[test]

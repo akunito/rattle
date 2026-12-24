@@ -31,3 +31,24 @@ fn bars_stand_side_by_side_and_differ_without_their_colours() {
     }
     assert_eq!(texts(&chart, "legend"), ["TeaMilkRiceSaltCornEggs"]);
 }
+
+#[test]
+fn the_bars_of_a_label_fill_four_fifths_of_its_room() {
+    let one = months(&[[Some(1.0); 4]]).bar(&words()).unwrap();
+    assert_eq!(attrs(&one, "bar", "width"), ["112"; 4], "140 for each label");
+    let two = months(&[[Some(1.0); 4]; 2]).bar(&words()).unwrap();
+    assert_eq!(attrs(&two, "bar", "width"), ["56"; 8]);
+}
+
+#[test]
+fn a_hatching_has_the_name_its_bars_ask_for() {
+    let html = ui::render::render_to_string(&months(&[[Some(1.0); 4]; 6]).bar(&words()).unwrap());
+    for (series, gap, turn) in [(1, 6, 45), (2, 6, 135), (3, 6, 0), (4, 6, 90), (5, 11, 45)] {
+        let pattern = format!(
+            "<pattern id=\"sales-hatch-{series}\" data-series=\"{series}\" width=\"{gap}\" height=\"{gap}\" \
+             patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate({turn})\">\
+             <rect width=\"{gap}\" height=\"3\" fill=\"currentColor\""
+        );
+        assert!(html.contains(&pattern), "{pattern} is not in {html}");
+    }
+}

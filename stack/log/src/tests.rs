@@ -243,13 +243,13 @@ fn every_name_of_the_default_list_is_hidden_and_a_name_that_holds_one_is_not() {
 #[test]
 fn a_logger_made_from_another_leaves_that_one_as_it_was() {
     let (log, mem) = logger(Level::Info);
-    let made = log.with(vec![field("job", 1)]).hiding(&["who"]).with_clock(|| UNIX_EPOCH);
+    let made = log.with(vec![field("task", 7)]).with(vec![field("job", 1)]).hiding(&["who"]).with_clock(|| UNIX_EPOCH);
     log.log(Level::Info, "first", || vec![field("who", "ann")]);
     made.log(Level::Info, "second", || vec![field("who", "ann")]);
     assert_eq!(
         mem.text(),
         "{\"time\":\"2024-02-29T23:59:59.123Z\",\"level\":\"info\",\"msg\":\"first\",\"who\":\"ann\"}\n\
-         {\"time\":\"1970-01-01T00:00:00.000Z\",\"level\":\"info\",\"msg\":\"second\",\"job\":1,\"who\":\"[hidden]\"}\n"
+         {\"time\":\"1970-01-01T00:00:00.000Z\",\"level\":\"info\",\"msg\":\"second\",\"task\":7,\"job\":1,\"who\":\"[hidden]\"}\n"
     );
 }
 
