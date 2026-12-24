@@ -152,13 +152,13 @@ pub fn shim(body: ItemId) -> Option<Routine> {
     asm.emit(Alu(Sub, Rsp, Imm(SHIM_FRAME)));
     state(&mut stated, &asm, Action::Lower(SHIM_FRAME as u32));
     asm.emit(Store(Bits64, rdi, Rdi));
-    state(&mut stated, &asm, Action::Save(Rdi as u8, rdi.offset as u32));
+    state(&mut stated, &asm, Action::Save(Rdi as u8, rdi.offset.unsigned_abs()));
     asm.emit(Store(Bits64, rsi, Rsi));
-    state(&mut stated, &asm, Action::Save(Rsi as u8, rsi.offset as u32));
+    state(&mut stated, &asm, Action::Save(Rsi as u8, rsi.offset.unsigned_abs()));
     for index in FIRST_KEPT_VECTOR..16 {
         let offset = kept_vector(index);
         asm.append(&vector_move(STORE_VECTOR, index, offset)?);
-        state(&mut stated, &asm, Action::SaveVector(index, offset as u32));
+        state(&mut stated, &asm, Action::SaveVector(index, offset.unsigned_abs()));
     }
 
     asm.refer(Call, Symbol::Function(body));
