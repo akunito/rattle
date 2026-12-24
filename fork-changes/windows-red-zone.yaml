@@ -24,3 +24,12 @@ files:
   - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Proofs/Statements.antt", "change": "edited", "why": "Proves the frame that a caller makes above its return address (#294)"}
   - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Reserve.antt", "change": "edited", "why": "States the frame that a caller makes above its return address (#294)"}
   - {"path": "rattle/compiler/backend/abi/tables/lemmas/Running/Matching.antt", "change": "edited", "why": "Proves the frame that a caller makes above its return address (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/refinement/tests/lemmas/Generic.antt", "change": "edited", "why": "The wrapper's bytes with the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/refinement/tests/lemmas/Wrapping.antt", "change": "edited", "why": "The wrapper's bytes with the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/refinement/tests/lemmas/Written/WrapperCode.antt", "change": "edited", "why": "The wrapper's bytes with the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/refinement/tests/specs/Measure.antt", "change": "edited", "why": "The wrapper's bytes with the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/rules/lemmas/Wrapper/Opening.antt", "change": "edited", "why": "Proves the wrapper's frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/rules/lemmas/Wrapper/Theorem.antt", "change": "edited", "why": "Proves the wrapper's frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/rules/lemmas/Wrapper/Words.antt", "change": "edited", "why": "Proves the wrapper's frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/tracking/specs/Shared/Wrapper.antt", "change": "edited", "why": "States the wrapper's frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/lowering/src/shared/wrapper.rt", "change": "edited", "why": "A shared function's wrapper opens and leaves its frame as every other generator does, never writing below `rsp` (#294)"}
