@@ -14,7 +14,7 @@ struct Dial;
 fn number(detail: &str, key: &str) -> Option<f64> {
     let detail = json::decode(detail).ok()?;
     match detail.get(key)? {
-        Value::Number(n) => Some(*n),
+        Value::Number(n) => Some(n.as_f64()),
         Value::String(s) => s.trim().parse().ok(),
         Value::Null => Some(0.0),
         _ => None,
@@ -38,7 +38,7 @@ impl App for Dial {
             "turn" => {
                 if let Some(n) = number(detail, "value") {
                     *value = n as i64;
-                    let _ = emit("value-change", Value::Object(vec![("value".into(), Value::Number(n))]));
+                    let _ = emit("value-change", Value::Object(vec![("value".into(), Value::Number(n.into()))]));
                 }
             }
             _ => {}

@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use json::Value;
+use json::{Value, Wire};
 
 use crate::check::{Check, Ended};
 use crate::frame;
@@ -318,7 +318,7 @@ impl Server {
     fn place(&mut self, asked: &Value) -> Option<(PathBuf, usize)> {
         let path = path_of(asked.get("textDocument")?.get("uri")?.as_str()?)?;
         let position = asked.get("position")?;
-        let count = |name| Some(position.get(name)?.as_f64()?.max(0.0) as usize);
+        let count = |name| usize::from_value(position.get(name)?).ok();
         let (line, column) = (count("line")?, count("character")?);
         let source = self.asked(&path)?;
         Some((path, source.lines.offset(&source.text, line, column)))
@@ -547,7 +547,7 @@ fn range_of(source: &Source, at: &Range<usize>) -> Value {
 
 fn range(start: [usize; 2], end: [usize; 2]) -> Value {
     let place = |[line, column]: [usize; 2]| {
-        object([("line", Value::Number(line as f64)), ("character", Value::Number(column as f64))])
+        object([("line", Value::Number(line.into())), ("character", Value::Number(column.into()))])
     };
     object([("start", place(start)), ("end", place(end))])
 }
@@ -570,5 +570,5 @@ fn string(text: &str) -> Value {
 }
 
 fn number(n: i32) -> Value {
-    Value::Number(f64::from(n))
+    Value::Number(n.into())
 }

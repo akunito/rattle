@@ -724,6 +724,20 @@ fn a_copy_never_writes_to_the_workspace() {
     }
 }
 
+#[test]
+fn a_position_that_is_no_whole_number_names_no_place() {
+    let mut editor = Editor::new(&[], &[("src/lib.rt", "fn go() {}")]);
+    let uri = editor.folder.uri("src/lib.rt");
+    let mut hover = |line: &str, character: &str| {
+        let position = format!(r#"{{"line":{line},"character":{character}}}"#);
+        editor.ask("textDocument/hover", &format!(r#"{{"textDocument":{{"uri":"{uri}"}},"position":{position}}}"#))
+    };
+    assert!(hover("0", "3").contains("fn go()"));
+    for (line, character) in [("-1", "3"), ("0", "3.5"), ("0", "-3"), ("0", "1e300"), ("null", "3")] {
+        assert!(hover(line, character).contains(r#""result":null"#), "{line} {character}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn nothing_outside_the_workspace_is_read_for_a_request() {

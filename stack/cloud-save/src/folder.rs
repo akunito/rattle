@@ -216,7 +216,7 @@ fn describe(slot: &str, versions: &[Kept]) -> String {
             Value::Object(entries.into_iter().map(|(key, value)| (key.to_string(), value)).collect())
         })
         .collect();
-    let mut line = wire::body(vec![("format", Value::Number(1.0)), ("slot", Value::String(slot.to_string())), ("versions", Value::Array(versions))]);
+    let mut line = wire::body(vec![("format", Value::Number(1.0.into())), ("slot", Value::String(slot.to_string())), ("versions", Value::Array(versions))]);
     line.push('\n');
     line
 }

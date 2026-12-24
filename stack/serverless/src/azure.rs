@@ -102,7 +102,7 @@ fn output(answer: &client::Response) -> Result<Value, &'static str> {
 
 fn response(status: u16, headers: Vec<(String, Value)>, body: &str) -> Value {
     Value::Object(vec![
-        ("statusCode".into(), Value::Number(f64::from(status))),
+        ("statusCode".into(), Value::Number(status.into())),
         ("headers".into(), Value::Object(headers)),
         ("body".into(), Value::String(body.to_owned())),
     ])

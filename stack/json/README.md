@@ -14,6 +14,7 @@ let text = json::encode(&value); // {"name":"rattle","stars":5}
 | Nesting deeper than 128 is refused | A hostile body cannot overflow the stack |
 | A key written twice is refused | Readers that keep the first and readers that keep the last can't be made to disagree |
 | Object keys keep their written order | `encode(decode(t))` changes only whitespace |
+| `Value::Number` holds a `Number`: an integer that fits `u64` or `i64` exactly, and anything else as an `f64`. `1` and `1.0` are one number, and 2^53 + 1 is not equal to the `f64` 2^53 | No comparison and no round trip rounds an integer |
 | A number that is not finite is written as `null` | JSON has no `Infinity` or `NaN`; this matches `JSON.stringify` |
 
 `json::quote(text, &mut out)` writes one string. A program that puts its JSON together from strings alone, as `ui-web` does its frames, then carries no number formatting.
@@ -39,7 +40,9 @@ let back: Pin = json::from_str(&text)?;
 |---|---|
 | A key the type does not have is refused | A typo in a field name fails loudly instead of being dropped |
 | A missing key is refused unless the field is an `Option<T>`; an explicit `null` is read normally | Optional fields stay optional, required ones stay required |
-| An integer is read only if it is whole, fits its type and is within ±(2^53 - 1) | A JSON number is an `f64` here, and 2^53 + 1 would be read as 2^53; a larger integer is written rounded, so send it as a `String` |
+| An integer keeps every digit, written and read, and is read only if it is whole and fits its type | An `id: u64` that lost its last digits on the way would be another id |
+| A number beyond ±(2^53 - 1) written with a point or an exponent is not read as an integer | It is an `f64`, and 2^53 + 1 as an `f64` is 2^53 |
+| A program in another language may round an integer beyond ±(2^53 - 1), as JavaScript's `JSON.parse` does | Send it a `String` instead |
 | An enum is its variant's name, spelled exactly | `"park"` is not `Park` |
 
 For a type declared somewhere else, `json::wire_struct!(Ty { fields })` and `json::wire_enum!(Ty { variants })` add the same JSON form to it.

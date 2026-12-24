@@ -50,7 +50,7 @@ fn no_argument_can_add_code_to_a_snippet() {
 
 #[test]
 fn each_detail_the_page_sends_reads_as_one_answer() {
-    assert_eq!(Answer::read(r#"{"message":3}"#), Some(Answer::Message(Value::Number(3.0))));
+    assert_eq!(Answer::read(r#"{"message":3}"#), Some(Answer::Message(Value::Number(3.0.into()))));
     assert_eq!(Answer::read(r#"{"result":null}"#), Some(Answer::Done(Value::Null)));
     assert_eq!(Answer::read(r#"{"error":"nope"}"#), Some(Answer::Failed("nope".into())));
     for other in ["", "3", "[]", "{}", r#"{"error":3}"#, r#"{"other":1}"#, r#"{"result":1,"message":2}"#, "{\"result\":"] {

@@ -410,7 +410,7 @@ fn redirect(to: &str) -> Response {
 }
 
 fn note_json(note: &Note) -> Value {
-    Value::Object(vec![("id".into(), Value::Number(note.id as f64)), ("text".into(), Value::String(note.text.clone()))])
+    Value::Object(vec![("id".into(), Value::Number(note.id.into())), ("text".into(), Value::String(note.text.clone()))])
 }
 
 // ---- input ----------------------------------------------------------------------------------------
@@ -712,7 +712,7 @@ fn api_list(ctx: &Ctx, call: &Call) -> Response {
 
 fn api_add(ctx: &Ctx, call: &Call) -> Response {
     match add(ctx, call, json_fields(call.body, &["text"])) {
-        Ok(note) => json_response(201, vec![("id", Value::Number(note.id as f64)), ("text", Value::String(note.text))]),
+        Ok(note) => json_response(201, vec![("id", Value::Number(note.id.into())), ("text", Value::String(note.text))]),
         Err(refusal) => refusal.response(),
     }
 }

@@ -399,7 +399,7 @@ impl Windows {
                     }
                 }
                 Want::Tell { window, from, text } => {
-                    let from = Value::Number(from as f64);
+                    let from = Value::Number(from.into());
                     self.tell(window, "window-message", vec![("from", from), ("text", Value::String(text))], false);
                 }
             }
@@ -489,7 +489,7 @@ impl Windows {
     }
 
     pub fn happened(&mut self, window: u64, what: Happened) {
-        let number = Value::Number;
+        let number = |n: f64| Value::Number(n.into());
         match what {
             Happened::Resized(width, height) => {
                 self.tell(window, "window-resize", vec![("width", number(width)), ("height", number(height))], false);

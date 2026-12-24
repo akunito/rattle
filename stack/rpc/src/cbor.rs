@@ -9,8 +9,8 @@
 //! `json::MAX_DEPTH`, lengths that together promise more items than the
 //! input has bytes, and bytes after the value.
 
-use crate::format::{number, Malformed, Number, Object, Reader};
-use json::{Value, MAX_DEPTH};
+use crate::format::{Malformed, Object, Reader};
+use json::{Form, Value, MAX_DEPTH};
 
 pub fn encode(value: &Value) -> Vec<u8> {
     let mut out = Vec::new();
@@ -42,14 +42,15 @@ fn write(value: &Value, out: &mut Vec<u8>) {
     match value {
         Value::Null => out.push(0xf6),
         Value::Bool(b) => out.push(if *b { 0xf5 } else { 0xf4 }),
-        Value::Number(n) => match number(*n) {
-            Number::Positive(n) => head(0, n, out),
-            Number::Negative(n) => head(1, n, out),
-            Number::Float(f) => {
+        Value::Number(n) => match n.form() {
+            Form::Positive(n) => head(0, n, out),
+            // CBOR counts down from -1.
+            Form::Negative(n) => head(1, (-1 - n) as u64, out),
+            Form::Float(f) if f.is_finite() => {
                 out.push(0xfb);
                 out.extend_from_slice(&f.to_be_bytes());
             }
-            Number::Null => out.push(0xf6),
+            Form::Float(_) => out.push(0xf6),
         },
         Value::String(s) => {
             head(3, s.len() as u64, out);
@@ -117,16 +118,19 @@ fn read(reader: &mut Reader, depth: usize) -> Result<Value, Malformed> {
             20 => Ok(Value::Bool(false)),
             21 => Ok(Value::Bool(true)),
             22 => Ok(Value::Null),
-            25 => Ok(Value::Number(half(reader.uint(2)? as u16))),
-            26 => Ok(Value::Number(f64::from(f32::from_bits(reader.uint(4)? as u32)))),
-            27 => Ok(Value::Number(f64::from_bits(reader.uint(8)?))),
+            25 => Ok(Value::Number(half(reader.uint(2)? as u16).into())),
+            26 => Ok(Value::Number(f64::from(f32::from_bits(reader.uint(4)? as u32)).into())),
+            27 => Ok(Value::Number(f64::from_bits(reader.uint(8)?).into())),
             _ => Err(Malformed { at: start, why: "a simple value with no Value" }),
         };
     }
     let n = argument(reader, info)?;
     match major {
-        0 => reader.whole(n, false),
-        1 => reader.whole(n, true),
+        0 => Ok(Value::Number(n.into())),
+        1 => match i64::try_from(n) {
+            Ok(n) => Ok(Value::Number((-1 - n).into())),
+            Err(_) => Err(Malformed { at: start, why: "an integer below -2^63" }),
+        },
         2 => Err(Malformed { at: start, why: "a byte string" }),
         3 => Ok(Value::String(reader.text(n)?)),
         4 => {

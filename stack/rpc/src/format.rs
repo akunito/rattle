@@ -5,10 +5,9 @@
 //! `msgpack.rs`).
 //! Every format carries the same `Value`s: a number that is not finite
 //! is written as `null` in all three, as JSON must, so a call gives one
-//! result whatever its format. The binary formats write a whole number
-//! within `json::wire::EXACT` as an integer and any other number as a 64-bit float.
+//! result whatever its format. The binary formats write an integer
+//! as one, with every digit, and any other number as a 64-bit float.
 
-use json::wire::EXACT;
 use json::Value;
 use std::collections::HashSet;
 
@@ -59,26 +58,6 @@ impl Format {
             Format::Cbor => crate::cbor::decode(bytes),
             Format::MessagePack => crate::msgpack::decode(bytes),
         }
-    }
-}
-
-/// How a binary format writes a number: a whole one within `EXACT` as an
-/// integer, any other finite one as a float, and a non-finite one as null.
-pub(crate) enum Number {
-    Positive(u64),
-    /// `-1 - n`, as CBOR counts.
-    Negative(u64),
-    Float(f64),
-    Null,
-}
-
-pub(crate) fn number(n: f64) -> Number {
-    if !n.is_finite() {
-        Number::Null
-    } else if n.fract() == 0.0 && n.abs() <= EXACT as f64 && !(n == 0.0 && n.is_sign_negative()) {
-        if n >= 0.0 { Number::Positive(n as u64) } else { Number::Negative((-n) as u64 - 1) }
-    } else {
-        Number::Float(n)
     }
 }
 
@@ -150,17 +129,6 @@ impl<'a> Reader<'a> {
             Ok(s) => Ok(s.to_string()),
             Err(_) => Err(Malformed { at: start, why: "a string that is not UTF-8" }),
         }
-    }
-
-    /// An integer read from the wire, as a `Value` number, refused when a
-    /// typed reader would refuse the number.
-    pub fn whole(&self, n: u64, negative: bool) -> Result<Value, Malformed> {
-        // -1 - n must be at least -EXACT, and n at most EXACT.
-        let limit = if negative { EXACT - 1 } else { EXACT };
-        if n > limit {
-            return self.fail("an integer beyond 2^53 - 1");
-        }
-        Ok(Value::Number(if negative { -1.0 - n as f64 } else { n as f64 }))
     }
 
     pub fn end(&self) -> Result<(), Malformed> {

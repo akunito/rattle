@@ -12,7 +12,7 @@
 //! secret field names (`DEFAULT_HIDDEN`), which hides whatever value is put
 //! under such a name.
 
-use json::wire::EXACT;
+use json::EXACT;
 use json::Value;
 use std::fmt;
 
@@ -42,14 +42,14 @@ pub fn field(key: &str, val: impl Into<Val>) -> Field {
 
 impl Val {
     pub(crate) fn to_json(&self) -> Value {
-        // Beyond EXACT a number is written as text, so no reader rounds it.
+        // Beyond EXACT a number is written as text: many readers of a log would round it.
         match self {
             Val::Str(s) => Value::String(s.clone()),
-            Val::Int(n) if n.unsigned_abs() <= EXACT => Value::Number(*n as f64),
+            Val::Int(n) if n.unsigned_abs() <= EXACT => Value::Number((*n).into()),
             Val::Int(n) => Value::String(n.to_string()),
-            Val::Uint(n) if *n <= EXACT => Value::Number(*n as f64),
+            Val::Uint(n) if *n <= EXACT => Value::Number((*n).into()),
             Val::Uint(n) => Value::String(n.to_string()),
-            Val::Float(n) => Value::Number(*n),
+            Val::Float(n) => Value::Number((*n).into()),
             Val::Bool(b) => Value::Bool(*b),
             Val::Hidden => Value::String(HIDDEN.to_string()),
         }

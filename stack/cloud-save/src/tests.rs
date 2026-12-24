@@ -457,6 +457,8 @@ fn the_app_hears_why_a_save_was_refused() {
     assert_eq!(wire::read_error(502, b"<html>"), Error::Unavailable("status 502".into()));
     assert_eq!(wire::read_error(429, b""), Error::Unavailable("status 429".into()));
     assert_eq!(wire::read_error(413, b"too large"), Error::Refused("status 413".into()));
+    // A limit that some reader of JSON would round is not one we sent.
+    assert_eq!(wire::read_error(413, br#"{"error":"too-large","max":9007199254740992}"#), Error::Refused("status 413".into()));
     site.stopper.stop(Duration::from_secs(1));
     assert!(matches!(ann.load("one"), Err(Error::Unavailable(_))));
 }

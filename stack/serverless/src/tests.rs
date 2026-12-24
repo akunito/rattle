@@ -67,7 +67,7 @@ fn an_event_reaches_the_route_and_comes_back_as_lambda_json() {
     let router = app(calls.clone());
     let extra = r#","rawQueryString":"sort=new","cookies":["session=x","theme=dark"]"#;
     let answer = json::decode(&invoke(&event("GET", "/notes/7", extra), &router).unwrap()).unwrap();
-    assert_eq!(field(&answer, "statusCode"), &Value::Number(200.0));
+    assert_eq!(field(&answer, "statusCode"), &Value::Number(200.0.into()));
     assert_eq!(field(&answer, "body").as_str(), Some("note 7 sort=new session=x; theme=dark"));
     assert_eq!(field(&answer, "isBase64Encoded"), &Value::Bool(false));
     let cookies = Value::Array(vec![
@@ -83,9 +83,9 @@ fn an_event_reaches_the_route_and_comes_back_as_lambda_json() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     // The same router's 404 and 405, unchanged.
     let missing = json::decode(&invoke(&event("GET", "/nothing", ""), &router).unwrap()).unwrap();
-    assert_eq!(field(&missing, "statusCode"), &Value::Number(404.0));
+    assert_eq!(field(&missing, "statusCode"), &Value::Number(404.0.into()));
     let wrong = json::decode(&invoke(&event("DELETE", "/echo", ""), &router).unwrap()).unwrap();
-    assert_eq!(field(&wrong, "statusCode"), &Value::Number(405.0));
+    assert_eq!(field(&wrong, "statusCode"), &Value::Number(405.0.into()));
 }
 
 #[test]

@@ -29,7 +29,7 @@
 //! fails closed: a combinator whose trial vector hit a limit reports the
 //! limit instead of guessing.
 
-use crate::{Value, MAX_DEPTH};
+use crate::{Number, Value, MAX_DEPTH};
 use std::cell::Cell;
 
 /// The deepest schema nesting `Schema::read` accepts.
@@ -167,14 +167,20 @@ fn matches_type(name: &str, value: &Value) -> bool {
         "object" => matches!(value, Value::Object(_)),
         "array" => matches!(value, Value::Array(_)),
         "number" => matches!(value, Value::Number(_)),
-        "integer" => matches!(value, Value::Number(n) if n.is_finite() && n.fract() == 0.0),
+        "integer" => matches!(value, Value::Number(n) if is_whole(*n)),
         "string" => matches!(value, Value::String(_)),
         _ => false,
     }
 }
 
+/// What JSON Schema calls an integer: 1e300 is one, though no integer type
+/// holds it. An infinity has no fraction, and so is not one.
+fn is_whole(n: Number) -> bool {
+    n.as_f64().fract() == 0.0
+}
+
 fn is_non_negative_integer(value: &Value) -> bool {
-    matches!(value, Value::Number(n) if n.is_finite() && n.fract() == 0.0 && *n >= 0.0)
+    matches!(value, Value::Number(n) if is_whole(*n) && n.as_f64() >= 0.0)
 }
 
 const TYPE_NAMES: [&str; 7] = ["null", "boolean", "object", "array", "number", "integer", "string"];
@@ -383,8 +389,8 @@ impl Validator<'_> {
         true
     }
 
-    /// JSON equality for `enum` and `const`: objects ignore key order, numbers
-    /// compare as `f64`. Iterative, so a deeply nested value cannot overflow
+    /// JSON equality for `enum` and `const`: objects ignore key order.
+    /// Iterative, so a deeply nested value cannot overflow
     /// the stack; each step spends from the work budget, and running out of
     /// it reports `false` with the limit counted, so the caller fails closed.
     fn json_equal(&self, a: &Value, b: &Value) -> bool {
@@ -604,14 +610,14 @@ impl Validator<'_> {
                 }
                 "minItems" => {
                     if let (Value::Number(min), Value::Array(items)) = (kw, instance) {
-                        if (items.len() as f64) < *min {
+                        if Number::from(items.len()) < *min {
                             self.push(errors, path, "minItems", format!("array length {} is less than minItems {min}", items.len()));
                         }
                     }
                 }
                 "maxItems" => {
                     if let (Value::Number(max), Value::Array(items)) = (kw, instance) {
-                        if (items.len() as f64) > *max {
+                        if Number::from(items.len()) > *max {
                             self.push(errors, path, "maxItems", format!("array length {} is greater than maxItems {max}", items.len()));
                         }
                     }
@@ -619,7 +625,7 @@ impl Validator<'_> {
                 "minLength" => {
                     if let (Value::Number(min), Value::String(s)) = (kw, instance) {
                         let len = s.chars().count();
-                        if (len as f64) < *min {
+                        if Number::from(len) < *min {
                             self.push(errors, path, "minLength", format!("string length {len} is less than minLength {min}"));
                         }
                     }
@@ -627,7 +633,7 @@ impl Validator<'_> {
                 "maxLength" => {
                     if let (Value::Number(max), Value::String(s)) = (kw, instance) {
                         let len = s.chars().count();
-                        if (len as f64) > *max {
+                        if Number::from(len) > *max {
                             self.push(errors, path, "maxLength", format!("string length {len} is greater than maxLength {max}"));
                         }
                     }

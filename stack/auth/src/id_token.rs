@@ -10,7 +10,7 @@
 
 use crate::jwk::{Algorithm, KeySet, SignatureError};
 use crypto::ct;
-use json::Value;
+use json::{Value, Wire};
 use session::base64url;
 
 /// The longest ID token read, in bytes.
@@ -18,7 +18,7 @@ pub const MAX_ID_TOKEN: usize = 16 * 1024;
 /// The longest `sub`, in characters (section 2).
 pub const MAX_SUBJECT: usize = 255;
 /// The largest time a claim may hold: 2^53 - 1, as in `token`.
-pub const MAX_TIME: u64 = (1 << 53) - 1;
+pub const MAX_TIME: u64 = json::EXACT;
 
 /// Which `iss` is right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,8 +278,7 @@ fn text<'v>(claims: &'v Value, name: &str) -> Result<Option<&'v str>, Failure> {
 fn time(claims: &Value, name: &str) -> Result<Option<u64>, Failure> {
     match claims.get(name) {
         None => Ok(None),
-        Some(Value::Number(n)) if *n >= 0.0 && *n <= MAX_TIME as f64 && n.fract() == 0.0 => Ok(Some(*n as u64)),
-        Some(_) => Err(Failure::Claims),
+        Some(value) => u64::from_value(value).ok().filter(|&at| at <= MAX_TIME).map(Some).ok_or(Failure::Claims),
     }
 }
 

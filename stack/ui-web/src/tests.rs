@@ -210,7 +210,7 @@ impl App for Dial {
         };
         *value = turned as i64;
         if name == "turn" {
-            emit::emit("value-change", Value::Object(vec![("value".into(), Value::Number(turned))])).unwrap();
+            emit::emit("value-change", Value::Object(vec![("value".into(), Value::Number(turned.into()))])).unwrap();
             if turned > 5.0 {
                 emit::emit("value-change", Value::Null).unwrap();
             }
@@ -274,7 +274,7 @@ impl App for Asker {
         match (name, event) {
             ("ask", _) => {
                 script::run("sum", "return 1;").unwrap();
-                script::post("sum", Value::Number(2.0)).unwrap();
+                script::post("sum", Value::Number(2.0.into())).unwrap();
             }
             ("answer", Event::Custom { detail, .. }) => {
                 emit::emit("heard", Value::Null).unwrap();

@@ -17,7 +17,7 @@ fn s(text: &str) -> Value {
 
 #[test]
 fn the_empty_pointer_names_the_whole_document() {
-    let doc = obj(vec![("a", Value::Number(1.0))]);
+    let doc = obj(vec![("a", Value::Number(1.0.into()))]);
     assert_eq!(resolve(&doc, ""), Ok(&doc));
 }
 
@@ -53,33 +53,33 @@ fn escaped_tokens_name_keys_with_tildes_and_slashes() {
 fn rfc6901_section_5_examples() {
     let doc = obj(vec![
         ("foo", arr(vec![s("bar"), s("baz")])),
-        ("", Value::Number(0.0)),
-        ("a/b", Value::Number(1.0)),
-        ("c%d", Value::Number(2.0)),
-        ("e^f", Value::Number(3.0)),
-        ("g|h", Value::Number(4.0)),
-        ("i\\j", Value::Number(5.0)),
-        ("k\"l", Value::Number(6.0)),
-        (" ", Value::Number(7.0)),
-        ("m~n", Value::Number(8.0)),
+        ("", Value::Number(0.0.into())),
+        ("a/b", Value::Number(1.0.into())),
+        ("c%d", Value::Number(2.0.into())),
+        ("e^f", Value::Number(3.0.into())),
+        ("g|h", Value::Number(4.0.into())),
+        ("i\\j", Value::Number(5.0.into())),
+        ("k\"l", Value::Number(6.0.into())),
+        (" ", Value::Number(7.0.into())),
+        ("m~n", Value::Number(8.0.into())),
     ]);
     assert_eq!(resolve(&doc, "/foo"), Ok(&arr(vec![s("bar"), s("baz")])));
     assert_eq!(resolve(&doc, "/foo/0"), Ok(&s("bar")));
     assert_eq!(resolve(&doc, ""), Ok(&doc));
-    assert_eq!(resolve(&doc, "/"), Ok(&Value::Number(0.0)));
-    assert_eq!(resolve(&doc, "/a~1b"), Ok(&Value::Number(1.0)));
-    assert_eq!(resolve(&doc, "/c%d"), Ok(&Value::Number(2.0)));
-    assert_eq!(resolve(&doc, "/e^f"), Ok(&Value::Number(3.0)));
-    assert_eq!(resolve(&doc, "/g|h"), Ok(&Value::Number(4.0)));
-    assert_eq!(resolve(&doc, "/i\\j"), Ok(&Value::Number(5.0)));
-    assert_eq!(resolve(&doc, "/k\"l"), Ok(&Value::Number(6.0)));
-    assert_eq!(resolve(&doc, "/ "), Ok(&Value::Number(7.0)));
-    assert_eq!(resolve(&doc, "/m~0n"), Ok(&Value::Number(8.0)));
+    assert_eq!(resolve(&doc, "/"), Ok(&Value::Number(0.0.into())));
+    assert_eq!(resolve(&doc, "/a~1b"), Ok(&Value::Number(1.0.into())));
+    assert_eq!(resolve(&doc, "/c%d"), Ok(&Value::Number(2.0.into())));
+    assert_eq!(resolve(&doc, "/e^f"), Ok(&Value::Number(3.0.into())));
+    assert_eq!(resolve(&doc, "/g|h"), Ok(&Value::Number(4.0.into())));
+    assert_eq!(resolve(&doc, "/i\\j"), Ok(&Value::Number(5.0.into())));
+    assert_eq!(resolve(&doc, "/k\"l"), Ok(&Value::Number(6.0.into())));
+    assert_eq!(resolve(&doc, "/ "), Ok(&Value::Number(7.0.into())));
+    assert_eq!(resolve(&doc, "/m~0n"), Ok(&Value::Number(8.0.into())));
 }
 
 #[test]
 fn what_is_not_a_pointer_is_refused() {
-    let doc = obj(vec![("a", Value::Number(1.0))]);
+    let doc = obj(vec![("a", Value::Number(1.0.into()))]);
     assert_eq!(resolve(&doc, "a"), Err(PointerError("a pointer starts with /")));
     assert_eq!(resolve(&doc, "/a~2b"), Err(PointerError("bad ~ escape in pointer")));
     assert_eq!(resolve(&doc, "/a~"), Err(PointerError("bad ~ escape in pointer")));
@@ -88,7 +88,7 @@ fn what_is_not_a_pointer_is_refused() {
 #[test]
 fn a_missing_key_or_index_is_refused() {
     let doc = obj(vec![
-        ("a", arr(vec![Value::Number(1.0)])),
+        ("a", arr(vec![Value::Number(1.0.into())])),
         ("b", s("text")),
     ]);
     assert_eq!(resolve(&doc, "/c"), Err(PointerError("no value at this token")));

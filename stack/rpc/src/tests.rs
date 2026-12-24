@@ -123,24 +123,24 @@ fn refused_requests_never_run_the_body() {
         let encode = |v: Value| format.encode(&v);
         let other = if format == Format::Json { Format::Cbor } else { Format::Json };
         let refusals = [
-            (other.content_type(), encode(Value::Array(vec![Value::Number(1.0)])), 415),
+            (other.content_type(), encode(Value::Array(vec![Value::Number(1.0.into())])), 415),
             (format.content_type(), b"\xc1\xff\xff".to_vec(), 400),
-            (format.content_type(), encode(Value::Number(1.0)), 400),
+            (format.content_type(), encode(Value::Number(1.0.into())), 400),
             (format.content_type(), encode(Value::Array(vec![])), 400),
-            (format.content_type(), encode(Value::Array(vec![Value::Number(1.0), Value::Null])), 400),
-            (format.content_type(), encode(Value::Array(vec![Value::Number(-1.0)])), 400),
+            (format.content_type(), encode(Value::Array(vec![Value::Number(1.0.into()), Value::Null])), 400),
+            (format.content_type(), encode(Value::Array(vec![Value::Number((-1.0).into())])), 400),
             (format.content_type(), encode(Value::Array(vec![Value::String("1".into())])), 400),
         ];
         for (content_type, body, status) in refusals {
             assert_eq!(answer(&route, Some(content_type), &body).status, status, "{format:?} {content_type} {body:?}");
         }
-        assert_eq!(answer(&route, None, &encode(Value::Array(vec![Value::Number(1.0)]))).status, 415);
+        assert_eq!(answer(&route, None, &encode(Value::Array(vec![Value::Number(1.0.into())]))).status, 415);
         assert_eq!(runs.load(Ordering::SeqCst), 0, "{format:?}: a refused request ran the body");
 
         let typed = format!("{}; charset=utf-8", format.content_type().to_uppercase());
-        let answer = answer(&route, Some(&typed), &encode(Value::Array(vec![Value::Number(21.0)])));
+        let answer = answer(&route, Some(&typed), &encode(Value::Array(vec![Value::Number(21.0.into())])));
         assert_eq!(answer.status, 200);
-        let ok = Value::Object(vec![("ok".to_string(), Value::Number(42.0))]);
+        let ok = Value::Object(vec![("ok".to_string(), Value::Number(42.0.into()))]);
         assert_eq!(format.decode(&answer.body), Ok(ok));
         assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
@@ -161,21 +161,21 @@ fn call_reads_only_answers_in_its_own_shape() {
     let json = |v: &Value| Format::Json.encode(v);
     let ok = |v: Value| Value::Object(vec![("ok".to_string(), v)]);
     let run = |canned: Canned| call::<u8, Refused>(&canned, "f", Format::Json, vec![]);
-    assert_eq!(run(reply(200, "application/json", json(&ok(Value::Number(7.0))))), Ok(7));
+    assert_eq!(run(reply(200, "application/json", json(&ok(Value::Number(7.0.into()))))), Ok(7));
     let err = Value::Object(vec![("err".to_string(), Value::String("TooExpensive".into()))]);
     assert_eq!(run(reply(200, "application/json", json(&err))), Err(Error::Failed(Refused::TooExpensive)));
-    assert!(matches!(run(reply(200, "application/cbor", Format::Cbor.encode(&ok(Value::Number(7.0))))), Err(Error::Malformed(_))));
-    assert!(matches!(run(reply(200, "application/json", json(&ok(Value::Number(300.0))))), Err(Error::Malformed(_))));
+    assert!(matches!(run(reply(200, "application/cbor", Format::Cbor.encode(&ok(Value::Number(7.0.into()))))), Err(Error::Malformed(_))));
+    assert!(matches!(run(reply(200, "application/json", json(&ok(Value::Number(300.0.into()))))), Err(Error::Malformed(_))));
     let both = Value::Object(vec![("ok".to_string(), Value::Null), ("err".to_string(), Value::Null)]);
     assert!(matches!(run(reply(200, "application/json", json(&both))), Err(Error::Malformed(_))));
-    let other = Value::Object(vec![("value".to_string(), Value::Number(7.0))]);
+    let other = Value::Object(vec![("value".to_string(), Value::Number(7.0.into()))]);
     assert!(matches!(run(reply(200, "application/json", json(&other))), Err(Error::Malformed(_))));
     assert_eq!(run(reply(500, "text/plain", b"panicked".to_vec())), Err(Error::Status(500, "panicked".to_string())));
     let long = run(reply(400, "text/plain", vec![b'x'; 5_000]));
     assert!(matches!(&long, Err(Error::Status(400, text)) if text.len() == 200), "{long:?}");
     // A body may set the status: its answer is still the function's (a
     // 401 from a body is read in `a_cookie_set_in_one_call_is_read_in_the_next`).
-    assert_eq!(run(reply(201, "application/json", json(&ok(Value::Number(7.0))))), Ok(7));
+    assert_eq!(run(reply(201, "application/json", json(&ok(Value::Number(7.0.into()))))), Ok(7));
 }
 
 crate::server_fn! {
@@ -271,11 +271,13 @@ fn sample_values() -> Vec<Value> {
         -1.0, -24.0, -25.0, -32.0, -33.0, -128.0, -129.0, -32_768.0, -32_769.0, -2_147_483_648.0, -2_147_483_649.0,
         -9_007_199_254_740_991.0, 9_007_199_254_740_992.0, -9_007_199_254_740_992.0, 0.5, -1.5, 1e300, 5e-324, 9_007_199_254_740_994.0, f64::MAX,
     ];
-    let mut values: Vec<Value> = numbers.iter().map(|n| Value::Number(*n)).collect();
+    let mut values: Vec<Value> = numbers.iter().map(Wire::to_value).collect();
+    values.extend([9_007_199_254_740_993, u64::MAX].iter().map(Wire::to_value));
+    values.extend([-9_007_199_254_740_993, i64::MIN].iter().map(Wire::to_value));
     values.extend([Value::Null, Value::Bool(true), Value::Bool(false)]);
     for n in [0, 1, 23, 24, 31, 32, 255, 256, 65_535, 65_536] {
         values.push(Value::String("é".repeat(n / 2) + &"a".repeat(n % 2)));
-        values.push(Value::Array((0..n).map(|i| Value::Number(i as f64)).collect()));
+        values.push(Value::Array((0..n).map(|i| Value::Number(i.into())).collect()));
         values.push(Value::Object((0..n.min(300)).map(|i| (format!("k{i}"), Value::Bool(i % 2 == 0))).collect()));
     }
     let mut nested = Value::Null;
@@ -293,7 +295,7 @@ fn every_format_gives_back_the_value_it_wrote() {
             assert_eq!(format.decode(&format.encode(&value)), Ok(value.clone()), "{format:?}");
         }
         for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert_eq!(format.decode(&format.encode(&Value::Number(n))), Ok(Value::Null), "{format:?} {n}");
+            assert_eq!(format.decode(&format.encode(&Value::Number(n.into()))), Ok(Value::Null), "{format:?} {n}");
         }
     }
 }
@@ -304,7 +306,7 @@ fn hex(s: &str) -> Vec<u8> {
 
 #[test]
 fn binary_formats_write_the_bytes_of_their_specifications() {
-    let n = Value::Number;
+    let n = |n: f64| Value::Number(n.into());
     let s = |t: &str| Value::String(t.to_string());
     // RFC 8949 appendix A, and the MessagePack specification's forms.
     let cases = [
@@ -324,6 +326,9 @@ fn binary_formats_write_the_bytes_of_their_specifications() {
         (n(-100_000.0), "3a0001869f", "d2fffe7960"),
         (n(-1e10), "3b00000002540be3ff", "d3fffffffdabf41c00"),
         (n(1.5), "fb3ff8000000000000", "cb3ff8000000000000"),
+        (u64::MAX.to_value(), "1bffffffffffffffff", "cfffffffffffffffff"),
+        (9_007_199_254_740_993u64.to_value(), "1b0020000000000001", "cf0020000000000001"),
+        (i64::MIN.to_value(), "3b7fffffffffffffff", "d38000000000000000"),
         (Value::Null, "f6", "c0"),
         (Value::Bool(false), "f4", "c2"),
         (Value::Bool(true), "f5", "c3"),
@@ -414,8 +419,8 @@ fn decoders_refuse_what_is_not_one_value() {
         (Format::Cbor, "1c", "a reserved head"),
         (Format::Cbor, "a10101", "a map key that is not text"),
         (Format::Cbor, "a2616101616102", "a key twice in one map"),
-        (Format::Cbor, "1b0020000000000000", "an integer beyond 2^53 - 1"),
-        (Format::Cbor, "3b001fffffffffffff", "an integer beyond 2^53 - 1"),
+        (Format::Cbor, "3b8000000000000000", "an integer below -2^63"),
+        (Format::Cbor, "3bffffffffffffffff", "an integer below -2^63"),
         (Format::Cbor, "62c328", "a string that is not UTF-8"),
         (Format::MessagePack, "", "truncated"),
         (Format::MessagePack, "c0c0", "bytes after the value"),
@@ -427,8 +432,6 @@ fn decoders_refuse_what_is_not_one_value() {
         (Format::MessagePack, "c1", "ext or a byte MessagePack does not use"),
         (Format::MessagePack, "810101", "a map key that is not a string"),
         (Format::MessagePack, "82a16101a16102", "a key twice in one map"),
-        (Format::MessagePack, "cf0020000000000000", "an integer beyond 2^53 - 1"),
-        (Format::MessagePack, "d3ffe0000000000000", "an integer beyond 2^53 - 1"),
         (Format::MessagePack, "a2c328", "a string that is not UTF-8"),
     ];
     for (format, bytes, why) in refused {
@@ -441,7 +444,7 @@ fn decoders_refuse_what_is_not_one_value() {
         }
         assert!(format.decode(&format.encode(&deep)).is_err(), "{format:?} read past MAX_DEPTH");
         // Every proper prefix of a value is refused.
-        let whole = format.encode(&Value::Object(vec![("k".into(), Value::Array(vec![Value::Number(1e9), Value::String("v".into())]))]));
+        let whole = format.encode(&Value::Object(vec![("k".into(), Value::Array(vec![Value::Number(1e9.into()), Value::String("v".into())]))]));
         for end in 0..whole.len() {
             assert!(format.decode(&whole[..end]).is_err(), "{format:?} took {end} bytes");
         }
@@ -450,12 +453,12 @@ fn decoders_refuse_what_is_not_one_value() {
 
 #[test]
 fn wire_types_refuse_values_of_another_shape() {
-    let n = Value::Number;
+    let n = |n: f64| Value::Number(n.into());
     assert_eq!(u8::from_value(&n(255.0)), Ok(255));
     assert!(u8::from_value(&n(256.0)).is_err());
     assert!(u32::from_value(&n(-1.0)).is_err());
     assert!(i32::from_value(&n(1.5)).is_err());
-    assert_eq!(i64::from_value(&n(-9_007_199_254_740_992.0)), Err(Mismatch("a whole number beyond 2^53 - 1, which a JSON number may round")));
+    assert_eq!(i64::from_value(&n(-9_007_199_254_740_992.0)), Err(Mismatch("not a whole number that fits i64")));
     assert!(u64::from_value(&n(9_007_199_254_740_994.0)).is_err());
     assert!(String::from_value(&n(1.0)).is_err());
     assert_eq!(Option::<u8>::from_value(&Value::Null), Ok(None));

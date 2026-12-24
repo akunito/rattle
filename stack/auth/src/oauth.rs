@@ -14,7 +14,7 @@
 //! tokens of a `Token`) have no readable `Debug`: a log line cannot print them.
 
 use crypto::{ct, sha256};
-use json::Value;
+use json::{Value, Wire};
 use session::base64url;
 
 /// The fewest random bytes for a verifier or a state: 256 bits.
@@ -36,8 +36,8 @@ pub const MAX_QUERY: usize = 8192;
 /// The longest response body read, in bytes.
 pub const MAX_BODY: usize = 65536;
 /// The largest `expires_in` a token response may hold: 2^53 - 1, the
-/// last whole number a JSON number keeps exactly.
-pub const MAX_EXPIRES: u64 = (1 << 53) - 1;
+/// last whole number that every JSON reader keeps exactly.
+pub const MAX_EXPIRES: u64 = json::EXACT;
 
 /// Why a call was refused while building a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -573,8 +573,7 @@ fn optional_string(value: &Value, name: &str) -> Result<Option<String>, ReadRefu
 fn optional_u64(value: &Value, name: &str) -> Result<Option<u64>, ReadRefused> {
     match value.get(name) {
         None => Ok(None),
-        Some(Value::Number(n)) if *n >= 0.0 && n.fract() == 0.0 && *n <= MAX_EXPIRES as f64 => Ok(Some(*n as u64)),
-        Some(_) => Err(ReadRefused::Member),
+        Some(value) => u64::from_value(value).ok().filter(|&n| n <= MAX_EXPIRES).map(Some).ok_or(ReadRefused::Member),
     }
 }
 

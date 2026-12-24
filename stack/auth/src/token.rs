@@ -6,7 +6,7 @@
 //! here; the ID token of a sign-in provider (RS256, ES256) is `id_token`'s.
 
 use crypto::{ct, hmac_sha256};
-use json::Value;
+use json::{Value, Wire};
 use session::base64url;
 
 /// The fewest bytes a key may have: as many as the hash gives (RFC 7518,
@@ -16,9 +16,9 @@ pub const MIN_KEY_LEN: usize = 32;
 pub const MAX_KEYS: usize = 8;
 /// The longest token `verify` reads, and `issue` writes, in bytes.
 pub const MAX_TOKEN: usize = 8192;
-/// The largest time a claim may hold: 2^53 - 1, the last whole number a
-/// JSON number keeps exactly.
-pub const MAX_TIME: u64 = (1 << 53) - 1;
+/// The largest time a claim may hold: 2^53 - 1, the last whole number that
+/// every JSON reader keeps exactly.
+pub const MAX_TIME: u64 = json::EXACT;
 
 /// The signing keys, newest first. `issue` signs with the first; `verify`
 /// takes any. It has no readable `Debug`, so a log line cannot print it.
@@ -101,8 +101,8 @@ pub fn issue(keys: &Keys, claims: &[(&str, Value)], now: u64, lifetime: u64) -> 
         }
         entries.push((name.to_string(), value.clone()));
     }
-    entries.push(("iat".to_string(), Value::Number(now as f64)));
-    entries.push(("exp".to_string(), Value::Number(exp as f64)));
+    entries.push(("iat".to_string(), Value::Number(now.into())));
+    entries.push(("exp".to_string(), Value::Number(exp.into())));
     let signed = format!(
         "{}.{}",
         base64url::encode(HEADER.as_bytes()),
@@ -188,7 +188,6 @@ fn header_is_hs256(header: &Value) -> bool {
 fn time(claims: &Value, name: &str) -> Result<Option<u64>, Failure> {
     match claims.get(name) {
         None => Ok(None),
-        Some(Value::Number(n)) if *n >= 0.0 && *n <= MAX_TIME as f64 && n.fract() == 0.0 => Ok(Some(*n as u64)),
-        Some(_) => Err(Failure::Invalid),
+        Some(value) => u64::from_value(value).ok().filter(|&at| at <= MAX_TIME).map(Some).ok_or(Failure::Invalid),
     }
 }

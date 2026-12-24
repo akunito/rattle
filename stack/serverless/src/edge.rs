@@ -485,13 +485,13 @@ pub fn serve(edge: &Edge, mut input: impl BufRead, mut output: impl Write) -> io
             return Err(bad("a line that does not end"));
         }
         let call = std::str::from_utf8(&line).ok().and_then(|line| json::decode(line).ok()).ok_or_else(|| bad("a line that is not JSON"))?;
-        let id = call.get("id").and_then(Value::as_f64).ok_or_else(|| bad("an event with no id"))?;
+        let id = call.get("id").filter(|id| matches!(id, Value::Number(_))).ok_or_else(|| bad("an event with no id"))?;
         let event = call.get("event").ok_or_else(|| bad("a line with no event"))?;
         let (key, value) = match edge.invoke(event) {
             Ok(answer) => ("answer", answer),
             Err(error) => ("error", Value::String(format!("{error:?}"))),
         };
-        let mut line = json::encode(&Value::Object(vec![("id".into(), Value::Number(id)), (key.into(), value)]));
+        let mut line = json::encode(&Value::Object(vec![("id".into(), id.clone()), (key.into(), value)]));
         line.push('\n');
         output.write_all(line.as_bytes())?;
         output.flush()?;

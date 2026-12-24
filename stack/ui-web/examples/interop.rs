@@ -27,7 +27,7 @@ impl App for Interop {
         let failed = match (name, event) {
             ("load", _) => js::fetch("load", "data:text/plain,hello%20there", "GET", None).err(),
             ("tick", _) => js::ticks("tick", 10, 3).err(),
-            ("max", _) => js::call("max", "Math.max", &[Value::Number(1.0), Value::Number(5.0), Value::Number(3.0)]).err(),
+            ("max", _) => js::call("max", "Math.max", &[Value::Number(1.0.into()), Value::Number(5.0.into()), Value::Number(3.0.into())]).err(),
             ("missing", _) => js::call("max", "rattleMissing.go", &[]).err(),
             (_, Event::Custom { name: channel, detail }) => {
                 let line = match Answer::read(detail) {

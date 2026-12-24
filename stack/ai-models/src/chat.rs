@@ -6,7 +6,7 @@
 //! Never absorbs: the connection (`lib.rs`) or events (`stream.rs`).
 
 use crate::Error;
-use json::Value;
+use json::{Value, Wire};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -73,7 +73,7 @@ impl Chat {
             if !temperature.is_finite() {
                 return Err(Error::BadRequest("the temperature is not a finite number"));
             }
-            fields.push(("temperature".to_string(), Value::Number(temperature)));
+            fields.push(("temperature".to_string(), Value::Number(temperature.into())));
         }
         for (name, value) in &self.extra {
             if OURS.contains(&name.as_str()) || fields.iter().any(|(known, _)| known == name) {
@@ -123,7 +123,7 @@ pub struct Usage {
 impl Usage {
     pub(crate) fn read(answer: &Value) -> Option<Usage> {
         let usage = answer.get("usage")?;
-        let count = |name: &str| usage.get(name)?.as_f64().filter(|n| *n >= 0.0).map(|n| n as u64);
+        let count = |name: &str| u64::from_value(usage.get(name)?).ok();
         Some(Usage { prompt_tokens: count("prompt_tokens")?, completion_tokens: count("completion_tokens")? })
     }
 }

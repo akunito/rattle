@@ -9,8 +9,8 @@
 //! lengths that together promise more items than the input has bytes, and
 //! bytes after the value.
 
-use crate::format::{number, Malformed, Number, Object, Reader};
-use json::{Value, MAX_DEPTH};
+use crate::format::{Malformed, Object, Reader};
+use json::{Form, Value, MAX_DEPTH};
 
 pub fn encode(value: &Value) -> Vec<u8> {
     let mut out = Vec::new();
@@ -43,8 +43,8 @@ fn write(value: &Value, out: &mut Vec<u8>) {
     match value {
         Value::Null => out.push(0xc0),
         Value::Bool(b) => out.push(if *b { 0xc3 } else { 0xc2 }),
-        Value::Number(n) => match number(*n) {
-            Number::Positive(n) => match n {
+        Value::Number(n) => match n.form() {
+            Form::Positive(n) => match n {
                 0..=0x7f => out.push(n as u8),
                 0x80..=0xff => out.extend_from_slice(&[0xcc, n as u8]),
                 0x100..=0xffff => {
@@ -60,9 +60,7 @@ fn write(value: &Value, out: &mut Vec<u8>) {
                     out.extend_from_slice(&n.to_be_bytes());
                 }
             },
-            Number::Negative(n) => {
-                // The value is -1 - n, which fits an i64 since n < 2^53.
-                let v = -1 - n as i64;
+            Form::Negative(v) => {
                 if v >= -32 {
                     out.push(v as i8 as u8);
                 } else if v >= i64::from(i8::MIN) {
@@ -78,11 +76,11 @@ fn write(value: &Value, out: &mut Vec<u8>) {
                     out.extend_from_slice(&v.to_be_bytes());
                 }
             }
-            Number::Float(f) => {
+            Form::Float(f) if f.is_finite() => {
                 out.push(0xcb);
                 out.extend_from_slice(&f.to_be_bytes());
             }
-            Number::Null => out.push(0xc0),
+            Form::Float(_) => out.push(0xc0),
         },
         Value::String(s) => string(s, out),
         Value::Array(items) => {
@@ -113,7 +111,7 @@ fn signed(reader: &mut Reader, n: usize) -> Result<Value, Malformed> {
     let bits = reader.uint(n)?;
     let shift = 64 - 8 * n as u32;
     let v = ((bits << shift) as i64) >> shift;
-    if v >= 0 { reader.whole(v as u64, false) } else { reader.whole((-1 - v) as u64, true) }
+    Ok(Value::Number(v.into()))
 }
 
 /// The length of a string at `code`, if it is one.
@@ -137,16 +135,16 @@ fn read(reader: &mut Reader, depth: usize) -> Result<Value, Malformed> {
         return Ok(Value::String(reader.text(n)?));
     }
     let (items, pairs) = match code {
-        0x00..=0x7f => return Ok(Value::Number(f64::from(code))),
-        0xe0..=0xff => return Ok(Value::Number(f64::from(code as i8))),
+        0x00..=0x7f => return Ok(Value::Number(code.into())),
+        0xe0..=0xff => return Ok(Value::Number((code as i8).into())),
         0xc0 => return Ok(Value::Null),
         0xc2 => return Ok(Value::Bool(false)),
         0xc3 => return Ok(Value::Bool(true)),
-        0xca => return Ok(Value::Number(f64::from(f32::from_bits(reader.uint(4)? as u32)))),
-        0xcb => return Ok(Value::Number(f64::from_bits(reader.uint(8)?))),
+        0xca => return Ok(Value::Number(f64::from(f32::from_bits(reader.uint(4)? as u32)).into())),
+        0xcb => return Ok(Value::Number(f64::from_bits(reader.uint(8)?).into())),
         0xcc..=0xcf => {
             let n = reader.uint(1 << (code - 0xcc))?;
-            return reader.whole(n, false);
+            return Ok(Value::Number(n.into()));
         }
         0xd0 => return signed(reader, 1),
         0xd1 => return signed(reader, 2),

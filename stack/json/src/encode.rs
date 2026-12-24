@@ -1,7 +1,8 @@
 //! Writing a `Value` as compact JSON text.
 //!
-//! Owns: escaping and number formatting.
-//! Never absorbs: reading, which is `decode.rs`.
+//! Owns: escaping.
+//! Never absorbs: reading, which is `decode.rs`, and the text of a number,
+//! which is `number.rs`.
 //! A number that is not finite has no JSON form and is written as `null`,
 //! as JavaScript's `JSON.stringify` does.
 
@@ -18,8 +19,7 @@ fn write(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) if !n.is_finite() => out.push_str("null"),
-        // Rust prints the shortest text that reads back to the same f64.
+        Value::Number(n) if !n.as_f64().is_finite() => out.push_str("null"),
         Value::Number(n) => write!(out, "{n}").expect("String"),
         Value::String(s) => quote(s, out),
         Value::Array(items) => {

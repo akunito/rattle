@@ -150,7 +150,7 @@ fn an_answer_that_names_nobody_signs_nobody_in() {
     let (provider, sign_in) = github();
     for text in [
         "", "[]", "583231", r#"{"login":"ada"}"#, r#"{"id":null}"#, r#"{"id":0}"#, r#"{"id":-1}"#, r#"{"id":1.5}"#, r#"{"id":""}"#,
-        r#"{"id":true}"#, r#"{"id":9007199254740993}"#, r#"{"data":{"id":583231}}"#, r#"{"id":1,"id":2}"#,
+        r#"{"id":true}"#, r#"{"id":9007199254740993.0}"#, r#"{"data":{"id":583231}}"#, r#"{"id":1,"id":2}"#,
     ] {
         provider.set(|b| b.person = (200, text));
         assert_eq!(no(signed_in(&provider, &sign_in)), Error::Profile, "{text}");

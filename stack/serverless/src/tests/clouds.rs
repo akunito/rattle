@@ -149,11 +149,11 @@ fn azure_sends_each_call_as_json_and_a_bad_event_does_not_end_the_loop() {
     let (response, _) = call(&trigger("POST", "https://fn.example/echo", r#""Content-Length":["999"],"Expect":["100-continue"]"#, r#""gr\u00fcn""#));
     assert_eq!(field(&response, "body").as_str(), Some("grün"));
     let (response, _) = call(&trigger("GET", "https://fn.example/nothing", "", "\"\""));
-    assert_eq!(field(&response, "statusCode"), &Value::Number(404.0));
+    assert_eq!(field(&response, "statusCode"), &Value::Number(404.0.into()));
     // What this shape can't carry is an error that the logs name, never a changed answer.
     for (path, why) in [("/binary", "not text"), ("/notes/7", "several cookies")] {
         let (response, logs) = call(&trigger("GET", &format!("https://fn.example{path}"), "", "null"));
-        assert_eq!(field(&response, "statusCode"), &Value::Number(500.0), "{path}");
+        assert_eq!(field(&response, "statusCode"), &Value::Number(500.0.into()), "{path}");
         assert!(json::encode(&logs).contains(why), "{path}: {logs:?}");
     }
     let before = calls.load(Ordering::SeqCst);

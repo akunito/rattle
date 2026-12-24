@@ -421,6 +421,7 @@ fn a_token_response_refuses_missing_and_wrongly_typed_members() {
         r#"{"access_token":"a","token_type":"b","expires_in":"3600"}"#,
         r#"{"access_token":"a","token_type":"b","expires_in":-1}"#,
         r#"{"access_token":"a","token_type":"b","expires_in":1.5}"#,
+        r#"{"access_token":"a","token_type":"b","expires_in":9007199254740992}"#,
         r#"{"access_token":"a","token_type":"b","expires_in":null}"#,
         r#"{"access_token":"a","token_type":"b","refresh_token":123}"#,
         r#"{"access_token":"a","token_type":"b","scope":true}"#,

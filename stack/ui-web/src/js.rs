@@ -15,7 +15,7 @@
 //! `Answer` while anything else decodes to none.
 
 use crate::script::{ScriptError, run};
-use json::{Value, decode, encode};
+use json::{Value, Wire, decode, encode};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -119,11 +119,8 @@ pub struct Response {
 impl Response {
     /// Reads the value a `fetch` call answered `Done` with.
     pub fn read(value: &Value) -> Option<Response> {
-        let status = value.get("status")?.as_f64()?;
-        if status.fract() != 0.0 || !(0.0..=999.0).contains(&status) {
-            return None;
-        }
-        Some(Response { status: status as u16, body: value.get("body")?.as_str()?.to_owned() })
+        let status = u16::from_value(value.get("status")?).ok().filter(|&status| status <= 999)?;
+        Some(Response { status, body: value.get("body")?.as_str()?.to_owned() })
     }
 }
 

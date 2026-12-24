@@ -245,6 +245,9 @@ fn a_token_from_the_future_is_refused() {
     assert_eq!(at(1_311_280_970 - 31), Some(Failure::NotYet));
     assert!(with(r#""iat":"#, &format!(r#""nbf":{},"iat":"#, NOW + 30)).is_ok());
     assert_eq!(with(r#""iat":"#, &format!(r#""nbf":{},"iat":"#, NOW + 31)), Err(Failure::NotYet));
+    // Past MAX_TIME it is no time at all.
+    assert_eq!(with(r#""iat":"#, &format!(r#""nbf":{MAX_TIME},"iat":"#)), Err(Failure::NotYet));
+    assert_eq!(with(r#""iat":"#, &format!(r#""nbf":{},"iat":"#, MAX_TIME + 1)), Err(Failure::Claims));
 }
 
 #[test]

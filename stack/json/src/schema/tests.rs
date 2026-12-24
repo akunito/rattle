@@ -38,6 +38,8 @@ fn type_keyword() {
     let s = schema(r##"{"type":"integer"}"##);
     assert!(validate(&s, "3").is_empty());
     assert!(validate(&s, "-2").is_empty());
+    // Whole, though no integer type holds it.
+    assert!(validate(&s, "1e300").is_empty());
     assert_eq!(validate(&s, "1.5"), vec![issue("", "type", "expected integer, found number")]);
 
     let s = schema(r##"{"type":"number"}"##);
@@ -136,8 +138,10 @@ fn array_keywords() {
 
     let s = schema(r##"{"minItems":2}"##);
     assert_eq!(validate(&s, "[1]"), vec![issue("", "minItems", "array length 1 is less than minItems 2")]);
+    assert!(validate(&s, "[1,2]").is_empty());
     let s = schema(r##"{"maxItems":1}"##);
     assert_eq!(validate(&s, "[1,2]"), vec![issue("", "maxItems", "array length 2 is greater than maxItems 1")]);
+    assert!(validate(&s, "[1]").is_empty());
 
     // Array keywords do not apply to a non-array instance.
     let s = schema(r##"{"items":{"type":"string"},"minItems":2,"maxItems":1}"##);

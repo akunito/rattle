@@ -287,7 +287,7 @@ fn each_line_gets_a_line_with_its_number() {
     assert_eq!(get(&lines[0], &["answer", "headers", "x-seen", "0", "value"]).as_deref(), Some("/a"));
     assert_eq!(json::encode(&lines[1]), r#"{"id":8,"error":"Failed(\"no entry\")"}"#);
     assert_eq!(get(&lines[2], &["answer", "body"]).as_deref(), Some("é\n"));
-    for bad in ["{}\n", "[\n", "{\"id\":1}\n", "{\"id\":1,\"event\":{}}"] {
+    for bad in ["{}\n", "[\n", "{\"id\":1}\n", "{\"id\":\"1\",\"event\":{}}\n", "{\"id\":1,\"event\":{}}"] {
         assert!(serve(&sample(), Cursor::new(bad), Vec::new()).is_err(), "{bad}");
     }
     let endless = std::io::BufReader::new(std::io::repeat(b'a'));

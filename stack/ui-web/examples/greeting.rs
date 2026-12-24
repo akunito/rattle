@@ -1,5 +1,5 @@
 // One app, compiled twice: the server loads the name, the browser reuses it.
-use json::Value;
+use json::{Value, Wire};
 use ui::element::{Element, Node};
 use ui_state::events::{Control, Event};
 use ui_state::runtime::{App, Outbox};
@@ -90,7 +90,7 @@ impl Hydrate for Greeting {
     ) -> Value {
         Value::Array(vec![
             Value::String(name.clone()),
-            Value::Number(*count as f64),
+            count.to_value(),
             Value::String(prefix.clone()),
         ])
     }
@@ -101,16 +101,15 @@ impl Hydrate for Greeting {
         };
         let [
             Value::String(name),
-            Value::Number(count),
+            count,
             Value::String(prefix),
         ] = fields.as_slice()
         else {
             return None;
         };
-        let n = *count as u32;
-        (n as f64 == *count).then(|| Profile {
+        Some(Profile {
             name: name.clone(),
-            count: n,
+            count: u32::from_value(count).ok()?,
             prefix: prefix.clone(),
             draft: String::new(),
         })

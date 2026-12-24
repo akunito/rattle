@@ -73,10 +73,12 @@ fn the_id_is_read_from_each_profile() {
 #[test]
 fn an_answer_without_a_clear_id_names_nobody() {
     let github = profile(&GITHUB);
-    for id in ["0", "-1", "1.5", "9007199254740992", "1e300", "null", "true", r#""""#, r#""a b""#, r#""é""#, r#"{"id":1}"#, "[1]"] {
+    for id in ["0", "-1", "1.5", "9007199254740993.0", "18446744073709551616", "1e300", "null", "true", r#""""#, r#""a b""#, r#""é""#, r#"{"id":1}"#, "[1]"] {
         assert_eq!(github.subject(&format!(r#"{{"id":{id}}}"#)), None, "{id}");
     }
-    assert_eq!(github.subject(r#"{"id":9007199254740991}"#).as_deref(), Some("9007199254740991"));
+    for id in ["9007199254740992", "9007199254740993", "18446744073709551615"] {
+        assert_eq!(github.subject(&format!(r#"{{"id":{id}}}"#)).as_deref(), Some(id));
+    }
     for body in ["", "[]", "{}", "1", r#"{"message":"Bad credentials"}"#, r#"{"id":1,"id":2}"#] {
         assert_eq!(github.subject(body), None, "{body}");
     }

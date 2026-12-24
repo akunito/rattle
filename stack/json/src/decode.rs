@@ -3,7 +3,7 @@
 //! Owns: the grammar of RFC 8259 and the nesting limit.
 //! Never absorbs: writing, which is `encode.rs`.
 
-use crate::Value;
+use crate::{Number, Value};
 
 /// The deepest nesting of arrays and objects `decode` reads.
 pub const MAX_DEPTH: usize = 128;
@@ -152,13 +152,11 @@ impl Reader<'_> {
                 return self.refuse("expected a digit in the exponent");
             }
         }
-        // The grammar above is a subset of what Rust's float parser takes.
         let text = std::str::from_utf8(&self.bytes[start..self.at]).expect("ASCII");
-        let n: f64 = text.parse().expect("checked above");
-        if !n.is_finite() {
-            return Err(Refused { at: start, why: "number too large" });
+        match Number::read(text) {
+            Some(n) => Ok(Value::Number(n)),
+            None => Err(Refused { at: start, why: "number too large" }),
         }
-        Ok(Value::Number(n))
     }
 
     fn string(&mut self) -> Result<String, Refused> {

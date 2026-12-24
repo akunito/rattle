@@ -103,6 +103,20 @@ fn sized(status: &str, fields: &str, body: &str) -> String {
 }
 
 #[test]
+fn a_count_of_tokens_is_a_whole_number_or_not_told() {
+    let read = |prompt: &str| {
+        let answer = format!(r#"{{"usage":{{"prompt_tokens":{prompt},"completion_tokens":2}}}}"#);
+        Usage::read(&json::decode(&answer).unwrap()).map(|usage| usage.prompt_tokens)
+    };
+    for (text, count) in [("0", 0), ("26.0", 26), ("9007199254740993", 9_007_199_254_740_993), ("18446744073709551615", u64::MAX)] {
+        assert_eq!(read(text), Some(count), "{text}");
+    }
+    for text in ["-1", "1.5", "18446744073709551616", "1e300", r#""26""#, "null"] {
+        assert_eq!(read(text), None, "{text}");
+    }
+}
+
+#[test]
 fn a_recorded_answer_is_read_whole_and_streamed() {
     let usage = Some(Usage { prompt_tokens: 26, completion_tokens: 26 });
     let answer = whole(WHOLE).unwrap();
@@ -287,7 +301,7 @@ fn a_request_that_cannot_be_right_is_refused() {
     assert!(matches!(chat.to_json(false), Err(Error::BadRequest(_))));
     for names in [&["stream"][..], &["max_tokens"], &["seed", "seed"]] {
         let mut chat = question();
-        chat.extra = names.iter().map(|name| (name.to_string(), Value::Number(1.0))).collect();
+        chat.extra = names.iter().map(|name| (name.to_string(), Value::Number(1.0.into()))).collect();
         assert!(matches!(chat.to_json(false), Err(Error::BadRequest(_))), "{names:?}");
     }
     for base in ["", "api.example.com/v1", "ftp://api.example.com", "https://api.example.com/v1?a=b", "https://api.example.com/v1#a"] {

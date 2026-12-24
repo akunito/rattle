@@ -3,15 +3,11 @@ include!("../examples/counter.rs");
 
 impl ui_web::hydration::Hydrate for Counter {
     fn save(value: &u32) -> json::Value {
-        json::Value::Number(*value as f64)
+        json::Wire::to_value(value)
     }
 
     fn restore(data: &json::Value) -> Option<u32> {
-        let json::Value::Number(n) = data else {
-            return None;
-        };
-        let count = *n as u32;
-        (count as f64 == *n).then_some(count)
+        json::Wire::from_value(data).ok()
     }
 }
 

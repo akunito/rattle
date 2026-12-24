@@ -1,7 +1,7 @@
 // One app, compiled twice. The server works a price out by a rule that no
 // client may have, and the page carries only the price: the browser's Wasm
 // holds neither the rule nor its strings (stack/ui-web/test.py looks).
-use json::Value;
+use json::{Value, Wire};
 use ui::element::{Element, Node};
 use ui_state::runtime::{App, Outbox};
 use ui_web::hydration::{self, Hydrate};
@@ -54,16 +54,11 @@ impl App for Shop {
 
 impl Hydrate for Shop {
     fn save(state: &State) -> Value {
-        state.price.map_or(Value::Null, |cents| Value::Number(cents.into()))
+        state.price.to_value()
     }
 
     fn restore(data: &Value) -> Option<State> {
-        let price = match data {
-            Value::Null => None,
-            Value::Number(cents) => Some(*cents as u32),
-            _ => return None,
-        };
-        Some(State { price, count: 0 })
+        Some(State { price: Option::from_value(data).ok()?, count: 0 })
     }
 }
 

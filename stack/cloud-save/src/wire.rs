@@ -7,7 +7,7 @@
 use crate::{Error, Id, Info};
 use crypto::sha256;
 use http::sfv::{self, BareItem, Item, Member};
-use json::Value;
+use json::{Value, Wire};
 
 /// The versions that the device had seen, separated by commas; empty when it had
 /// seen none. A page of another site can't send it without asking first, so it
@@ -49,10 +49,9 @@ fn object(entries: Vec<(&str, Value)>) -> Value {
     Value::Object(entries.into_iter().map(|(key, value)| (key.to_string(), value)).collect())
 }
 
-/// A whole number that a JSON number holds exactly.
+/// A whole number that every JSON reader holds exactly.
 pub fn whole(value: Option<&Value>) -> Option<u64> {
-    let number = value?.as_f64()?;
-    ((0.0..=9_007_199_254_740_991.0).contains(&number) && number.fract() == 0.0).then_some(number as u64)
+    u64::from_value(value?).ok().filter(|&number| number <= json::EXACT)
 }
 
 pub fn array(value: Option<&Value>) -> Option<&[Value]> {
@@ -63,7 +62,7 @@ pub fn array(value: Option<&Value>) -> Option<&[Value]> {
 }
 
 pub fn info(info: &Info) -> Vec<(&'static str, Value)> {
-    vec![("id", text(info.id.as_str())), ("size", Value::Number(info.size as f64)), ("saved", Value::Number(info.saved as f64))]
+    vec![("id", text(info.id.as_str())), ("size", Value::Number(info.size.into())), ("saved", Value::Number(info.saved.into()))]
 }
 
 pub fn read_info(value: &Value) -> Option<Info> {
@@ -93,7 +92,7 @@ pub fn write_error(error: &Error) -> (u16, String) {
     };
     let mut entries = vec![("error", text(code))];
     if let Some(max) = max {
-        entries.push(("max", Value::Number(max as f64)));
+        entries.push(("max", Value::Number(max.into())));
     }
     (status, json::encode(&object(entries)))
 }

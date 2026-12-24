@@ -23,7 +23,7 @@ fn arbitrary(rng: &mut Rng, depth: u32) -> Value {
         1 => Value::Bool(rng.below(2) == 1),
         2 => {
             let numbers = [0.0, -0.0, 1.5, -2.0, 1e300, 5e-324, 0.1, 123456789.0, f64::MAX, -1e-7];
-            Value::Number(numbers[rng.below(numbers.len() as u64) as usize] * if rng.below(2) == 0 { 1.0 } else { 0.5 })
+            Value::Number((numbers[rng.below(numbers.len() as u64) as usize] * if rng.below(2) == 0 { 1.0 } else { 0.5 }).into())
         }
         3 => Value::String(text(rng)),
         4 => Value::Array((0..rng.below(4)).map(|_| arbitrary(rng, depth - 1)).collect()),
@@ -56,14 +56,14 @@ fn escapes_and_whitespace_are_read() {
     assert_eq!(
         value,
         Value::Object(vec![
-            ("a".into(), Value::Array(vec![Value::Number(1.0), Value::Number(-50.0), Value::Bool(true), Value::Null])),
+            ("a".into(), Value::Array(vec![Value::Number(1.0.into()), Value::Number((-50.0).into()), Value::Bool(true), Value::Null])),
             ("bé😀/".into(), Value::String("x\ty".into())),
         ])
     );
     assert_eq!(value.get("a").and_then(|a| if let Value::Array(v) = a { v[1].as_f64() } else { None }), Some(-50.0));
     assert_eq!(encode(&Value::String("\u{1}\"".into())), "\"\\u0001\\\"\"");
     // A number with no JSON form is written as null, as JSON.stringify does.
-    assert_eq!(encode(&Value::Array(vec![Value::Number(f64::INFINITY), Value::Number(f64::NAN)])), "[null,null]");
+    assert_eq!(encode(&Value::Array(vec![Value::Number(f64::INFINITY.into()), Value::Number(f64::NAN.into())])), "[null,null]");
 }
 
 #[test]

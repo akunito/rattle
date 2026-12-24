@@ -18,7 +18,7 @@
 //!   app, whose owner could then sign in here as that person.
 
 use crate::id_token::{Issuer, MAX_SUBJECT};
-use json::Value;
+use json::{Value, Wire};
 
 /// The longest profile answer read, in bytes.
 pub const MAX_PROFILE: usize = 256 * 1024;
@@ -87,11 +87,8 @@ impl Profile {
             Value::String(id) if !id.is_empty() && id.len() <= MAX_SUBJECT && id.bytes().all(|b| b.is_ascii_graphic()) => {
                 Some(id.clone())
             }
-            // Above 2^53 - 1 two ids could read as one.
-            Value::Number(n) if *n >= 1.0 && *n <= crate::id_token::MAX_TIME as f64 && n.fract() == 0.0 => {
-                Some((*n as u64).to_string())
-            }
-            _ => None,
+            // Never a rounded one: two ids could read as one.
+            id => u64::from_value(id).ok().filter(|&id| id > 0).map(|id| id.to_string()),
         }
     }
 }

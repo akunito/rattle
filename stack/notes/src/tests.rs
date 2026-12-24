@@ -173,8 +173,8 @@ impl Site {
         let value = json::decode(&reply.body).unwrap();
         let json::Value::Object(entries) = value else { panic!("{}", reply.body) };
         match entries.iter().find(|(k, _)| k == "id") {
-            Some((_, json::Value::Number(id))) => *id as i64,
-            _ => panic!("{}", reply.body),
+            Some((_, id)) => json::Wire::from_value(id).unwrap(),
+            None => panic!("{}", reply.body),
         }
     }
 
