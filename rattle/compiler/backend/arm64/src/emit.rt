@@ -79,6 +79,18 @@ pub fn is_word_type(types: &mut Types<'_>, c: Concrete) -> bool {
     }
 }
 
+/// How deep fresh memory for `WithStorage` reaches, below what is in use to `depth`.
+fn storage_depth(depth: u64, size: u64, align: u64) -> u64 {
+    let next = align_up(depth.wrapping_add(size.max(8)), align.max(8).min(16));
+    // An address in it can then be rounded up to the alignment.
+    if align > 16 { next.wrapping_add(align) } else { next }
+}
+
+/// How deep a constant argument reaches that is passed by its address, below what is in use to `depth`.
+fn constant_depth(depth: u64, size: u64) -> u64 {
+    align_up(depth.wrapping_add(size.max(8)), 16)
+}
+
 /// Measure peak `WithStorage` stack usage and maximum outgoing call stack args in a MIR body.
 #[partial]
 fn measure_body(
@@ -92,16 +104,11 @@ fn measure_body(
     for stmt in body.clone() {
         match stmt {
             Statement::WithStorage(_, ty, inner) => {
-                let (sz, al) = match env.resolve(ty).ok().and_then(|c| types.layout(c).ok()) {
-                    Some(l) => (l.size(), l.align().max(8)),
+                let (size, align) = match env.resolve(ty).ok().and_then(|c| types.layout(c).ok()) {
+                    Some(l) => (l.size(), l.align()),
                     None => (8, 8),
                 };
-                let next_depth = align_up(cur_depth.wrapping_add(sz.max(8)), al.min(16));
-                let next_depth = if al > 16 {
-                    next_depth.wrapping_add(al)
-                } else {
-                    next_depth
-                };
+                let next_depth = storage_depth(cur_depth, size, align);
                 if next_depth > *max_depth {
                     *max_depth = next_depth;
                 }
@@ -116,18 +123,17 @@ fn measure_body(
                     }
                 }
                 // Reserve room for any non-word constant arguments passed by address
-                let mut const_room: u64 = 0;
+                let mut need = cur_depth;
                 for arg in args.clone() {
                     if let Operand::Constant(ty, _) | Operand::WideConstant(ty, _) = arg {
                         if let Ok(c) = env.resolve(ty) {
                             if !is_word_type(types, c) {
-                                let sz = types.layout(c).map(|l| l.size()).unwrap_or(16);
-                                const_room = const_room.wrapping_add(align_up(sz.max(8), 16));
+                                let size = types.layout(c).map(|l| l.size()).unwrap_or(16);
+                                need = constant_depth(need, size);
                             }
                         }
                     }
                 }
-                let need = cur_depth.wrapping_add(const_room);
                 if need > *max_depth {
                     *max_depth = need;
                 }
@@ -2227,7 +2233,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                 let ty = self.operand_ty(op)?;
                 if !is_word_type(self.types, ty) {
                     let sz = self.size_of(ty)?;
-                    tmp_depth = align_up(tmp_depth.wrapping_add(sz.max(8)), 16);
+                    tmp_depth = constant_depth(tmp_depth, sz);
                     self.write_operand_to(op, FP, neg_off(tmp_depth))?;
                     slot = Some(tmp_depth);
                 }
@@ -2297,17 +2303,14 @@ impl<'a, 'b> FnCtx<'a, 'b> {
     fn emit_storage(&mut self, ptr_local: Local, ty: Ty, cur_depth: u64) -> Result<u64, Stop> {
         let c = self.resolve_ty(ty)?;
         let layout = self.layout(c)?;
-        let (sz, al) = (layout.size(), layout.align().max(8));
-        let mut next_depth = align_up(cur_depth.wrapping_add(sz.max(8)), al.min(16));
+        let al = layout.align();
+        let next_depth = storage_depth(cur_depth, layout.size(), al);
+        self.b.sub_const(X9, FP, next_depth);
         if al > 16 {
-            next_depth = next_depth.wrapping_add(al);
-            self.b.sub_const(X9, FP, next_depth);
             self.b.load_imm(X10, al.wrapping_sub(1));
             self.b.emit(add_reg(X9, X9, X10));
             self.b.load_imm(X10, !al.wrapping_sub(1));
             self.b.emit(and_reg(X9, X9, X10));
-        } else {
-            self.b.sub_const(X9, FP, next_depth);
         }
         self.store_word(ptr_local, X9);
         Ok(next_depth)
@@ -2614,12 +2617,7 @@ fn generate(
     let mut max_call_extra: u64 = 0;
     measure_body(types, &env, &func.body, cursor, &mut max_depth, &mut max_call_extra);
 
-    let frame_total = align_up(
-        max_depth
-            .wrapping_add(max_call_extra.wrapping_mul(8))
-            .wrapping_add(64),
-        16,
-    );
+    let frame_total = align_up(max_depth.wrapping_add(max_call_extra.wrapping_mul(8)), 16);
 
     let mut ctx = FnCtx {
         types,

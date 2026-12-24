@@ -26,6 +26,9 @@ PROGRAMS = {
     SHARED / 'dialect/panics/add.rt': PANIC,
     # Polls a future that has finished.
     SHARED / 'dialect/polls/src/main.rs': PANIC,
+    # Recurses deeply in a thread, on a stack of the usual size and on one that it asks for.
+    SHARED / 'config/in_thread.rt': 0,
+    SHARED / 'config/own_sizes.rt': 0,
 }
 
 # An unproved build's `as` keeps the low bits, as in Rust, through these items of `core` (#943). The minimal
