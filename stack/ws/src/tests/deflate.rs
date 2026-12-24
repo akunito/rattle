@@ -701,7 +701,7 @@ fn a_final_block_followed_by_a_zero_octet_is_the_rfcs_hello() {
     // RFC 7692 section 7.2.3.4: "Hello" as a block with BFINAL set.
     let payload = [0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00, 0x00];
     assert_eq!(deflate::decompress(&payload, 100), Ok(b"Hello".to_vec()));
-    assert_eq!(deflate::compress(b"Hello").last(), Some(&0x00));
+    assert_eq!(deflate::compress(b"Hello"), payload);
 }
 
 #[test]
@@ -765,4 +765,75 @@ fn a_connection_opens_when_the_server_adds_a_server_max_window_bits() {
     headers.push(("Sec-WebSocket-Extensions".to_string(), format!("{}; server_max_window_bits=12", deflate::VALUE)));
     assert_eq!(opening.check(101, &headers), Ok(None));
     assert!(opening.agreed_deflate(&headers));
+}
+
+#[test]
+fn rsv1_on_a_continuation_frame_is_refused() {
+    let mut bytes = client(0x40 | 0x1, b"abc"); // FIN clear, RSV1, text
+    bytes.extend(client(0x80 | 0x40, b"def")); // FIN, RSV1, continuation
+    assert_eq!(from_client_deflate(&bytes), Err(crate::close::Error::Protocol("RSV1 on a control or continuation frame")));
+}
+
+#[test]
+fn two_connections_that_agreed_talk_in_compressed_messages() {
+    use crate::connection::Connection;
+    let mut client = Connection::client_deflate(limits(), Box::new(|| [1, 2, 3, 4]));
+    let mut server = Connection::server_deflate(limits());
+    for word in ["Hello, Hello, Hello!", "and again, and again"] {
+        let frame = client.text(word, true).unwrap();
+        assert_eq!(frame[0], 0x80 | 0x40 | 0x1, "FIN, RSV1, text");
+        assert_eq!(server.receive(&frame), Ok((frame.len(), Some(text(word)))));
+        let frame = server.binary(word.as_bytes(), true).unwrap();
+        assert_eq!(frame[0], 0x80 | 0x40 | 0x2, "FIN, RSV1, binary");
+        assert_eq!(client.receive(&frame), Ok((frame.len(), Some(binary(word.as_bytes())))));
+    }
+}
+
+#[test]
+fn a_message_sent_in_fragments_ends_and_another_kind_may_follow() {
+    let mut encoder = Encoder::deflate();
+    assert_eq!(encoder.text("one ", false), Ok(vec![]));
+    let mut bytes = encoder.text("message", true).unwrap();
+    bytes.extend(encoder.binary(b"next", true).unwrap());
+    assert_eq!(from_server_deflate(&bytes), Ok(vec![text("one message"), binary(b"next")]));
+}
+
+#[test]
+fn only_an_opening_that_offered_the_extension_agrees_to_it() {
+    let headers = [("Sec-WebSocket-Extensions".to_string(), deflate::VALUE.to_string())];
+    assert!(Opening::with_deflate([9; 16], &[]).unwrap().agreed_deflate(&headers));
+    assert!(!Opening::new([9; 16], &[]).unwrap().agreed_deflate(&headers));
+}
+
+#[test]
+fn every_line_of_the_servers_answer_is_read() {
+    let offered = &[deflate::VALUE];
+    let other = Err("the server chose an extension we did not offer");
+    let broken = Err("the answer is not a list of extensions");
+    assert_eq!(deflate::check_client(offered, &["foo", deflate::VALUE]), other);
+    assert_eq!(deflate::check_client(offered, &[deflate::VALUE, "foo"]), other);
+    assert_eq!(deflate::check_client(offered, &[deflate::VALUE, "foo; bar=\"open"]), broken);
+    assert_eq!(deflate::check_client(&["foo"], &[deflate::VALUE]), other);
+    assert_eq!(deflate::check_client(&[], &[]), Err("the server did not choose the extension we offered"));
+}
+
+#[test]
+fn a_parameter_of_the_answer_has_the_value_that_was_offered() {
+    let with = |params: &str| format!("{}; {params}", deflate::VALUE);
+    let check = |offers: &[&str], answer: &str| {
+        let offers: Vec<String> = offers.iter().map(|offer| with(offer)).collect();
+        let offers: Vec<&str> = offers.iter().map(String::as_str).collect();
+        deflate::check_client(&offers, &[&with(answer)])
+    };
+    let other = Err("the server chose a parameter we did not offer");
+    assert_eq!(check(&["client_max_window_bits=10"], "client_max_window_bits=10"), Ok(()));
+    assert_eq!(check(&["client_max_window_bits=10"], "client_max_window_bits=12"), other);
+    assert_eq!(check(&["client_max_window_bits=10"], "client_max_window_bits"), other);
+    // A flag has no value, also when the offer gave it one.
+    let odd = &["permessage-deflate; server_no_context_takeover=1; client_no_context_takeover"];
+    assert_eq!(deflate::check_client(odd, odd), Err("the server did not agree to server_no_context_takeover"));
+    // Of two offers with a window, the smaller one holds.
+    let two = &["server_max_window_bits=10", "server_max_window_bits=12"];
+    assert_eq!(check(two, "server_max_window_bits=10"), Ok(()));
+    assert_eq!(check(two, "server_max_window_bits=11"), Err("the server chose a larger window than we offered"));
 }

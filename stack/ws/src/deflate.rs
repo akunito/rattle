@@ -35,6 +35,7 @@
 //! frames (`decode`, `encode`). Those call into this module for the
 //! extension's part.
 
+use crate::handshake::{split_outside_quotes, trim};
 use compress::{deflate, inflate};
 
 /// The extension token (RFC 7692 section 7.1).
@@ -61,34 +62,6 @@ impl<'a> Extension<'a> {
     fn has_flag(&self, name: &str) -> bool {
         self.params.iter().any(|(n, v)| n.eq_ignore_ascii_case(name) && v.is_none())
     }
-}
-
-/// Splits `s` at each `delimiter` that is not inside a quoted string.
-/// Returns `None` if a quote is left open.
-fn split_outside_quotes(s: &str, delimiter: u8) -> Option<Vec<&str>> {
-    let (mut parts, mut start, mut quoted, mut escaped) = (Vec::new(), 0, false, false);
-    for (i, b) in s.bytes().enumerate() {
-        match (quoted, escaped, b) {
-            (true, true, _) => escaped = false,
-            (true, false, b'\\') => escaped = true,
-            (true, false, b'"') => quoted = false,
-            (false, _, b'"') => quoted = true,
-            (false, _, b) if b == delimiter => {
-                parts.push(&s[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    if quoted {
-        return None;
-    }
-    parts.push(&s[start..]);
-    Some(parts)
-}
-
-fn trim(s: &str) -> &str {
-    s.trim_matches(|c| c == ' ' || c == '\t')
 }
 
 /// Strips the surrounding double quotes of a quoted-string. The `\` escapes

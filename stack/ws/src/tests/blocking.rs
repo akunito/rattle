@@ -93,3 +93,61 @@ fn close_waits_for_the_peers_close_and_drops_what_comes_before_it() {
     let mut socket = server_over(Vec::new(), 0);
     assert_eq!(socket.close(CloseCode::NORMAL, "").unwrap_err().kind(), ErrorKind::UnexpectedEof);
 }
+
+/// A stream that is interrupted, runs out of time, writes one byte at a
+/// time, and shows what was written only once it is flushed.
+struct Fussy {
+    reads: Vec<Result<Vec<u8>, ErrorKind>>,
+    waiting: Vec<u8>,
+    sent: Vec<u8>,
+}
+
+impl Read for Fussy {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.reads.is_empty() {
+            return Ok(0);
+        }
+        let bytes = self.reads.remove(0)?;
+        buf[..bytes.len()].copy_from_slice(&bytes);
+        Ok(bytes.len())
+    }
+}
+
+impl Write for Fussy {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.waiting.extend(buf.first());
+        Ok(buf.len().min(1))
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.sent.append(&mut self.waiting);
+        Ok(())
+    }
+}
+
+fn fussy(reads: Vec<Result<Vec<u8>, ErrorKind>>) -> Socket<Fussy> {
+    let stream = Fussy { reads, waiting: Vec::new(), sent: Vec::new() };
+    Socket::new(stream, Connection::server(Limits::new(1 << 20)), Vec::new())
+}
+
+#[test]
+fn an_interrupted_read_is_tried_again() {
+    let mut socket = fussy(vec![Err(ErrorKind::Interrupted), Ok(client(TEXT, b"hi"))]);
+    assert_eq!(socket.recv().map_err(|e| e.kind()), Ok(Some(Message::Text("hi".into()))));
+}
+
+#[test]
+fn a_frame_is_written_whole_and_flushed() {
+    let mut socket = fussy(Vec::new());
+    socket.send_text("hello").unwrap();
+    assert_eq!(socket.get_ref().sent, unmasked(TEXT, b"hello"));
+}
+
+#[test]
+fn a_close_that_ran_out_of_time_can_be_waited_for_again() {
+    let mut socket = fussy(vec![Err(ErrorKind::TimedOut), Ok(client(CLOSE, b"\x03\xE8"))]);
+    assert_eq!(socket.close(CloseCode::NORMAL, "").map_err(|e| e.kind()), Err(ErrorKind::TimedOut));
+    assert_eq!(socket.state(), State::CloseSent);
+    assert_eq!(socket.close(CloseCode::NORMAL, "").map_err(|e| e.kind()), Ok(()));
+    assert_eq!(socket.state(), State::Closed);
+    assert_eq!(socket.get_ref().sent, unmasked(CLOSE, b"\x03\xE8"), "one close frame");
+}

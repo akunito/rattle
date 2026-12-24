@@ -271,7 +271,7 @@ fn extensions_are_checked_for_their_grammar_and_never_accepted() {
     }
     let split = with(&["Sec-WebSocket-Extensions: a", "Sec-WebSocket-Extensions: b; c=d"]);
     assert!(accept(&split, &[]).is_ok());
-    for bad in ["", ",", ";x", "foo;", "foo;;bar", "foo; =x", "foo; bar=\"open", "foo; bar=\"a\"b\"", "foo bar", "foo; b ar", "foo; bar=\"a\\\""] {
+    for bad in ["", ",", ";x", "foo;", "foo;;bar", "foo; =x", "foo; bar=\"open", "foo; bar=\"a\"b\"", "foo; bar=\"a\"b", "foo bar", "foo; b ar", "foo; bar=\"a\\\""] {
         assert!(malformed(&with(&[&format!("Sec-WebSocket-Extensions: {bad}")])), "{bad:?}");
     }
     assert!(malformed(&with(&["Sec-WebSocket-Extensions: a", "Sec-WebSocket-Extensions: ;"])));
@@ -413,4 +413,13 @@ fn nothing_a_client_caller_gives_can_split_the_request_or_replace_a_field() {
     let text = String::from_utf8(opening.request("h", "/", &[("Cookie", "a=1")]).unwrap()).unwrap();
     assert!(!text.contains("Sec-WebSocket-Protocol"), "no protocol line when none is offered");
     assert_eq!(text.matches("\r\n").count(), 8, "{text}");
+}
+
+#[test]
+fn a_client_sends_no_control_byte_but_a_tab_in_a_value() {
+    let opening = crate::handshake::Opening::new([0; 16], &[]).unwrap();
+    for bad in ["a\0b", "a\x1bb", "a\rb", "a\nb", "a\x7fb"] {
+        assert_eq!(opening.request("h", "/", &[("Cookie", bad)]), Err("a header value with a control byte"), "{bad:?}");
+    }
+    assert!(opening.request("h", "/", &[("Cookie", "a\tb")]).is_ok());
 }

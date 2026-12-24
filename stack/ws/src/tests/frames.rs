@@ -393,7 +393,7 @@ fn after_a_close_frame_or_an_error_no_bytes_are_taken() {
     assert_eq!(used, 8);
     assert!(matches!(event, Some(Event::Close(Some(_)))));
     assert_eq!(decoder.feed(&[]), Ok((0, None)));
-    let after = decoder.feed(&client(TEXT, b"x"));
+    let after = decoder.feed(&client(TEXT, b"x")[..1]);
     assert!(matches!(after, Err(Error::Protocol(_))));
     // An error is repeated, and a good frame after it is not read.
     assert_eq!(decoder.feed(&client(TEXT, b"x")), after);
@@ -436,4 +436,38 @@ fn random_bytes_in_random_splits_read_the_same_and_stay_within_limits() {
         chunks.push(&stream[at..]);
         assert_eq!(read(Role::Server, limits, &chunks), whole, "round {round}");
     }
+}
+
+#[test]
+fn a_limit_for_messages_is_also_the_limit_of_each_frame() {
+    assert_eq!(Limits::new(7), Limits { max_frame: 7, max_message: 7 });
+}
+
+#[test]
+fn the_payload_of_a_control_frame_counts_as_held() {
+    let mut decoder = Decoder::new(Role::Server, Limits::new(1000));
+    decoder.feed(&client(TEXT_MORE, b"abc")).unwrap();
+    let ping = client(PING, b"hello");
+    assert_eq!(decoder.feed(&ping[..ping.len() - 1]), Ok((ping.len() - 1, None)));
+    assert_eq!(decoder.buffered(), 3 + 4);
+}
+
+#[test]
+fn nothing_is_read_after_a_fault_inside_a_payload() {
+    let mut decoder = Decoder::new(Role::Server, Limits::new(1000));
+    let first = decoder.feed(&client(TEXT, b"\xFF"));
+    assert!(matches!(first, Err(Error::BadUtf8(_))));
+    assert_eq!(decoder.feed(&client(PING, b"")), first);
+}
+
+#[test]
+fn a_length_with_its_top_bit_set_is_a_fault_of_the_protocol_from_a_server_too() {
+    let (events, error) = read(Role::Client, Limits::new(1000), &[&[0x82, 127, 0x80, 0, 0, 0, 0, 1, 0, 0]]);
+    assert_eq!((events, error), (vec![], Some(Error::Protocol("a length with its top bit set"))));
+}
+
+#[test]
+fn a_text_that_stops_inside_a_character_is_told_from_one_with_a_bad_byte() {
+    assert_eq!(from_client(&client(TEXT, b"ab\xE2\x82")).1, Some(Error::BadUtf8("a text message ends inside a character")));
+    assert_eq!(from_client(&client(TEXT, b"ab\xFF")).1, Some(Error::BadUtf8("invalid UTF-8 in a text message")));
 }

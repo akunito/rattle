@@ -402,7 +402,7 @@ fn single<'a>(headers: &'a [(String, String)], name: &'a str) -> Result<Option<&
     Ok(first)
 }
 
-fn trim(s: &str) -> &str {
+pub(crate) fn trim(s: &str) -> &str {
     s.trim_matches(|c| c == ' ' || c == '\t')
 }
 
@@ -443,7 +443,7 @@ fn is_extension_list(line: &str) -> bool {
 
 /// `s` cut at each `delimiter` that is not inside a quoted string; `None` if
 /// a quote is left open.
-fn split_outside_quotes(s: &str, delimiter: u8) -> Option<Vec<&str>> {
+pub(crate) fn split_outside_quotes(s: &str, delimiter: u8) -> Option<Vec<&str>> {
     let (mut parts, mut start, mut quoted, mut escaped) = (Vec::new(), 0, false, false);
     for (i, b) in s.bytes().enumerate() {
         match (quoted, escaped, b) {

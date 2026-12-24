@@ -323,7 +323,9 @@ fn wait_gets_a_message_published_while_it_waits() {
         thread::sleep(std::time::Duration::from_millis(50));
         publisher.publish("chat", text("late")).unwrap();
     });
+    let start = std::time::Instant::now();
     assert_eq!(sub.wait(std::time::Duration::from_secs(10)), Some(text("late")));
+    assert!(start.elapsed() < std::time::Duration::from_secs(5), "it is woken, and does not sit out its time");
     thread.join().unwrap();
 }
 
@@ -464,4 +466,11 @@ fn a_handle_dropped_between_two_publishes_is_not_sent_the_second() {
     hub.publish("room", text("two")).unwrap();
     assert_eq!(keep.queued(), 2);
     assert_eq!(hub.subscribers_in("room"), 1);
+}
+
+#[test]
+fn the_rooms_of_a_hub_are_listed_in_order() {
+    let hub = roomy_hub();
+    let _subs: Vec<Subscriber> = ["b", "c", "a"].iter().map(|room| hub.join(room).unwrap()).collect();
+    assert_eq!(hub.rooms(), ["a", "b", "c"]);
 }
