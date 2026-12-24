@@ -201,16 +201,20 @@ fn add_attributes(text: &str, from: usize, to: usize, list: &mut Vec<Placed>) ->
     }
 }
 
-/// It is `None` for a plain comment, such as one that starts with `////` or `/***`.
+/// The attribute prefix, or `None` for a plain comment. The `.rs` reader uses the same distinction.
+pub(crate) fn doc_prefix(comment: &str) -> Option<&'static str> {
+    match comment.get(..3)? {
+        "//!" | "/*!" => Some("#!"),
+        "///" if !comment.starts_with("////") => Some("#"),
+        "/**" if !comment.starts_with("/***") && !comment.starts_with("/**/") => Some("#"),
+        _ => None,
+    }
+}
+
 fn attribute_for(comment: &str) -> Option<String> {
-    let (opener, rest) = (comment.get(..3)?, comment.get(3..)?);
-    let pound = match opener {
-        "//!" | "/*!" => "#!",
-        "///" if !rest.starts_with("/") => "#",
-        "/**" if !rest.starts_with("*") => "#",
-        _ => return None,
-    };
-    let inside = if opener.starts_with("//") {
+    let pound = doc_prefix(comment)?;
+    let rest = comment.get(3..)?;
+    let inside = if comment.starts_with("//") {
         rest.strip_suffix("\r").unwrap_or(rest)
     } else {
         rest.strip_suffix("*/")?

@@ -81,6 +81,13 @@ impl<'a> RefPath<'a> {
     }
 
     #[inline]
+    pub fn is_empty(self) -> bool
+        ensures { result ≡ eqb (length self.bytes.now) 0 }
+    {
+        self.bytes.is_empty()
+    }
+
+    #[inline]
     pub fn as_os_str(self) -> RefOsStr<'a>
         ensures { result.bytes.now ≡ self.bytes.now }
     {

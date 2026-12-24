@@ -21,7 +21,7 @@ mkdir -p build/stage1
 export ANTT_CACHE_DIR=$PWD/build/stage1/antt-cache
 
 echo "Stage 0"
-build_antt --config profile.release.lto=false --config profile.release.codegen-units=16
+build_antt antt --config profile.release.lto=false --config profile.release.codegen-units=16
 generate_sources
 bootstrap/mounts/generate.sh
 

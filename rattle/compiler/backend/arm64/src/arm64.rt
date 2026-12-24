@@ -314,18 +314,6 @@ pub fn rorv(rd: u32, rn: u32, rm: u32) -> u32 {
     0x9AC0_2C00 | rd_rn_rm(rd, rn, rm)
 }
 
-pub fn lslv32(rd: u32, rn: u32, rm: u32) -> u32 {
-    0x1AC0_2000 | rd_rn_rm(rd, rn, rm)
-}
-
-pub fn lsrv32(rd: u32, rn: u32, rm: u32) -> u32 {
-    0x1AC0_2400 | rd_rn_rm(rd, rn, rm)
-}
-
-pub fn asrv32(rd: u32, rn: u32, rm: u32) -> u32 {
-    0x1AC0_2800 | rd_rn_rm(rd, rn, rm)
-}
-
 pub fn rorv32(rd: u32, rn: u32, rm: u32) -> u32 {
     0x1AC0_2C00 | rd_rn_rm(rd, rn, rm)
 }
@@ -505,14 +493,12 @@ pub fn svc(imm16: u32) -> u32 {
     0xD400_0001 | ((imm16 & 0xFFFF) << 5)
 }
 
-/// The undefined instruction: SIGILL, as x86's `ud2` gives.
-pub fn udf(imm16: u32) -> u32 {
-    imm16 & 0xFFFF
-}
-
 pub fn brk(imm16: u32) -> u32 {
     0xD420_0000 | ((imm16 & 0xFFFF) << 5)
 }
+
+/// An instruction that no processor has: `udf #0`.
+pub const UDF: u32 = 0;
 
 // ---- Atomics (ARMv8.0-A LL/SC and ARMv8.1 LSE)
 

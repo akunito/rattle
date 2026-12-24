@@ -539,7 +539,7 @@ LANDING = "devloop --landing (Linux x86-64)"
 def untested(files, checks):
     """True when a change to antt code lacks a passed landing gate.
 
-    ci-ok only builds antt on macOS; the tests run in the landing gate, which
+    ci-ok only builds antt and checks std; the tests run in the landing gate, which
     is advisory (#5). So the bot merges antt code only after that gate passed.
     """
     code = any(f["path"].startswith("antt/") and not f["path"].startswith("antt/docs/")

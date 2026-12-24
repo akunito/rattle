@@ -11,13 +11,13 @@
 
 use crate::arm64::*;
 use crate::buf::*;
-use crate::runtime::{emit_stack_size, rt_key};
+use crate::runtime;
 
 /// Return the 7 fixed base libc GOT imports for dynamic-PIE ARM64 Linux executables.
 ///
 /// - glibc / musl boot via `__libc_start_main`
 /// - Android Bionic (`/system/bin/linker64`) boots via `__libc_init`
-pub fn linux_base_imports(is_bionic: bool) -> [&'static str; 7] {
+pub fn base_imports(is_bionic: bool) -> [&'static str; 7] {
     [
         if is_bionic { "__libc_init" } else { "__libc_start_main" },
         "exit",
@@ -29,18 +29,7 @@ pub fn linux_base_imports(is_bionic: bool) -> [&'static str; 7] {
     ]
 }
 
-/// Fixed `libc.so.6` GOT slots used ONLY when emitting a dynamic-PIE ARM64 Linux executable.
-///
-/// Static-PIE executables emit zero dynamic imports and never reference these slots.
-pub const LINUX_BASE_IMPORTS: [&str; 7] = [
-    "__libc_start_main",
-    "exit",
-    "pthread_create",
-    "pthread_detach",
-    "pthread_attr_init",
-    "pthread_attr_setstacksize",
-    "pthread_attr_destroy",
-];
+// Where these imports are in the list.
 pub const LINUX_IMP_LIBC_START_MAIN: u32 = 0;
 pub const LINUX_IMP_EXIT: u32 = 1;
 pub const LINUX_IMP_PTHREAD_CREATE: u32 = 2;
@@ -119,6 +108,7 @@ const SYS_CLOCK_NANOSLEEP: u32 = 115;
 const SYS_SCHED_GETAFFINITY: u32 = 123;
 const SYS_SCHED_YIELD: u32 = 124;
 const SYS_KILL: u32 = 129;
+const SYS_RT_SIGACTION: u32 = 134;
 const SYS_RT_SIGPROCMASK: u32 = 135;
 const SYS_UNAME: u32 = 160;
 const SYS_UMASK: u32 = 166;
@@ -354,15 +344,8 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(mov_reg(X20, X1)); // arg
     b.emit(mov_reg(X21, X2)); // requested stack_size
 
-    emit_stack_size(&mut b, X21, fail_early);
-    // Rounded up to 64 KiB + 64 KiB guard page.
-
-    b.load_imm(X9, GUARD_BYTES.wrapping_sub(1));
-    b.emit(add_reg(X21, X21, X9));
-    b.load_imm(X9, !(GUARD_BYTES.wrapping_sub(1)));
-    b.emit(and_reg(X21, X21, X9));
-    b.load_imm(X9, GUARD_BYTES);
-    b.emit(add_reg(X22, X21, X9)); // X22 = total_size (usable + 64 KiB guard)
+    runtime::emit_stack_size(&mut b, X21, fail_early);
+    b.emit(mov_reg(X22, X21)); // X22 = total_size, whose lowest 64 KiB are the guard
 
     // mmap stack
     b.emit(movz(X0, 0, 0));
@@ -464,8 +447,8 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(add_imm(SP, SP, 64));
     b.emit(movz(FP, 0, 0));
     b.emit(movz(LR, 0, 0));
-    // LIMIT_REG = stack_base + 192 KiB (64 KiB guard + 128 KiB stack overflow check margin)
-    b.load_imm(X9, 0x3_0000);
+    // LIMIT_REG = stack_base + STACK_MARGIN, which has the guard
+    b.load_imm(X9, runtime::STACK_MARGIN);
     b.emit(add_reg(LIMIT_REG, X22, X9));
 
     // Invoke *(entry_desc - 8)(arg)
@@ -744,13 +727,14 @@ fn lookup_direct_syscall(name: &str) -> Option<u32> {
     }
 }
 
-pub fn emit_syscall(name: &str) -> CodeBuf {
+/// Gives the reason if a program must not have the call.
+pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
     let mut b = CodeBuf::new();
 
     if let Some(nr) = lookup_direct_syscall(name) {
         emit_svc(&mut b, nr);
         b.emit(RET);
-        return b;
+        return Ok(b);
     }
 
     match name {
@@ -1074,71 +1058,14 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             emit_svc(&mut b, SYS_WAIT4);
             b.emit(RET);
         }
-        _ => {
-            b.emit(movn(X0, 37, 0)); // -38 (-ENOSYS)
-            b.emit(RET);
-        }
+        _ => return Err("the compiler can't translate it for Linux on ARM64 yet"),
     }
 
     b.resolve_labels();
-    b
+    Ok(b)
 }
 
 // ---- Linux ELF static-PIE `_start` entrypoint
-
-fn emit_count_list(b: &mut CodeBuf) {
-    let empty = b.new_label();
-    let str_loop = b.new_label();
-    let byte_loop = b.new_label();
-    let byte_done = b.new_label();
-
-    b.cbz(X9, empty);
-    b.bind(str_loop);
-    b.emit(ldr_uoff(Width::B64, X10, X9, 0));
-    b.cbz(X10, empty);
-    b.bind(byte_loop);
-    b.emit(ldr_uoff(Width::B8, X11, X10, 0));
-    b.cbz(X11, byte_done);
-    b.emit(add_imm(X10, X10, 1));
-    b.emit(add_imm(X22, X22, 1));
-    b.b(byte_loop);
-    b.bind(byte_done);
-    b.emit(add_imm(X22, X22, 1));
-    b.emit(add_imm(X9, X9, 8));
-    b.emit(add_imm(X21, X21, 8));
-    b.b(str_loop);
-    b.bind(empty);
-    b.emit(add_imm(X21, X21, 8));
-}
-
-fn emit_copy_list(b: &mut CodeBuf) {
-    let empty = b.new_label();
-    let str_loop = b.new_label();
-    let byte_loop = b.new_label();
-    let byte_done = b.new_label();
-
-    b.cbz(X9, empty);
-    b.bind(str_loop);
-    b.emit(ldr_uoff(Width::B64, X10, X9, 0));
-    b.cbz(X10, empty);
-    b.emit(str_uoff(Width::B64, X24, X23, 0));
-    b.emit(add_imm(X23, X23, 8));
-    b.bind(byte_loop);
-    b.emit(ldr_uoff(Width::B8, X11, X10, 0));
-    b.cbz(X11, byte_done);
-    b.emit(str_uoff(Width::B8, X11, X24, 0));
-    b.emit(add_imm(X10, X10, 1));
-    b.emit(add_imm(X24, X24, 1));
-    b.b(byte_loop);
-    b.bind(byte_done);
-    b.emit(str_uoff(Width::B8, XZR, X24, 0));
-    b.emit(add_imm(X24, X24, 1));
-    b.emit(add_imm(X9, X9, 8));
-    b.b(str_loop);
-    b.bind(empty);
-    b.emit(str_uoff(Width::B64, XZR, X23, 0));
-    b.emit(add_imm(X23, X23, 8));
-}
 
 /// Copy `argv` (`X19`) and `envp` (`X20`) into anonymous `mmap` memory, populate `RT_BOUNDS`,
 /// and probe `prlimit64(RLIMIT_STACK)` to place `LIMIT_REG` safely below `ulimit -s`.
@@ -1151,15 +1078,7 @@ fn emit_init_bounds_and_limit(b: &mut CodeBuf) {
     let limit_ok = b.new_label();
 
     // Copy argv & envp into mmap'd buffer and store 6 bounds in RT_BOUNDS
-    b.emit(movz(X21, 0, 0));
-    b.emit(movz(X22, 0, 0));
-    b.emit(mov_reg(X9, X19));
-    emit_count_list(b);
-    b.emit(mov_reg(X9, X20));
-    emit_count_list(b);
-
-    b.emit(add_reg(X1, X21, X22));
-    b.emit(add_imm(X1, X1, 16));
+    runtime::emit_arguments_size(b);
     b.emit(movz(X0, 0, 0));
     b.emit(movz(X2, PROT_RW, 0));
     b.emit(movz(X3, MAP_PRIV_ANON, 0));
@@ -1170,19 +1089,7 @@ fn emit_init_bounds_and_limit(b: &mut CodeBuf) {
     b.emit(brk(2));
     b.bind(mmap_ok);
 
-    b.emit(mov_reg(X23, X0));
-    b.emit(add_reg(X24, X0, X21));
-    b.load_item_addr(X14, rt_key(RT_BOUNDS), 0);
-    b.emit(str_uoff(Width::B64, X24, X14, 0));
-    b.emit(str_uoff(Width::B64, X23, X14, 3));
-    b.emit(mov_reg(X9, X19));
-    emit_copy_list(b);
-    b.emit(str_uoff(Width::B64, X24, X14, 1));
-    b.emit(str_uoff(Width::B64, X23, X14, 4));
-    b.emit(mov_reg(X9, X20));
-    emit_copy_list(b);
-    b.emit(str_uoff(Width::B64, X24, X14, 2));
-    b.emit(str_uoff(Width::B64, X23, X14, 5));
+    runtime::emit_copy_arguments(b);
 
     // Query prlimit64(0, RLIMIT_STACK=3, NULL, &rlim) to set LIMIT_REG safely below ulimit -s
     b.emit(sub_imm(SP, SP, 16));
@@ -1226,15 +1133,25 @@ fn emit_init_bounds_and_limit(b: &mut CodeBuf) {
     b.bind(limit_ok);
 }
 
+/// Ignores `SIGPIPE`, so that writing to a pipe with no reader is an error, as on x86-64.
+fn emit_ignore_sigpipe(b: &mut CodeBuf) {
+    // The kernel's `sigaction`: the handler `SIG_IGN`, and no flags, restorer or mask.
+    b.emit(movz(X9, 1, 0));
+    b.emit(stp_pre(X9, XZR, SP, -4));
+    b.emit(stp_off(XZR, XZR, SP, 2));
+    b.emit(movz(X0, runtime::SIGPIPE, 0));
+    b.emit(mov_sp(X1, SP));
+    b.emit(movz(X2, 0, 0));
+    b.emit(movz(X3, 8, 0));
+    emit_svc(b, SYS_RT_SIGACTION);
+    b.emit(add_imm(SP, SP, 32));
+}
+
 pub fn emit_start(main_key: ItemKey) -> CodeBuf {
     let mut b = CodeBuf::new();
-    let reloc_loop = b.new_label();
-    let reloc_done = b.new_label();
 
     // 0. Compute PIE load base: BASE_REG = adr(0) - MARKER_START_OFF
-    b.emit(adr(BASE_REG, 0));
-    b.load_item_offset(X9, rt_key(MARKER_START_OFF), 0);
-    b.emit(sub_reg(BASE_REG, BASE_REG, X9));
+    runtime::emit_image_base(&mut b);
 
     // Read Linux ELF initial stack: argc = [SP], argv = SP + 8, envp = argv + (argc + 1) * 8
     b.emit(ldr_uoff(Width::B64, X9, SP, 0));
@@ -1244,22 +1161,11 @@ pub fn emit_start(main_key: ItemKey) -> CodeBuf {
     b.emit(add_reg(X20, X19, X10));
 
     // 1. Relocate all static pointers in [PointersStart .. PointersEnd)
-    b.load_item_addr(X9, rt_key(MARKER_POINTERS_START), 0);
-    b.load_item_addr(X10, rt_key(MARKER_POINTERS_END), 0);
-    b.bind(reloc_loop);
-    b.emit(cmp_reg(X9, X10));
-    b.b_cond(Cond::Eq, reloc_done);
-    b.emit(ldr_uoff(Width::B64, X11, X9, 0));
-    b.emit(ldr_uoff(Width::B64, X12, X9, 2));
-    b.emit(add_reg(X11, X11, BASE_REG));
-    b.emit(add_reg(X12, X12, BASE_REG));
-    b.emit(str_uoff(Width::B64, X12, X11, 0));
-    b.emit(add_imm(X9, X9, 24));
-    b.b(reloc_loop);
-    b.bind(reloc_done);
+    runtime::emit_relocations(&mut b);
 
     // 2-3. Copy argv/envp bounds and set stack limit
     emit_init_bounds_and_limit(&mut b);
+    emit_ignore_sigpipe(&mut b);
 
     // 4. Zero TLS_REG / FP, call `main`, and exit via SYS_exit_group(94)
     b.emit(movz(TLS_REG, 0, 0));
@@ -1284,9 +1190,7 @@ pub fn emit_start_dynamic(main_key: ItemKey, is_bionic: bool) -> CodeBuf {
 
     // ---- _start (word 0 == BASE_REG + MARKER_START_OFF)
     b.bind(start_label);
-    b.emit(adr(BASE_REG, 0));
-    b.load_item_offset(X9, rt_key(MARKER_START_OFF), 0);
-    b.emit(sub_reg(BASE_REG, BASE_REG, X9));
+    runtime::emit_image_base(&mut b);
 
     b.emit(movz(FP, 0, 0));
     b.emit(movz(LR, 0, 0));
@@ -1333,6 +1237,7 @@ pub fn emit_start_dynamic(main_key: ItemKey, is_bionic: bool) -> CodeBuf {
     b.emit(sub_reg(BASE_REG, BASE_REG, X9));
 
     emit_init_bounds_and_limit(&mut b);
+    emit_ignore_sigpipe(&mut b);
 
     b.emit(movz(TLS_REG, 0, 0));
     b.call_item(main_key);
@@ -1412,12 +1317,7 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     b.emit(sub_reg(X24, X23, X9));
 
     b.bind(skip_tls);
-    emit_stack_size(&mut b, X21, create_fail);
-    // Rounded up to 64 KiB.
-    b.load_imm(X9, GUARD_BYTES.wrapping_sub(1));
-    b.emit(add_reg(X21, X21, X9));
-    b.load_imm(X9, !(GUARD_BYTES.wrapping_sub(1)));
-    b.emit(and_reg(X21, X21, X9));
+    runtime::emit_stack_size(&mut b, X21, create_fail);
 
     // Fill launch block: [0]=entry_desc, [8]=arg, [16]=BASE_REG, [24]=tls_delta, [32]=tls_base, [40]=tls_size, [48]=stack_size
     b.emit(str_uoff(Width::B64, X19, X22, 0));
@@ -1506,8 +1406,8 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     b.emit(movz(X1, 4096, 0));
     emit_svc(&mut b, SYS_MUNMAP);
 
-    // Compute LIMIT_REG = SP - (stack_size - 256 KiB), clamped at 0
-    b.load_imm(X10, 0x4_0000);
+    // Compute LIMIT_REG = SP - (stack_size - STACK_MARGIN), clamped at 0
+    b.load_imm(X10, runtime::STACK_MARGIN);
     b.emit(sub_reg(X9, X23, X10));
     b.emit(mov_sp(X10, SP));
     b.emit(movz(LIMIT_REG, 0, 0));

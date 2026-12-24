@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Automated correctness, error-recovery, and non-regression suite for ARM64 `--incremental`.
 
-Verifies across 8 consecutive rounds in a single `--incremental` session:
+Verifies across 11 consecutive rounds in a single `--incremental` session:
   0. Cold initial build
   1. Edit 1: Function body edit (changed arithmetic + return/exit code)
   2. Edit 2: New concrete + generic helper functions added & called
@@ -13,6 +13,10 @@ Verifies across 8 consecutive rounds in a single `--incremental` session:
   6. Error 1: Syntax error -> `failed`, diagnostics on stderr, NO stale output binary
   7. Error 2: Type error -> `failed`, diagnostics on stderr, NO stale output binary
   8. Recovery: Valid edit -> `ok`, runnable binary matching fresh full build 100%
+  9. Error 3: A system call that ARM64 programs can't make -> `failed` with the call's name, NO stale output binary
+  10. Recovery: The call is gone -> `ok`, runnable binary matching fresh full build 100%
+
+After every good round, the executable has the same bytes as a clean build's.
 
 Exercises BOTH:
   - Native Apple Silicon (`arm64-macos` with `build/rattle` + `codesign -v -v`)
@@ -304,6 +308,9 @@ fn main() -> ExitCode {
 }
 """
 
+SRC_ERR_REFUSED_CALL = SRC_V8_RECOVERED.replace("fn main()", "#[unconfined]\nfn main()").replace(
+    "    let val =", "    std::os::linux::getrusage(0, &mut [0u8; 144]);\n    let val =")
+
 SQLITE_V0 = """#![targets("x86_64-linux")]
 
 use std::ffi::{c_char, c_int, c_void};
@@ -406,9 +413,11 @@ def run_fresh_and_exec(
     tag: str,
     jobs: int,
     image: str | None = None,
-) -> tuple[int, str]:
-    src = tmp_dir / f"fresh_{tag}.rt"
-    out = tmp_dir / f"fresh_{tag}"
+) -> tuple[int, str, bytes]:
+    # The file has the session's name, as a program may have it in its messages.
+    src = tmp_dir / f"fresh_{tag}" / "main.rt"
+    out = src.with_name("inc_app")
+    src.parent.mkdir()
     src.write_text(src_text, encoding="utf-8")
     cmd = [
         str(rattle), "build", "--unproved", "--target", target,
@@ -420,11 +429,11 @@ def run_fresh_and_exec(
     cmd += [*specs, f"inc_app={src},core,os,std"]
     subprocess.run(cmd, check=True, capture_output=True, text=True)
     res = subprocess.run([str(out)], capture_output=True, text=True)
-    return res.returncode, res.stdout
+    return res.returncode, res.stdout, out.read_bytes()
 
 
 def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | None, jobs: int) -> None:
-    print(f"=== Running 8-round incremental correctness + error-recovery suite ({target}) ===", flush=True)
+    print(f"=== Running 11-round incremental correctness + error-recovery suite ({target}) ===", flush=True)
     with tempfile.TemporaryDirectory(prefix=f"rattle-arm64-inc-{target}-") as tmp:
         tmp_dir = Path(tmp)
         if std_cache is not None:
@@ -456,9 +465,11 @@ def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | 
             ("R3-string-literal-rodata", SRC_V3_STR_LITERAL, True, 13, "banner=v3-rodata-updated-banner-string id=7 label=omega-rodata-edited val=64\n"),
             ("R4-struct-layout-change", SRC_V4_STRUCT_LAYOUT, True, 14, "banner=v4-struct-layout-changed tag=42 id=7 score=99 label=omega-rodata-edited extra=layout-ok val=42179\n"),
             ("R5-revert-original", SRC_V0_ORIGINAL, True, 10, "banner=v0-initial id=7 label=alpha val=22\n"),
-            ("R6-syntax-error", SRC_ERR_SYNTAX, False, None, None),
-            ("R7-type-error", SRC_ERR_TYPE, False, None, None),
+            ("R6-syntax-error", SRC_ERR_SYNTAX, False, None, "error:"),
+            ("R7-type-error", SRC_ERR_TYPE, False, None, "error:"),
             ("R8-recover-valid", SRC_V8_RECOVERED, True, 18, "banner=v8-recovered-cleanly id=5 label=phoenix val=58\n"),
+            ("R9-refused-call", SRC_ERR_REFUSED_CALL, False, None, "`getrusage`: "),
+            ("R10-recover-valid", SRC_V8_RECOVERED, True, 18, "banner=v8-recovered-cleanly id=5 label=phoenix val=58\n"),
         ]
 
         for idx, (label, text, expect_ok, expect_rc, expect_out) in enumerate(rounds):
@@ -489,13 +500,14 @@ def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | 
                 assert run_res.stdout == expect_out, (
                     f"{label}: unexpected stdout:\n  got:      {run_res.stdout!r}\n  expected: {expect_out!r}"
                 )
-                fresh_rc, fresh_out = run_fresh_and_exec(rattle, target, specs, text, tmp_dir, label, jobs)
+                fresh_rc, fresh_out, fresh_bytes = run_fresh_and_exec(rattle, target, specs, text, tmp_dir, label, jobs)
                 assert run_res.returncode == fresh_rc, (
                     f"{label}: exit code mismatch: inc={run_res.returncode} vs fresh={fresh_rc}"
                 )
                 assert run_res.stdout == fresh_out, (
                     f"{label}: stdout mismatch:\n  inc:   {run_res.stdout!r}\n  fresh: {fresh_out!r}"
                 )
+                assert out.read_bytes() == fresh_bytes, f"{label}: the executable's bytes aren't a clean build's"
                 extra = f"LSE=0 LLSC={llsc}" if target == "aarch64-linux" else "codesign=OK"
                 print(
                     f"  [PASS] {label}: ok in {dt_ms:.1f}ms ({out.stat().st_size:,} B, {extra}, rc={run_res.returncode}, stdout matches fresh 100%)",
@@ -504,7 +516,7 @@ def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | 
             else:
                 assert status_line == "failed", f"{label}: expected 'failed', got {status_line!r}"
                 assert not out.exists(), f"{label}: stale/broken executable left at {out} after failure!"
-                assert "error:" in err_text, f"{label}: expected diagnostic on stderr, got {err_text!r}"
+                assert expect_out in err_text, f"{label}: expected {expect_out!r} on stderr, got {err_text!r}"
                 print(
                     f"  [PASS] {label}: failed cleanly in {dt_ms:.1f}ms (output absent, error reported)",
                     flush=True,
@@ -552,7 +564,7 @@ def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | 
                 assert sres.stdout.startswith(f"tag={stag} ver_len=") and sres.stdout.endswith(" open_rc=0 close_rc=0\n"), (
                     f"{slabel}: unexpected sqlite stdout: {sres.stdout!r}"
                 )
-                frc, fout = run_fresh_and_exec(
+                frc, fout, _ = run_fresh_and_exec(
                     rattle, "aarch64-linux", specs, stext, tmp_dir, slabel, jobs, image="libsqlite3.so.0"
                 )
                 assert sres.returncode == frc and sres.stdout == fout, (

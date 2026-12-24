@@ -8,6 +8,7 @@
 //! Any other takes one for each part, from the first byte to the last.
 
 use crate::intrinsics::{self, MaybeUninit};
+use crate::ptr::NonNull;
 
 /// Reads it once, even if nothing uses the result.
 #[inline]
@@ -89,5 +90,17 @@ impl<T> *mut T {
     #[inline]
     pub unsafe fn write_volatile(self, value: T) {
         unsafe { write_volatile(self, value) }
+    }
+}
+
+impl<T> NonNull<T> {
+    #[inline]
+    pub unsafe fn read_volatile(self) -> T {
+        unsafe { read_volatile(self.as_ptr()) }
+    }
+
+    #[inline]
+    pub unsafe fn write_volatile(self, value: T) {
+        unsafe { write_volatile(self.as_ptr(), value) }
     }
 }

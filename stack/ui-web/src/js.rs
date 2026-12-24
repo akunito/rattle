@@ -151,7 +151,9 @@ pub fn ticks(channel: &str, every_ms: u32, count: u32) -> Result<(), CallError> 
 
 struct Slot {
     waker: Waker,
-    answer: Option<Answer>,
+    /// The JSON as it arrived. The `Reply` reads it, so an app that awaits no
+    /// call carries no JSON reader.
+    answer: Option<String>,
 }
 
 thread_local! {
@@ -200,9 +202,10 @@ impl Future for Reply {
                     return Poll::Pending;
                 };
                 waiting.remove(&id);
-                Poll::Ready(match answer {
-                    Answer::Done(value) | Answer::Message(value) => Ok(value),
-                    Answer::Failed(why) => Err(CallError::Failed(why)),
+                Poll::Ready(match Answer::read(&answer) {
+                    Some(Answer::Done(value) | Answer::Message(value)) => Ok(value),
+                    Some(Answer::Failed(why)) => Err(CallError::Failed(why)),
+                    None => Err(CallError::Failed("the value is not JSON".to_owned())),
                 })
             }),
             State::Over => panic!("a Reply was polled after it completed"),
@@ -223,8 +226,7 @@ impl Drop for Reply {
 pub(crate) fn settle(id: u32, detail: &str) {
     let waker = WAITING.with_borrow_mut(|waiting| {
         let slot = waiting.get_mut(&id)?;
-        let unreadable = || Answer::Failed("the value is not JSON".to_owned());
-        slot.answer = Some(Answer::read(detail).unwrap_or_else(unreadable));
+        slot.answer = Some(detail.to_owned());
         Some(slot.waker.clone())
     });
     // Outside the borrow: a waker is any code.

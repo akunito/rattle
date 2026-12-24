@@ -58,7 +58,7 @@ error: a union can't be matched, so read a field of it instead, as in `value.fie
 49 |     let Bits { whole } = bits;
    |         ^^^^
 
-error: this place can't be borrowed as mutable
+error[immutable-place]: this place can't be borrowed as mutable
   --> unions.rs:54:5
    |
 54 |     bits.whole = 1;

@@ -94,6 +94,21 @@ impl Condvar {
         Ok((mutex.relock(), WaitTimeoutResult(timed_out)))
     }
 
+    /// Rust's old form of `wait_timeout`. It gives `false` if the time ran out.
+    #[partial]
+    #[unconfined]
+    pub fn wait_timeout_ms<'a, T>(
+        &self,
+        guard: MutexGuard<'a, T>,
+        ms: u32,
+    ) -> LockResult<(MutexGuard<'a, T>, bool)> {
+        let (guard, result) = match self.wait_timeout(guard, Duration::from_millis(ms as u64)) {
+            Ok(both) => both,
+            Err(error) => error.into_inner(),
+        };
+        Ok((guard, !result.timed_out()))
+    }
+
     #[partial]
     #[unconfined]
     pub fn wait_timeout_while<'a, T, F>(

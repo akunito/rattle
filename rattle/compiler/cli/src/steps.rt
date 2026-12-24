@@ -3,7 +3,7 @@
 
 //! What each step reads and writes.
 
-use crate::arguments::{Arguments, Arm64Cpu, Target, has_name};
+use crate::arguments::{Arguments, has_name};
 use crate::disk::Summed;
 use crate::header::Kind;
 use crate::stored::{self, Input};
@@ -198,6 +198,9 @@ pub fn link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
 
 #[unconfined]
 pub fn arm64_link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+    let Some((os, cpu)) = arguments.arm64() else {
+        return Err(String::from("error: `arm64-link` takes only an ARM64 `--target`"));
+    };
     let limits = arguments.limits;
     let mut units = Vec::new();
     for outcome in pool.map(&arguments.inputs, |path| {
@@ -206,26 +209,19 @@ pub fn arm64_link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> 
         let (_, (unit, _)) = outcome?;
         units.push(unit);
     }
-    check_ids(&units, arguments.crate_name)?;
-    let os = match arguments.target {
-        Target::Arm64Linux => arm64_macos::Arm64Os::Linux,
-        _ => arm64_macos::Arm64Os::Macos,
-    };
-    let cpu = match arguments.cpu {
-        Some(Arm64Cpu::Armv80A) => arm64_macos::Arm64Cpu::Armv80A,
-        Some(Arm64Cpu::Armv81Lse) => arm64_macos::Arm64Cpu::Armv81Lse,
-        None => os.default_cpu(),
-    };
-    let image = arm64_macos::compile_program_for_with_linker(
-        os,
-        cpu,
-        &units,
-        arguments.crate_name,
-        arguments.image,
-        arguments.dynamic_linker,
+    let all: Vec<&Unit> = units.iter().collect();
+    check_ids(&all, arguments.crate_name)?;
+    let program = arm64_macos::Program {
+        units: &units,
+        original: None,
+        crossings: &[],
+        main_crate: arguments.crate_name,
+        dylib: arguments.image,
+        dynamic_linker: arguments.dynamic_linker,
         limits,
-    )?;
-    let outcome = disk::write_executable_bytes(arguments.output, &image);
+    };
+    let image = Rope::from_vec(arm64_macos::compile_program(os, cpu, &program)?);
+    let outcome = disk::write_executable(arguments.output, &image);
     std::mem::forget((units, image));
     outcome
 }
@@ -350,7 +346,7 @@ fn pruned(objects: Vec<Object>, roots: Vec<ItemId>, pool: &Pool) -> Vec<Object> 
 }
 
 /// Refuses two paths with one id, for a step that joins crates' MIR. `main` counts even if it is missing.
-pub fn check_ids(crates: &[Unit], main_crate: &str) -> Result<(), String> {
+pub fn check_ids(crates: &[&Unit], main_crate: &str) -> Result<(), String> {
     let (main, mut names) = (
         Name::from_string(format!("{main_crate}::main")),
         HashMap::new(),

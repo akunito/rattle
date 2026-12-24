@@ -1,10 +1,11 @@
 # Builds the compiler for Apple Silicon, checks that it reproduces itself, and runs the programs that it builds on
 # macOS and on ARM64 Linux.
 #
-# GitHub has few Macs to lend, and a job that waits too long for one is cancelled. So on a pull request and on main an
-# x86-64 Linux machine does all that needs no Mac: the compiler that bootstrap.yml built on main builds this tree's
-# (rattle/bootstrap/macos/cross.sh). On the Mac that one builds itself again, and the two have to be the same bytes.
-# Once a week, and on request, a Mac builds everything from source with no compiler given.
+# GitHub has few Macs to lend, and a job that waits too long for one is cancelled. So no pull request and no push asks
+# for one: there an x86-64 Linux machine builds this tree's compiler for macOS with the compiler that bootstrap.yml
+# built on main (rattle/bootstrap/macos/cross.sh). Four times a day, and on request for any branch, a Mac takes that
+# compiler, which builds itself again, to the same bytes, and runs the tests. Once a week, and on request with
+# from_source, a Mac builds everything from source with no compiler given.
 name: macOS port
 
 on:
@@ -23,15 +24,22 @@ on:
     branches: [main]
     paths: *paths
   schedule:
-    - cron: "41 3 * * 0"
+    - cron: "41 1,7,13,19 * * *"
+    - cron: "41 3 * * 0"   # from source; the jobs below compare this text
   workflow_dispatch:
+    inputs:
+      from_source:
+        description: Build everything from source on a Mac, with no compiler given (hours)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# Adding any other label must not cancel a run, so that event gets a group of its own.
+# Adding any other label must not cancel a run, so that event gets a group of its own. The event is in the name since a
+# push to main would otherwise replace a timer's run that waits.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'platforms' && format('-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'platforms' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -83,7 +91,7 @@ jobs:
   cross:
     name: Build the compiler for macOS, on Linux
     needs: gate
-    if: needs.gate.outputs.build == 'true' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+    if: needs.gate.outputs.build == 'true' && github.event.schedule != '41 3 * * 0' && !inputs.from_source
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -126,7 +134,7 @@ jobs:
   macos:
     name: Build and test on macOS
     needs: [gate, cross]
-    if: needs.gate.outputs.build == 'true'
+    if: needs.gate.outputs.build == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -213,7 +221,7 @@ jobs:
   source:
     name: Build from source on macOS
     needs: gate
-    if: needs.gate.outputs.build == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: needs.gate.outputs.build == 'true' && (github.event.schedule == '41 3 * * 0' || inputs.from_source)
     runs-on: macos-15
     timeout-minutes: 355
     steps:
