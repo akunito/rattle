@@ -580,10 +580,12 @@ The READMEs of [`core`](../library/core/README.md) and [`std`](../library/std/RE
 - `unused_imports`: a private import that nothing names in its file or in the modules below it. A trait and a named impl work without being named. So it is silent about a name with a capital from another crate, except for some types of `std`.
 - `unused_mut`: a `mut` variable that nothing changes. It knows no types, so a call of nearly any method counts as a change.
 - `unused_must_use`: a call `name(..);`, `self.name(..);` or `Self::name(..);` of the crate's own function that returns a `Result` or is `#[must_use]`. It is silent about any other method, and about functions of other crates.
+- `deprecated`: a use of the crate's own item, macro, variant or function of an `impl` that is `#[deprecated]`. It finds one that a path, an import, `self.name(..)` or `Self::name` leads to, but no field, no method of a trait or of another value, no function that isn't called right there, and nothing that a glob brings in or that another crate has. What is itself deprecated may use it.
+- `unfulfilled_lint_expectations`: an `#[expect(..)]` of `unused_variables` or `unused_mut` where there is surely no such thing. It is silent where the words leave a doubt: a name that two variables share, a `mut` variable with no `+=` or the like, a macro's call or an item in the function's body, and a constant. It is silent about each other lint, `dead_code` included.
 
 No other step warns. It only parses the crate, so it needs no `--interface`. A name counts as used if its word is anywhere else in the function, or in the crate for an item, even in a string, a contract or a macro's arguments. So it misses some unused things, such as a variable that another one with its name hides. A use in a `proofs/` file doesn't count.
 
-`#[allow(..)]`, `#[warn(..)]`, `#[deny(..)]` and `#[forbid(..)]` set these lints for an item, a statement or a parameter, and with `#![..]` for a file or a module and the files below it. They also take `unused`, for all of them, and `warnings`. The step fails if it finds what a `deny` or a `forbid` is about. An `#[expect(..)]` is the same as an `allow`, and nothing says that it expects too much. A lint of any other name is ignored.
+`#[allow(..)]`, `#[warn(..)]`, `#[deny(..)]` and `#[forbid(..)]` set these lints for an item, a statement or a parameter, and with `#![..]` for a file or a module and the files below it. They also take `unused`, for the first five, and `warnings`, for all. The step fails if it finds what a `deny` or a `forbid` is about. An `#[expect(..)]` is the same as an `allow`, except for that last lint. A lint of any other name is ignored.
 
 ## What is missing
 

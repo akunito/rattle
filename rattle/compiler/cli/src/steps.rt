@@ -14,7 +14,7 @@ use driver::{Diagnostic, Loaded, Session, Tests};
 use encoding::Encode;
 use engine::Mode;
 use files::Disk;
-use hosted::{Boundary, Image};
+use hosted::{Archive, Boundary, Image};
 use link::Rope;
 use link::elf::lines::{self, Position};
 use link_versions::Versions;
@@ -300,6 +300,28 @@ fn link_hosted(
         .join(program)
         .map_err(|error| image_error(path, &error))?;
     disk::write_executable(arguments.output, &executable)
+}
+
+#[unconfined]
+pub fn archive(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+    let (versions, objects) = read_objects(arguments, pool)?;
+    check_versions(&versions)?;
+    let boundary = boundary_of(arguments, &objects)?;
+    let (limits, config) = (arguments.limits, arguments.runtime());
+    let failed = |error: hosted::Error| image_error(arguments.output, &error);
+
+    let room = runtime::table_bytes(config.table_space());
+    let mut archive = Archive::new(&boundary, room).map_err(failed)?;
+    let objects = adapters::add(objects, limits).map_err(
+        |error| format!("error: {}", messages::adapter_error(&error)),
+    )?;
+    let mut needed = pruned(objects, boundary.roots(), pool);
+    let stubs = archive.stubs(&boundary, &needed).map_err(failed)?;
+    needed.push(stubs);
+
+    let program = codegen::link_archive(needed, limits, config, arguments.foreign_stack, pool)
+        .map_err(|error| link_error(arguments, &error))?;
+    disk::write(arguments.output, &archive.finish(&program).map_err(failed)?)
 }
 
 fn boundary_of(arguments: &Arguments<'_>, objects: &[Object]) -> Result<Boundary, String> {

@@ -4,8 +4,6 @@
 
 # (file in this folder, exact text, replacement, the test that must fail or a tuple of them)
 CONTROLS = [
-    # google-storage: who gets the token, what a name can reach, and what arrives.
-    # google-storage: what an account signs, for whom, and what is said when it is refused.
     ("src/parse.rs",
      "                let mut inside = self.until(';');\n                self.eat_sign(';');\n                inside.until('=');\n                inside.eat_sign('=');\n                Some(Kind::Alias(inside.ty()))", "                self.until('=');\n                self.eat_sign('=');\n                Some(Kind::Alias(self.ty()))",
      "text_that_only_looks_like_code_is_no_code"),
