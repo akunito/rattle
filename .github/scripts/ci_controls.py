@@ -751,6 +751,11 @@ CONTROLS = [
     # A crate with `proved = False` is given to Bazel as if it had a theorem, and is called failed.
     ("scripts/prove_crates.py", 'if ask(bazel, workspace, crate, f"attr(proved, 0, {label})").strip():', "if False:",
      "test_prove_crates.Prove", "test_a_crate_without_proofs_is_not_called_failed"),
+    # The programs that run a rattle_test are taken for crates, and the package's proof is never tried.
+    ("scripts/prove_crates.py", " except labels(harness, {rules})", "",
+     "test_prove_crates.Prove", "test_the_programs_that_run_a_rattle_test_are_no_crates"),
+    ("scripts/prove_crates.py", " except labels(io_harness, {rules})", "",
+     "test_prove_crates.Prove", "test_the_programs_that_run_a_rattle_test_are_no_crates"),
     # A program is given to a theorem_test, which takes only a library, so its proof is never tried.
     ("scripts/prove_crates.py", 'if kind == "_binary":', "if False:",
      "test_prove_crates.Prove", "test_a_program_is_proved_by_its_verdict"),

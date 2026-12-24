@@ -102,13 +102,12 @@ def target(crate, kinds):
     """The kind and the label of the one crate with proofs among what `bazel query --output=label_kind` lists of a package.
 
     A program that calls foreign code is linked from the library NAME.crate. NAME.tests is the crate once more.
-    A rattle_test runs the programs NAME_harness and NAME_io_harness, which have no proofs.
     """
     found = []
     for line in kinds.splitlines():
         kind, _, label = line.partition(" rule ")
         name = label.rpartition(":")[2]
-        if kind in ("_library", "_binary") and "." not in name.removesuffix(".crate") and not name.endswith("_harness"):
+        if kind in ("_library", "_binary") and "." not in name.removesuffix(".crate"):
             found.append((kind, label))
     if len(found) != 1:
         raise ValueError(f"rattle/{crate} has {len(found)} crates, and this needs one: {' '.join(label for _, label in found)}")
@@ -124,8 +123,14 @@ def ask(bazel, workspace, crate, *query):
 
 
 def proved_target(bazel, workspace, crate):
-    """The kind and the label of the crate's target. A crate with `proved = False` has no theorem that could pass or fail."""
-    kind, label = target(crate, ask(bazel, workspace, crate, "--output=label_kind", f"//{crate}:*"))
+    """The kind and the label of the crate's target. A crate with `proved = False` has no theorem that could pass or fail.
+
+    The programs that a rattle_test makes to run its tests are no crates of the package. Bazel knows them by the test's own
+    attributes; by name, compiler/test-harness:test_harness, which is a crate, would be taken for one of them.
+    """
+    rules = f"//{crate}:*"
+    rules = f"{rules} except labels(harness, {rules}) except labels(io_harness, {rules})"
+    kind, label = target(crate, ask(bazel, workspace, crate, "--output=label_kind", rules))
     if ask(bazel, workspace, crate, f"attr(proved, 0, {label})").strip():
         raise ValueError("it has no proofs (proved = False)")
     return kind, label

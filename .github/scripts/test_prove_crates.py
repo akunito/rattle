@@ -109,8 +109,6 @@ class Target(unittest.TestCase):
         self.assertEqual(P.target("compiler/cli", library), ("_library", "//compiler/cli:cli"))
         hosted = "_hosted_binary rule //a:rattle\n_library rule //a:rattle.crate\n_binary rule //a:rattle.baseline\n"
         self.assertEqual(P.target("a", hosted), ("_library", "//a:rattle.crate"))
-        tested = "_library rule //a:a\n_binary rule //a:a_run_harness\n_binary rule //a:a_run_io_harness\n"
-        self.assertEqual(P.target("a", tested), ("_library", "//a:a"))
         program = "_library rule //a:verified.tests\n_binary rule //a:verified\n_verdict_test rule //a:verified_verdict_test\n"
         self.assertEqual(P.target("a", program), ("_binary", "//a:verified"))
 
@@ -124,14 +122,17 @@ BAZEL = """#!/bin/bash
 case "$1 $2" in
   "query attr(proved, 0, //open:it)"*) echo //open:it ;;
   "query attr"*) ;;
-  query*) crate=${3#//}; crate=${crate%:*}; [ "$crate" != unread ] || { echo "no such package" >&2; exit 7; }
+  query*) crate=${3#//}; crate=${crate%%:*}; [ "$crate" != unread ] || { echo "no such package" >&2; exit 7; }
           kind=_library; [[ $crate != program* ]] || kind=_binary
-          echo "$kind rule //$crate:it" ;;
+          echo "$kind rule //$crate:it"
+          for made in harness io_harness; do
+            [[ $crate != tested || $3 == *" except labels($made, //tested:*)"* ]] || echo "_binary rule //tested:it_run_$made"
+          done ;;
   "build //program:it"*) exit 0 ;;
   "build //programwrong:it"*) echo "ERROR: /w/rattle/programwrong/BUILD.bazel:6:14: Checking the verdict of //programwrong:it failed: (Exit 1): rattle"; exit 1 ;;
   test*) grep -o '//[a-z]*:it' prove-crates/BUILD.bazel
          case "$(cat prove-crates/BUILD.bazel)" in
-           *//good:it*) exit 0 ;;
+           *//good:it*|*//tested:it*) exit 0 ;;
            *//program*) echo "ERROR: /w/rattle/prove-crates/BUILD.bazel:3:13: '//program:it' does not have mandatory providers: 'ProofInfo'"; exit 1 ;;
            *//above:it*) echo "ERROR: /w/rattle/library/std/BUILD.bazel:6:15: Checking the theorem of //library/std:std failed: (Exit 1): rattle"; exit 1 ;;
            *//wrong:it*) echo "ERROR: /w/rattle/wrong/BUILD.bazel:6:15: Checking the theorem of //wrong:it failed: (Exit 1): rattle"
@@ -167,6 +168,9 @@ class Prove(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(P.check(folder, "_library", "//a:b"), ["test", "//prove-crates:theorem"])
             self.assertIn('theorem_test(name = "theorem", size = "small", crate = "//a:b")', Path(folder, "prove-crates/BUILD.bazel").read_text())
+
+    def test_the_programs_that_run_a_rattle_test_are_no_crates(self):
+        self.assertEqual(self.prove("tested")["tested"]["state"], P.PASSED)
 
     def test_a_program_is_proved_by_its_verdict(self):
         """A theorem_test doesn't take a program, and Bazel stops before it proves anything."""
