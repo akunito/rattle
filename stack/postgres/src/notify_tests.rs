@@ -661,8 +661,6 @@ fn a_pooled_connection_does_not_hand_on_notifications() {
     fake.finish();
 }
 
-cat: /private/tmp/claude-501/s/639188400028/scratchpad/pbugs3/stack/ui-terminal/src//private/tmp/claude-501/s/639188400028/scratchpad/pbugs3/stack/postgres/src/notify_tests.rs: No such file or directory
-
 #[test]
 fn an_empty_statement_or_a_vertical_tab_does_not_hide_the_keyword() {
     // PostgreSQL skips empty statements and takes a vertical tab as a space,

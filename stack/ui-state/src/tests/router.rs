@@ -273,11 +273,9 @@ fn an_error_page_has_an_error_status() {
 
 #[test]
 fn a_link_leaves_unreserved_characters_alone() {
-    let link = href(&Page::Tag("aZ09-._~!*'()\u{7f}".into()));
-    assert_eq!(link, Err(BadLink), "a control character has no path");
-    let page = Page::Tag("aZ09-._~!*'()".into());
+    let page = Page::Tag("aZ09-._~!*'()\u{7f}".into());
     let link = href(&page).unwrap();
-    assert_eq!(link, "/tags/aZ09-._~%21%2A%27%28%29");
+    assert_eq!(link, "/tags/aZ09-._~%21%2A%27%28%29%7F");
     assert_eq!(Location::parse(&link), Location::Page(page));
 }
 

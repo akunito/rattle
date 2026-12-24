@@ -858,10 +858,16 @@ fn no_header_names_the_client_unless_the_app_is_told_which() {
         config.attempts = 2;
         config.attempts_per = Duration::from_secs(60);
     };
+    // A new name each time, so that the delay for a name never gets in the way.
+    let n = std::cell::Cell::new(0);
+    let fresh = || {
+        n.set(n.get() + 1);
+        login(&format!("user{}", n.get()), "wrong horse")
+    };
     // By default the peer's address is the client, whatever the client writes.
     let site = Site::tuned(tight);
     let proxy = "10.0.0.1:1000";
-    let status = |n: usize, name: &str| site.from(proxy, "POST", "/api/login", &[(name, &format!("203.0.113.{n}"))], &login("ana", "wrong horse")).status;
+    let status = |n: usize, name: &str| site.from(proxy, "POST", "/api/login", &[(name, &format!("203.0.113.{n}"))], &fresh()).status;
     assert_eq!((status(1, "X-Forwarded-For"), status(2, "X-Real-IP"), status(3, "X-Forwarded-For")), (401, 401, 429));
 
     // Told a header, the app counts by it: each value has its bucket.
@@ -869,7 +875,7 @@ fn no_header_names_the_client_unless_the_app_is_told_which() {
         tight(config);
         config.client_header = Some("X-Real-IP".to_string());
     });
-    let status = |peer_header: &[(&str, &str)]| site.from(proxy, "POST", "/api/login", peer_header, &login("ana", "wrong horse")).status;
+    let status = |peer_header: &[(&str, &str)]| site.from(proxy, "POST", "/api/login", peer_header, &fresh()).status;
     let (one, two) = ([("X-Real-IP", "198.51.100.1")], [("X-Real-IP", "198.51.100.2")]);
     assert_eq!((status(&one), status(&one), status(&one)), (401, 401, 429));
     assert_eq!(status(&two), 401);

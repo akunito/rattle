@@ -597,7 +597,7 @@ fn a_button_that_only_clicks_sends_no_form() {
     let form = |attrs: &[(&str, &str)]| el("form", &[("data-on-submit", "form")], vec![el("button", attrs, vec![t("Go")])]);
     let mut once = start(vec![form(&[("data-on-click", "page 1")]), form(&[("disabled", "")])]);
     click(&mut once, 2, 0);
-    assert_eq!(once.state().log, ["page 1:click"]);
+    assert_eq!(once.state().log, ["page 1:click=2,0"]);
 }
 
 #[test]

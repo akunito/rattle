@@ -1011,8 +1011,6 @@ fn other_text_is_written_as_it_is() {
     assert_eq!(row(&[]), b"\n");
 }
 
-cat: /private/tmp/claude-501/s/639188400028/scratchpad/pbugs3/stack/ui-terminal/src//private/tmp/claude-501/s/639188400028/scratchpad/pbugs3/stack/postgres/src/tests/copy_tests.rs: No such file or directory
-
 // ---- notifications during a COPY ----
 
 fn notification(payload: &str) -> Vec<u8> {

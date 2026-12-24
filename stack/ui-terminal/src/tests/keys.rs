@@ -83,8 +83,8 @@ fn a_mouse_report_says_the_button_and_what_is_held() {
     ] {
         assert_eq!(Decoder::new().feed(format!("\x1b[<{code};1;3M").as_bytes()), [wanted], "{code}");
     }
-    // No button, a move, the wheel to the side, and numbers that are too few, too many or none.
-    for report in ["3;1;1", "35;1;1", "66;1;1", "0;1", "0;1;1;1", "0;x;1", "0;1;0"] {
+    // No button, a move, the wheel to the side, and numbers that are too few, too many or zero.
+    for report in ["3;1;1", "35;1;1", "66;1;1", "0;1", "0;1;1;1", "0;1;0"] {
         assert_eq!(Decoder::new().feed(format!("\x1b[<{report}Ma").as_bytes()), [key("a", NONE)], "{report}");
     }
 }

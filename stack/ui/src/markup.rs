@@ -351,6 +351,8 @@ impl Builder {
 #[macro_export]
 macro_rules! markup {
     ($tag:ident { $($body:tt)* }) => {{
+        // An element with nothing in it changes nothing.
+        #[allow(unused_mut)]
         let mut builder = $crate::markup::Builder::new($crate::markup::tag::$tag);
         $crate::markup!(@body builder; $($body)*);
         builder.finish()
