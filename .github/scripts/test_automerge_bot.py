@@ -1,10 +1,6 @@
 """automerge_bot.py boxes: who is sent back to run the checks, and whose runs start again."""
-import os
-import shutil
 import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import automerge_bot as B
@@ -60,42 +56,13 @@ class Boxes(unittest.TestCase):
 class MergedTree(unittest.TestCase):
     """broken_by_merge(): two changes that each pass alone and break a check of the tree together."""
 
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        scripts = self.root / ".github" / "scripts"
-        scripts.mkdir(parents=True)
-        shutil.copy2(Path(B.__file__).parent / "md_links.py", scripts)
-        self.git("init", "-q", "-b", "main")
-        self.commit("a.md", "the plan\n")
-
-    def git(self, *args):
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                   GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
-        return subprocess.run(["git", *args], cwd=self.root, env=env, check=True, capture_output=True,
-                              text=True).stdout.strip()
-
-    def commit(self, path, text):
-        (self.root / path).write_text(text)
-        self.git("add", "-A")
-        self.git("commit", "-qm", "c")
-        return self.git("rev-parse", "HEAD")
-
-    def broken(self, head):
-        self.git("update-ref", "refs/remotes/origin/main", "main")
-        with mock.patch.object(B, "ROOT", self.root), mock.patch.object(B, "log"), \
-                mock.patch.object(B, "TREE_CHECKS", (("md_links.py",),)):
-            return B.broken_by_merge(head)
-
     def test_two_changes_that_only_break_together_are_held(self):
-        self.git("checkout", "-q", "-b", "topic")
-        head = self.commit("b.md", "see [the plan](a.md)\n")
-        self.git("checkout", "-q", "main")
-        self.assertIsNone(self.broken(head))
-        self.git("mv", "a.md", "plan.md")
-        self.commit("c.md", "moved\n")
-        self.assertEqual(self.broken(head), "md_links.py")
+        for passed in (True, False):
+            with mock.patch.object(B.tree_checks, "on_merge", return_value=(passed, "said")) as asked, \
+                    mock.patch.object(B, "log"):
+                self.assertEqual(B.broken_by_merge("HEAD"), not passed)
+            # As data: the pull request's own scripts never run here.
+            asked.assert_called_once_with("origin/main", "HEAD", B.ROOT)
         self.assertNotIn("merged-tree", B.G.TRANSIENT)  # its author is told
 
 
@@ -183,6 +150,42 @@ class Requests(unittest.TestCase):
                     mock.patch.object(B.review_hold, "on_pull_request", return_value=(held, [])) as asked:
                 self.assertIs(B.pr_facts({"number": 7})["changes_requested"], told)
             self.assertEqual(asked.call_args.args[1:3], (7, "a" * 40))
+
+
+class Approver(unittest.TestCase):
+    """approved_by(): whose approval the gate is told of."""
+
+    COMMITS = [{"author": {"login": "someone"}, "committer": {"login": "helper"}}]
+
+    def ask(self, who, count=1):
+        review = {"user": {"login": who}, "state": "APPROVED", "commit_id": "a" * 40}
+        with mock.patch.object(B, "gh_pages", lambda path: [review]):
+            return B.approved_by(7, "a" * 40, {"login": "someone"}, self.COMMITS, count, "Core maintainers: @ann @helper\n")
+
+    def test_a_core_maintainer_with_no_commit_in_it_approves(self):
+        self.assertEqual(self.ask("ann"), "ann")
+        self.assertIsNone(self.ask("bob"))
+
+    def test_someone_with_a_commit_in_it_does_not_approve_it(self):
+        self.assertIsNone(self.ask("helper"))
+
+    def test_an_incomplete_list_of_commits_approves_nothing(self):
+        self.assertIsNone(self.ask("ann", count=2))
+
+    def test_the_gate_is_told_of_the_approval(self):
+        raw = {"number": 7, "state": "open", "base": {"ref": "main"}, "mergeable": True, "created_at": "2026-12-24T00:00:00Z",
+               "head": {"sha": "a" * 40, "ref": "topic"}, "user": {"id": 1, "login": "someone", "type": "User"}}
+        for who, by_owner, told in (("ann", False, ("ann", False)), ("ann", True, ("ann", True)), (None, True, (None, False))):
+            with mock.patch.multiple(B, gh=lambda path: raw, gh_pages=lambda path: [], log=mock.DEFAULT,
+                                     open_threads=lambda number: 0, approved_by=lambda *a: who), \
+                    mock.patch.object(B.review_hold, "on_pull_request", return_value=([], [])), \
+                    mock.patch.object(B.trusted_base, "approved", return_value=by_owner):
+                facts = B.pr_facts({"number": 7})
+            self.assertEqual((facts["approved_by_core"], facts["approved_by_owner"]), told)
+
+    def test_the_comment_offers_an_approval_only_where_one_is_enough(self):
+        self.assertIn("For core maintainers", B.hold_text(["owned", "size"]))
+        self.assertNotIn("For core maintainers", B.hold_text(["owned", "unproved"]))
 
 
 class RefusedChecklist(unittest.TestCase):

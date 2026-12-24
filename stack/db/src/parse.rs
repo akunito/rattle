@@ -160,7 +160,6 @@ pub struct ColumnDef {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
     All,
-    Count,
     Expr(Expr, String),
 }
 
@@ -543,27 +542,13 @@ impl Parser {
                     if p.eat("*") {
                         return Ok(Pick::All);
                     }
-                    if p.is_word("count") && p.tokens.get(p.at + 1) == Some(&Token::Symbol("(")) {
-                        // `count(*)` picked on its own is `Pick::Count`; next to
-                        // an operator it is an ordinary aggregate expression.
-                        let alone = match p.tokens.get(p.at + 4) {
-                            Some(Token::Symbol(",")) => true,
-                            Some(Token::Word(w)) => w == "from",
-                            _ => false,
-                        };
-                        if alone
-                            && p.tokens.get(p.at + 2) == Some(&Token::Symbol("*"))
-                            && p.tokens.get(p.at + 3) == Some(&Token::Symbol(")"))
-                        {
-                            p.at += 4;
-                            return Ok(Pick::Count);
-                        }
-                    }
                     let expr = p.agg_expr()?;
                     let label = if p.eat_word("as") {
                         p.name()?
                     } else if let Expr::Column(name) = &expr {
                         name.rsplit('.').next().unwrap_or(name).to_string()
+                    } else if expr == Expr::Count(None) {
+                        "count".into()
                     } else {
                         format!("column{index}")
                     };
