@@ -2099,6 +2099,47 @@ u : (f : ℕ → ℕ) ({names} : ℕ) → 5 ≤ x13 → f ({sum}) + x0 ≡ {sum}
     );
 }
 
+/// A refusal's words name twelve of the values at which the goal fails; the report has every one that the tactic handed over, so the one that decides is not lost with the rest.
+#[test]
+fn the_report_has_every_value_that_the_words_leave_out() {
+    let text = "record Request : Type 0 where
+  force : Bool
+  dry : Bool
+  mirror : Bool
+  hard : Bool
+  unread : Bool
+  skip : Bool
+  amend : Bool
+  pushed : Bool
+
+abbrev one_of : Bool → Bool → Bool
+one_of a b = not (not a && not b)
+
+abbrev old : Request → Bool
+old r = one_of (one_of (one_of (one_of (r.force && not r.dry) (r.mirror && not r.dry)) r.unread) r.skip) (r.amend && r.pushed)
+
+abbrev new : Request → Bool
+new r = one_of (one_of (one_of (one_of (r.force && not r.dry && r.hard) (r.mirror && not r.dry)) r.unread) r.skip) (r.amend && r.pushed)
+
+same : (r : Request) → new r ≡ false → old r ≡ false
+same r h = grind_qf
+";
+    let out = run("every-value", &[("Lib.antt", &format!("{HEAD}{text}"))]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout is JSON");
+    let declarations = doc["declarations"].as_array().expect("declarations");
+    let same = (declarations.iter())
+        .find(|d| d["name"] == "same")
+        .expect("same");
+    let (first, words) = (&same["errors"][0], same["errors"][0]["message"].to_string());
+    let at = &first["matter"]["found"]["at"];
+    let values = at["values"].as_array().expect("values").len();
+    let more = at["more"].as_u64().expect("more") as usize;
+    assert!(values > 13, "{values}: {words}");
+    let named = words.matches("` = `").count();
+    let left = common::num_before(&words, " more terms").expect("more terms");
+    assert_eq!((named, named + left), (12, values + more), "{words}");
+}
+
 /// A shut definition in the goal or in a hypothesis is tried on an `unfolding` line; in a signature, where no line serves, it is named.
 #[test]
 fn a_shut_definition_gets_a_trial_run() {
@@ -7403,6 +7444,32 @@ at-its-limit a = search arith
     );
 }
 
+/// A field that is a function has no constant to try: the constant functions at the constants of what it gives are proposed. Another function is still the author's to write, and one that only the goal names is not taken (`no_value_is_made_up_from_what_only_the_goal_names`).
+#[test]
+fn a_function_is_proposed_for_a_field() {
+    let said = report(
+        "a-function",
+        "constant : (f : Bool → Bool) × (f true ≡ true)
+constant = grind
+
+any : (f : Bool → Bool) × (b : Bool) × (b ≡ true)
+any = grind
+
+only_named : (g : Bool → Bool) → (f : Bool → Bool) × (f true ≡ g true)
+only_named g = grind
+
+of_two_values : (f : Bool → Bool) × ((f true && not (f false)) ≡ true)
+of_two_values = grind
+",
+    );
+    for name in ["constant", "any"] {
+        assert_eq!(said[name].0, "admitted", "{name}: {}", said[name].2);
+    }
+    for name in ["only_named", "of_two_values"] {
+        assert_eq!(said[name].0, "rejected", "{name}: {}", said[name].2);
+    }
+}
+
 /// No option moves that ceiling, so a module with such a refusal has its checked file.
 #[test]
 fn a_refusal_at_a_last_trys_ceiling_leaves_a_file() {
@@ -10303,6 +10370,46 @@ fn a_literal_is_not_taken_apart() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{said}");
     assert!(said.contains("6 declaration(s) admitted"), "{said}");
+}
+
+/// A text or a character has no constant to try: the literals of its type that the later fields name are proposed. Where none of them serves, the goal is refused as before.
+#[test]
+fn a_literal_that_later_fields_name_is_proposed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let project = format!(
+        r#"{{ "name": "scratch", "src": ".", "native-extensions": ["nat", "char", "string"],
+  "mounts": {{ "native": "{}", "std": "{}", "text": "{}" }} }}"#,
+        root.join("lib/native").display(),
+        root.join("lib").display(),
+        root.join("lib/native-text").display(),
+    );
+    let text = r#"from Prim.Native.String use String
+from std.Bool use false, true, ◌&&◌
+from std.Path use ◌≡◌
+from text.Text use ◌==◌
+
+a_text : (s : String) × ((s == "stash") ≡ true)
+a_text = grind
+
+the_second : (s : String) × ((s == "none") ≡ false) × ((s == "stash") ≡ true)
+the_second = grind
+
+no_such : (s : String) × (((s == "none") && (s == "stash")) ≡ true)
+no_such = grind
+"#;
+    let files = [("antt-project.json", project.as_str()), ("Lib.antt", text)];
+    let out = run_as("check", "a-literal", &files);
+    let said =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        said.contains("2 declaration(s) admitted, 1 rejected"),
+        "{said}"
+    );
+    assert!(said.contains("in `no_such`"), "{said}");
 }
 
 /// The closure in `search` goes ahead whatever its first turn has spent.
@@ -13535,4 +13642,46 @@ by_steps = refl
     for name in ["is_7", "left", "by_steps"] {
         assert_eq!(said[name].0, "admitted", "{name}: {}", said[name].2);
     }
+}
+
+/// A goal that asks for a value of a declared record, of which a later field speaks, is proved by its fields: they are sought one by one, as the parts of a tuple are, and the record is built of them. It may stand first or later, and inside another record. Where no value serves, the goal is refused as before.
+#[test]
+fn a_record_is_found_by_its_fields() {
+    let said = report(
+        "record-by-fields",
+        "record Request : Type 0 where
+  force : Bool
+  dry : Bool
+  hard : Bool
+
+record Tagged : Type 0 where
+  one : Request
+  color : Color
+
+abbrev fires : Request → Bool
+fires r = r.force && not r.dry
+
+a_field : (r : Request) × (r.hard ≡ true)
+a_field = grind
+
+a_rule : (r : Request) × (fires r ≡ true)
+a_rule = grind
+
+later : (b : Bool) × (r : Request) × ((b && fires r) ≡ true)
+later = grind
+
+inside : (p : Tagged) × ((fires p.one) ≡ true) × (code p.color ≡ 2)
+inside = grind
+
+either_way : ((r : Request) × (fires r ≡ true)) ⊎ ((r : Request) → fires r ≡ false)
+either_way = grind
+
+no_such : (r : Request) × ((r.force && not r.force) ≡ true)
+no_such = grind
+",
+    );
+    for name in ["a_field", "a_rule", "later", "inside", "either_way"] {
+        assert_eq!(said[name].0, "admitted", "{name}: {}", said[name].2);
+    }
+    assert_eq!(said["no_such"].0, "rejected", "{}", said["no_such"].2);
 }
