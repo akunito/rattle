@@ -194,4 +194,13 @@ CONTROLS = [
     ("src/lib.rs",
      "Err(Error::Timeout) => return Ok(Interim::Timeout(buf)),", "Err(Error::Timeout) => return Ok(Interim::Timeout(Vec::new())),",
      ("expect100::a_final_head_split_across_the_wait_is_not_lost", "expect100::a_100_continue_split_across_the_wait_is_not_lost")),
+    ("src/url.rs",
+     "self.host.eq_ignore_ascii_case(\"localhost\")", "self.host.starts_with(\"localhost\")",
+     "only_tls_and_this_machine_are_private"),
+    ("src/url.rs",
+     "is_ok_and(|ip| ip.is_loopback())", "is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())",
+     "only_tls_and_this_machine_are_private"),
+    ("src/url.rs",
+     "        self.secure || self.host", "        self.host",
+     "only_tls_and_this_machine_are_private"),
 ]
