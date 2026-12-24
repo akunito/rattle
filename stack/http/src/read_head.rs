@@ -1,5 +1,7 @@
 //! The reader of a request head: where its parts are, or `None`. It keeps to the grammar of
 //! `rattle/examples/http` and refuses more than the grammar does, and `proofs/` shows it.
+//!
+//! Not named `head.rs`: Rattle refuses a module that has both a `.rs` and a `.rt` file.
 
 // BEGIN src/head.rt, without its clauses. The test `proved::text_is_that_of_head_rt` checks it.
 /// A field line: its name is `start..name_end`, its value (without the blanks around it) `value_start..value_end`.
@@ -386,7 +388,7 @@ mod proved {
 
     #[test]
     fn text_is_that_of_head_rt() {
-        let here = include_str!("head.rs");
+        let here = include_str!("read_head.rs");
         let begin = here.lines().position(|l| l.starts_with("// BEGIN src/head.rt")).expect("the mark BEGIN");
         let end = here.lines().position(|l| l == "// END src/head.rt").expect("the mark END");
         let between: Vec<String> = here.lines().skip(begin + 1).take(end - begin - 1).map(String::from).collect();
@@ -394,6 +396,6 @@ mod proved {
         for (i, (a, b)) in between.iter().zip(&proved).enumerate() {
             assert_eq!(a, b, "line {} after the mark BEGIN differs from src/head.rt", i + 1);
         }
-        assert_eq!(between.len(), proved.len(), "head.rs and src/head.rt have different lengths");
+        assert_eq!(between.len(), proved.len(), "read_head.rs and src/head.rt have different lengths");
     }
 }

@@ -18,6 +18,12 @@ class CheckBranch(unittest.TestCase):
         # Without it the step passes whatever the check answered: tee is the last command.
         self.assertIn("set -o pipefail", CODE)
 
+    def test_the_browser_tests_find_the_browser_target(self):
+        # check.py builds stack/ with the default toolchain, and antt/ pins another one.
+        steps = [s for s in CODE.split("\n      - ") if "rustup target add wasm32-unknown-unknown" in s]
+        self.assertTrue([s for s in steps if "working-directory" not in s], steps)
+        self.assertLess(CODE.rindex("rustup target add"), CODE.index("tools/check.py 2>&1"))
+
     def test_the_branch_gets_no_right_and_no_secret(self):
         self.assertEqual(re.findall(r"^permissions:\n((?:  .*\n)+)", CODE, re.M), ["  contents: read\n"])
         self.assertIn("persist-credentials: false", CODE)

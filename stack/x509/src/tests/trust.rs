@@ -2,7 +2,7 @@
 
 use crate::algorithm::{Curve, PublicKey};
 use crate::oid;
-use crate::trust::{check_handshake_signature, RootVerifier, Roots, RootsError, MAX_ROOTS, SCHEMES};
+use crate::trust::{check_handshake_signature, RootVerifier, Roots, RootsError, CERTIFICATE_SCHEMES, MAX_ROOTS, SCHEMES};
 use crate::verify::VerifyError;
 use super::*;
 use crypto::p256::SigningKey;
@@ -103,6 +103,14 @@ fn the_schemes_offered_are_the_four_that_are_checked_and_no_pkcs1_and_no_sha1() 
         let p = pki();
         assert_eq!(judge(&good(&p), &p.chain, &dns_name("example.com"), scheme, &proof()), Err(CertError::Unsupported), "{scheme:#06x}");
     }
+}
+
+#[test]
+fn the_schemes_for_certificates_are_those_that_the_chain_check_knows() {
+    let v = good(&pki());
+    assert_eq!(v.certificate_schemes(), &CERTIFICATE_SCHEMES[..]);
+    // ecdsa_secp256r1_sha256, ecdsa_secp384r1_sha384, rsa_pkcs1_sha256, rsa_pkcs1_sha384, rsa_pkcs1_sha512
+    assert_eq!(CERTIFICATE_SCHEMES, [0x0403, 0x0503, 0x0401, 0x0501, 0x0601]);
 }
 
 #[test]

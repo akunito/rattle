@@ -37,8 +37,8 @@ class SameAsCi(unittest.TestCase):
 
     def test_every_command_of_the_build_job_runs_here(self):
         here = words(C.antt_steps([]))
-        for cmd in ("cargo build --release -p antt -p antt-core", "check lib", "first_proof.py"):
-            self.assertIn(cmd, self.jobs["macos"])
+        for cmd in ("cargo build --release -p antt -p antt-core", "antt_std_check.py", "first_proof.py"):
+            self.assertIn(cmd, self.jobs["antt"])
             self.assertIn(cmd, here)
 
     def test_every_stack_test_of_ci_runs_here(self):
@@ -46,6 +46,19 @@ class SameAsCi(unittest.TestCase):
         for path in re.findall(r"stack/[\w./-]+", self.jobs["stack"].split("steps:")[1]):
             if not path.endswith("/"):
                 self.assertIn(path, here)
+
+    def test_the_browser_tests_of_ci_run_here(self):
+        self.assertIn("stack_browser.py $TESTS", self.jobs["stack"])
+        for files, wanted in ((["stack/test.sh"], ["app/test.py", "ui-web/test.py", "ui-web/test_lazy.py"]),
+                              (["stack/ui-pwa/src/lib.rs"], ["ui-pwa/test.py"]), (["stack/postgres/src/lib.rs"], [])):
+            steps = [s.cmd for s in C.stack_steps(files, "BASE") if s.name == "browser tests"]
+            self.assertEqual(len(steps), 1 if wanted else 0, files)
+            for test in wanted:
+                self.assertIn(test, steps[0])
+        # A changed runner is tried out before a pull request asks CI to use it.
+        for own in ("stack_scope.py", "stack_browser.py"):
+            names = [s.name for s in C.steps_for([".github/scripts/" + own], "BASE", "UP")]
+            self.assertIn("browser tests", names)
 
 
 class Scope(unittest.TestCase):
@@ -88,6 +101,13 @@ class Report(unittest.TestCase):
             lines = [line.strip() for line in "\n".join(said).splitlines()]
             self.assertIn(name, lines)
             self.assertEqual(lines[2:-1], ["(the last 40 of 502 lines)", *rest[-40:]])
+
+    def test_why_a_planted_bug_failed_is_shown_too(self):
+        why = ["FAIL a/src/lib.rs: x -> y", "     errored: wanted only one to fail, got ['one', 'two']", "two said:",
+               "thread 'tests::two' (7) panicked at a/src/tests.rs:47:66:", "FAIL a/src/lib.rs: v -> w",
+               "     undetected: every test passed"]
+        rest = [f"ok   {n}" for n in range(500)]
+        self.assertEqual(C.shown("\n".join(why + rest)), [*why, "(the last 40 of 506 lines)", *rest[-40:]])
 
     def test_a_short_output_is_shown_whole_and_a_long_list_of_failures_is_cut(self):
         self.assertEqual(C.shown("FAIL: a\nb\n"), ["FAIL: a", "b"])

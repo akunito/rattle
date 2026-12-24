@@ -15,6 +15,7 @@ import pathlib
 import re
 import sys
 import tomllib
+from functools import cache
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TOKEN = re.compile(
@@ -107,6 +108,7 @@ def without_tests(text: str) -> tuple[str, list[str]]:
     return "".join(out) + text[at:], modules
 
 
+@cache
 def crates() -> dict[str, pathlib.Path]:
     """The folder of each crate that is counted, by the crate's name."""
     folders = ("crates/*", "kernels/*", "kernels/*/*")
@@ -122,6 +124,7 @@ def crates() -> dict[str, pathlib.Path]:
     }
 
 
+@cache
 def code_lines(crate: str) -> dict[str, int]:
     src = crates()[crate] / "src"
     lines, gated = {}, []

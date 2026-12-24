@@ -23,6 +23,8 @@ from pathlib import Path
 
 import automerge_gate as G
 import pr_box
+import review_hold
+import trusted_base
 
 ROOT = G.ROOT
 REPO = os.environ.get("GH_REPO", "")
@@ -126,23 +128,23 @@ def pr_facts(raw):
             break
         time.sleep(3)
         full = gh(f"repos/{REPO}/pulls/{number}")
-    reviews = gh_pages(f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
-    latest = {}
-    for r in reviews:
-        if r.get("user") and r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest[r["user"]["id"]] = r["state"]
+    roles = (ROOT / "MAINTAINERS").read_text(encoding="utf-8")
+    held, notes = review_hold.on_pull_request(REPO, number, full["head"]["sha"], roles)
+    for line in notes + [why for _, _, why in held]:
+        log(f"  #{number}: {line}")
     commits = gh_pages(f"repos/{REPO}/pulls/{number}/commits?per_page=100")
     head = full["head"]
     user = full["user"]
     created = parse_time(full["created_at"])
     pushed = [parse_time(c["commit"]["committer"]["date"]) for c in commits[-1:]
               if c.get("commit", {}).get("committer", {}).get("date")]
+    approver = approved_by(number, head["sha"], user, commits, full.get("commits"), roles)
     age_from = max([created] + [min(p, now()) for p in pushed])
     return {
         "number": number, "state": full["state"], "draft": full.get("draft", False),
         "base_ref": full["base"]["ref"], "mergeable": full.get("mergeable"),
         "labels": [x["name"] for x in full.get("labels", [])],
-        "changes_requested": "CHANGES_REQUESTED" in latest.values(),
+        "changes_requested": bool(held),
         "author_id": user["id"], "author_login": user["login"], "author_type": user["type"],
         "commit_author_ids": [(c.get("author") or {}).get("id") for c in commits],
         "commits": full.get("commits", len(commits)),
@@ -150,7 +152,22 @@ def pr_facts(raw):
         "same_repo": (head.get("repo") or {}).get("full_name") == REPO,
         "age_minutes": (now() - age_from).total_seconds() / 60,
         "open_threads": open_threads(number),
+        "approved_by_core": approver,
+        "approved_by_owner": approver is not None and trusted_base.approved(
+            gh_pages(f"repos/{REPO}/commits/{head['sha']}/statuses?per_page=100")),
     }
+
+
+def approved_by(number, head, author, commits, count, roles):
+    """The core maintainer whose approval of this very head lets the bot merge it, or None.
+
+    None too when GitHub did not list every commit: then nobody knows who is on the author's side.
+    """
+    if count != len(commits):
+        return None
+    side = {review_hold.login(author)} | {review_hold.login(c.get(part)) for c in commits for part in ("author", "committer")}
+    return G.core_approval(gh_pages(f"repos/{REPO}/pulls/{number}/reviews?per_page=100"),
+                           review_hold.core_maintainers(roles) | {review_hold.OWNER}, side, head)
 
 
 THREADS = """query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -177,8 +194,8 @@ def open_threads(number):
 
 def head_checks(sha):
     runs = gh_pages(f"repos/{REPO}/commits/{sha}/check-runs?per_page=100")
-    return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion"),
-             "app": (r.get("app") or {}).get("slug")} for r in runs]
+    return G.without_replaced([{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion"),
+                                "started": r.get("started_at"), "app": (r.get("app") or {}).get("slug")} for r in runs])
 
 
 def main_red():
@@ -266,10 +283,12 @@ def note_conflict(number, facts):
 
 
 def hold_text(reasons):
+    approval = ("\n\nFor core maintainers: your approval of this commit is enough. The bot then merges it once every "
+                "check has passed." if set(reasons) <= G.BY_APPROVAL else "")
     return ("Thanks! This PR can't merge automatically yet, for this reason:\n\n"
             + G.explain(reasons)
             + "\n\nNothing is wrong with sending it. A maintainer will look at it and land it, "
-              "usually within a day, and you keep the credit. You don't need to do anything.")
+              "usually within a day, and you keep the credit. You don't need to do anything." + approval)
 
 
 # ---------- approve-ci ----------
