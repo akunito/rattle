@@ -78,9 +78,14 @@ fn run() -> Result<(), String>
     let arguments = Arguments::parse(&words)?;
     let outcome = perform(&arguments);
     match arguments.diagnostics {
-        Format::Text => outcome.map_err(|failure| failure.text()),
+        Format::Text => in_words(outcome),
         Format::Json => print_report(outcome),
     }
+}
+
+#[never_panics]
+fn in_words(outcome: Result<(), Failure>) -> Result<(), String> {
+    outcome.map_err(|failure| failure.text())
 }
 
 /// The report goes to the standard output, so the standard error only says that there is one.
