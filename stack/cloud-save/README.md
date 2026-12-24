@@ -85,7 +85,7 @@ The rules are those of Google Drive above; this is what differs.
 
 ## In iCloud
 
-The rules are those of Google Drive above; this is what differs. `examples/icloud.rs` is a small program that lists, loads and saves.
+The rules are those of Google Drive above; this is what differs. `src/examples/icloud.rs` is a small program that lists, loads and saves.
 
 - **It needs a signed app.** Apple opens a container only to an app with an App ID and a container from an Apple developer account, signed with a provisioning profile and the entitlements `com.apple.developer.icloud-services` (with `CloudDocuments`), `com.apple.developer.icloud-container-identifiers` and `com.apple.developer.ubiquity-container-identifiers`. An unsigned program, or one whose signature names no developer, can't use any of it: every call is `Refused`, and the text says that the entitlements are missing. Writing them into such a signature doesn't help, since macOS then ends the program when it starts.
 - **Not signed in is an answer.** When nobody is signed in to iCloud, or iCloud Drive is off, every call is `NotSignedIn`. When the container is closed to the app, it is `Refused` with the container's id.
@@ -102,7 +102,7 @@ To build the example, from `stack/`:
 
 ```sh
 STACK_BUILD_ONLY=1 STACK_OUT=/tmp/stack bash test.sh cloud-save
-rustc --edition 2024 -L /tmp/stack --extern cloud_save=/tmp/stack/libcloud_save.rlib cloud-save/examples/icloud.rs -o /tmp/stack/icloud
+rustc --edition 2024 -L /tmp/stack --extern cloud_save=/tmp/stack/libcloud_save.rlib cloud-save/src/examples/icloud.rs -o /tmp/stack/icloud
 /tmp/stack/icloud list    # says that the entitlements are missing, until it is in an app that is signed with them
 ```
 

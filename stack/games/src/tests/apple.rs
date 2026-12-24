@@ -11,7 +11,7 @@ use crate::outbox::{Deed, Outbox};
 use crate::{Achievement, Among, Error, Games, Places, Player, Progress, Score, Span};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-#[path = "../../examples/gamecenter.rs"]
+#[path = "../examples/gamecenter.rs"]
 #[allow(dead_code)]
 mod example;
 

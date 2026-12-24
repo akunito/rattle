@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 /// The example, as an app that uses this crate has it.
-#[path = "../../examples/icloud.rs"]
+#[path = "../examples/icloud.rs"]
 #[allow(dead_code)]
 mod example;
 

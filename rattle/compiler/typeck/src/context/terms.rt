@@ -672,11 +672,12 @@ impl Context<'_> {
     {
         self.inference.default_numbers();
         default_to(&mut self.inference, &self.goals.tried, self.common.unit);
-        default_to(
-            &mut self.inference,
-            &self.goals.diverging,
-            self.common.never,
-        );
+        let after_jump = if self.settings().diverging_is_unit {
+            self.common.unit
+        } else {
+            self.common.never
+        };
+        default_to(&mut self.inference, &self.goals.diverging, after_jump);
     }
 }
 

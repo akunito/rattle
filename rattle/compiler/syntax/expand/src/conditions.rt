@@ -58,9 +58,9 @@ impl Configuration {
         }
     }
 
-    /// Whether some temporaries are dropped later.
-    pub fn has_late_temporaries(&self) -> bool {
-        self.edition < 2024
+    /// Whether its `.rs` files are written for an edition that is older than this one.
+    pub fn is_before(&self, edition: u16) -> bool {
+        self.edition < edition
     }
 
     /// The last value that was given counts.
@@ -93,6 +93,15 @@ pub struct Conditions<'a> {
 }
 
 impl Conditions<'_> {
+    /// The year of the edition that the file is written for.
+    pub fn edition(self) -> u16 {
+        if self.allows_any {
+            self.configuration.edition
+        } else {
+            Configuration::NEWEST_EDITION
+        }
+    }
+
     /// Whether the condition in these tokens holds.
     pub(crate) fn holds(self, tokens: &Tokens, first: usize, after: usize) -> Result<bool, Error> {
         let mut words = Words::new(tokens, first, after);

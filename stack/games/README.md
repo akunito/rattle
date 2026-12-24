@@ -38,7 +38,7 @@ let games = GameCenter::new(&[("org.example.ten-wins", 10)]);       // the same 
 let proof = games.proof()?;                                         // for your server, see below
 ```
 
-The player is whoever is signed in to Game Center on the Mac. `examples/gamecenter.rs` is a small program that shows and posts.
+The player is whoever is signed in to Game Center on the Mac. `src/examples/gamecenter.rs` is a small program that shows and posts.
 
 - **It needs a signed app.** Apple opens Game Center only to an app with an App ID from an Apple developer account and a record in App Store Connect with its boards and achievements, signed with a provisioning profile and the entitlement `com.apple.developer.game-center`. An unsigned program, or one whose signature names no developer, can't use any of it: every call is `NotAllowed`, the text says that the entitlement is missing, and GameKit is not opened.
 - **Not signed in is an answer.** Every call is `NotSignedIn`. This crate doesn't show Apple's window for signing in; the person signs in in System Settings.
@@ -50,7 +50,7 @@ To build the example, from `stack/`:
 
 ```
 STACK_BUILD_ONLY=1 STACK_OUT=/tmp/stack bash test.sh games
-rustc --edition 2024 -L /tmp/stack --extern games=/tmp/stack/libgames.rlib --extern foreign=/tmp/stack/libforeign.rlib games/examples/gamecenter.rs -o /tmp/stack/gamecenter
+rustc --edition 2024 -L /tmp/stack --extern games=/tmp/stack/libgames.rlib --extern foreign=/tmp/stack/libforeign.rlib games/src/examples/gamecenter.rs -o /tmp/stack/gamecenter
 /tmp/stack/gamecenter me    # says that the entitlement is missing, until it is in an app that is signed with it
 ```
 
