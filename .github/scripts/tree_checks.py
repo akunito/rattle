@@ -36,6 +36,8 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ".github/scripts"
+# All the code that the scripts of SCRIPTS load; the other files are data to them (test_tree_checks.py watches them run).
+CODE = (SCRIPTS, "docs/templates/project-yaml/check_project_yaml.py")
 PY = (sys.executable, "-B")
 AT_ONCE = 4   # programs side by side; each stays under 200 MB
 
@@ -142,8 +144,8 @@ def on_merge(base, head, root=ROOT, reviewed=False, upstream=None):
     """Runs the checks on what merging head into base makes: (whether they passed, what they said).
 
     reviewed: a maintainer read head, so its own list and scripts run, compared with base as in its
-    own checks. Otherwise the scripts of root run on the merged tree as data, and nothing of head does.
-    Raises CalledProcessError when the two conflict.
+    own checks. Otherwise the CODE of base runs on the merged tree as data, and nothing of head does.
+    Raises CalledProcessError when the two conflict, or when head leaves no place for that CODE.
     """
     with tempfile.TemporaryDirectory(prefix="merged-tree-") as tmp:
         index, folder = Path(tmp, "index"), Path(tmp, "tree")
@@ -151,6 +153,13 @@ def on_merge(base, head, root=ROOT, reviewed=False, upstream=None):
         base, head = git("rev-parse", f"{base}^{{commit}}", cwd=root), git("rev-parse", f"{head}^{{commit}}", cwd=root)
         tree = git("merge-tree", "--write-tree", "--name-only", "--no-messages", base, head, cwd=root).split()[0]
         git("read-tree", tree, cwd=root, env=env)
+        if not reviewed:
+            # In the index and not in the folder: git refuses a path below a symbolic link that head made.
+            git("rm", "-r", "--force", "--quiet", "--cached", "--ignore-unmatch", "--", *CODE, cwd=root, env=env)
+            for entry in git("ls-tree", "-r", base, "--", *CODE, cwd=root).splitlines():
+                about, path = entry.split("\t")
+                mode, _, blob = about.split()
+                git("update-index", "--add", "--cacheinfo", mode, blob, path, cwd=root, env=env)
         git("checkout-index", "--all", f"--prefix={folder}/", cwd=root, env=env)
         # The checks list the tracked files and read the history, so the folder is a repository
         # with that index, whose HEAD is the merge and whose objects are root's.
@@ -166,8 +175,6 @@ def on_merge(base, head, root=ROOT, reviewed=False, upstream=None):
             cmd += ["--base", base] + (["--upstream", git("rev-parse", upstream, cwd=root)] if upstream else [])
         else:
             cmd += ["--scripts-only"]
-            shutil.rmtree(folder / SCRIPTS, ignore_errors=True)
-            shutil.copytree(Path(root) / SCRIPTS, folder / SCRIPTS, ignore=shutil.ignore_patterns("__pycache__"))
         clean = {k: v for k, v in os.environ.items() if not k.endswith("TOKEN")}
         done = subprocess.run(cmd, cwd=folder, env=clean, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         return done.returncode == 0, done.stdout.strip()
@@ -179,7 +186,7 @@ def main(argv):
     ap.add_argument("--upstream", default="")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--merge", nargs=2, metavar=("BASE", "HEAD"))
-    # on_merge()'s: only the checks that are scripts of `SCRIPTS`, which it took from main.
+    # on_merge()'s: only the checks that are scripts of `SCRIPTS`, which it took from the base.
     ap.add_argument("--scripts-only", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if args.merge:

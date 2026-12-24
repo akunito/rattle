@@ -61,6 +61,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        shell: bash   # with pipefail, so a crash of the question is red
         run: |
           # shellcheck disable=SC2086 # LABELS is split into words on purpose: one argument a label
           python3 -B .github/scripts/platform_lanes.py "$EVENT" "$BASE" "$HEAD" $LABELS | tee -a "$GITHUB_OUTPUT"

@@ -46,6 +46,7 @@ class Calls(unittest.TestCase):
                            ("stack/test.sh", f"stack/{C}-rattle/{C}-rattle build"),
                            ("stack/test.sh", f'say "the {R} that builds the checker"'),
                            (".github/workflows/x.yml", f"      - name: {C} test (Windows)"),
+                           ("stack/x/test.py", f'job("{C} test (Windows x86-64)", 10)'),
                            ("stack/x/test.py", f'found = shutil.which("{R}")'),
                            ("stack/x/test.py", f'RESERVED = ["antt", "{C}", "rattle"]'),
                            ("stack/x/src/tests.rs", f'finding(&findings, "{R}")'),

@@ -81,7 +81,7 @@ impl Chat {
             }
             fields.push((name.clone(), value.clone()));
         }
-        Ok(json::encode(&Value::Object(fields)))
+        Ok(json::encode(&Value::Object(fields.into())))
     }
 }
 

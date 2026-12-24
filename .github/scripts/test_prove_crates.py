@@ -314,9 +314,10 @@ class Workflow(unittest.TestCase):
         self.assertIn(' 320 "$RUNNER_TEMP/proved"\n', text)
         self.assertIn("          path: ${{ runner.temp }}/proved\n", text)
 
-    def test_it_starts_by_hand_and_can_only_read(self):
+    def test_it_starts_by_hand_or_from_a_workflow_here_and_can_only_read(self):
         text = (WORKFLOWS / "prove-crates.yml").read_text() + (WORKFLOWS / "last-compiler.yml").read_text()
-        self.assertEqual(set(re.findall(r"(?m)^  (\w+):$", re.search(r"(?ms)^on:\n(.*?)^\S", text)[1])), {"workflow_dispatch"})
+        self.assertEqual(set(re.findall(r"(?m)^  (\w+):$", re.search(r"(?ms)^on:\n(.*?)^\S", text)[1])),
+                         {"workflow_dispatch", "workflow_call"})
         self.assertEqual(set(re.findall(r"(?m)^ +([a-z-]+: (?:read|write))$", text)), {"actions: read", "contents: read"})
         self.assertNotIn("secrets", text)
 

@@ -78,7 +78,8 @@ pub enum Error {
     /// that neither completes nor refuses the command.
     Protocol(&'static str),
     /// The server refused a command. The code and the text are the
-    /// server's own, with U+FFFD for bytes that are not UTF-8.
+    /// server's own, with U+FFFD for bytes that are not UTF-8. For
+    /// `AUTH PLAIN` the text is ours.
     Server(u16, String),
     /// Our own check refused the call before anything was sent.
     BadRequest(&'static str),
@@ -226,7 +227,12 @@ impl Client {
         }
         // AUTH PLAIN: base64 of \0username\0password.
         let token = base64(format!("\0{username}\0{password}").as_bytes());
-        self.command(&format!("AUTH PLAIN {token}")).map(drop)
+        // Of a refusal only the code stays: a server that does not know the
+        // command may repeat the line, and an error may be written to a log.
+        self.command(&format!("AUTH PLAIN {token}")).map(drop).map_err(|error| match error {
+            Error::Server(code, _) => Error::Server(code, "the server refused AUTH PLAIN".to_string()),
+            other => other,
+        })
     }
 
     /// Sends one command line and reads the reply that completes it.

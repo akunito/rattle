@@ -36,10 +36,11 @@ CARGO_COMMANDS = "add|bench|build|check|clippy|doc|fetch|fmt|install|metadata|mi
 # As a word of a shell line, with an argument that a sentence would not have.
 SHELL = re.compile(r"(?<![\w./\"'-])(?:rustc(?=\s+(?:-|\"?\$|@))|cargo(?=\s+(?:\+\S+\s+)?(?:-|(?:" + CARGO_COMMANDS
                    + r")\b)))|(?<=:-)rustc(?=\})")
-# As the program of a list, of a call that takes its arguments, or of a Command; or as a shell line in quotes.
+# As the program of a list, of a call that takes its arguments, or of a Command; or as a shell line in quotes,
+# where a bracket after the command makes it the name of a CI job: "cargo test (Windows)".
 QUOTED = re.compile(r"(?:(?:\[|^\s*|\bprogram: |\bCommand::new\(|\bRUSTC[\"'], )[\"']|\([\"'](?=\w+[\"'], *&?[\[\"']))"
                     r"(?:rustc|cargo)(?=[\"'](?!\]))|(?<=[\"'])(?:rustc(?=\s+-)|cargo(?=\s+(?:-|(?:"
-                    + CARGO_COMMANDS + r")\b)))")
+                    + CARGO_COMMANDS + r")\b(?! \())))")
 KINDS = {"sh": SHELL, "bash": SHELL, "ps1": SHELL, "yml": SHELL, "yaml": SHELL, "bzl": SHELL,
          "py": QUOTED, "rs": QUOTED, "rt": QUOTED}
 

@@ -36,13 +36,13 @@
       "name": "windows-x86-64",
       "runner": "windows-latest",
       "state": "waiting",
-      "waits_for": "the compiler itself runs on Windows (today it builds Windows programs on Linux), and stack/rattle.sh runs there"
+      "waits_for": "stack/rattle.sh runs on Windows, with the compiler that windows-compiler.yml builds for it"
     },
     {
       "name": "browser-wasm32",
       "runner": "ubuntu-latest",
       "state": "waiting",
-      "waits_for": "the compiler writes WebAssembly on main, and stack/rattle.sh builds the browser crates with it"
+      "waits_for": "stack/rattle.sh builds the browser crates with the compiler, which writes WebAssembly"
     }
   ],
   "other_ways": {

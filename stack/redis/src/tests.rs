@@ -249,6 +249,32 @@ fn the_depth_limit_is_enforced() {
 }
 
 #[test]
+fn the_depth_limit_counts_an_aggregate_before_it_opens() {
+    // The limit is how many aggregates may be open at once: at the limit a
+    // scalar still parses, but no aggregate header does, not even one that
+    // holds nothing.
+    let no_aggregate = Limits { max_depth: 0, ..Limits::default() };
+    let result = parse_all(b":1\r\n", no_aggregate);
+    assert!(result.is_ok(), "{result:?}");
+    for bytes in [b"*0\r\n".to_vec(), b"%0\r\n".to_vec(), b"~0\r\n".to_vec(), b">0\r\n".to_vec(), b"|0\r\n:1\r\n".to_vec()] {
+        let result = parse_all(&bytes, no_aggregate);
+        assert!(matches!(result, Err(Error::TooLarge(_))), "{bytes:?}: {result:?}");
+    }
+
+    // One aggregate may be open: an empty array is fine, an aggregate
+    // inside it is refused whatever it holds.
+    let one = Limits { max_depth: 1, ..Limits::default() };
+    let result = parse_all(b"*0\r\n", one);
+    assert!(result.is_ok(), "{result:?}");
+    let result = parse_all(b"*1\r\n:1\r\n", one);
+    assert!(result.is_ok(), "{result:?}");
+    let result = parse_all(b"*1\r\n*0\r\n", one);
+    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+    let result = parse_all(b"*1\r\n%0\r\n", one);
+    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+}
+
+#[test]
 fn the_element_count_limit_is_enforced() {
     let limits = Limits { max_elements: 2, ..Limits::default() };
     let too_many = array(&[integer(1), integer(2), integer(3)]);
@@ -1049,6 +1075,24 @@ fn a_password_is_sent_before_hello() {
     let conn = Connection::connect(&config, &options()).unwrap();
     drop(conn);
     fake.finish();
+}
+
+#[test]
+fn a_refused_sign_in_keeps_the_code_and_not_the_servers_words() {
+    for (reply, kept) in [
+        ("ERR unknown command 'AUTH', with args beginning with: 'pencil' ", "ERR the server refused AUTH"),
+        ("WRONGPASS invalid username-password pair", "WRONGPASS the server refused AUTH"),
+        ("pencil is not a password", "ERR the server refused AUTH"),
+    ] {
+        let fake = Fake::start(move |p| {
+            assert_eq!(p.read_command(), vec![b"AUTH".to_vec(), b"pencil".to_vec()]);
+            p.send(&err(reply));
+        });
+        let error = Connection::connect(&fake.config().password("pencil"), &options()).err().expect("the server refused");
+        assert_eq!(error, Error::Server(kept.to_string()));
+        assert!(!format!("{error} {error:?}").contains("pencil"), "{error:?}");
+        fake.finish();
+    }
 }
 
 #[test]
