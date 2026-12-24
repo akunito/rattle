@@ -1,4 +1,3 @@
-use crate::base64;
 use crate::handshake::{accept, Refusal};
 use crate::sha1::sha1;
 use http::request::{parse, Parsed, Request};
@@ -106,33 +105,6 @@ fn sha1_is_right_at_every_edge_of_a_block() {
     // The test vector of FIPS 180 and RFC 3174: "abc".
     let abc: String = sha1(b"abc").iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(abc, "a9993e364706816aba3e25717850c26c9cd0d89d");
-}
-
-#[test]
-fn base64_writes_the_rfc_4648_vectors_and_reads_only_the_canonical_form() {
-    let vectors = [("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")];
-    assert_eq!(base64::encode(b""), "");
-    for (plain, coded) in vectors {
-        assert_eq!(base64::encode(plain.as_bytes()), coded);
-        assert_eq!(base64::decode_canonical(coded), Some(plain.as_bytes().to_vec()));
-    }
-    for not_canonical in [
-        "", "Zh==", "Zm9=", "Zg=", "Zg", "Zg===", "=Zg=", "Z g=", "Zm9v\n", "Zm9v====", "Zm-v", "Zm_v", "Zg==Zg==", "Zm9vYmF", "====",
-        "AAAAAAAAAAAAAAAAAAAAAB==",
-    ] {
-        assert_eq!(base64::decode_canonical(not_canonical), None, "{not_canonical:?}");
-    }
-    // Every byte string comes back from its own encoding, and no other spelling decodes to it.
-    let mut rng = super::Rng(7);
-    for _ in 0..500 {
-        let bytes: Vec<u8> = (0..rng.below(40) + 1).map(|_| rng.below(256) as u8).collect();
-        let coded = base64::encode(&bytes);
-        assert_eq!(base64::decode_canonical(&coded), Some(bytes));
-    }
-    // Erratum 3150: the key printed in section 4.1 of the RFC has pad bits that are not zero.
-    let printed = base64::decode_canonical("AQIDBAUGBwgJCgsMDQ4PEC==");
-    let corrected = base64::decode_canonical("AQIDBAUGBwgJCgsMDQ4PEA==");
-    assert_eq!((printed, corrected), (None, Some((1..=16).collect())));
 }
 
 #[test]

@@ -12,7 +12,6 @@
 //! that has no function are errors too, never "go on", so a check of who may enter cannot be skipped by breaking it;
 //! each answer carries the number of its event, so none can reach another person's request.
 
-use crate::base64;
 use crate::event::BadEvent;
 use crate::request::{is_field_byte, is_framing, is_target, is_token, refusal};
 use http::response::Response;
@@ -222,7 +221,7 @@ impl Request {
             Some(body) => {
                 let data = body.get("data").and_then(Value::as_str).ok_or(BadEvent::Missing("body.data"))?;
                 let data = match body.get("encoding").and_then(Value::as_str) {
-                    Some("base64") => base64::decode(data).ok_or(BadEvent::BadBody)?,
+                    Some("base64") => base64::decode(data).map_err(|_| BadEvent::BadBody)?,
                     Some("text") => data.as_bytes().to_vec(),
                     _ => return Err(BadEvent::Missing("body.encoding")),
                 };

@@ -22,6 +22,7 @@
 
 use crate::encode::{encode_query, Param};
 use crypto::{hmac_sha256, sha256};
+use datetime::calendar::{self, days_in_month};
 
 /// The algorithm identifier used in SigV4.
 pub const ALGORITHM: &str = "AWS4-HMAC-SHA256";
@@ -64,8 +65,8 @@ impl std::fmt::Debug for Credentials {
     }
 }
 
-/// A date and time, as the caller gives it. Both formats SigV4 needs are
-/// derived from these fields.
+/// A date and time in UTC, as the caller gives it. Both formats SigV4 needs
+/// are derived from these fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Date {
     pub year: i64,
@@ -77,6 +78,14 @@ pub struct Date {
 }
 
 impl Date {
+    /// The date and time in UTC so many seconds after the start of 1970, as a system's clock counts them. A year after
+    /// 9999 comes out as it is, and [Date::is_valid] says no to it.
+    pub fn from_unix(seconds: u64) -> Date {
+        let day = calendar::Date::from_days((seconds / 86400) as i64);
+        let rest = (seconds % 86400) as u32;
+        Date { year: day.year(), month: day.month(), day: day.day(), hour: rest / 3600, minute: rest / 60 % 60, second: rest % 60 }
+    }
+
     /// `YYYYMMDDTHHMMSSZ`, the `x-amz-date` format.
     pub fn amz_date(&self) -> String {
         format!("{:04}{:02}{:02}T{:02}{:02}{:02}Z", self.year, self.month, self.day, self.hour, self.minute, self.second)
@@ -85,16 +94,9 @@ impl Date {
     /// Whether this is a date and a time that exist: a year of four digits at
     /// most, a day the month has, and no leap second.
     pub fn is_valid(&self) -> bool {
-        let leap = self.year % 4 == 0 && (self.year % 100 != 0 || self.year % 400 == 0);
-        let days = match self.month {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            2 if leap => 29,
-            2 => 28,
-            _ => return false,
-        };
         (0..=9999).contains(&self.year)
-            && (1..=days).contains(&self.day)
+            && (1..=12).contains(&self.month)
+            && (1..=days_in_month(self.year, self.month)).contains(&self.day)
             && self.hour < 24
             && self.minute < 60
             && self.second < 60
