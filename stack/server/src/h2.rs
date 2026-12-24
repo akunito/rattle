@@ -11,15 +11,18 @@
 //! handler holds up the other streams of its connection, never another
 //! connection. While a response waits for the client's flow-control window,
 //! the connection keeps reading frames, so a WINDOW_UPDATE, a PING or a
-//! reset is seen at once.
+//! reset is seen at once. What the client sends is looked at as it comes and
+//! never queued, so all that a connection holds for its client is what its
+//! `MAX_STREAMS` open streams may hold, however long an answer waits.
 //!
 //! What a request is made of (sections 8.2 and 8.3): a field name with an
 //! upper-case letter, a connection-specific field (`connection`,
 //! `keep-alive`, `proxy-connection`, `transfer-encoding`, `upgrade`, or `te`
 //! with anything but `trailers`), a pseudo-field after a regular one or
 //! twice, a missing `:method`, `:scheme` or `:path`, a `:path` that is not an
-//! absolute path, a value that has a NUL, CR or LF or starts or ends with
-//! blank, an `:authority` that is not a host, a `host` that differs from it, or a
+//! absolute path, a value that has a control character other than a tab or
+//! starts or ends with blank, no `:authority` and no `host`, one that is not a
+//! host by the rule of HTTP/1.1, a `host` that differs from `:authority`, or a
 //! `content-length` that the body does not match makes the request
 //! malformed, and it is reset with PROTOCOL_ERROR (the handler never runs).
 //! `:authority` becomes `Host`, several `cookie` fields become one joined by
@@ -39,11 +42,11 @@
 //! A connection ends with GOAWAY when the client breaks the protocol, when
 //! the server stops, and after `life.timeout` with no request in progress. A
 //! request that is not complete within `life.timeout` of its first frame is
-//! reset with CANCEL, and a client that leaves a response waiting that long
-//! for window ends the connection.
+//! reset with CANCEL, and a client that makes room for less than `PROGRESS`
+//! bytes of a waiting response in that time ends the connection.
 
 use crate::{before_read, pull, put, Call, Handler, Life, IDLE_TICK, MAX_BODY};
-use http::request::{Request, MAX_HEADERS};
+use http::request::{is_host_value, Request, MAX_HEADERS};
 use http::response::Response;
 use http::router::{Found, Router};
 use http2::conn::{Config, Connection, Event};
@@ -52,6 +55,7 @@ use http2::hpack::Header;
 use http2::stream::State;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
+use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -60,6 +64,16 @@ use std::time::Instant;
 /// body of up to `MAX_BODY`, so this bounds what one connection can make the
 /// server keep.
 pub const MAX_STREAMS: u32 = 16;
+
+/// How much of what the client sent is read before its events are looked at.
+/// A header block of a few bytes may stand for 64 KiB of fields, so a whole
+/// read at once could stand for many megabytes.
+const PART: usize = 1024;
+
+/// How many bytes of a response have to go within `life.timeout` for its wait
+/// to start again: a client that opens its window a byte at a time must not
+/// hold a connection for as long as it likes.
+const PROGRESS: usize = 64 * 1024;
 
 /// What the first bytes of a connection say.
 #[derive(Debug, PartialEq, Eq)]
@@ -101,12 +115,14 @@ pub(crate) fn sniff(stream: &mut impl Read, life: &Life, buffer: &mut Vec<u8>) -
         }
         let n = match stream.read(&mut chunk) {
             Ok(n) => n,
-            Err(e) if buffer.is_empty() && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
-                if life.set_timeout.is_some() && !life.stopping.load(Ordering::SeqCst) && idle_since.elapsed() < life.timeout {
+            Err(e) if buffer.is_empty() && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                let again = life.set_timeout.is_some() || e.kind() == ErrorKind::Interrupted;
+                if again && !life.stopping.load(Ordering::SeqCst) && idle_since.elapsed() < life.timeout {
                     continue;
                 }
                 0
             }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue, // by a signal: `before_read` looks at the deadline
             Err(e) => return Err(e),
         };
         match (n, buffer.is_empty()) {
@@ -147,8 +163,8 @@ impl Task {
 }
 
 /// Why a request was not taken.
-enum Bad {
-    /// Malformed (section 8.1.1): reset with PROTOCOL_ERROR.
+pub enum Bad {
+    /// Malformed (section 8.1.1): reset with PROTOCOL_ERROR (HTTP/3: H3_MESSAGE_ERROR).
     Malformed,
     /// Answered with this response.
     Answer(Response),
@@ -159,8 +175,6 @@ struct Session<'a, S> {
     stream: &'a mut S,
     router: &'a Router<Handler>,
     life: &'a Life<'a>,
-    /// What the client did, not yet looked at.
-    inbox: VecDeque<Event>,
     open: BTreeMap<u32, Open>,
     todo: VecDeque<Task>,
     /// The client sent GOAWAY: no new request will come.
@@ -171,9 +185,9 @@ struct Session<'a, S> {
 }
 
 /// Serves the connection to its end. `early` are the bytes already read,
-/// which start with the preface. This is the whole of HTTP/2 for a stream
-/// that is known to speak it, however that was found out: the sniff of
-/// `run` today, ALPN `h2` on a TLS connection later.
+/// which start with the preface (none: the stream gives it). This is the whole
+/// of HTTP/2 for a stream that is known to speak it, however that was found
+/// out: the sniff of `run`, or `Transport::speaks_http2` (ALPN `h2`).
 pub(crate) fn serve(stream: &mut (impl Read + Write), router: &Router<Handler>, life: &Life, early: Vec<u8>) -> io::Result<()> {
     let config = Config { max_concurrent_streams: MAX_STREAMS, ..Config::default() };
     let conn = Connection::new(config).expect("the config is in range");
@@ -182,7 +196,6 @@ pub(crate) fn serve(stream: &mut (impl Read + Write), router: &Router<Handler>, 
         stream,
         router,
         life,
-        inbox: VecDeque::new(),
         open: BTreeMap::new(),
         todo: VecDeque::new(),
         peer_gone: false,
@@ -198,12 +211,8 @@ fn broken(e: FrameError) -> io::Error {
 
 impl<S: Read + Write> Session<'_, S> {
     fn run(&mut self, early: Vec<u8>) -> io::Result<()> {
-        let events = self.conn.recv(&early);
-        self.inbox.extend(events);
+        self.receive(&early)?;
         loop {
-            while let Some(event) = self.inbox.pop_front() {
-                self.take(event)?;
-            }
             self.expire();
             self.flush()?;
             if self.conn.is_closed() {
@@ -240,17 +249,25 @@ impl<S: Read + Write> Session<'_, S> {
         self.stream.flush()
     }
 
-    /// One read from the stream, its frames put in the inbox. A wait that
-    /// ran out of time with nothing read is not an error here.
+    /// Looks at the frames in `bytes`, a part at a time.
+    fn receive(&mut self, bytes: &[u8]) -> io::Result<()> {
+        for part in bytes.chunks(PART) {
+            for event in self.conn.recv(part) {
+                self.take(event)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One read from the stream, and a look at its frames. A wait that
+    /// ran out of time, or that a signal ended, with nothing read is not an
+    /// error here.
     fn read(&mut self) -> io::Result<()> {
         let mut chunk = [0u8; 16 * 1024];
         match self.stream.read(&mut chunk) {
             Ok(0) => self.eof = true,
-            Ok(n) => {
-                let events = self.conn.recv(&chunk[..n]);
-                self.inbox.extend(events);
-            }
-            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {}
+            Ok(n) => self.receive(&chunk[..n])?,
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
             Err(e) => return Err(e),
         }
         Ok(())
@@ -270,7 +287,7 @@ impl<S: Read + Write> Session<'_, S> {
         match event {
             Event::Request { stream, headers, end_stream } => {
                 self.active = Instant::now();
-                match request_of(headers) {
+                match request_of(headers.into_iter().map(|it| (it.name, it.value))) {
                     Err(Bad::Malformed) => self.conn.reset(stream, ErrorCode::PROTOCOL_ERROR),
                     Err(Bad::Answer(response)) => self.todo.push_back(Task::Send { stream, response, head: false, stop_body: !end_stream }),
                     Ok((_, declared)) if declared.is_some_and(|n| n > MAX_BODY) => {
@@ -332,7 +349,7 @@ impl<S: Read + Write> Session<'_, S> {
         match task {
             Task::Run { stream, request, body } => {
                 let head = request.method == "HEAD";
-                let response = self.call(&request, &body);
+                let response = answer_of(self.router, self.life.peer, &request, &body);
                 self.respond(stream, response, head)
             }
             Task::Send { stream, response, head, stop_body } => {
@@ -343,22 +360,6 @@ impl<S: Read + Write> Session<'_, S> {
                 Ok(())
             }
         }
-    }
-
-    /// The router and the handler, as `answer` in `lib.rs` has them:
-    /// `HEAD` is a `GET` whose body is not sent.
-    fn call(&self, request: &Request, body: &[u8]) -> Response {
-        let method = if request.method == "HEAD" { "GET" } else { request.method.as_str() };
-        let (found, params) = match self.router.find(method, &request.path) {
-            Found::Route(handler, params) => (handler, params),
-            Found::NotFound => return Response::text(404, "not found"),
-            Found::NotAllowed(methods) => {
-                let allow = methods.join(", ");
-                return Response::text(405, "method not allowed").header("Allow", &allow).expect("tokens");
-            }
-        };
-        let call = Call { request, params, body, peer: self.life.peer };
-        catch_unwind(AssertUnwindSafe(|| found(&call))).unwrap_or_else(|_| Response::text(500, "internal server error"))
     }
 
     /// Sends `response` on `stream`. A stream that the client has reset on
@@ -375,16 +376,7 @@ impl<S: Read + Write> Session<'_, S> {
             return self.respond(stream, Response::text(500, "internal server error"), head);
         }
         let mut fields = vec![Header::new(b":status", response.status.to_string().as_bytes())];
-        for (name, value) in response.headers() {
-            let name = name.to_ascii_lowercase();
-            if !CONNECTION_FIELDS.contains(&name.as_str()) {
-                fields.push(Header::new(name.as_bytes(), value.as_bytes()));
-            }
-        }
-        let length = if !response.has_body() { None } else if streamed { response.promised_length() } else { Some(response.body.len() as u64) };
-        if let Some(length) = length {
-            fields.push(Header::new(b"content-length", length.to_string().as_bytes()));
-        }
+        fields.extend(fields_of(&response).iter().map(|(name, value)| Header::new(name.as_bytes(), value.as_bytes())));
         let bodyless = !has_body || (!streamed && response.body.is_empty());
         match self.conn.send_headers(stream, &fields, bodyless) {
             Ok(()) => {}
@@ -431,11 +423,12 @@ impl<S: Read + Write> Session<'_, S> {
     }
 
     /// Sends `data` on `stream`, waiting for the client's windows as long as
-    /// they are short, but not past `life.timeout` for one wait. False when
+    /// they are short, but not past `life.timeout` for `PROGRESS` bytes. False when
     /// the stream or the connection ended before all of it went.
     fn send_body(&mut self, stream: u32, data: &[u8], end: bool) -> io::Result<bool> {
         let mut sent = 0;
-        let mut waiting = Instant::now();
+        // When the wait began, and how much had gone by then.
+        let (mut waiting, mut before) = (Instant::now(), 0);
         loop {
             if !self.live(stream) || self.conn.is_closed() {
                 return Ok(false);
@@ -446,8 +439,8 @@ impl<S: Read + Write> Session<'_, S> {
             if sent == data.len() {
                 return Ok(true);
             }
-            if n > 0 {
-                waiting = Instant::now();
+            if sent - before >= PROGRESS {
+                (waiting, before) = (Instant::now(), sent);
             }
             let deadline = waiting.checked_add(self.life.timeout);
             before_read(self.life, deadline)?;
@@ -462,19 +455,53 @@ impl<S: Read + Write> Session<'_, S> {
 /// Fields that HTTP/2 does not carry (section 8.2.2).
 const CONNECTION_FIELDS: [&str; 5] = ["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"];
 
+/// The router and the handler, as `answer` in `lib.rs` has them:
+/// `HEAD` is a `GET` whose body is not sent. For HTTP/3 too (`https::h3`).
+pub fn answer_of(router: &Router<Handler>, peer: Option<SocketAddr>, request: &Request, body: &[u8]) -> Response {
+    let method = if request.method == "HEAD" { "GET" } else { request.method.as_str() };
+    let (found, params) = match router.find(method, &request.path) {
+        Found::Route(handler, params) => (handler, params),
+        Found::NotFound => return Response::text(404, "not found"),
+        Found::NotAllowed(methods) => {
+            let allow = methods.join(", ");
+            return Response::text(405, "method not allowed").header("Allow", &allow).expect("tokens");
+        }
+    };
+    let call = Call { request, params, body, peer };
+    catch_unwind(AssertUnwindSafe(|| found(&call))).unwrap_or_else(|_| Response::text(500, "internal server error"))
+}
+
+/// The fields of a response in lower case, without the connection-specific
+/// ones, and with its `content-length` where the length is known. For HTTP/3
+/// too (RFC 9114 section 4.2 has the same rules).
+pub fn fields_of(response: &Response) -> Vec<(String, String)> {
+    let streamed = response.is_streamed();
+    let mut fields = Vec::new();
+    for (name, value) in response.headers() {
+        let name = name.to_ascii_lowercase();
+        if !CONNECTION_FIELDS.contains(&name.as_str()) {
+            fields.push((name, value.clone()));
+        }
+    }
+    let length = if !response.has_body() { None } else if streamed { response.promised_length() } else { Some(response.body.len() as u64) };
+    fields.extend(length.map(|length| ("content-length".to_string(), length.to_string())));
+    fields
+}
+
 /// Reads a request's header list (sections 8.2 and 8.3): the request, and
-/// the length that `content-length` promises.
-fn request_of(headers: Vec<Header>) -> Result<(Request, Option<usize>), Bad> {
+/// the length that `content-length` promises. The list is that of HTTP/3 too
+/// (RFC 9114 sections 4.2 and 4.3), so a handler sees the same from both.
+pub fn request_of(headers: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>) -> Result<(Request, Option<usize>), Bad> {
     let (mut method, mut scheme, mut path, mut authority) = (None, None, None, None);
     let (mut fields, mut cookies, mut hosts) = (Vec::new(), Vec::new(), Vec::new());
     let mut declared: Option<usize> = None;
     let mut regular = false;
-    for header in headers {
-        let name = String::from_utf8(header.name).map_err(|_| Bad::Malformed)?;
-        let value = String::from_utf8(header.value).map_err(|_| Bad::Malformed)?;
+    for (name, value) in headers {
+        let name = String::from_utf8(name).map_err(|_| Bad::Malformed)?;
+        let value = String::from_utf8(value).map_err(|_| Bad::Malformed)?;
         if name.is_empty()
             || name.bytes().any(|b| b.is_ascii_uppercase())
-            || value.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n')
+            || value.bytes().any(|b| (b < b' ' && b != b'\t') || b == 0x7f)
             || value.starts_with([' ', '\t'])
             || value.ends_with([' ', '\t'])
         {
@@ -534,15 +561,12 @@ fn request_of(headers: Vec<Header>) -> Result<(Request, Option<usize>), Bad> {
     if hosts.len() > 1 || hosts.first().is_some_and(|host| authority.as_ref().is_some_and(|a| a != host)) {
         return Err(Bad::Malformed);
     }
-    let host = authority.or(hosts.pop());
-    if host.as_ref().is_some_and(|host| !is_host(host.as_bytes())) {
-        return Err(Bad::Malformed);
-    }
+    // As the HTTP/1.1 reader has it: there is a host, and it is `uri-host [ ":" port ]`.
+    let Some(host) = authority.or(hosts.pop()).filter(|host| is_host_value(host.as_bytes())) else { return Err(Bad::Malformed) };
     if fields.len() + cookies.len() + 1 > MAX_HEADERS {
         return Err(Bad::Answer(Response::text(431, "too many header fields")));
     }
-    let mut all = Vec::new();
-    all.extend(host.map(|host| ("host".to_string(), host)));
+    let mut all = vec![("host".to_string(), host)];
     all.extend(fields);
     // Cookies were split in HTTP/2 for compression, and are one again here (section 8.2.3).
     if !cookies.is_empty() {
@@ -553,11 +577,4 @@ fn request_of(headers: Vec<Header>) -> Result<(Request, Option<usize>), Bad> {
         None => (path, None),
     };
     Ok((Request { method, path, query, version: (1, 1), headers: all }, declared))
-}
-
-/// A host with an optional port, in the characters of a name, an address or
-/// a bracketed IPv6 address: no `@`, blank, `,`, `;`, `\` or `%`, which host
-/// confusion needs (RFC 9112 section 3.2 and `http::request`).
-fn is_host(host: &[u8]) -> bool {
-    host.iter().all(|b| b.is_ascii_alphanumeric() || b"-._~:[]".contains(b))
 }

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # One run of the stats job against a clone of openrattleorg/stats: asks
-# GitHub, writes stats.json and README.md, and commits and pushes them when
-# they changed. The workflow in openrattleorg/stats (stats.yml) runs this.
+# GitHub, writes stats.json, README.md, the drawn fork table, the sponsor list
+# (sponsors.json and its two drawings) and the support tables (tables/: a
+# drawing of each for rattle's README, and tables.json for the web page), and
+# commits and pushes them when they changed. The workflow in
+# openrattleorg/stats (stats.yml) runs this.
 #
 # If somebody else pushed while it ran, GitHub refuses its push. That is
 # fine: nothing is forced, and the next run is minutes away.
@@ -20,8 +23,25 @@ for _ in 1 2 3 4; do
   node "$here/src/main.mjs" "$data/stats.json"
   if grep -q '^  "complete": true' "$data/stats.json"; then break; fi
 done
+# The support tables, counted from the checklist on rattle's main: this is what
+# turns a feature green on the README and the web page minutes after the pull
+# request that finished it lands. A failure here never holds the numbers back;
+# they are still pushed, and then the run fails so that somebody looks.
+tables=0
+as_of=$(TZ=UTC git -C "$here" log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)
+python3 -B "$here/../../.github/scripts/support_matrix.py" --publish "$data" --as-of "$as_of" || tables=$?
+# The sponsor list, under the same rule.
+sponsors=0
+node "$here/src/sponsors.mjs" "$data" || sponsors=$?
+finish() {
+  if [ "$tables" != 0 ]; then echo "stats: the support tables were not made" >&2; fi
+  if [ "$sponsors" != 0 ]; then echo "stats: the sponsor list was not made" >&2; fi
+  if [ "$tables$sponsors" != 00 ]; then exit 1; fi
+}
+trap finish EXIT
 cd "$data"
-for file in stats.json README.md; do
+if [ "$tables" = 0 ]; then git add tables; fi
+for file in stats.json README.md forks.svg forks-dark.svg sponsors.json sponsors.svg sponsors-dark.svg; do
   if [ -f "$file" ]; then git add "$file"; fi
 done
 if git diff --cached --quiet; then

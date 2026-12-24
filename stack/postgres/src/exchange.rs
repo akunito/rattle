@@ -15,9 +15,11 @@
 //!   error), and the machine reads on to that `ReadyForQuery`, so the
 //!   connection is in a known state. A fatal
 //!   error ends at once: the server closes the connection.
-//! - Notices, notifications and parameter changes are ignored in any state.
+//! - Notices and parameter changes are ignored in any state. `Connection`
+//!   intercepts notifications before they reach this machine.
 //! - The number of rows and the bytes of their values are limited.
-//! - COPY and `PortalSuspended` (we never ask for a row limit) are refused.
+//! - COPY is refused here (the COPY operations have their own calls in
+//!   `copy`) and `PortalSuspended` (we never ask for a row limit) is refused.
 
 use crate::error::{Error, ServerError};
 use crate::message::{Backend, Column, TxStatus};
@@ -72,7 +74,9 @@ impl Exchange {
             Backend::Notice(_) | Backend::Notification { .. } | Backend::ParameterStatus { .. } | Backend::NegotiateProtocolVersion => {
                 return Ok(Outcome::More);
             }
-            Backend::Copy => return Err(Error::Unsupported("the statement started a COPY, which this client does not do")),
+            Backend::CopyIn(_) | Backend::CopyOut(_) | Backend::CopyBoth(_) => {
+                return Err(Error::Unsupported("the statement started a COPY; use copy_from_stdin or copy_to_stdout"));
+            }
             Backend::Error(e) if e.is_fatal() => return Ok(Outcome::Fatal(e)),
             _ => {}
         }

@@ -24,8 +24,9 @@ pub enum StyleError {
     BadClass(String),
     /// A property that is not a name or a `--custom` property.
     BadProperty(String),
-    /// A value or selector holding a character that could end the
-    /// declaration, the rule or the `<style>` element.
+    /// A value or selector holding a character, or an unclosed string,
+    /// bracket or a comment, that could end the declaration, the rule or
+    /// the `<style>` element.
     BadValue(String),
     /// A scope that is not a name.
     BadScope(String),
@@ -56,9 +57,76 @@ fn is_property(name: &str) -> bool {
     }
 }
 
-/// Characters that would end a declaration, a rule or the style element.
+/// Text that could end a declaration, a rule or the style element: a
+/// character that ends one (`;`, a brace, `<`, a backslash or a control
+/// character), or a construct that the CSS tokenizer carries on past the
+/// end of the text, over the `;` or `}` written after it (CSS Syntax
+/// Level 3): an unclosed string, an unclosed `(` or `[`,
+/// whose block runs to its own closer, or a comment, which also hides
+/// what it holds, `&` included. An unquoted `url(` ends at its first `)`
+/// whatever it holds, so a quote or `(` in one is refused: `url(a'b)c')`
+/// has a string open at its end. A closer that does not close the
+/// innermost open block is only a token, as it is to the tokenizer.
 fn breaks_out(text: &str) -> bool {
-    text.chars().any(|c| matches!(c, ';' | '{' | '}' | '<' | '\\') || c.is_control())
+    if text.chars().any(|c| matches!(c, ';' | '{' | '}' | '<' | '\\') || c.is_control()) {
+        return true;
+    }
+    let mut open = Vec::new();
+    // How many blocks are open inside the unquoted `url(`, itself included.
+    let mut url = None;
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '"' | '\'' | '(' if url.is_some() => return true,
+            '"' | '\'' => {
+                if !chars.by_ref().any(|(_, d)| d == c) {
+                    return true;
+                }
+            }
+            '/' if text[at + 1..].starts_with('*') => return true,
+            '(' => {
+                open.push(')');
+                let named_url = at >= 3 && text.as_bytes()[at - 3..at].eq_ignore_ascii_case(b"url");
+                if named_url && !text[at + 1..].trim_start_matches(' ').starts_with(['"', '\'']) {
+                    url = Some(open.len());
+                }
+            }
+            '[' => open.push(']'),
+            ')' | ']' if open.last() == Some(&c) => {
+                if url == Some(open.len()) {
+                    url = None;
+                }
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    !open.is_empty()
+}
+
+/// The selectors of a selector list: split at the commas outside any
+/// `(` or `[`, so that `:is(a, b)` stays one selector. `selectors` has
+/// passed `breaks_out`, so it holds no string and no comment.
+fn selector_list(selectors: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut open = Vec::new();
+    let mut start = 0;
+    for (at, c) in selectors.char_indices() {
+        match c {
+            '(' => open.push(')'),
+            '[' => open.push(']'),
+            ')' | ']' if open.last() == Some(&c) => {
+                open.pop();
+            }
+            ',' if open.is_empty() => {
+                parts.push(&selectors[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&selectors[start..]);
+    parts
 }
 
 pub(crate) fn declarations(list: &[(&str, &str)]) -> Result<String, StyleError> {
@@ -108,13 +176,17 @@ impl Sheet {
         Ok(Sheet { scope: scope(scope_name)?, css: String::new() })
     }
 
-    /// Adds a rule. A selector list (`a, b`) is scoped part by part.
+    /// Adds a rule. A selector list (`a, b`) is scoped part by part; a
+    /// comma inside parentheses, as in `:is(a, b)`, does not split it.
     pub fn rule(mut self, selectors: &str, list: &[(&str, &str)]) -> Result<Sheet, StyleError> {
         let root = format!("[{SCOPE_ATTR}=\"{}\"]", self.scope);
+        if breaks_out(selectors) || selectors.contains(['"', '\'']) {
+            return Err(StyleError::BadValue(selectors.to_string()));
+        }
         let mut scoped = Vec::new();
-        for part in selectors.split(',') {
+        for part in selector_list(selectors) {
             let part = part.trim();
-            if part.is_empty() || breaks_out(part) || part.contains(['"', '\'']) {
+            if part.is_empty() {
                 return Err(StyleError::BadValue(selectors.to_string()));
             }
             scoped.push(if part.contains('&') { part.replace('&', &root) } else { format!("{root} {part}") });

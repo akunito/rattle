@@ -540,3 +540,28 @@ fn a_layer_that_rebuilds_a_101_keeps_what_takes_the_connection_over() {
     // A response that has none gets none, whatever its status.
     assert!(!rebuild(Response::new(200), |headers| headers).is_switching());
 }
+
+#[test]
+fn a_refused_header_is_a_500_and_never_a_panic() {
+    let refused = crate::headers::with_field(Response::new(200), "Vary", "a\r\nSet-Cookie: x=y");
+    assert_eq!((refused.status, refused.body.as_slice()), (500, &b"internal server error"[..]));
+    assert!(refused.headers().iter().all(|(name, _)| !name.eq_ignore_ascii_case("vary")));
+    let kept = crate::headers::with_field(Response::new(200), "Vary", "Origin");
+    assert_eq!((kept.status, kept.headers().len()), (200, 1));
+}
+
+#[test]
+fn no_layer_can_panic_by_construction() {
+    // A program built with Rattle aborts on a panic, so a layer around every handler must not have a way to one.
+    for (file, source) in [
+        ("compress.rs", include_str!("compress.rs")),
+        ("cors.rs", include_str!("cors.rs")),
+        ("csrf.rs", include_str!("csrf.rs")),
+        ("headers.rs", include_str!("headers.rs")),
+        ("lib.rs", include_str!("lib.rs")),
+        ("limit.rs", include_str!("limit.rs")),
+    ] {
+        let found = no_panic::sites(source);
+        assert!(found.is_empty(), "{file} can panic here: {found:?}");
+    }
+}

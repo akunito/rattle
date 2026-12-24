@@ -1,7 +1,9 @@
 # The live numbers on openrattle.org. This file is the workflow of the
 # public repo openrattleorg/stats (.github/workflows/stats.yml there): about
 # every six minutes it runs tools/site-stats from this repo's main branch and
-# commits stats.json and README.md to openrattleorg/stats when they changed.
+# commits stats.json, README.md, the drawn fork table (forks.svg and
+# forks-dark.svg, shown in rattle's README) and the support tables (tables/,
+# shown in rattle's README and on the page) there when they changed.
 # The page reads
 # https://raw.githubusercontent.com/openrattleorg/stats/main/stats.json and
 # README.md there is the same numbers as a text table, which rattle's README
@@ -22,7 +24,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # commit the two files
+  contents: write # commit what the job makes
   actions: write # start the next run
 
 concurrency:
@@ -43,7 +45,10 @@ jobs:
           repository: openrattleorg/rattle
           path: code
           persist-credentials: false
-          sparse-checkout: tools/site-stats
+          sparse-checkout: |
+            tools/site-stats
+            .github/scripts
+            site
       - name: Ask GitHub and commit what changed
         env:
           GITHUB_TOKEN: ${{ github.token }}

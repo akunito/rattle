@@ -39,12 +39,12 @@ pub fn encode(bytes: &[u8]) -> String {
         bits += 8;
         while bits >= 5 {
             bits -= 5;
-            out.push(ALPHABET[(acc >> bits & 31) as usize] as char);
+            out.push(ALPHABET[(acc >> bits & 31) as usize] as char); // no-panic-ok: the index is masked with 31 and ALPHABET has 32 letters
         }
         acc &= (1 << bits) - 1;
     }
     if bits > 0 {
-        out.push(ALPHABET[(acc << (5 - bits) & 31) as usize] as char);
+        out.push(ALPHABET[(acc << (5 - bits) & 31) as usize] as char); // no-panic-ok: the index is masked with 31 and ALPHABET has 32 letters
     }
     out
 }

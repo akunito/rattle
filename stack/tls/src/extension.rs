@@ -47,7 +47,10 @@ pub mod types {
     pub const SUPPORTED_VERSIONS: u16 = 43;
     pub const COOKIE: u16 = 44;
     pub const PSK_KEY_EXCHANGE_MODES: u16 = 45;
+    pub const SIGNATURE_ALGORITHMS_CERT: u16 = 50;
     pub const KEY_SHARE: u16 = 51;
+    /// RFC 9001 section 8.2.
+    pub const QUIC_TRANSPORT_PARAMETERS: u16 = 57;
 }
 
 /// One extension: its type and the bytes of its `extension_data`.
@@ -507,7 +510,7 @@ mod tests {
             (types::SERVER_NAME, 0), (types::SUPPORTED_GROUPS, 10), (types::SIGNATURE_ALGORITHMS, 13),
             (types::ALPN, 16), (types::PRE_SHARED_KEY, 41), (types::EARLY_DATA, 42),
             (types::SUPPORTED_VERSIONS, 43), (types::COOKIE, 44), (types::PSK_KEY_EXCHANGE_MODES, 45),
-            (types::KEY_SHARE, 51),
+            (types::SIGNATURE_ALGORITHMS_CERT, 50), (types::KEY_SHARE, 51),
         ];
         for (got, want) in all {
             assert_eq!(got, want);

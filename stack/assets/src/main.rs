@@ -1,15 +1,20 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
-//! `assets [--minify-css] [--minify-js] SOURCE OUTPUT`: copies every file under SOURCE into OUTPUT with
-//! the hash of its content in its name, rewrites the references in its style
-//! sheets to match (and with `--minify-css` and `--minify-js` takes out of
-//! sheets and scripts what a browser does not need), and writes OUTPUT/assets.json, the map from each name to
-//! its hashed one. Prints one line for each file: its name and its hashed
-//! name.
+//! `assets [--minify-css] [--minify-js] [--image-widths W,W...] [--jpeg-quality Q] SOURCE OUTPUT`:
+//! copies every file under SOURCE into OUTPUT with the hash of its content
+//! in its name, rewrites the references in its style sheets to match (and
+//! with `--minify-css` and `--minify-js` takes out of sheets and scripts
+//! what a browser does not need, and with `--image-widths` writes each PNG
+//! and JPEG at those widths too, JPEGs at quality Q, 82 if not given), and
+//! writes OUTPUT/assets.json, the map from each name to its hashed one.
+//! Prints one line for each file: its name and its hashed name.
 //!
 //! `assets --import-map PREFIX MANIFEST`: prints the import map for the
 //! folder of MANIFEST served at PREFIX (`""` or such as `/assets`), for a
 //! page's `<script type="importmap">`.
+//!
+//! `assets --srcset PREFIX NAME MANIFEST`: prints the `srcset` of the
+//! picture NAME in the folder of MANIFEST served at PREFIX, for an `<img>`.
 
 use std::path::Path;
 
@@ -28,21 +33,54 @@ fn main() {
             let map = manifest.import_map(prefix).unwrap_or_else(|| fail(format!("{prefix:?} is not \"\" or like /assets")));
             println!("{map}");
         }
-        [flags @ .., source, output] if known(flags) && !source.starts_with("--") => {
-            let options = Options { minify_css: flags.contains(&"--minify-css"), minify_js: flags.contains(&"--minify-js") };
-            build(source, output, options)
+        ["--srcset", prefix, name, manifest] => {
+            let manifest = Manifest::read(Path::new(manifest)).unwrap_or_else(|e| fail(format!("{e:?}")));
+            let srcset = manifest
+                .srcset(prefix, name)
+                .unwrap_or_else(|| fail(format!("no widths of {name:?}, or {prefix:?} is not \"\" or like /assets")));
+            println!("{srcset}");
         }
-        _ => {
-            eprintln!("usage: assets [--minify-css] [--minify-js] SOURCE OUTPUT\n       assets --import-map PREFIX MANIFEST");
-            std::process::exit(2);
-        }
+        [flags @ .., source, output] if !source.starts_with("--") => match options(flags) {
+            Some(options) => build(source, output, options),
+            None => usage(),
+        },
+        _ => usage(),
     }
 }
 
-/// Whether `flags` are each a known option, none twice.
-fn known(flags: &[&str]) -> bool {
-    let each = ["--minify-css", "--minify-js"];
-    flags.iter().all(|f| each.contains(f)) && each.iter().all(|e| flags.iter().filter(|f| *f == e).count() <= 1)
+fn usage() -> ! {
+    eprintln!(
+        "usage: assets [--minify-css] [--minify-js] [--image-widths W,W...] [--jpeg-quality Q] SOURCE OUTPUT\n       \
+         assets --import-map PREFIX MANIFEST\n       assets --srcset PREFIX NAME MANIFEST"
+    );
+    std::process::exit(2);
+}
+
+/// The options that `flags` ask for, or `None` if one is not known, is
+/// given twice, or has a value that is not a list of widths from 1 up or a
+/// quality from 1 to 100.
+fn options(flags: &[&str]) -> Option<Options> {
+    let mut options = Options::default();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut flags = flags.iter();
+    while let Some(&flag) = flags.next() {
+        if seen.contains(&flag) {
+            return None;
+        }
+        seen.push(flag);
+        match flag {
+            "--minify-css" => options.minify_css = true,
+            "--minify-js" => options.minify_js = true,
+            "--image-widths" => {
+                let widths: Option<Vec<u32>> =
+                    flags.next()?.split(',').map(|w| w.parse().ok().filter(|&w: &u32| w > 0)).collect();
+                options.image_widths = widths?;
+            }
+            "--jpeg-quality" => options.jpeg_quality = flags.next()?.parse().ok().filter(|q| (1..=100).contains(q))?,
+            _ => return None,
+        }
+    }
+    Some(options)
 }
 
 fn build(source: &str, output: &str, options: Options) {

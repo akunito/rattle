@@ -458,17 +458,6 @@ impl<'a, 't> Scoper<'a, 't> {
             if row.unfold {
                 self.may_unfold.insert(row.global);
             }
-            // one thing by two globs is one row, with the marks of both
-            if (self.header().imports.held_against(spelling)).any(|m| m.global == row.global)
-                && self.header().imports.passes(spelling, row.global) == passes
-            {
-                let mine = |r: &&mut Import| r.global == row.global && r.spelling == spelling;
-                for mine in self.frames.lines_mut(HEADER).used.iter_mut().filter(mine) {
-                    mine.public |= glob.public;
-                    mine.unfold |= unfold;
-                }
-                continue;
-            }
             let joining = Import {
                 spelling: spelling.to_string(),
                 global: row.global,
@@ -484,6 +473,19 @@ impl<'a, 't> Scoper<'a, 't> {
             )]
             let said = self.globals.looks().as_its_table_says();
             let data_type_of = |g: GlobalId| said.data_type_of(g);
+            let clash = self.header().imports.clash(&joining, &data_type_of);
+            // one thing by two globs is one row, with the marks of both (unless their fixities clash, E172)
+            if clash.is_none()
+                && (self.header().imports.held_against(spelling)).any(|m| m.global == row.global)
+                && self.header().imports.passes(spelling, row.global) == joining.passes
+            {
+                let mine = |r: &&mut Import| r.global == row.global && r.spelling == spelling;
+                for mine in self.frames.lines_mut(HEADER).used.iter_mut().filter(mine) {
+                    mine.public |= glob.public;
+                    mine.unfold |= unfold;
+                }
+                continue;
+            }
             // (Nothing but an earlier glob has brought this spelling. Only constructors share one, and only where the order of the lines decides
             // nothing between them: [`Imports::clash`].)
             let both_constructors = |m: &layers::Member| {
@@ -494,24 +496,31 @@ impl<'a, 't> Scoper<'a, 't> {
                 .imports
                 .held_against(spelling)
                 .all(both_constructors)
-                || self
-                    .header()
-                    .imports
-                    .clash(&joining, &data_type_of)
-                    .is_some()
+                || clash.is_some()
             {
                 let name = crate::names::shown(&spelling);
                 let first = came_by
                     .get(spelling)
                     .cloned()
                     .unwrap_or_else(|| glob.path());
+                let message = if matches!(
+                    clash,
+                    Some((earlier, layers::Clash::Fixity(_))) if earlier == row.global
+                ) {
+                    format!(
+                        "`{name}` comes by two globs with two fixities: the glob of `{first}` and that of `{}` bring it differently. Name the one that is meant, which covers both: `",
+                        glob.path()
+                    )
+                } else {
+                    format!(
+                        "`{name}` comes by two globs and means two things: the glob of `{first}` brings one and that of `{}` another. Name the one that is meant, which covers both: `",
+                        glob.path()
+                    )
+                };
                 return self.err(
                     glob.at,
                     crate::m![
-                        format!(
-                            "`{name}` comes by two globs and means two things: the glob of `{first}` brings one and that of `{}` another. Name the one that is meant, which covers both: `",
-                            glob.path()
-                        ),
+                        message,
                         crate::message::Import::of(&table.module, spelling)
                             .by_the_path(&glob.spelled()),
                         "`"

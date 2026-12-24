@@ -15,7 +15,9 @@ namespace A64
 Choices of this cut, all deliberate: an LDR from an unmapped address reads
 as zero, and a STR always writes its map, because no faults are modelled
 yet; `step` yields `none` when the fetch misses or the word does not
-decode. Register 31 is XZR or SP by field (see `State`): SP is the base of
+decode. RET and the addresses of loads and stores follow the Linux user-mode
+tag rule (`registerTarget`). Register 31 is XZR or SP by field (see
+`State`): SP is the base of
 LDR, STR, LDP and STP, `rd` of AND, ORR and EOR immediate, `rd` and `rn` of ADD and
 SUB immediate and extended register,
 and `rn` of ADDS and SUBS immediate and extended register, whose
@@ -31,6 +33,14 @@ def branchTarget (pc : Word) (imm26 : Nat) : Word :=
     if imm26 < (1 <<< 25) then BitVec.ofNat 64 imm26
     else -BitVec.ofNat 64 ((1 <<< 26) - imm26)
   pc + off * BitVec.ofNat 64 4
+
+/-- The Linux user-mode rule for an address held in a register, whether a
+branch target or the effective address of a load or store: the top byte of a
+user address is a tag the processor drops, so with bit 55 clear bits 63 to
+56 become zero. With bit 55 set the address is not a user address and stays
+as it is; nothing is mapped there, so on hardware the access faults. -/
+def registerTarget (target : Word) : Word :=
+  if target.getLsbD 55 then target else target &&& 0x00FFFFFFFFFFFFFF
 
 /-- Branch target for the 19-bit forms (`B.cond`, `CBZ`, `CBNZ`): PC plus
 a sign-extended imm19, in units of 4 bytes. -/
@@ -99,7 +109,7 @@ def exec (s : State) (i : Instr) : State :=
   match i with
   | .b imm => { s with pc := branchTarget s.pc imm }
   | .bl imm => writeReg { s with pc := branchTarget s.pc imm } 30 (s.pc + 4)
-  | .ret rn => { s with pc := readReg s rn }
+  | .ret rn => { s with pc := registerTarget (readReg s rn) }
   | .addImm rd rn imm => writeRegSP (nextPc s) rd (readRegSP s rn + BitVec.ofNat 64 imm)
   | .subImm rd rn imm => writeRegSP (nextPc s) rd (readRegSP s rn - BitVec.ofNat 64 imm)
   | .addReg rd rn rm amt =>
@@ -114,7 +124,7 @@ def exec (s : State) (i : Instr) : State :=
     let msk := (BitVec.ofNat 64 0xFFFF) <<< sh
     writeReg (nextPc s) rd ((readReg s rd &&& ~~~msk) ||| ins)
   | .ldr rt rn imm =>
-    let addr := readRegSP s rn + BitVec.ofNat 64 (imm * 8)
+    let addr := registerTarget (readRegSP s rn + BitVec.ofNat 64 (imm * 8))
     writeReg (nextPc s) rt (match s.mem addr.toNat with
       | some w => w
       | none => 0)
@@ -173,19 +183,19 @@ def exec (s : State) (i : Instr) : State :=
     writeReg { nextPc s with flags := { n := r.msb, z := r == 0, c := false, v := false } } rd r
   | .stp rt rt2 rn idx imm =>
     let base := readRegSP s rn
-    let addr := if idx.val == 1 then base else base + pairOffset imm
+    let addr := registerTarget (if idx.val == 1 then base else base + pairOffset imm)
     let s' := { nextPc s with mem := fun a =>
       if a == addr.toNat then some (readReg s rt)
       else if a == (addr + 8).toNat then some (readReg s rt2) else s.mem a }
     if idx.val == 2 then s' else writeRegSP s' rn (base + pairOffset imm)
   | .ldp rt rt2 rn idx imm =>
     let base := readRegSP s rn
-    let addr := if idx.val == 1 then base else base + pairOffset imm
+    let addr := registerTarget (if idx.val == 1 then base else base + pairOffset imm)
     let rd := fun (a : Word) => match s.mem a.toNat with | some w => w | none => 0
     let s' := writeReg (writeReg (nextPc s) rt (rd addr)) rt2 (rd (addr + 8))
     if idx.val == 2 then s' else writeRegSP s' rn (base + pairOffset imm)
   | .str rt rn imm =>
-    let addr := readRegSP s rn + BitVec.ofNat 64 (imm * 8)
+    let addr := registerTarget (readRegSP s rn + BitVec.ofNat 64 (imm * 8))
     { nextPc s with mem := fun a => if a == addr.toNat then some (readReg s rt) else s.mem a }
 
 /-- Fetch, decode and run the instruction at the PC. `none` means the fetch

@@ -358,6 +358,48 @@ fn binary_formats_write_the_bytes_of_their_specifications() {
 }
 
 #[test]
+fn nested_lengths_promise_no_more_items_than_the_input_has_bytes() {
+    // Each array or map fits in the rest of the input on its own, but the
+    // items all of them promise do not fit in the input together.
+    let refused = [
+        (Format::Cbor, "8483f6f6f6f6"),
+        (Format::Cbor, "8382f6f6f6"),
+        (Format::Cbor, "a2616b83f6f6f6"),
+        (Format::MessagePack, "9493c0c0c0c0"),
+        (Format::MessagePack, "9392c0c0c0"),
+        (Format::MessagePack, "82a16b93c0c0c0"),
+    ];
+    for (format, bytes) in refused {
+        assert_eq!(format.decode(&hex(bytes)).map_err(|m| m.why), Err("more items than the input has bytes"), "{format:?} {bytes}");
+    }
+    // An array in every level of nesting, each claiming the rest of the
+    // input: without the shared count each level reserves room for it.
+    for (format, head) in [(Format::Cbor, 0x9a), (Format::MessagePack, 0xdd)] {
+        let len = 4096;
+        let mut body = Vec::new();
+        while body.len() + 5 <= 5 * (json::MAX_DEPTH - 1) {
+            let rest = (len - body.len() - 5) as u32;
+            body.push(head);
+            body.extend_from_slice(&rest.to_be_bytes());
+        }
+        body.resize(len, format.encode(&Value::Null)[0]);
+        assert_eq!(format.decode(&body).map_err(|m| (m.at, m.why)), Err((10, "more items than the input has bytes")), "{format:?}");
+    }
+    // What does fit still reads: as many items as there are bytes after the
+    // first head, flat or nested.
+    for format in Format::ALL {
+        let flat = Value::Array(vec![Value::Null; 300]);
+        let mut deep = Value::Null;
+        for _ in 0..json::MAX_DEPTH {
+            deep = Value::Array(vec![deep]);
+        }
+        for value in [flat, deep] {
+            assert_eq!(format.decode(&format.encode(&value)), Ok(value.clone()), "{format:?}");
+        }
+    }
+}
+
+#[test]
 fn decoders_refuse_what_is_not_one_value() {
     let refused = [
         (Format::Cbor, "", "truncated"),

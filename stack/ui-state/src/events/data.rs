@@ -343,3 +343,48 @@ pub struct Form<'a> {
     /// The files a file input holds after a change; empty otherwise.
     pub files: &'a [FileInfo],
 }
+
+kinds!(
+    /// What `gestures` makes of a run of touches.
+    GestureKind {
+        Tap => "tap",
+        DoubleTap => "doubletap",
+        LongPress => "longpress",
+        Swipe => "swipe",
+        Pinch => "pinch",
+    }
+);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gesture {
+    /// Where the finger is, or the middle of the two of a pinch.
+    pub x: f64,
+    pub y: f64,
+    /// How far that moved since the gesture began.
+    pub dx: f64,
+    pub dy: f64,
+    /// How far apart the fingers of a pinch are, against 1 where it began.
+    pub scale: f64,
+    /// False while a pinch goes on. The others arrive once, when done.
+    pub ended: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Gesture {
+    /// The way a swipe went, by the longer of its two sides.
+    pub fn direction(&self) -> Direction {
+        match self.dx.abs() >= self.dy.abs() {
+            true if self.dx < 0.0 => Direction::Left,
+            true => Direction::Right,
+            false if self.dy < 0.0 => Direction::Up,
+            false => Direction::Down,
+        }
+    }
+}

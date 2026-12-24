@@ -3,7 +3,7 @@
 //! connection with a `close_notify`. Nothing in this crate made the client's bytes.
 //!
 //! The key and the certificate are made by `openssl` for each run and are thrown away with it. Where `openssl`
-//! is not installed the test prints why and passes: a skip, not a check.
+//! is not installed the test prints why and passes: a skip, not a check. Under `CI` a skip fails (`usable`).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -17,10 +17,43 @@ use std::time::{Duration, Instant};
 use crate::connection::{EcdsaP256, Limits, ServerConfig, ServerConnection, Status, SystemRandom};
 
 const LIMIT: Duration = Duration::from_secs(30);
+const CHACHA20: &str = "TLS_CHACHA20_POLY1305_SHA256";
+const AES_128: &str = "TLS_AES_128_GCM_SHA256";
 
 fn openssl(args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("openssl").args(args).output().ok()?;
     out.status.success().then_some(out.stdout)
+}
+
+/// Whether the live tests can run with the program that says `version` of itself. Only OpenSSL 3 and 4: other
+/// programs called `openssl` (LibreSSL on macOS) take other options. Without one the tests are skipped, and a skip
+/// passes; so under `ci` it is a failure, or the live tests would go dead one day and stay green.
+pub(crate) fn usable(version: Option<&str>, ci: bool) -> bool {
+    let why = match version {
+        Some(version) if ["OpenSSL 3.", "OpenSSL 4."].iter().any(|known| version.starts_with(known)) => return true,
+        Some(version) => format!("`openssl version` says {version:?}, the options here are those of OpenSSL 3 and 4"),
+        None => "no `openssl` program on the path, so nothing live to test against".to_string(),
+    };
+    assert!(!ci, "CI must run the live OpenSSL tests, but {why}");
+    println!("skipped: {why}");
+    false
+}
+
+/// `usable` for the `openssl` on the path.
+pub(crate) fn openssl_is_usable() -> bool {
+    let version = openssl(&["version"]).map(|v| String::from_utf8_lossy(&v).trim().to_string());
+    usable(version.as_deref(), std::env::var_os("CI").is_some())
+}
+
+#[test]
+fn a_live_test_that_cannot_run_is_skipped_at_home_and_fails_in_ci() {
+    for version in ["OpenSSL 3.0.13 30 Jan 2024", "OpenSSL 4.1.1 1 Dec 2026"] {
+        assert!(usable(Some(version), true) && usable(Some(version), false), "{version}");
+    }
+    for version in [None, Some("LibreSSL 3.3.6"), Some("OpenSSL 1.1.1w  11 Sep 2023"), Some("OpenSSL 9.9.0")] {
+        assert!(!usable(version, false), "{version:?}");
+        assert!(std::panic::catch_unwind(|| usable(version, true)).is_err(), "a skip passed in CI: {version:?}");
+    }
 }
 
 struct Folder(PathBuf);
@@ -100,10 +133,10 @@ fn serve(listener: TcpListener, config: Arc<ServerConfig>) -> Seen {
     Seen { status, echoed, clean_end, retried }
 }
 
-fn client(port: u16, groups: &str) -> Child {
+fn client(port: u16, suites: &str, groups: &str) -> Child {
     Command::new("openssl")
         .args(["s_client", "-connect", &format!("127.0.0.1:{port}"), "-tls1_3"])
-        .args(["-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256", "-groups", groups])
+        .args(["-ciphersuites", suites, "-groups", groups])
         .args(["-alpn", "h2,http/1.1", "-servername", "localhost", "-msg"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -114,41 +147,45 @@ fn client(port: u16, groups: &str) -> Child {
 
 #[test]
 fn openssl_s_client_completes_the_handshake_and_gets_its_line_back() {
-    live("X25519", false);
+    live(CHACHA20, "X25519", false);
+}
+
+#[test]
+fn openssl_s_client_that_has_only_aes_128_gcm_completes_the_handshake_and_gets_its_line_back() {
+    live(AES_128, "X25519", false);
+}
+
+#[test]
+fn openssl_s_client_that_has_only_aes_128_gcm_answers_the_hello_retry_request() {
+    live(AES_128, "P-256:X25519", true);
+}
+
+/// The client lists AES first and has both: the server takes ChaCha20.
+#[test]
+fn openssl_s_client_that_prefers_aes_gets_chacha20() {
+    live("TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256", "X25519", false);
 }
 
 /// With `-groups P-256:X25519` OpenSSL sends a share for P-256 only, so the server has to ask for X25519: a real
 /// client that is made to answer a HelloRetryRequest (section 4.2.4), with the transcript of section 4.4.1.
 #[test]
 fn openssl_s_client_that_sends_a_p256_share_first_answers_the_hello_retry_request() {
-    live("P-256:X25519", true);
+    live(CHACHA20, "P-256:X25519", true);
 }
 
-fn live(groups: &str, retry: bool) {
-    // Only OpenSSL 3: other programs called `openssl` (LibreSSL on macOS) take other options.
-    let found = openssl(&["version"]).map(|v| String::from_utf8_lossy(&v).trim().to_string());
-    match found.as_deref() {
-        None => {
-            println!("skipped: no `openssl` program on the path, so no live client to test against");
-            return;
-        }
-        Some(version) if !version.starts_with("OpenSSL 3") => {
-            println!(
-                "skipped: `openssl version` says {version:?}, and the options of this test are those of OpenSSL 3"
-            );
-            return;
-        }
-        Some(_) => {}
+/// `suites` is the client's list. The server has to take ChaCha20 if it is there.
+fn live(suites: &str, groups: &str, retry: bool) {
+    if !openssl_is_usable() {
+        return;
     }
-    let folder = Folder(std::env::temp_dir().join(format!("rattle-tls-live-{}-{}", std::process::id(), retry)));
+    let name = format!("rattle-tls-live-{}-{retry}-{}", std::process::id(), suites.replace(':', "-"));
+    let folder = Folder(std::env::temp_dir().join(name));
     std::fs::create_dir_all(&folder.0).unwrap();
     let key_path = folder.0.join("key.der");
     let cert_path = folder.0.join("cert.der");
     let (key_arg, cert_arg) = (key_path.to_str().unwrap(), cert_path.to_str().unwrap());
-    let Some(key) = openssl(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-outform", "DER"]) else {
-        println!("skipped: this `openssl` cannot make a P-256 key");
-        return;
-    };
+    let key = openssl(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-outform", "DER"]);
+    let key = key.expect("OpenSSL makes a P-256 key");
     std::fs::write(&key_path, &key).unwrap();
     let made = openssl(&[
         "req",
@@ -182,7 +219,7 @@ fn live(groups: &str, retry: bool) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || serve(listener, config));
-    let mut child = client(port, groups);
+    let mut child = client(port, suites, groups);
     let mut stdin = child.stdin.take().unwrap();
     let (lines, heard) = mpsc::channel();
     let stdout = child.stdout.take().unwrap();
@@ -195,30 +232,40 @@ fn live(groups: &str, retry: bool) {
     });
     let started = Instant::now();
     let mut transcript = Vec::new();
-    // A line goes in, the echo of it comes out. `k` asks OpenSSL for a KeyUpdate that wants no answer, `K` for one
-    // that wants one; each is a line of its own, and the next line goes in after a moment, under the new keys.
-    let mut all_echoed = true;
-    for (command, line) in [(None, "hello rattle"), (Some("k"), "second line"), (Some("K"), "third line")] {
-        if let Some(command) = command {
-            stdin.write_all(format!("{command}\n").as_bytes()).unwrap();
-            stdin.flush().unwrap();
-            thread::sleep(Duration::from_millis(300));
-        }
-        stdin.write_all(format!("{line}\n").as_bytes()).unwrap();
-        stdin.flush().unwrap();
-        let mut echoed = false;
-        while started.elapsed() < LIMIT && !echoed {
+    // Reads what OpenSSL prints until a line passes `wanted`; false when none came in time.
+    let mut until = |wanted: &dyn Fn(&str) -> bool| {
+        while started.elapsed() < LIMIT {
             match heard.recv_timeout(Duration::from_millis(200)) {
                 Ok(heard_line) => {
-                    echoed = heard_line.trim_end() == line;
+                    let found = wanted(heard_line.trim_end());
                     transcript.push(heard_line);
+                    if found {
+                        return true;
+                    }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
-        all_echoed &= echoed;
-        if !echoed {
+        false
+    };
+    // A line goes in, the echo of it comes out. `k` asks OpenSSL for a KeyUpdate that wants no answer, `K` for one
+    // that wants one. OpenSSL takes a command only when it is alone in one read of its input, so the next line goes
+    // in once `-msg` has shown the KeyUpdate, and goes under the new keys.
+    let mut lost = None;
+    for (command, line) in [(None, "hello rattle"), (Some("k"), "second line"), (Some("K"), "third line")] {
+        if let Some(command) = command {
+            stdin.write_all(format!("{command}\n").as_bytes()).unwrap();
+            stdin.flush().unwrap();
+            if !until(&|heard| heard.starts_with(">>>") && heard.contains("KeyUpdate")) {
+                lost = Some(command);
+                break;
+            }
+        }
+        stdin.write_all(format!("{line}\n").as_bytes()).unwrap();
+        stdin.flush().unwrap();
+        if !until(&|heard| heard == line) {
+            lost = Some(line);
             break;
         }
     }
@@ -227,8 +274,9 @@ fn live(groups: &str, retry: bool) {
     let _ = child.kill();
     let _ = child.wait();
     let shown = transcript.join("\n");
-    assert!(all_echoed, "a line did not come back; openssl said:\n{shown}");
-    assert!(shown.contains("TLS_CHACHA20_POLY1305_SHA256"), "{shown}");
+    assert_eq!(lost, None, "no answer to this line; openssl said:\n{shown}");
+    let expected = if suites.contains(CHACHA20) { CHACHA20 } else { AES_128 };
+    assert!(shown.contains(&format!("Cipher is {expected}")), "{shown}");
     assert_eq!(seen.echoed, b"hello rattle\nsecond line\nthird line\n");
     // OpenSSL sent two KeyUpdate messages and got one back, for the one that asked (`-msg` shows them).
     let updates =

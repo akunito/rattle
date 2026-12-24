@@ -1,18 +1,23 @@
-//! `auth`: password hashes, bearer tokens and one-time codes for the Rattle
-//! back end. See issue #278.
+//! `auth`: password hashes, bearer tokens, one-time codes and the client
+//! side of OAuth 2.0 with PKCE for the Rattle back end. See issue #278.
 //!
 //! Owns: storing and checking a password, reading the `Authorization:
 //! Bearer` field, the `401` answer with its `WWW-Authenticate` challenge,
-//! signed tokens (JSON Web Tokens, HS256 only), and the one-time codes of a
-//! second factor (HOTP and TOTP).
+//! signed tokens (JSON Web Tokens, HS256 only), the check of a sign-in
+//! provider's ID token (OpenID Connect, RS256 and ES256), the settings of the
+//! well-known providers, the checks of a passkey's registration and sign-in
+//! (WebAuthn), the client side of OAuth 2.0 authorization code with PKCE
+//! (RFC 6749, RFC 7636, RFC 8707, RFC 9207), the one-time codes of a second
+//! factor (HOTP and TOTP), and the recovery codes of a lost one.
 //! Never absorbs: the clock, the storage of keys, hashes and secrets, and who
 //! a user is. The time (`now`, in seconds since 1970), the salt and the keys
 //! come in as arguments, so everything here is pure and can be proved. Salts
-//! and keys must come from a random source (`crypto::random`, the OS). The one
-//! exception is `otp::generate_secret`, which reads it itself and is the only
-//! function here that does I/O.
+//! and keys must come from a random source (`crypto::random`, the OS). The
+//! exceptions are `otp::generate_secret` and `recovery::generate`, which read
+//! it themselves and are the only functions here that do I/O.
 //!
-//! The properties it keeps, tested in `tests.rs`:
+//! The properties it keeps, tested in `tests.rs`, `recovery_tests.rs` and
+//! `oauth/tests.rs`:
 //!
 //! - `password`: a stored hash is the text
 //!   `$pbkdf2-sha256$i=ITERATIONS$SALT$HASH`, with salt and hash in
@@ -42,6 +47,28 @@
 //!   `exp` and `nbf` against `now` with the policy's leeway and `aud` when
 //!   the caller names one. `Expired` is told only for a token whose
 //!   signature is good; anything else wrong is `Invalid`.
+//! - `jwk`: the key set of a provider (RFC 7517), read from its JSON. Keys it
+//!   cannot use are left out. A key is chosen by `kid` and only for its own
+//!   algorithm; without a `kid` the set must list one key.
+//! - `id_token`: `verify` takes an ID token (OpenID Connect Core 1.0, section
+//!   3.1.3.7) only when a key of the set signed it with RS256 or ES256, never
+//!   `none` or HS256, with no `crit` header; it reads no claim before that.
+//!   Then the issuer (one, one of several, or Microsoft's one for each
+//!   tenant, which has to fit the `tid` claim and the key), the audience (this client alone), `azp`, the nonce,
+//!   `iat`, `nbf`, `exp` and, when asked for, `auth_time` have to fit.
+//! - `providers`: the addresses, scopes and quirks of ten providers, each with
+//!   a link to the provider's own page, and the reading of a person's id from
+//!   a profile answer. `steam_id` reads an id and proves nothing.
+//! - `discovery`: the settings of any OpenID Connect provider from its own
+//!   document (Discovery 1.0). `read` refuses a document about another issuer
+//!   and any address that is not plain `https`.
+//! - `passkey`: `register` and `sign_in` check a browser's WebAuthn answers
+//!   (Level 3, sections 7.1 and 7.2) for the ceremony, the challenge, the
+//!   exact origin, the RP ID, user presence, user verification unless it is
+//!   turned off, the backup flags and the signature, ES256 or RS256. A page in
+//!   another site's frame is refused unless that site is listed, and so is
+//!   every attestation but `none` and `packed` self attestation. A counter
+//!   that did not go up is told, not refused.
 //! - `otp`: HOTP (RFC 4226) with 6 to 8 digits and TOTP (RFC 6238) with SHA-1,
 //!   SHA-256 or SHA-512 and a step of 30 seconds unless told otherwise. `verify`
 //!   takes the code of the current step and of up to a given number of steps
@@ -54,12 +81,40 @@
 //! - `base32`: RFC 4648 section 6 without padding, for the secret as an app
 //!   shows it. `decode` reads capitals and small letters and refuses everything
 //!   `encode` could not write (padding, white space, bits left over).
+//! - `recovery`: `generate(n)` makes `n` single-use codes of `CODE_CHARS`
+//!   base32 characters each (`CODE_BYTES` random bytes, 80 bits) from the
+//!   OS random source, and gives back the codes to show once and the
+//!   `$recovery-sha256$` texts to store, and nothing else. `seal` writes the
+//!   stored text of a code. `verify` checks a typed code against the stored
+//!   texts, compares every entry with `crypto::ct::eq`, and returns the
+//!   position of the match, which the caller deletes in the same atomic step
+//!   that signs in, so a code is used exactly once. The hash is one SHA-256
+//!   because each code carries 80 bits; a wrong code is `None`, a broken
+//!   store is `Err`.
+//! - `oauth`: the client side of authorization code with PKCE (RFC 6749
+//!   section 4.1, RFC 7636, RFC 8707, RFC 9207). `authorization_url` percent-encodes
+//!   every value; the verifier is the base64url of random bytes and only
+//!   the S256 challenge is offered; `check_redirect` compares the state in
+//!   constant time and refuses a repeated parameter or a wrong `iss`;
+//!   `parse_token_response` and `parse_error_response` refuse a missing or
+//!   wrongly typed member. The verifier, the state and the tokens have no
+//!   readable `Debug`.
 
 pub mod base32;
 pub mod bearer;
+mod cbor;
+pub mod discovery;
+pub mod id_token;
+pub mod jwk;
+pub mod oauth;
 pub mod otp;
+pub mod passkey;
 pub mod password;
+pub mod providers;
+pub mod recovery;
 pub mod token;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod recovery_tests;

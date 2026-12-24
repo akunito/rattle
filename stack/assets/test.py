@@ -17,7 +17,12 @@ Drives Chrome over --remote-debugging-pipe with the standard library alone:
    --minify-js: the parser that ships with Node (acorn, behind
    --expose-internals) reads each minified one into the same syntax tree,
    and the awkward script prints the same when it runs. The modules of
-   step 1 were minified too, and ran in Chrome.
+   step 1 were minified too, and ran in Chrome;
+6. build two pictures of the repository (a progressive JPEG photo and a PNG
+   with alpha) with --image-widths: a page whose <img> has the `srcset` of
+   the manifest and `sizes="320px"` makes Chrome pick and load the 320
+   pixel copy, which Chrome decodes at that size and which looks like
+   Chrome's own smaller drawing of the original.
 """
 
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -311,8 +316,66 @@ def check_scripts(tmp, out):
     print("ok the awkward script prints the same minified")
 
 
+PICTURES = ["rattle/examples/ray_tracer/room.jpg", "rattle/examples/ray_tracer/embree.png"]
+
+# How far, on average over all channels of all pixels, a smaller copy may be
+# from Chrome's own smaller drawing of the original. They are not meant to
+# be equal: Chrome draws in sRGB numbers, the copy is made in linear light.
+LIKENESS = 6
+
+
+def check_pictures(tmp, out, chrome, origin, site):
+    source = tmp / "pictures"
+    source.mkdir()
+    for path in PICTURES:
+        shutil.copy(STACK.parent / path, source / Path(path).name)
+    subprocess.run([str(out / "assets"), "--image-widths", "160,320,640", str(source), str(site / "pics")],
+                   check=True, stdout=subprocess.DEVNULL)
+    names = json.loads((site / "pics" / "assets.json").read_text())
+    for path in PICTURES:
+        name = Path(path).name
+        stem, ext = name.rsplit(".", 1)
+        srcset = subprocess.run([str(out / "assets"), "--srcset", "/pics", name, str(site / "pics" / "assets.json")],
+                                check=True, capture_output=True, text=True).stdout.strip()
+        want = f"/pics/{names[f'{stem}.320w.{ext}']}"
+        sizes = {w: (site / "pics" / names[f"{stem}.{w}w.{ext}"]).stat().st_size for w in (160, 320, 640)}
+        check = f"""new Promise((done) => {{
+            const img = document.createElement("img");
+            img.sizes = "320px";
+            img.srcset = {json.dumps(srcset)};
+            img.src = "/pics/{names[name]}";
+            document.body.append(img);
+            img.decode().then(() => {{
+                const original = new Image();
+                original.src = img.src;
+                return original.decode().then(() => {{
+                    const w = img.naturalWidth, h = img.naturalHeight;
+                    const pixels = (source) => {{
+                        const c = document.createElement("canvas");
+                        c.width = w; c.height = h;
+                        const g = c.getContext("2d");
+                        g.imageSmoothingQuality = "high";
+                        g.drawImage(source, 0, 0, w, h);
+                        return g.getImageData(0, 0, w, h).data;
+                    }};
+                    const a = pixels(img), b = pixels(original);
+                    let sum = 0;
+                    for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+                    done([new URL(img.currentSrc).pathname, w, h, sum / a.length]);
+                }});
+            }}, () => done(null));
+        }})"""
+        got = chrome.evaluate(check)
+        if not got or got[0] != want or got[1] != 320 or got[3] > LIKENESS:
+            raise SystemExit(f"FAIL {name}: Chrome showed {got}, wanted {want} at 320 pixels, near the original")
+        print(f"ok {name}: Chrome picked the 320 pixel copy from its srcset ({got[1]} x {got[2]}, mean difference "
+              f"{got[3]:.2f} from its own drawing); copies of {sizes[160]}, {sizes[320]} and {sizes[640]} bytes "
+              f"from {(source / name).stat().st_size}")
+
+
 def main():
-    with tempfile.TemporaryDirectory() as tmp:
+    # Chrome's children may still write to its profile for a moment after it was killed.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
         out = tmp / "out"
         subprocess.run([str(STACK / "test.sh"), "assets"], check=True, stdout=subprocess.DEVNULL,
@@ -384,6 +447,7 @@ def main():
                 print(f"ok {name}: {len(before)} -> {len(after)} bytes, the same {len(read[0])} rules in Chrome")
 
             check_scripts(tmp, out)
+            check_pictures(tmp, out, chrome, origin, site)
         finally:
             chrome.close()
             server.shutdown()

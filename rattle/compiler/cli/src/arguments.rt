@@ -10,6 +10,18 @@ use runtime::RuntimeConfig;
 
 pub const USAGE: &str = "\
 usage: rattle STEP --crate-name NAME --output FILE [OPTION]... INPUT...
+       rattle --print target-list | compiler-path
+       rattle --print cfg [--crate-name NAME] [OPTION]...
+       rattle --explain [CODE]
+
+--explain tells more of the errors that are printed as `error[CODE]`, with an example of each, or
+lists their codes.
+
+--print answers a question about the compiler, and runs no step:
+  target-list      each name that --target takes, with the default first
+  compiler-path    the file that this compiler runs from
+  cfg              each condition that holds in a crate's `.rs` files, as `cfg(..)` takes it; it
+                   reads --feature, --no-debug-assertions and --tests as a step does
 
 steps:
   build NAME=ROOT[,DEPENDENCY]...
@@ -26,6 +38,9 @@ steps:
   link OBJECT...          write an executable that runs the crate's main
   interpret MIR...        interpret the crate's main, print its output and write how it ended
   expand ROOT             write what the crate's macros write outside its bodies, for a reader
+  lint ROOT               warn about variables and private items that the crate never uses, print the
+                          warnings and write them too; `#[allow(..)]`, `#[deny(..)]` and the like
+                          set each lint, and a denied one fails the step
   logic                   check the logic into a folder, for the steps below
   contracts ROOT          check the crate's specs/, and write what other crates' proofs rely on
   theorem ROOT            check the crate's proofs/ and any --spec, and write its theorem
@@ -36,6 +51,9 @@ steps:
 
 options:
   --unproved                allow an executable with no verdict; build and link require this
+  -g, --debug-info          make build write line tables, which map each function's first
+                            instruction to the line of its `fn`, for addr2line, gdb and perf; the
+                            lines inside a function have none yet, and no segment loads them
   --incremental             make build run again for each line of its standard input, redoing only
                             what has changed; it prints `ok` or `failed` after each build
   --watch                   the same, but each time that one of its files changes
@@ -52,8 +70,8 @@ options:
   --lossy-casts CRATE       make `as` keep the low bits of a number that doesn't fit in that crate's
                             `.rt` files, as it does in `.rs` files and always in build; a step that
                             makes or checks a proof refuses it
-  --edition CRATE/YEAR      the edition of that crate's `.rs` files; before 2024, some temporaries
-                            end later, and nothing else changes
+  --edition CRATE/YEAR      the edition of that crate's `.rs` files; an older one
+                            changes captures, temporaries, the prelude and `into_iter`
   --env CRATE/NAME=VALUE    what `env!(\"NAME\")` gives in that crate
   --interface FILE          the interface of a dependency
   --codegen-interface FILE  the codegen interface of a dependency
@@ -83,6 +101,8 @@ options:
   --trial                   report what is unproved, and write no theorem; the full step can still
                             fail after it, as on an asm fn's bytes
   --no-callees              with --trial and --only, leave the functions that those use unproved
+  --weak-contracts          warn of an `ensures` that antt proves holds of any result, and of a
+                            `requires` that it proves no arguments meet; the verdict is the same
   --records FILE            the .contracts.records of each crate below, even indirectly, which make a
                             trial over its cache faster
   --unproved-module MODULE  prove only as much of it as the other modules use
@@ -180,6 +200,7 @@ pub enum Step {
     Link,
     Interpret,
     Expand,
+    Lint,
     Logic,
     Contracts,
     Theorem,
@@ -224,10 +245,13 @@ pub struct Arguments<'a> {
     pub logic_hashes: Option<&'a str>,
     pub is_incremental: bool,
     pub watches: bool,
+    /// `-g`: line tables for the functions of the crates that build compiles from source.
+    pub has_debug_info: bool,
     pub is_untracked: bool,
     pub is_sliced: bool,
     pub is_trial: bool,
     pub skips_callees: bool,
+    pub warns_of_weak_contracts: bool,
     pub writes_mir: bool,
     pub refuses_fallback: bool,
     asks_for_notes: bool,
@@ -289,12 +313,14 @@ impl<'a> Arguments<'a> {
             logic: Vec::new(),
             logic_hashes: None,
             is_incremental: false,
+            has_debug_info: false,
             watches: false,
             is_untracked: false,
             is_sliced: false,
             profile: None,
             is_trial: false,
             skips_callees: false,
+            warns_of_weak_contracts: false,
             writes_mir: false,
             refuses_fallback: false,
             asks_for_notes: false,
@@ -327,6 +353,8 @@ impl<'a> Arguments<'a> {
         while let Some((position, word)) = words.next() {
             if word.starts_with("-O") || word.as_str() == "--baseline" {
                 arguments.set_level(word.as_str())?;
+            } else if word.as_str() == "-g" || word.as_str() == "--debug-info" {
+                arguments.has_debug_info = true;
             } else if !word.starts_with("--") {
                 arguments.inputs.push(word.as_str());
                 arguments.input_at.push(position);
@@ -355,6 +383,8 @@ impl<'a> Arguments<'a> {
                 arguments.is_trial = true;
             } else if word.as_str() == "--no-callees" {
                 arguments.skips_callees = true;
+            } else if word.as_str() == "--weak-contracts" {
+                arguments.warns_of_weak_contracts = true;
             } else if word.as_str() == "--no-fallback" {
                 arguments.refuses_fallback = true;
             } else if let Some((_, value)) = words.next() {
@@ -382,6 +412,7 @@ impl<'a> Arguments<'a> {
             ));
         }
         arguments.check_incremental()?;
+        arguments.check_debug_info()?;
         arguments.check_level()?;
         if arguments.export_output.is_some() && !matches!(arguments.step, Step::Bodies) {
             return Err(String::from("error: only `bodies` takes `--export-output`"));
@@ -398,6 +429,15 @@ impl<'a> Arguments<'a> {
         arguments.check_mir()?;
         if arguments.is_trial && !matches!(arguments.step, Step::Theorem) {
             return Err(String::from("error: only the `theorem` step takes `--trial`"));
+        }
+        if arguments.warns_of_weak_contracts && !matches!(arguments.step, Step::Theorem) {
+            return Err(String::from(
+                "error: only the `theorem` step takes `--weak-contracts`",
+            ));
+        }
+        if arguments.warns_of_weak_contracts && arguments.is_trial {
+            // A trial's theorem exports none of the contracts that the questions read.
+            return Err(String::from("error: `--weak-contracts` needs a whole theorem, not `--trial`"));
         }
         if arguments.skips_callees && (!arguments.is_trial || arguments.only.is_empty()) {
             return Err(String::from("error: `--no-callees` needs `--trial` and `--only`"));
@@ -486,6 +526,25 @@ impl<'a> Arguments<'a> {
         Ok(())
     }
 
+    /// Only build has the positions of the functions, and only for a whole executable. A verdict's file is
+    /// the one that its theorem is about, so nothing may be added to it yet.
+    fn check_debug_info(&self) -> Result<(), String> {
+        if !self.has_debug_info {
+            return Ok(());
+        }
+        if !matches!(self.step, Step::Build) {
+            return Err(String::from(
+                "error: only `build` takes `-g`, so a proved program has no line tables yet",
+            ));
+        }
+        if self.is_incremental || self.is_windows || self.image.is_some() {
+            return Err(String::from(
+                "error: `-g` doesn't go with `--incremental`, `--watch`, `--image` or Windows yet",
+            ));
+        }
+        Ok(())
+    }
+
     /// The words, with each source root spelled with `/` if the program that runs the compiler gets paths with
     /// `\`, which is Windows. The loader reads only `/`. On another host the words are as they came.
     pub fn for_this_host(words: Vec<String>) -> Result<Vec<String>, String> {
@@ -533,6 +592,7 @@ impl<'a> Arguments<'a> {
             | Step::Mir
             | Step::Bodies
             | Step::Expand
+            | Step::Lint
             | Step::Contracts
             | Step::Theorem
             | Step::TestList => true,
@@ -560,6 +620,7 @@ impl<'a> Arguments<'a> {
             | Step::Mir
             | Step::Bodies
             | Step::Expand
+            | Step::Lint
             | Step::TestList => true,
             Step::Object => matches!(self.level(), Level::Baseline | Level::O3),
             Step::Export
@@ -861,6 +922,7 @@ fn writes_unproved(step: Step) -> bool {
         | Step::Export
         | Step::Interpret
         | Step::Expand
+        | Step::Lint
         | Step::Logic
         | Step::Contracts
         | Step::Theorem
@@ -895,6 +957,7 @@ fn parse_step(word: &str) -> Result<Step, String> {
         "link" => Ok(Step::Link),
         "interpret" => Ok(Step::Interpret),
         "expand" => Ok(Step::Expand),
+        "lint" => Ok(Step::Lint),
         "logic" => Ok(Step::Logic),
         "contracts" => Ok(Step::Contracts),
         "theorem" => Ok(Step::Theorem),
@@ -940,7 +1003,7 @@ pub fn has_name(names: &[&str], name: &str) -> bool {
     false
 }
 
-fn parse_feature(word: &str) -> Result<(&str, &str), String> {
+pub(crate) fn parse_feature(word: &str) -> Result<(&str, &str), String> {
     match word.split_once('/') {
         Some((krate, name)) => Ok((parse_name(krate)?, name)),
         None => Err(format!("error: expected CRATE/NAME, and found `{word}`")),
@@ -1022,13 +1085,17 @@ fn parse_processor(word: &str) -> Result<bool, String> {
     }
 }
 
-/// Whether it is Windows. The only other target is Linux, which is the default.
+/// Each target's name, and whether it is Windows. The first is the default.
+pub(crate) const TARGETS: &[(&str, bool)] = &[("x86_64-linux", false), ("x86_64-windows", true)];
+
+/// Whether it is Windows.
 fn parse_target(word: &str) -> Result<bool, String> {
-    match word {
-        "x86_64-linux" => Ok(false),
-        "x86_64-windows" => Ok(true),
-        _ => Err(format!("error: unknown target `{word}`")),
+    for &(name, is_windows) in TARGETS {
+        if name == word {
+            return Ok(is_windows);
+        }
     }
+    Err(format!("error: unknown target `{word}`"))
 }
 
 fn parse_size(word: &str) -> Result<u64, String> {

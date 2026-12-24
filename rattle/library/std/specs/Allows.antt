@@ -742,6 +742,7 @@ allowances = [
   ("sync::futex::wait_timeout", calls_named [ "clock_gettime" ]),
   ("sync::futex::zero", no_more),
   ("sync::mutex::condvar::impl-Condvar::new", no_more),
+  ("sync::mutex::condvar::timed", calls_named [ "clock_gettime" ]),
   ("sync::mutex::impl-Mutex-T-L::into_inner", no_more),
   ("sync::mutex::impl-Mutex-T-Leveled::with_level", no_more),
   ("sync::mutex::impl-Mutex-T::new", no_more),

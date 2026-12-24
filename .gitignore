@@ -5,3 +5,8 @@ __pycache__/
 
 # The macOS bootstrap builds here (MISTAKES.yaml build-output-committed)
 /build/
+
+# IDE / editor
+.vscode/
+.idea/
+.DS_Store

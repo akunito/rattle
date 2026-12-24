@@ -22,7 +22,7 @@
 //! same (RFC 9110 section 8.8.1).
 
 use crate::Layer;
-use crate::headers::{list, rebuild, vary};
+use crate::headers::{list, rebuild, vary, with_field};
 use http::response::Response;
 use server::{Call, Handler};
 
@@ -136,7 +136,7 @@ impl Gzip {
                 .collect()
         });
         out.body = packed;
-        out.header("Content-Encoding", "gzip").expect("a valid header")
+        with_field(out, "Content-Encoding", "gzip")
     }
 }
 

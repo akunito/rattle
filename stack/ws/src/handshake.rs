@@ -17,14 +17,22 @@
 //! answer of 426 that names 13 (section 4.4); at most one `Origin`; a
 //! `Sec-WebSocket-Protocol` that is a list of tokens, of which the first the
 //! client prefers and the caller supports is chosen, or none; a
-//! `Sec-WebSocket-Extensions` that is a well formed list, which is then
-//! ignored: this crate negotiates no extension, so the answer never has one.
+//! `Sec-WebSocket-Extensions` that is a well formed list, which is ignored
+//! unless `accept_deflate` is used, and then `permessage-deflate` is
+//! negotiated when one of the offers of it is acceptable: no parameter
+//! other than the four of RFC 7692, none twice, none with a bad value, and
+//! `server_max_window_bits` only as 15. The offers of one extension are
+//! alternatives, so the first acceptable one is taken and the others are
+//! passed over (section 7.1.3). The answer carries both no-context-takeover
+//! flags whether the offer did or not (sections 7.1.1.1 and 7.1.1.2), so
+//! the plain offers of the browsers are accepted.
 //! The accept value is the base64 of the SHA-1 of the key and a fixed
 //! string, as in the RFC's example. On the client's side: the request
 //! carries every field section 4.1 asks for and nothing the caller gives
 //! can split it or replace one of them; an answer is taken only when it is
-//! a 101 that names websocket and upgrade, answers our key, has no
-//! extension and at most one subprotocol of ours.
+//! a 101 that names websocket and upgrade, answers our key, agrees to the
+//! extension offered (or names no extension when none was offered) and has
+//! at most one subprotocol of ours.
 
 use crate::base64;
 use crate::sha1::sha1;
@@ -96,6 +104,8 @@ pub struct Handshake {
     origin: Option<String>,
     offered: Vec<String>,
     protocol: Option<String>,
+    /// The `Sec-WebSocket-Extensions` value the server agrees to, if any.
+    extensions: Option<String>,
 }
 
 impl Handshake {
@@ -140,6 +150,11 @@ impl Handshake {
         self.protocol.as_deref()
     }
 
+    /// Whether `permessage-deflate` was negotiated for this connection.
+    pub fn deflate(&self) -> bool {
+        self.extensions.is_some()
+    }
+
     /// The `101` answer that completes the handshake. Once it is written the
     /// connection carries frames.
     pub fn response(&self) -> Response {
@@ -151,6 +166,9 @@ impl Handshake {
             if let Some(protocol) = &self.protocol {
                 response = response.header("Sec-WebSocket-Protocol", protocol)?;
             }
+            if let Some(extensions) = &self.extensions {
+                response = response.header("Sec-WebSocket-Extensions", extensions)?;
+            }
             Ok(response)
         };
         // Every value is a token, base64 or a constant, so this cannot fail.
@@ -159,8 +177,29 @@ impl Handshake {
 }
 
 /// Reads a client's handshake request. `protocols` are the subprotocols the
-/// caller supports: one of them is chosen if the client offered it.
+/// caller supports: one of them is chosen if the client offered it. No
+/// extension is negotiated: use `accept_deflate` to offer
+/// `permessage-deflate`.
 pub fn accept(request: &Request, protocols: &[&str]) -> Result<Handshake, Refusal> {
+    accept_inner(request, protocols, false)
+}
+
+/// Like `accept`, but negotiates `permessage-deflate` (RFC 7692) when one of
+/// the offers of it in the client's list is acceptable: it names no
+/// parameter other than the four of the RFC, none twice or with a bad
+/// value, and no `server_max_window_bits` below 15. Several offers of the
+/// same extension are alternatives, and the first acceptable one is taken
+/// (section 7.1.3). The answer is always both
+/// `server_no_context_takeover` and `client_no_context_takeover`, which a
+/// server may add to an offer that did not carry them, so a browser's
+/// `permessage-deflate; client_max_window_bits` is accepted. The answer then carries a
+/// `Sec-WebSocket-Extensions` field, and frames may use RSV1;
+/// `Handshake::deflate` says whether it was negotiated.
+pub fn accept_deflate(request: &Request, protocols: &[&str]) -> Result<Handshake, Refusal> {
+    accept_inner(request, protocols, true)
+}
+
+fn accept_inner(request: &Request, protocols: &[&str], deflate: bool) -> Result<Handshake, Refusal> {
     let bad = Refusal::Malformed;
     if request.method != "GET" {
         return Err(Refusal::NotGet);
@@ -202,13 +241,19 @@ pub fn accept(request: &Request, protocols: &[&str]) -> Result<Handshake, Refusa
     }
     let protocol = offered.iter().find(|offer| protocols.contains(&offer.as_str())).cloned();
 
-    // Extensions are not negotiated, but a field that is not a list of
-    // extensions is a violation of the grammar (section 4.3), refused.
-    if !lines(&request.headers, "sec-websocket-extensions").all(is_extension_list) {
+    // Extensions: the grammar is checked (section 4.3), and
+    // `permessage-deflate` is negotiated when the caller asked for it.
+    let extension_lines: Vec<&str> = lines(&request.headers, "sec-websocket-extensions").collect();
+    if !extension_lines.iter().all(|line| is_extension_list(line)) {
         return Err(bad("the Sec-WebSocket-Extensions is not a list of extensions"));
     }
+    let extensions = if deflate {
+        crate::deflate::accept_server(&extension_lines).map(str::to_string)
+    } else {
+        None
+    };
 
-    Ok(Handshake { accept: accept_value(key), origin, offered, protocol })
+    Ok(Handshake { accept: accept_value(key), origin, offered, protocol, extensions })
 }
 
 /// The `Sec-WebSocket-Accept` that answers `key` (section 4.2.2).
@@ -225,16 +270,30 @@ fn accept_value(key: &str) -> String {
 pub struct Opening {
     key: String,
     offered: Vec<String>,
+    /// Whether `permessage-deflate` is offered in the request.
+    deflate: bool,
 }
 
 impl Opening {
     /// An opening that offers `protocols`, in the client's order of
-    /// preference. Refused when one of them is not a token.
+    /// preference. Refused when one of them is not a token. No extension
+    /// is offered: use `with_deflate` to offer `permessage-deflate`.
     pub fn new(nonce: [u8; 16], protocols: &[&str]) -> Result<Opening, &'static str> {
         if !protocols.iter().all(|p| is_token(p)) {
             return Err("a subprotocol that is not a token");
         }
-        Ok(Opening { key: base64::encode(&nonce), offered: protocols.iter().map(|p| p.to_string()).collect() })
+        Ok(Opening { key: base64::encode(&nonce), offered: protocols.iter().map(|p| p.to_string()).collect(), deflate: false })
+    }
+
+    /// Like `new`, but offers `permessage-deflate` with no context takeover
+    /// in both directions (`server_no_context_takeover` and
+    /// `client_no_context_takeover`, RFC 7692 section 7.1). A server may
+    /// decline it, and `check` still succeeds: `agreed_deflate` says whether
+    /// the connection may use RSV1.
+    pub fn with_deflate(nonce: [u8; 16], protocols: &[&str]) -> Result<Opening, &'static str> {
+        let mut opening = Opening::new(nonce, protocols)?;
+        opening.deflate = true;
+        Ok(opening)
     }
 
     /// The `Sec-WebSocket-Key` the request carries.
@@ -261,6 +320,9 @@ impl Opening {
         if !self.offered.is_empty() {
             head.push_str(&format!("Sec-WebSocket-Protocol: {}\r\n", self.offered.join(", ")));
         }
+        if self.deflate {
+            head.push_str(&format!("Sec-WebSocket-Extensions: {}\r\n", crate::deflate::VALUE));
+        }
         let ours = ["host", "upgrade", "connection", "content-length", "transfer-encoding"];
         for (name, value) in extra {
             if !is_token(name) || ours.iter().any(|o| name.eq_ignore_ascii_case(o)) || name.to_ascii_lowercase().starts_with("sec-websocket-") {
@@ -275,10 +337,18 @@ impl Opening {
         Ok(head.into_bytes())
     }
 
+    /// Whether an answer that `check` accepted agreed to
+    /// `permessage-deflate`: then the connection is `Connection::client_deflate`,
+    /// and otherwise `Connection::client`.
+    pub fn agreed_deflate(&self, headers: &[(String, String)]) -> bool {
+        self.deflate && lines(headers, "sec-websocket-extensions").next().is_some()
+    }
+
     /// Checks the server's answer (section 4.1, the client's checks): a
     /// 101, an `Upgrade` of `websocket` and a `Connection` of `upgrade`, one
-    /// `Sec-WebSocket-Accept` that answers our key, no extension (we offered
-    /// none), and no subprotocol, or one we offered. Gives that subprotocol.
+    /// `Sec-WebSocket-Accept` that answers our key, the extension this
+    /// opening offered (or no extension), and no subprotocol, or one we
+    /// offered. Gives that subprotocol.
     pub fn check(&self, status: u16, headers: &[(String, String)]) -> Result<Option<String>, &'static str> {
         if status != 101 {
             return Err("the server did not switch protocols");
@@ -293,8 +363,12 @@ impl Opening {
         if one("sec-websocket-accept")? != Some(accept_value(&self.key).as_str()) {
             return Err("the Sec-WebSocket-Accept does not answer our key");
         }
-        if lines(headers, "sec-websocket-extensions").next().is_some() {
-            return Err("the server chose an extension we did not offer");
+        let extension_lines: Vec<&str> = lines(headers, "sec-websocket-extensions").collect();
+        if !extension_lines.is_empty() {
+            if !self.deflate {
+                return Err("the server chose an extension we did not offer");
+            }
+            crate::deflate::check_client(&[crate::deflate::VALUE], &extension_lines)?;
         }
         match one("sec-websocket-protocol")? {
             None => Ok(None),

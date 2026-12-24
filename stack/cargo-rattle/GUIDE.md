@@ -8,24 +8,28 @@ The outputs below are real, with long paths and hashes shortened. They come from
 
 | You want to | Command | Needs |
 |---|---|---|
+| Start a package, build it, run it | `new`, `init`, `build`, `run`, `check`, `clean` | Python, and a [compiler package](README.md#start-a-program) |
 | Make an archive of a package | `pack` | Python |
-| Use a package in a program | `add URL` | Python, and the network for an `https://` URL |
+| Use a package in a program | `add URL`, `add NAME` | Python, the network for an `https://` URL, and the index for a `NAME` |
+| Use a folder in place of a package | `add --path DIR` | Python |
 | See the dependencies | `metadata`, `tree` | Python |
 | Pin and copy them | `lock`, `vendor` | Python |
 | Check a package against the index's rules | `publish`, `yank`, `unyank` | Python; `gh` only for `--submit` |
 | Find and update packages | `search`, `update` | Python and a [filled index](#what-is-not-there-yet) |
+| Use your own index, or short names for commands | [`.rattle/config.toml`](README.md#settings) | Python |
 | Run tests | `test` | Bazel (`--doc`: a compiler) |
 | Time programs | `bench` | A compiler |
 | Install a program | `install --path DIR`, `uninstall` | Bazel |
+| Keep and choose compilers | `toolchain` | Python; a compiler that you built or were given |
 | Show a `proved` mark | `proof-status` | A `rattle.toml` |
 
-There is **no `new` or `init`** and **no `build`**. A package is a folder that you write by hand (next section). Bazel builds and proves it ([Use a package](#use-a-package)), or `rattle build --unproved` builds it without proofs.
+`new` starts a package and `run` builds it with a downloaded compiler and runs it, with no proofs ([Start a program](README.md#start-a-program) says how; it never starts a compiler that lies in the current folder or above it, only one that you name or that is on `PATH`, beside the script or in `~/.rattle`, `~/Downloads` or `~`). The sections below write a package by hand, which is what `new` does for you, and publish it. Bazel builds and proves it ([Use a package](#use-a-package)).
 
 ## Install
 
 `cargo rattle` is the Python script [`cargo-rattle`](cargo-rattle) in this folder. It needs Python 3.11 or later and nothing else. Put it on `PATH` as `cargo-rattle`, and Cargo runs it as `cargo rattle`.
 
-On Windows, Cargo only finds `cargo-rattle.exe`, so run the script with Python instead. The first argument `rattle` that Cargo adds is optional:
+On Windows, Cargo only finds `cargo-rattle.exe`: [the README](README.md#install) says how to make one, or run the script with Python instead. The first argument `rattle` that Cargo adds is optional:
 
 ```console
 > python path\to\cargo-rattle pack
@@ -111,18 +115,18 @@ Without a `Rattle.json`, `pack` makes one from a `rattle.toml` and a `BUILD.baze
 `test` and `bench` need a toolchain that this guide cannot give you in one line. Build the compiler first ([Rattle's README](../../rattle/README.md#building-from-source)).
 
 ```console
-$ cargo rattle test                         # the rattle_test targets of a Bazel module
+$ cargo rattle test                         # the rattle_test targets of a Bazel module, then tests/, then the doc tests
+$ cargo rattle test --test api              # only the program tests/api.rt
+$ cargo rattle run --example hello          # examples/hello.rt; --bin NAME runs src/bin/NAME.rt
 $ cargo rattle test --doc --compiler DIR    # only the examples in /// comments
 $ cargo rattle bench --compiler DIR         # the programs in benches/
 ```
 
-- `test` looks for a `MODULE.bazel` above the current folder, finds the `rattle_test` targets and runs `bazel test`. Without a module it stops:
+- `test` looks for a `MODULE.bazel` above the current folder, finds the `rattle_test` targets and runs `bazel test`. A package with programs in `tests/` needs no module: each is built, run, and passes when it ends with status 0 ([the README](README.md#running-tests)). With neither it stops:
 
       cargo rattle: no MODULE.bazel in ... or above it: run this inside a Bazel module with Rattle crates (the stack/ crates run with stack/rattle.sh instead)
 
-- Doc tests build each example with `rattle build --unproved`. `DIR` holds `rattle` and `std/`, and `$RATTLE_COMPILER` names it too. Without a compiler, the command refuses and exits 1:
-
-      cargo rattle: 1 doc test in `tiny`, and no compiler to run them: name a compiler package (`rattle` and `std/`) with --compiler or $RATTLE_COMPILER, or leave them out with --no-doc
+- Doc tests build each example with `rattle build --unproved`. `DIR` holds `rattle` and `std/`, and `$RATTLE_COMPILER` names it too. `cargo rattle toolchain link NAME DIR` and `toolchain default NAME` save typing it ([the README](README.md#toolchains)). Without either, the compiler is looked for as `build` looks for it. If there is none, the command says where to get one and exits 1. `--no-doc` leaves the doc tests out.
 
 - `bench` times whole programs, `benches/NAME.rt` or `benches/NAME/main.rt`, with criterion's lines. Nothing is proved there. The README says what is measured and what is not.
 
@@ -139,7 +143,7 @@ cargo rattle: added tiny 0.1.0
   wrote the entry into Rattle.json; Bazel fetches the archive and checks the hash at build time, so nothing here has to be believed
 ```
 
-`add` takes an `https://` or a `file:///` URL. It does not take a name yet. It downloads the archive, checks its manifest and writes `Rattle.json`:
+`add` takes an `https://` or a `file:///` URL. It downloads the archive, checks its manifest and writes `Rattle.json`:
 
 ```json
 {
@@ -153,7 +157,13 @@ cargo rattle: added tiny 0.1.0
 }
 ```
 
-That file is also the lock file: a build reads nothing else, and it checks the hash. A new release by someone else cannot change your build. While you work on a package and its user together, give a folder instead of a URL: `"tiny": {"version": "0.1.0", "path": "../tiny"}`.
+A name from the index does the same without a download: `cargo rattle add tiny` writes the entry of the newest version that is not yanked, and `cargo rattle add tiny@0.1.0` that of one version.
+
+That file is also the lock file: a build reads nothing else, and it checks the hash. A new release by someone else cannot change your build. While you work on a package and its user together, give a folder instead of a URL. `cargo rattle add --path ../tiny` writes `"tiny": {"version": "0.1.0", "path": "../tiny"}`, in place of the entry that was there.
+
+`cargo rattle add --git https://github.com/you/tiny --tag v0.1.0` takes a package from a git repository that has no archive to download. The entry holds the commit and a hash, so a later push does not change your build either. `cargo rattle build` fetches it; Bazel does not, so there, run `cargo rattle vendor` and use the entry that it prints.
+
+`cargo rattle remove tiny` takes the entry out again, unless another listed package requires it.
 
 Tell Bazel about the file once in `MODULE.bazel`, and list each package you use:
 
@@ -214,7 +224,7 @@ It copies each package into `vendor/`, after checking its hash and the index's r
 
 ## Publish a package
 
-The index is a Git repository, `openrattleorg/crates-index`, with one JSON Lines file for each package. Publishing is adding one line to one file, by pull request. A bot validates it and merges. Read [the RFC](../../rfcs/0000-package-index.md) for every rule. `cargo rattle` checks the same rules on your machine first, so that a refusal comes before the pull request.
+The index is a Git repository, `openrattleorg/crates-index`, with one JSON Lines file for each package. Publishing is adding one line to one file, by pull request. A bot validates it and merges. Read [the RFC](../../rfcs/0554-package-index.md) for every rule. `cargo rattle` checks the same rules on your machine first, so that a refusal comes before the pull request.
 
 1. **Upload the archive** that `pack` made, as an asset of a release of your repository. GitHub's own archive of a tag is not the same bytes and is refused. The URL looks like `https://github.com/you/tiny/releases/download/v0.1.0/tiny-0.1.0.zip`. The index takes archives only from the hosts in its `hosts.txt`: `github.com` to begin with.
 
@@ -278,7 +288,6 @@ $ cargo rattle uninstall NAME
 |---|---|
 | `new`, `init`, `build`, `check`, `clean`, `doc` | Not commands. Write the folder by hand; build with Bazel or `rattle build --unproved` |
 | Installing a package by name | `cargo rattle install tiny` is refused: `cannot install tiny from the index yet: a package archive holds crates and no build file ...`. Only `--path DIR` works. `--git` and `--registry` are not there |
-| `add NAME` | `add` takes a URL. The reader of the index is not in `add` yet |
 | A package that needs another package | A manifest with `requires`, or a `deps` entry that names a crate of another package, is refused by `publish` and by `crates.bzl`, so no such package can be built. Only `std` and the crates of the package itself can be named |
 | A filled index | On 21 December 2026 `openrattleorg/crates-index` held only a README, a license and a `CNAME`: no `config.json`, no `reserved.txt`, no package. So `search` and `update` with no `--index` find nothing, and `publish` without `--index` stops with `refused (reserved-invalid): the index has no reserved.txt`. `https://crates.openrattle.org/search.json` answered 404, and `search` said so: `refused (search-missing): ... Search a checkout of it with --index FOLDER` |
 | `audit`, `review`, `owners` | Planned in the RFCs, not commands |
@@ -299,7 +308,7 @@ $ python3 -m unittest discover -s tests -v
 ## Where to read more
 
 - [README.md](README.md): every option and every rule, command by command.
-- [`rfcs/0000-packages.md`](../../rfcs/0000-packages.md): the design, and the order of its steps.
-- [`rfcs/0000-package-index.md`](../../rfcs/0000-package-index.md): the index, its validator and its bot.
+- [`rfcs/0157-packages.md`](../../rfcs/0157-packages.md): the design, and the order of its steps.
+- [`rfcs/0554-package-index.md`](../../rfcs/0554-package-index.md): the index, its validator and its bot.
 - [`stack/README.md`](../README.md#packing-and-publishing-a-crate): which crates of `stack/` are packages.
 - [`rattle/bazel/crates.bzl`](../../rattle/bazel/crates.bzl): the build side, which reads `Rattle.json`.

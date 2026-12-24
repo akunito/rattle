@@ -292,6 +292,9 @@ fn rollback_forgets_everything_since_begin() {
     db.execute("ROLLBACK", &[]).unwrap();
     assert!(!db.in_transaction());
     assert_eq!(db.execute("SELECT x FROM a", &[]).unwrap().rows, vec![vec![int(1)]]);
+    // The primary-key index sees the rolled-back rows too.
+    assert_eq!(db.execute("SELECT x FROM a WHERE x = 1", &[]).unwrap().rows, vec![vec![int(1)]]);
+    assert!(db.execute("SELECT x FROM a WHERE x = 2", &[]).unwrap().rows.is_empty());
     assert!(db.execute("SELECT * FROM b", &[]).is_err());
     assert!(db.execute("ROLLBACK", &[]).is_err());
     assert!(db.execute("COMMIT", &[]).is_err());

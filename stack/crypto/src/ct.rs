@@ -2,6 +2,7 @@
 //! most often: `a[i] == b[i]` over a secret is a timing leak, because the
 //! first differing byte ends the loop early.
 
+// BEGIN aead/src/ct.rt, without its clauses. The test `proved::text_is_that_of_ct_rt` checks it.
 /// Constant-time equality. Returns true iff `a` and `b` are equal, without
 /// branching on the contents of either.
 ///
@@ -14,11 +15,12 @@ pub fn eq(a: &[u8], b: &[u8]) -> bool {
         return false;
     }
     let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
+    for i in 0..a.len() {
+        diff |= a[i] ^ b[i];
     }
     diff == 0
 }
+// END aead/src/ct.rt
 
 #[cfg(test)]
 mod tests {
@@ -43,5 +45,17 @@ mod tests {
         // early-exit compare returns in one step. The OR-accumulator still
         // scans every byte.
         assert!(!eq(b"\x01aaaa", b"\x02aaaa"));
+    }
+}
+
+/// The test that ties the rustc text above to the proved one. It is not in `mod tests`, which
+/// `stack/controls.py` reads for the failures that a planted bug causes.
+#[cfg(test)]
+mod proved {
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn text_is_that_of_ct_rt() {
+        crate::proved::same_text(include_str!("ct.rs"), include_str!("../aead/src/ct.rt"), "aead/src/ct.rt");
     }
 }

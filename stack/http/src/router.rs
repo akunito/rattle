@@ -86,9 +86,16 @@ impl<H> Router<H> {
     }
 }
 
-/// `/a/b/` and `/a/b` are the same path; `/` has no segments.
+/// `/a/b/` and `/a/b` are the same path; `/` has no segments. An empty
+/// segment between slashes is still a segment, so `/a//b` is not `/a/b`.
 fn split(path: &str) -> impl Iterator<Item = &str> {
-    path.split('/').filter(|s| !s.is_empty())
+    let inner = if path.is_empty() || path == "/" {
+        None
+    } else {
+        let inner = path.strip_prefix('/').unwrap_or(path);
+        Some(inner.strip_suffix('/').unwrap_or(inner))
+    };
+    inner.into_iter().flat_map(|inner| inner.split('/'))
 }
 
 fn matches(pattern: &[Segment], segments: &[&str]) -> Option<Vec<(String, String)>> {
@@ -100,6 +107,7 @@ fn matches(pattern: &[Segment], segments: &[&str]) -> Option<Vec<(String, String
         match want {
             Segment::Literal(literal) if literal == have => {}
             Segment::Literal(_) => return None,
+            Segment::Param(_) if have.is_empty() => return None,
             Segment::Param(name) => params.push((name.clone(), percent_decode(have)?)),
         }
     }

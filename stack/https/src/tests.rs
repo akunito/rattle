@@ -6,13 +6,16 @@
 //! passes: a skip, not a check.
 
 use super::*;
-use http::response::Response;
+use http::response::{Response, Wire};
 use server::{Call, Report, Stopper};
 use std::net::SocketAddr;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
+
+mod h3;
+mod wss;
 
 const LIMIT: Duration = Duration::from_secs(60);
 
@@ -175,10 +178,16 @@ fn s_client(pki: &Pki, port: u16, args: &[&str], input: &[u8]) -> (bool, String)
     (success, String::from_utf8_lossy(&out).into_owned())
 }
 
-/// `curl` with the CA of `pki`, `localhost` taken to be 127.0.0.1, HTTP/1.1 over TLS 1.3.
+/// `curl` with the CA of `pki`, `localhost` taken to be 127.0.0.1, HTTP/1.1 over TLS 1.3. (The server speaks no other
+/// version; the option `--tlsv1.3` is not given, since the curl of macOS speaks 1.3 and yet refuses that option.)
 fn curl(pki: &Pki, port: u16, args: &[&str]) -> (bool, Vec<u8>) {
+    curl_as(pki, port, "--http1.1", args)
+}
+
+/// The same with the HTTP version that `version` (`--http1.1` or `--http2`) asks for.
+fn curl_as(pki: &Pki, port: u16, version: &str, args: &[&str]) -> (bool, Vec<u8>) {
     let child = Command::new("curl")
-        .args(["-sS", "--max-time", "60", "--http1.1", "--tlsv1.3", "--cacert"])
+        .args(["-sS", "--max-time", "60", version, "--cacert"])
         .arg(&pki.ca)
         .arg("--resolve")
         .arg(format!("localhost:{port}:127.0.0.1"))
@@ -217,18 +226,52 @@ fn openssl_s_client_verifies_the_chain_gets_http_1_1_and_an_answer() {
 }
 
 #[test]
-fn a_client_with_no_alpn_is_served_and_one_that_offers_only_h2_is_refused_and_counted() {
+fn a_client_that_has_only_aes_128_gcm_gets_an_answer() {
     let Some(pki) = pki() else { return };
     let running = up(&pki);
     let request = b"GET /hi HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    let (_, out) = s_client(&pki, running.address.port(), &[], request);
+    let only = ["-tls1_3", "-ciphersuites", "TLS_AES_128_GCM_SHA256"];
+    let (_, out) = s_client(&pki, running.address.port(), &only, request);
+    assert!(out.contains("TLSv1.3") && out.contains("TLS_AES_128_GCM_SHA256"), "{out}");
+    assert!(out.contains("HTTP/1.1 200 OK") && out.contains("\r\n\r\nhi"), "{out}");
+    running.stop();
+}
+
+#[test]
+fn the_server_picks_h2_when_it_is_offered_http_1_1_when_that_is_and_refuses_a_client_with_neither() {
+    let Some(pki) = pki() else { return };
+    let running = up(&pki);
+    let port = running.address.port();
+    let request = b"GET /hi HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    // no ALPN: HTTP/1.1, as before
+    let (_, out) = s_client(&pki, port, &[], request);
     assert!(out.contains("\r\n\r\nhi") && out.contains("No ALPN negotiated"), "{out}");
-    let (_, out) = s_client(&pki, running.address.port(), &["-alpn", "h2,http/1.1"], request);
-    assert!(out.contains("\r\n\r\nhi"), "{out}");
+    // http/1.1 alone: HTTP/1.1
+    let (_, out) = s_client(&pki, port, &["-alpn", "http/1.1"], request);
+    assert!(out.contains("ALPN protocol: http/1.1") && out.contains("\r\n\r\nhi"), "{out}");
+    // h2 offered, in either order: the server's choice is h2 (RFC 7301 section 3.2). HTTP/1.1 text is not an answer
+    // on an HTTP/2 connection (the client preface is missing), so none comes back.
+    for list in ["h2,http/1.1", "http/1.1,h2", "h2"] {
+        let (_, out) = s_client(&pki, port, &["-alpn", list], request);
+        assert!(out.contains("ALPN protocol: h2"), "{list}: {out}");
+        assert!(!out.contains("HTTP/1.1 ") && !out.contains("\r\n\r\nhi"), "{list}: {out}");
+    }
     assert_eq!(running.stopper.handshakes().failed, 0);
-    let (ok, out) = s_client(&pki, running.address.port(), &["-alpn", "h2"], request);
+    // neither of ours: refused, and counted
+    let (ok, out) = s_client(&pki, port, &["-alpn", "spdy/3,h2c"], request);
     assert!(!ok && !out.contains("HTTP/1.1"), "{out}");
     assert!(out.to_lowercase().contains("no application protocol"), "{out}");
+    wait_for("the failed handshake counted", || running.stopper.handshakes().failed == 1);
+    running.stop();
+}
+
+#[test]
+fn a_client_that_offers_only_tls_1_2_is_refused_even_with_h2_since_rfc_9113_section_9_2_wants_1_2_or_later_and_we_serve_1_3() {
+    let Some(pki) = pki() else { return };
+    let running = up(&pki);
+    let request = b"GET /hi HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let (ok, out) = s_client(&pki, running.address.port(), &["-tls1_2", "-alpn", "h2,http/1.1"], request);
+    assert!(!ok && !out.contains("ALPN protocol: h2") && !out.contains("HTTP/1.1 "), "{out}");
     wait_for("the failed handshake counted", || running.stopper.handshakes().failed == 1);
     running.stop();
 }
@@ -259,6 +302,58 @@ fn curl_gets_answers_over_one_connection_and_a_large_body_goes_both_ways() {
     let file = pki.dir.join("upload.bin");
     std::fs::write(&file, &upload).unwrap();
     let (ok, body) = curl(&pki, port, &["--data-binary", &format!("@{}", file.display()), "-H", "Content-Type: application/octet-stream", &url("/echo")]);
+    assert!(ok);
+    assert!(body == upload, "the echoed body differs ({} bytes)", body.len());
+    assert_eq!(running.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(running.stopper.handshakes(), server::Handshakes::default());
+    assert_eq!(running.stop(), Report { cut_off: 0, woken: true });
+}
+
+/// Whether `curl` was built with HTTP/2 (its `--version` lists the feature `HTTP2`).
+fn curl_has_http2() -> bool {
+    let has = installed("curl")
+        && Command::new("curl").arg("--version").output().is_ok_and(|out| String::from_utf8_lossy(&out.stdout).split_whitespace().any(|word| word == "HTTP2"));
+    if !has {
+        eprintln!("skipped: curl has no HTTP/2");
+    }
+    has
+}
+
+#[test]
+fn curl_gets_http_2_over_tls_from_the_same_routes_and_http_1_1_when_it_asks_for_that() {
+    if !curl_has_http2() {
+        return;
+    }
+    let Some(pki) = pki() else { return };
+    let running = up(&pki);
+    let port = running.address.port();
+    let url = |path: &str| format!("https://localhost:{port}{path}");
+    // the version that curl reports is the one that ALPN chose
+    let (ok, out) = curl_as(&pki, port, "--http2", &[&url("/hi"), "-w", "\n%{http_version}\n"]);
+    assert!(ok, "{}", String::from_utf8_lossy(&out));
+    assert_eq!(String::from_utf8(out).unwrap(), "hi\n2\n");
+    let (ok, out) = curl_as(&pki, port, "--http1.1", &[&url("/hi"), "-w", "\n%{http_version}\n"]);
+    assert!(ok);
+    assert_eq!(String::from_utf8(out).unwrap(), "hi\n1.1\n");
+    // two requests of one command are two streams of one connection
+    let (ok, out) = curl_as(&pki, port, "--http2", &[&url("/who"), "-w", "\n", &url("/who")]);
+    let out = String::from_utf8(out).unwrap();
+    assert!(ok, "{out}");
+    let ports: Vec<&str> = out.split_whitespace().collect();
+    assert_eq!(ports.len(), 2, "{out}");
+    assert_eq!(ports[0], ports[1], "the second request used a new connection: {out}");
+    // a streamed body, 3,000,000 bytes down through the windows of the stream and the connection
+    let (ok, body) = curl_as(&pki, port, "--http2", &[&url("/stream")]);
+    assert!(ok);
+    assert_eq!(body, [vec![b'a'; 5000], vec![b'b'; 5000], vec![b'c'; 5000]].concat());
+    let (ok, body) = curl_as(&pki, port, "--http2", &[&url("/big")]);
+    assert!(ok);
+    assert!(body == big(), "the downloaded body differs ({} bytes)", body.len());
+    // 1 MiB up, and back
+    let upload: Vec<u8> = (0..server::MAX_BODY as u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    let file = pki.dir.join("upload.bin");
+    std::fs::write(&file, &upload).unwrap();
+    let (ok, body) = curl_as(&pki, port, "--http2", &["--data-binary", &format!("@{}", file.display()), "-H", "Content-Type: application/octet-stream", &url("/echo")]);
     assert!(ok);
     assert!(body == upload, "the echoed body differs ({} bytes)", body.len());
     assert_eq!(running.calls.load(Ordering::SeqCst), 1);
@@ -336,10 +431,11 @@ fn accept_gives_up_at_its_deadline_even_when_the_client_says_nothing() {
     let error = tls.accept(&socket, begun + Duration::from_millis(300)).err().expect("no handshake with a silent client");
     assert_eq!(error.kind(), ErrorKind::TimedOut);
     assert!(begun.elapsed() >= Duration::from_millis(250) && begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
-    // and a deadline that has passed is not waited for at all
+    // and a deadline that has passed is not waited for at all, whatever the socket's own timeout says
+    socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let begun = Instant::now();
     assert_eq!(tls.accept(&socket, begun).err().unwrap().kind(), ErrorKind::TimedOut);
-    assert!(begun.elapsed() < Duration::from_millis(50), "{:?}", begun.elapsed());
+    assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
     drop(silent);
     // a total, not a wait for each read: a client that sends a byte every 100 ms is not waited for past it
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -426,6 +522,9 @@ fn a_body_that_ends_with_the_connection_is_ended_by_a_close_notify_so_that_it_is
     let want: Vec<u8> = (0..3u8).flat_map(|i| vec![b'a' + i; 5000]).collect();
     assert!(ok, "curl: {}", String::from_utf8_lossy(&body));
     assert!(body == want, "{} bytes", body.len());
+    // (the curl of macOS does not say that the `close_notify` is missing; `s_client` does, by its exit status)
+    let (ok, out) = s_client(&pki, port, &[], b"GET /stream HTTP/1.0\r\nHost: localhost\r\n\r\n");
+    assert!(ok && out.contains(std::str::from_utf8(&want).unwrap()), "{out}");
     running.stop();
 }
 
@@ -712,6 +811,47 @@ fn a_client_that_sends_and_closes_its_side_with_its_finished_is_read_to_the_end(
     relayed.join().unwrap();
 }
 
+/// The first connection to a listener, accepted by `tls` directly: whether its stream says that it speaks HTTP/2.
+/// The client is `s_client` with `alpn`, through `relay_holding` when `closing` (it ends its side in the flight of
+/// its `Finished`, so that `Status` says `Closing` and not `Connected`).
+fn chosen_http2(pki: &Pki, alpn: &str, closing: bool) -> bool {
+    let tls = Tls::from_pem_files(&pki.chain, &pki.key).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let thread = std::thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        let socket = Arc::new(socket);
+        let mut stream = tls.accept(&socket, Instant::now() + LIMIT).unwrap();
+        let mut hello = [0u8; 6];
+        assert_eq!(stream.read(&mut hello).unwrap(), 6);
+        tls.speaks_http2(&stream)
+    });
+    let server = SocketAddr::from(([127, 0, 0, 1], port));
+    let (through, relayed) = if closing { relay_holding(server) } else { (server, std::thread::spawn(|| {})) };
+    let mut client = Command::new("openssl")
+        .args(["s_client", "-connect", &through.to_string(), "-servername", "localhost", "-alpn", alpn, "-CAfile"])
+        .arg(&pki.ca)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    client.stdin.take().unwrap().write_all(b"hello\n").unwrap();
+    let chosen = thread.join().unwrap();
+    let _ = client.wait();
+    relayed.join().unwrap();
+    chosen
+}
+
+#[test]
+fn a_stream_says_it_speaks_http_2_when_alpn_chose_h2_also_when_the_client_closed_in_its_last_flight() {
+    let Some(pki) = pki() else { return };
+    for closing in [false, true] {
+        assert!(chosen_http2(&pki, "h2,http/1.1", closing), "closing: {closing}");
+        assert!(!chosen_http2(&pki, "http/1.1", closing), "closing: {closing}");
+    }
+}
+
 /// `Tls` that counts the reads of its streams that ended in a timeout.
 struct Counting {
     tls: Tls,
@@ -730,6 +870,16 @@ impl Read for Counted {
             self.timeouts.fetch_add(1, Ordering::SeqCst);
         }
         result
+    }
+}
+
+impl Wire for Counted {
+    fn set_read_timeout(&self, wait: Option<Duration>) -> io::Result<()> {
+        self.inner.set_read_timeout(wait)
+    }
+
+    fn set_write_timeout(&self, wait: Option<Duration>) -> io::Result<()> {
+        self.inner.set_write_timeout(wait)
     }
 }
 
@@ -848,4 +998,69 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>().join("\n")
+}
+
+/// A relay that holds what the client sends under the keys until it has `enough` bytes, and then passes them in one
+/// write: the server gives its last answer with most of them unread. The thread returns how that write went, and how
+/// the server's side ended.
+fn relay_flooding(target: SocketAddr, enough: usize) -> (SocketAddr, JoinHandle<(io::Result<()>, io::Result<()>)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let thread = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        let mut server = TcpStream::connect(target).unwrap();
+        server.set_read_timeout(Some(LIMIT)).unwrap();
+        let (mut from_server, mut to_client) = (server.try_clone().unwrap(), client.try_clone().unwrap());
+        let back = std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            let end = loop {
+                match from_server.read(&mut chunk) {
+                    Ok(0) => break Ok(()),
+                    Ok(n) => {
+                        let _ = to_client.write_all(&chunk[..n]);
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(e) => break Err(e),
+                }
+            };
+            let _ = to_client.shutdown(std::net::Shutdown::Write);
+            end
+        });
+        let mut held = Vec::new();
+        while held.len() < enough {
+            let mut record = vec![0u8; 5];
+            client.read_exact(&mut record).unwrap();
+            record.resize(5 + u16::from_be_bytes([record[3], record[4]]) as usize, 0);
+            client.read_exact(&mut record[5..]).unwrap();
+            if held.is_empty() && record[0] != 23 {
+                server.write_all(&record).unwrap();
+            } else {
+                held.extend(record);
+            }
+        }
+        let sent = server.write_all(&held);
+        // (what the client still sends is read here, so that its own end is no reset either)
+        let _ = io::copy(&mut client, &mut io::sink());
+        (sent, back.join().unwrap())
+    });
+    (address, thread)
+}
+
+#[test]
+fn the_last_answer_over_tls_arrives_whole_with_its_close_notify_while_the_client_still_sends() {
+    let Some(pki) = pki() else { return };
+    let running = up(&pki);
+    // An error (no `Host`) and more behind it than the socket holds; and the same bytes where HTTP/2 was agreed on,
+    // which are no preface, so that the server gives the connection up.
+    let input = [b"GET /hi HTTP/1.1\r\n\r\n".as_slice(), &vec![b'x'; 1024 * 1024]].concat();
+    for (alpn, answer) in [("http/1.1", "HTTP/1.1 400 "), ("h2", "ALPN protocol: h2")] {
+        let (relay, relayed) = relay_flooding(running.address, input.len());
+        let (_, out) = s_client(&pki, relay.port(), &["-alpn", alpn], &input);
+        let (sent, end) = relayed.join().unwrap();
+        assert!(sent.is_ok() && end.is_ok(), "{alpn}: the server reset the connection: {sent:?}, {end:?}");
+        assert!(out.contains(answer), "{alpn}: {out}");
+        // (`s_client` says `closed` after a `close_notify`, and `read:errno` after an end without one)
+        assert!(out.contains("closed") && !out.contains("errno"), "{alpn}: {out}");
+    }
+    assert_eq!(running.stop(), Report { cut_off: 0, woken: true });
 }

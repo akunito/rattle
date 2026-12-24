@@ -7,26 +7,35 @@ GITHUB_TOKEN in GH_TOKEN. It reads PRs as data (git objects and API JSON) and
 never runs a file from one. The decisions are automerge_gate.py's; this file
 only gathers the inputs and acts on the verdicts.
 
-Usage: automerge_bot.py approve-ci | merge | reconcile
+Usage: automerge_bot.py approve-ci | boxes | merge | reconcile
 Environment: GH_REPO (owner/name), AUTOMERGE (`on` to act), DRY_RUN (`true`
 to only report), GITHUB_STEP_SUMMARY (optional).
 """
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 import automerge_gate as G
+import pr_box
+import review_hold
 
 ROOT = G.ROOT
 REPO = os.environ.get("GH_REPO", "")
 MARK = "<!-- automerge -->"
 CI_MARK = "<!-- automerge-ci:"
+BOX_RUN_MINUTES = 60  # a run the box stops ends in minutes, unless its last job waits for a runner
+BOX_MARK = "<!-- automerge-box -->"
+BOX_STEP = "Its author ran tools/check.py (the line in the description)"  # its name in every workflow
 MERGED_MARK = "<!-- automerge-merged -->"
 CLEARED = "Update: the earlier reasons have cleared. Nothing blocks this PR on the bot's side now."
+CONFLICT_MARK = "<!-- automerge-conflict -->"
+CONFLICT_GONE = "Update: this pull request no longer conflicts with main."
 
 
 def log(msg):
@@ -118,11 +127,10 @@ def pr_facts(raw):
             break
         time.sleep(3)
         full = gh(f"repos/{REPO}/pulls/{number}")
-    reviews = gh_pages(f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
-    latest = {}
-    for r in reviews:
-        if r.get("user") and r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest[r["user"]["id"]] = r["state"]
+    held, notes = review_hold.on_pull_request(REPO, number, full["head"]["sha"],
+                                              (ROOT / "MAINTAINERS").read_text(encoding="utf-8"))
+    for line in notes + [why for _, _, why in held]:
+        log(f"  #{number}: {line}")
     commits = gh_pages(f"repos/{REPO}/pulls/{number}/commits?per_page=100")
     head = full["head"]
     user = full["user"]
@@ -134,7 +142,7 @@ def pr_facts(raw):
         "number": number, "state": full["state"], "draft": full.get("draft", False),
         "base_ref": full["base"]["ref"], "mergeable": full.get("mergeable"),
         "labels": [x["name"] for x in full.get("labels", [])],
-        "changes_requested": "CHANGES_REQUESTED" in latest.values(),
+        "changes_requested": bool(held),
         "author_id": user["id"], "author_login": user["login"], "author_type": user["type"],
         "commit_author_ids": [(c.get("author") or {}).get("id") for c in commits],
         "commits": full.get("commits", len(commits)),
@@ -174,9 +182,9 @@ def head_checks(sha):
 
 
 def main_red():
-    """True unless the newest finished push run of antt.yml on main passed ci-ok."""
+    """True unless the newest finished run of antt.yml on main with a verdict passed ci-ok."""
     runs = G.main_runs(lambda page: (gh(
-        f"repos/{REPO}/actions/workflows/antt.yml/runs?branch=main&event=push&status=completed"
+        f"repos/{REPO}/actions/workflows/antt.yml/runs?branch=main&status=completed"
         f"&per_page=100&page={page}") or {}).get("workflow_runs", []), REPO)
     return G.main_red(runs, REPO,
                       lambda run_id: (gh(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100") or {}).get("jobs", []))
@@ -215,17 +223,46 @@ def say(number, body, mark=MARK):
     gh(f"repos/{REPO}/issues/{number}/comments", "-X", "POST", "--input", "-", data={"body": body})
 
 
-def clear(number):
+def clear(number, mark=MARK, text=CLEARED):
     """Mark an earlier hold comment as cleared, so it no longer reads as blocking."""
     for c in bot_comments(number):
         body = c.get("body") or ""
-        if body.startswith(MARK + "\n") and CLEARED not in body:
+        if body.startswith(mark + "\n") and text not in body:
             if not acting():
                 log(f"  #{number}: would mark the hold comment cleared")
                 return
             gh(f"repos/{REPO}/issues/comments/{c['id']}", "-X", "PATCH", "--input", "-",
-               data={"body": f"{MARK}\n{CLEARED}"})
+               data={"body": f"{mark}\n{text}"})
             return
+
+
+def note_conflict(number, facts):
+    """Tell the author of a pull request that conflicts with main in which
+    files and whose move it is, and take that back once it merges cleanly.
+    True when it conflicts and its author was told.
+
+    GitHub runs no checks on such a pull request and tells its author nothing,
+    and the bot's hold comment said only that it could not read the change and
+    that the author need not do anything (23 Dec 2026: 46 of 63 open pull
+    requests conflicted). This only comments: the verdict is judge()'s.
+    """
+    if facts["state"] != "open" or facts["draft"] or facts["base_ref"] != "main" or facts["mergeable"] is None:
+        return False
+    if facts["mergeable"]:
+        clear(number, CONFLICT_MARK, CONFLICT_GONE)
+        return False
+    try:
+        ref = fetch_head(number)
+        if git("rev-parse", ref).stdout.strip() != facts["head_sha"]:
+            return False  # a newer push: judged next run
+        files = G.conflicts("origin/main", ref, ROOT)
+    except subprocess.CalledProcessError as e:
+        log(f"  #{number}: could not list its conflicts ({e})")
+        return False
+    if not files:
+        return False
+    say(number, G.conflict_text(files), mark=CONFLICT_MARK)
+    return True
 
 
 def hold_text(reasons):
@@ -236,6 +273,13 @@ def hold_text(reasons):
 
 
 # ---------- approve-ci ----------
+
+def own_branch(raw):
+    """Is this pull request (as the API gives it) the bot's own checklist branch?"""
+    return G.is_reconcile({"head_ref": raw["head"]["ref"],
+                           "same_repo": (raw["head"].get("repo") or {}).get("full_name") == REPO,
+                           "author_login": raw["user"]["login"]})
+
 
 def approve_ci():
     ctx = base_context()
@@ -259,6 +303,11 @@ def approve_ci():
             continue
         number = raw["number"]
         uid = str(raw["user"]["id"])
+        if own_branch(raw):
+            # reconcile() starts this branch's checks itself; the runs GitHub holds
+            # back for it are spares, and the bot is nobody's first contribution.
+            log(f"approve-ci: #{number} run {run['id']} is the bot's own branch; left alone")
+            continue
         if run["head_sha"] in done:
             reasons = set()
         else:
@@ -286,6 +335,55 @@ def approve_ci():
                 approved[uid] = approved.get(uid, 0) + 1
                 total += 1
         done.add(run["head_sha"])
+    return 0
+
+
+# ---------- boxes ----------
+
+def ran_minutes(run):
+    return (parse_time(run["updated_at"]) - parse_time(run["run_started_at"])).total_seconds() / 60
+
+
+def held_by_the_box(run):
+    """Whether pr_box.py is what failed this run."""
+    if ran_minutes(run) > BOX_RUN_MINUTES:
+        return False  # it got past the first job, so spare the API call
+    jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+    return any(s["name"] == BOX_STEP and s["conclusion"] == "failure" for j in jobs for s in j.get("steps") or [])
+
+
+def boxes():
+    """Send back each PR whose description lacks the tools/check.py line, tell one
+    that changes protected files that it waits for a maintainer, and start
+    again the runs that stopped for either once the reason is gone.
+
+    It only comments and re-runs a run that pr_box.py itself stopped, and that
+    run judges the description again, so nothing starts that the gate refuses.
+    """
+    prs = {p["head"]["sha"]: p for p in open_prs() if pr_box.applies(p)}
+    why = {}
+    for run in gh_pages(f"repos/{REPO}/actions/runs?event=pull_request&status=failure"
+                        f"&created=%3E{since(72)}&per_page=100") if prs else []:
+        raw = prs.get(run["head_sha"])
+        if raw is None or run.get("run_attempt", 1) > 5:
+            continue
+        number = raw["number"]
+        if why.get(number) or not held_by_the_box(run):
+            continue  # one held run is enough to say why
+        if number not in why:
+            now = pr_box.read(REPO, number)
+            why[number] = pr_box.problem(now) or pr_box.waits(now)
+            if why[number]:
+                log(f"boxes: #{number} waits")
+                say(number, "Thanks for this PR! CI has not started and the PR can't merge yet.\n\n" + why[number],
+                    mark=BOX_MARK)
+        # Editing the description starts trusted-base by itself, and the pump
+        # starts the tests once a slot is free (ci_slots.py).
+        if why[number] is None and run["name"] not in ("trusted-base", "antt"):
+            log(f"boxes: #{number} run {run['id']} ({run['name']}) started again")
+            if acting():
+                gh(f"repos/{REPO}/actions/runs/{run['id']}/rerun-failed-jobs", "-X", "POST")
+    log(f"boxes: {len(why)} PR(s) had runs that waited")
     return 0
 
 
@@ -358,22 +456,60 @@ def reconcile():
 
 
 def try_reconcile():
-    """reconcile(), but a refusal (such as GitHub not letting Actions open a PR) never stops merging."""
+    """reconcile(), but a refusal (such as GitHub not letting Actions open a PR) never stops merging.
+
+    False when it was refused: merge() then ends the run red, once the merging is done.
+    """
     try:
-        return reconcile()
+        reconcile()
+        return True
     except subprocess.CalledProcessError as e:
         log(f"reconcile: refused, merging goes on: {(e.stderr or '').strip()[:300]}")
         git("checkout", "--quiet", "--detach", "origin/main", check=False)
-        return 0
+        return False
 
 
 # ---------- merge ----------
+
+# The quick checks of the whole tree. Two changes can each pass alone and break one of these
+# together, such as a new link to a file that main has moved since.
+TREE_CHECKS = (("md_links.py",), ("windows_paths.py",), ("naming.py", "--check"), ("support_matrix.py", "--check"),
+               ("free_ports.py",), ("flaky_tests.py",), ("mistakes.py",))
+
+
+def broken_by_merge(head):
+    """The first tree check that fails on what merging `head` into today's main makes, or None.
+
+    Main's own copies of the checks run, on the merged tree as data: nothing in the pull request runs.
+    """
+    with tempfile.TemporaryDirectory(prefix="merged-tree-") as tmp:
+        index, folder = Path(tmp, "index"), Path(tmp, "tree")
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        tree = G.merge_result("origin/main", head, ROOT)
+        subprocess.run(["git", "read-tree", tree], cwd=ROOT, env=env, check=True, capture_output=True)
+        subprocess.run(["git", "checkout-index", "--all", f"--prefix={folder}/"], cwd=ROOT, env=env, check=True,
+                       capture_output=True)
+        # The checks list the tracked files, so the folder is a repository with that index.
+        subprocess.run(["git", "init", "--quiet", str(folder)], check=True, capture_output=True)
+        shutil.copy2(index, folder / ".git" / "index")
+        scripts = folder / ".github" / "scripts"
+        shutil.rmtree(scripts, ignore_errors=True)
+        shutil.copytree(ROOT / ".github" / "scripts", scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        clean = {k: v for k, v in os.environ.items() if not k.endswith("TOKEN")}
+        for name, *args in TREE_CHECKS:
+            done = subprocess.run([sys.executable, "-B", str(scripts / name), *args], cwd=folder, env=clean,
+                                  capture_output=True, text=True)
+            if done.returncode != 0:
+                log(f"  merged tree: {name} fails: {(done.stdout + done.stderr).strip()[:500]}")
+                return name
+    return None
+
 
 def dispatch_main_gates(paths):
     """A merge by GITHUB_TOKEN starts no push runs; start main's gates by hand."""
     wanted = ["antt.yml"]
     if any(p.startswith("antt/") for p in paths):
-        wanted.append("platforms.yml")
+        wanted += ["platforms.yml", "landing.yml"]
     if any(p.startswith("stack/") for p in paths):
         wanted.append("stack-cloud.yml")
     for wf in wanted:
@@ -395,6 +531,7 @@ def merge():
     stale, fresh = checklist_stale()
     ctx["regenerated"] = fresh
     merged = 0
+    refused = False
     rows = []
     for raw in sorted(open_prs(), key=lambda p: p["number"]):
         number = raw["number"]
@@ -405,6 +542,7 @@ def merge():
             log(f"merge: #{number} unreadable: {e.stderr.strip()[:200]}")
             continue
         reconcile_case = G.is_reconcile(facts)
+        conflicting = not reconcile_case and note_conflict(number, facts)
         # A stale REDTEST-CHECKLIST.yaml on main holds nothing: it is one
         # generated file, and the next land-pr or checklist PR refreshes it.
         if merged >= policy["merges_per_run"]:
@@ -420,9 +558,12 @@ def merge():
         ctx["author_merges_today"] = per_author.get(facts["author_id"], 0)
         ctx["repo_merges_today"] = total
         verdict, reasons = G.judge(facts, files, head_checks(facts["head_sha"]), ctx)
+        if verdict == "auto" and not reconcile_case and broken_by_merge(facts["head_sha"]):
+            verdict, reasons = "hold", ["merged-tree"]
         rows.append((number, verdict, reasons))
         if verdict != "auto":
-            durable = [r for r in reasons if r not in G.TRANSIENT]
+            # A conflict is why the bot could not read it, and its own comment says so.
+            durable = [r for r in reasons if r not in G.TRANSIENT and not (conflicting and r == "unreadable")]
             if durable and not reconcile_case:
                 say(number, hold_text(durable))
             elif not reconcile_case:
@@ -450,21 +591,21 @@ def merge():
         stale, fresh = checklist_stale()
         ctx["regenerated"] = fresh
         if stale:
-            try_reconcile()
+            refused = not try_reconcile()
         else:
             dispatch_main_gates([f["path"] for f in files or []])
     log("| PR | verdict | reasons |\n|---|---|---|")
     for number, verdict, reasons in rows:
         log(f"| #{number} | {verdict} | {', '.join(reasons)} |")
     if stale:
-        try_reconcile()
-    return 0
+        refused = not try_reconcile()
+    return 1 if refused else 0
 
 
 if __name__ == "__main__":
     if not REPO:
         sys.exit("GH_REPO is not set")
-    table = {"approve-ci": approve_ci, "merge": merge, "reconcile": reconcile}
+    table = {"approve-ci": approve_ci, "boxes": boxes, "merge": merge, "reconcile": reconcile}
     if len(sys.argv) != 2 or sys.argv[1] not in table:
         sys.exit(__doc__)
     sys.exit(table[sys.argv[1]]())

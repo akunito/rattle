@@ -133,6 +133,10 @@ prove = is Ast.ghost_macro · (is name_path · any_token) <· any_token · antt
 abbrev pub at_asm : Test
 at_asm = at_word (codes "asm") and second "fn"
 
+-- `union` is a name everywhere else.
+abbrev pub at_union : Test
+at_union = at_word (codes "union") and second_is Identifier
+
 abbrev pub at_item : Test
 at_item =
     next "#"
@@ -154,6 +158,7 @@ at_item =
     or next "extern"
     or at_macro_rules
     or at_asm
+    or at_union
 
 abbrev pub else_block : Rule (Ast (Sort.many Sort.statement))
 else_block = λ inner. inner.else_block

@@ -1,7 +1,7 @@
 //! A `101` with a takeover: the socket is handed over, with the bytes read
 //! past the request, and only when it can be.
 
-use super::{exchange, start, status, HEAVY};
+use super::{exchange, start, status, heavy};
 use crate::{Call, Handler, Server, MAX_UPGRADED};
 use http::response::Response;
 use http::router::Router;
@@ -156,7 +156,7 @@ fn a_stop_cuts_a_switched_connection_at_its_deadline() {
 
 #[test]
 fn switched_connections_have_a_limit_of_their_own_and_leave_the_room_for_requests() {
-    let _turn = HEAVY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _turn = heavy();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = Server::new(listener).unwrap();

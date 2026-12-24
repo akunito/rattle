@@ -1,8 +1,8 @@
 //! X.509 certificates as pure code: a strict DER reader and a certificate
-//! parser (RFC 5280). Bytes in, values out; no input or output, no clock, no
-//! files, no signature check.
+//! parser (RFC 5280), and a check of a server's certificate chain. Bytes in,
+//! values out; no input or output, no clock, no files.
 //!
-//! This is the first step of a TLS client's certificate checking (`rfcs/0000-https.md` covers
+//! This is the first step of a TLS client's certificate checking (`rfcs/0398-https.md` covers
 //! the server). A parser comes first because every later check
 //! reads what the parser gives it, and because it handles bytes that a stranger
 //! chose before anything has been checked. The rules it is held to:
@@ -29,17 +29,25 @@
 //! | `algorithm` | signature algorithm identifiers and public keys |
 //! | `extensions` | the extensions that a client reads |
 //! | `certificate` | `Certificate::parse` |
+//! | `verify` | `Verifier::verify_server`: the chain, its signatures and the name |
+//! | `trust` | `Roots` and `RootVerifier`: the `CertVerifier` of `tls::client` that checks the chain with `verify` and the `CertificateVerify` signature, for the roots that the caller gives |
+//! | `hostname` | does a certificate name this host (used by `verify`) |
+//! | `constraints` | name constraints for the names of a certificate (used by `verify`) |
 //!
 //! The tests are in `tests/`, a file for each module, with a builder for certificates in `testing.rs`.
 
 pub mod algorithm;
 pub mod certificate;
+mod constraints;
 pub mod der;
 pub mod error;
 pub mod extensions;
+mod hostname;
 pub mod name;
 pub mod oid;
 pub mod time;
+pub mod trust;
+pub mod verify;
 
 pub use certificate::{Certificate, Version, MAX_CERT_LEN};
 pub use error::{Error, Result};

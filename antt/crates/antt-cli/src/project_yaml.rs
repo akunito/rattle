@@ -3,18 +3,14 @@
 
 //! The project notes a repository written in Rattle or AnTT keeps at its root: what is
 //! open (TODO), what went wrong and the check that stops it coming back (MISTAKES),
-//! the development checklist (REDTEST-CHECKLIST) and the rest. `antt check` of a
-//! project writes each one that is missing at the root of the project's Git
-//! repository, never over a file that is there, and says so on stderr. Setting
-//! ANTT_NO_PROJECT_YAML to anything turns it off.
+//! the development checklist (REDTEST-CHECKLIST) and the rest. `antt init
+//! --project-notes` writes each one that is missing at the root of the Git
+//! repository, never over a file that is there. No other command writes them.
 //!
 //! The text of each file is docs/templates/project-yaml in the Open Rattle repository;
 //! a test keeps the two the same.
 
 use std::path::{Path, PathBuf};
-
-/// The environment variable that turns the files off.
-pub const OFF: &str = "ANTT_NO_PROJECT_YAML";
 
 /// Each file's name and its text.
 pub const FILES: &[(&str, &str)] = &[
@@ -724,14 +720,14 @@ schema: mistakes
 document: MISTAKES
 enforced_by: "a mistakes.py check in CI fails on a lesson with no guard, or a guard that is gone"
 # key -> the checks that fail if the mistake returns
-# (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH)
+# (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH::STEP)
 enforcement: {}
 # key -> cause, prevention, guards
 lessons: {}
 # Example of one filled lesson:
 # enforcement:
 #   stale-generated-file:
-#   - workflow:.github/workflows/ci.yml
+#   - workflow:.github/workflows/ci.yml::Generated files are up to date
 # lessons:
 #   stale-generated-file:
 #     cause: A generated table was edited by hand and drifted from its source
@@ -1297,13 +1293,19 @@ pub fn repository_root(start: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Write each file that `root` lacks, and return the names written. A file that cannot be
-/// written is skipped: the notes are a help, never a reason for a check to fail.
-pub fn write_missing(root: &Path) -> Vec<&'static str> {
-    let mut written = Vec::new();
+/// What [`write_missing`] did: the names written, and those that could not be, each with the reason.
+pub struct Notes {
+    pub written: Vec<&'static str>,
+    pub failed: Vec<(&'static str, std::io::Error)>,
+}
+
+/// Write each file that `root` lacks. One that is there, whatever it holds, is left alone.
+pub fn write_missing(root: &Path) -> Notes {
+    let (mut written, mut failed) = (Vec::new(), Vec::new());
     for (name, text) in FILES {
         let path = root.join(name);
-        if path.exists() {
+        // (`symlink_metadata`: a link that leads nowhere is there too)
+        if std::fs::symlink_metadata(&path).is_ok() {
             continue;
         }
         let made = std::fs::OpenOptions::new()
@@ -1311,32 +1313,12 @@ pub fn write_missing(root: &Path) -> Vec<&'static str> {
             .create_new(true)
             .open(&path)
             .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
-        if made.is_ok() {
-            written.push(*name);
+        match made {
+            Ok(()) => written.push(*name),
+            Err(why) => failed.push((*name, why)),
         }
     }
-    written
-}
-
-/// What `antt check` of the project file `project` does: unless turned off, write the
-/// missing files at its repository's root and say which.
-pub fn ensure_for(project: &Path) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let Some(root) = repository_root(project) else {
-        return;
-    };
-    let written = write_missing(&root);
-    if !written.is_empty() {
-        crate::say(format_args!(
-            "antt: added the project notes {} at {} (fill them in as you work; \
-             see https://github.com/openrattleorg/rattle/tree/main/docs/templates/project-yaml; \
-             set {OFF}=1 to stop this)",
-            written.join(", "),
-            root.display()
-        ));
-    }
+    Notes { written, failed }
 }
 
 #[cfg(test)]
@@ -1355,7 +1337,8 @@ mod tests {
     fn every_missing_file_is_written_and_none_is_overwritten() {
         let dir = scratch("write");
         std::fs::write(dir.join("TODO.yaml"), "mine\n").unwrap();
-        let written = write_missing(&dir);
+        let Notes { written, failed } = write_missing(&dir);
+        assert!(failed.is_empty(), "{failed:?}");
         assert!(!written.contains(&"TODO.yaml"));
         assert_eq!(written.len(), FILES.len() - 1);
         assert_eq!(
@@ -1367,7 +1350,17 @@ mod tests {
                 assert_eq!(&std::fs::read_to_string(dir.join(name)).unwrap(), text);
             }
         }
-        assert!(write_missing(&dir).is_empty());
+        assert!(write_missing(&dir).written.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder that cannot be written into: every name is reported, none is passed over in silence.
+    #[test]
+    fn a_file_that_cannot_be_written_is_reported() {
+        let dir = scratch("refused");
+        let Notes { written, failed } = write_missing(&dir.join("no-such-folder"));
+        assert!(written.is_empty());
+        assert_eq!(failed.len(), FILES.len());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -8,8 +8,8 @@ connection: a download is a replaced function that serves a local file.
 Run: python3 -m unittest discover -s tests -v
 """
 
+import hashlib
 import json
-import shutil
 import socket
 import tempfile
 import unittest
@@ -20,7 +20,7 @@ from unittest import mock
 
 from test_cargo_rattle import _cwd, run_cargo_rattle
 from test_metadata import no_network, write_program
-from test_vendor import make_archive
+from test_vendor import make_archive, served
 
 
 class LockTests(unittest.TestCase):
@@ -144,12 +144,11 @@ class LockTests(unittest.TestCase):
         write_program(self.prog, {"http": http, "core": core})
         asked = []
 
-        def serve(url, filename):
+        def serve(url):
             asked.append(url)
-            name = url.rsplit("/", 1)[1]
-            shutil.copyfile(self.cache / name, filename)
+            return (self.cache / url.rsplit("/", 1)[1]).read_bytes()
 
-        with mock.patch.object(urllib.request, "urlretrieve", serve), _cwd(self.prog):
+        with served(serve), _cwd(self.prog):
             code, _, err = run_cargo_rattle("lock")
         self.assertEqual(code, 0, err)
         self.assertEqual(sorted(asked), [core["url"], http["url"]])
@@ -158,14 +157,39 @@ class LockTests(unittest.TestCase):
     def test_a_failed_download_is_named_and_writes_nothing(self):
         write_program(self.prog, {"http": self.https_entry("http")})
 
-        def fail(url, filename):
+        def fail(url):
             raise urllib.error.URLError("no route")
 
-        with mock.patch.object(urllib.request, "urlretrieve", fail), _cwd(self.prog):
+        with served(fail), _cwd(self.prog):
             code, _, err = run_cargo_rattle("lock")
         self.assertEqual(code, 1)
         self.assertIn("http: could not download https://example.org/http-0.1.0.zip", err)
         self.assertFalse(self.lock_path.exists())
+
+    def test_a_package_name_that_is_a_path_writes_no_file_there(self):
+        mine = self.dir / "mine-1.0.0.zip"
+        for body in (b"another", b"another with the right sha256"):
+            mine.write_bytes(b"my file")
+            sha256 = hashlib.sha256(b"another with the right sha256").hexdigest()
+            write_program(self.prog, {str(self.dir / "mine"): {
+                "version": "1.0.0", "url": "https://example.org/a.zip", "sha256": sha256}})
+            asked = []
+            with self.subTest(body=body), served(lambda url: asked.append(url) or body), \
+                    _cwd(self.prog):
+                code, _, err = run_cargo_rattle("lock")
+                self.assertEqual(mine.read_bytes(), b"my file")
+                self.assertEqual((code, asked), (1, []))
+                self.assertIn("a name has only lowercase letters and digits", err)
+                self.assertFalse(self.lock_path.exists())
+
+    def test_a_version_that_is_not_three_numbers_is_not_downloaded(self):
+        for version in ("/../../mine-1.0.0", "0.1", "0.1.0\n"):
+            write_program(self.prog, {"http": dict(self.https_entry("http"), version=version)})
+            asked = []
+            with self.subTest(version=version), served(lambda url: asked.append(url) or b""), \
+                    _cwd(self.prog):
+                code, _, _ = run_cargo_rattle("lock")
+                self.assertEqual((code, asked), (1, []))
 
     def test_the_archives_folder_is_used_before_a_download(self):
         write_program(self.prog, {"http": self.https_entry("http")})
@@ -194,6 +218,20 @@ class LockTests(unittest.TestCase):
         write_program(self.prog, {"http": newer})
         _, err = self.run_lock("--offline", code=1)
         self.assertIn("http: its archive is not here", err)
+
+    def test_offline_reuses_the_old_lock_when_the_url_moved_and_the_sha256_is_the_same(self):
+        entry = self.https_entry("http", requires={"core": "0.1.0"})
+        core = self.file_entry("core")
+        write_program(self.prog, {"http": entry, "core": core})
+        self.run_lock("--archives", str(self.cache))
+        before = self.lock()
+        moved = dict(entry, url="https://mirror.example.org/http-0.1.0.zip")
+        write_program(self.prog, {"http": moved, "core": core})
+        self.run_lock("--offline")  # the sha256 is the same: the old lock says what it requires
+        old = {p["name"]: p for p in before["packages"]}
+        new = {p["name"]: p for p in self.lock()["packages"]}
+        self.assertEqual(new["http"]["requires"], old["http"]["requires"])
+        self.assertEqual(new["http"]["source"]["url"], moved["url"])
 
     # --locked
 

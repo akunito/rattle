@@ -30,10 +30,34 @@ fn sheet_rules_reach_only_inside_their_scope() {
         sheet.css(),
         "[data-scope=\"card\"] p, [data-scope=\"card\"]:hover > b { color: red; } [data-scope=\"card\"] { margin: 0; }"
     );
+    // A comma inside parentheses is part of one selector, not between two.
+    let sheet = Sheet::new("card").unwrap().rule("li:is(.a, .b), &:not(.x, .y)", &[("color", "red")]).unwrap();
+    assert_eq!(sheet.css(), "[data-scope=\"card\"] li:is(.a, .b), [data-scope=\"card\"]:not(.x, .y) { color: red; }");
     assert_eq!(scope("card"), Ok("card".to_string()));
     assert_eq!(Sheet::new("a b"), Err(StyleError::BadScope("a b".to_string())));
     for bad in ["p, ", "p{", "a[x=\"y\"]", "</style>"] {
         assert_eq!(Sheet::new("c").unwrap().rule(bad, &[("color", "red")]), Err(StyleError::BadValue(bad.to_string())), "{bad:?}");
+    }
+}
+
+#[test]
+fn text_the_css_tokenizer_would_read_past_its_end_is_refused() {
+    // Each would carry the declaration or the selector on over the `;` and
+    // `}` written after it, and with them every rule after it; a comment
+    // in a selector also hides the `&` it holds, so `/* & */ body` was the
+    // whole page's body.
+    let open = ["red /*", "red /* x */", "\"red", "'red", "url(a", "calc(1px + (2px)", "a(b]", "[a", "url(a'b)c')", "URL( a\"b)c\")", "url(a(b)c)"];
+    for bad in open {
+        assert_eq!(inline(&[("color", bad)]), Err(StyleError::BadValue(bad.to_string())), "{bad:?}");
+        assert_eq!(Sheet::new("c").unwrap().rule("&", &[("color", bad)]), Err(StyleError::BadValue(bad.to_string())), "{bad:?}");
+    }
+    for bad in ["/* & */ body", "p /* x */", ":not(&", "a[x", "p:is(.a, .b"] {
+        assert_eq!(Sheet::new("c").unwrap().rule(bad, &[("color", "red")]), Err(StyleError::BadValue(bad.to_string())), "{bad:?}");
+    }
+    // Closed strings and brackets, and a closer with nothing to close, are
+    // tokens that end where the text ends.
+    for good in ["calc(1px + (2px))", "rgb(0 0 0 / 50%)", "\"/*(\"", "'a' \"b\"", "a)", "url(a.png)", "url( 'a(b)' )", "url(http://[::1]/a.png) 'b'"] {
+        assert!(inline(&[("content", good)]).is_ok(), "{good:?}");
     }
 }
 

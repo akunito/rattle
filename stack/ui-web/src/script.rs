@@ -12,13 +12,14 @@
 //! `ui-web` page takes scripts. Never absorbs running them, which stays in
 //! `ui.js`.
 
-use json::Value;
+use json::{Value, encode, quote};
 use std::cell::{Cell, RefCell};
 
 use crate::emit::is_event_name;
 
 thread_local! {
-    static QUEUE: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    // Each as the frame carries it, `["op","channel",value]`, or `["ask",number,code]`.
+    static QUEUE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static PAGE_EVENT: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -39,24 +40,45 @@ pub enum ScriptError {
 /// current event has been handled. A new run on a channel replaces the
 /// earlier one's place: later posts reach only the new snippet.
 pub fn run(channel: &str, code: &str) -> Result<(), ScriptError> {
-    queue(channel, "run", Value::String(code.to_owned()))
+    queue(channel, "run", |out| quote(code, out))
 }
 
 /// Queue `message` for the snippet running on `channel`, delivered after
 /// the current event as `channel.onmessage(message)`. A channel with no
 /// snippet running drops it.
 pub fn post(channel: &str, message: Value) -> Result<(), ScriptError> {
-    queue(channel, "post", message)
+    queue(channel, "post", |out| out.push_str(&encode(&message)))
 }
 
-fn queue(channel: &str, op: &str, value: Value) -> Result<(), ScriptError> {
+/// Queue `code` to run once the current event has been handled, and give its
+/// one answer to the waiting `js::Reply` that `id` names.
+pub(crate) fn ask(id: u32, code: &str) -> Result<(), ScriptError> {
+    push(|out| {
+        out.push_str(&format!("\"ask\",{id},"));
+        quote(code, out);
+    })
+}
+
+fn queue(channel: &str, op: &str, value: impl FnOnce(&mut String)) -> Result<(), ScriptError> {
     if !is_event_name(channel) || crate::DELIVERED.contains(&channel) {
         return Err(ScriptError::BadChannel(channel.to_owned()));
     }
+    push(|out| {
+        for text in [op, channel] {
+            quote(text, out);
+            out.push(',');
+        }
+        value(out);
+    })
+}
+
+fn push(fill: impl FnOnce(&mut String)) -> Result<(), ScriptError> {
     if !PAGE_EVENT.get() {
         return Err(ScriptError::NoPage);
     }
-    let entry = Value::Array(vec![Value::String(op.into()), Value::String(channel.into()), value]);
+    let mut entry = String::from("[");
+    fill(&mut entry);
+    entry.push(']');
     QUEUE.with_borrow_mut(|queue| queue.push(entry));
     Ok(())
 }
@@ -71,6 +93,6 @@ pub(crate) fn in_page_event<T>(handle: impl FnOnce() -> T) -> T {
 }
 
 /// Every queued script and message, oldest first, emptying the queue.
-pub(crate) fn take() -> Vec<Value> {
+pub(crate) fn take() -> Vec<String> {
     QUEUE.take()
 }

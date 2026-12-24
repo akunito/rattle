@@ -6,12 +6,21 @@
 //! `app new NAME` writes a starter app into the folder NAME; `app serve
 //! [DIR] [--port N]` serves DIR on this machine while it is written; `app
 //! bundle [DIR] [--out OUT]` writes the files to put on a host, the assets
-//! under their hashed names.
+//! under their hashed names. `app package PROGRAM` makes a built desktop
+//! program into a macOS app, signed, with a disk image if asked, or with
+//! `--deb` or `--rpm` into a package for Linux, or with `--msi` for Windows
+//! (issue #355).
+//! `app completions SHELL` prints the script that completes all this in
+//! bash, zsh or fish. `app doctor` says which tools a build with `ui`
+//! needs and this machine lacks (issue #1161).
 //!
 //! Owns: reading the command line (`args`), the starter app (`template`),
 //! pointing a page at the hashed assets (`page`), what a change in the
-//! folder means for the open page (`watch`), and doing each command on
-//! the disk and the socket (`run`). Never absorbs: hashing and copying the
+//! folder means for the open page (`watch`), what goes into a macOS app
+//! (`package`), a Linux package (`deb`, `rpm`) and a Windows one (`msi`, in the
+//! formats `compound` and `cabinet`), the shell completions (`complete`), what a
+//! build needs (`doctor`), and doing each command on the disk and the socket
+//! (`run`). Never absorbs: hashing and copying the
 //! assets (`assets`), serving files (`files`), or the socket (`server`).
 //!
 //! An app's folder has its pages at the top (`index.html` and any other
@@ -42,10 +51,31 @@
 //! - `bundle` puts the import map before the page's first script, so a
 //!   module's own imports reach the hashed files too;
 //! - `bundle` refuses to write into the app's own folder, and writes the
-//!   pages only after every asset is in place.
+//!   pages only after every asset is in place;
+//! - `package` takes settings whole or names the key at fault, makes the app
+//!   beside its place and moves it in only when all of it is there and signed,
+//!   replaces only an app with the same identifier, and refuses links;
+//! - `deb` and `rpm` give the same bytes for the same input, and refuse a
+//!   program that is not for Linux, a path outside its folder, and a path given
+//!   twice; a `.rpm` owns only the folders that are its own;
+//! - `msi` gives the same bytes for the same input too, and refuses a program
+//!   that is not for Windows, and a name, a path or two paths that Windows can't
+//!   hold; a build replaces the one before it, and never a newer version;
+//! - `completions` offers every command and option that `args` takes, and no
+//!   other: one table makes all three scripts, and a test reads it back;
+//! - `doctor` tries the compiler rather than trust its version alone, names
+//!   a way to get each missing tool, and fails only for a tool a build needs.
 
 pub mod args;
+pub mod cabinet;
+pub mod complete;
+pub mod compound;
+pub mod deb;
+pub mod doctor;
+pub mod msi;
+pub mod package;
 pub mod page;
+pub mod rpm;
 pub mod run;
 pub mod template;
 pub mod watch;

@@ -1,20 +1,29 @@
-//! Hook rules: a hook (a function whose name starts with `use_`) is called
-//! the same number of times, in the same order, on every render. A call
-//! inside a condition, a loop or a closure, or after a `return` that only
-//! some renders take, breaks that order, so the state of one hook would be
-//! read by another.
+//! Hook rules and server-only references. A hook (a function whose name
+//! starts with `use_`) is called the same number of times, in the same order,
+//! on every render. A call inside a condition, a loop or a closure, or after
+//! a `return` that only some renders take, breaks that order, so the state of
+//! one hook would be read by another. A function marked with
+//! `#[cfg(not(target_arch = "wasm32"))]` is the repository's non-wasm server
+//! marker; a call to it from a function without that marker can fail in a web
+//! client build. The marker does not prove that every non-wasm target is a server.
 //!
-//! Owns: the four rules, reading Rust source as tokens (the formatter's
+//! Owns: these rules, reading Rust source as tokens (the formatter's
 //! tokenizer) and writing findings in the `path:line:column:` form that
 //! editors and terminals link to. Never absorbs: type information or macro
 //! expansion; a hook is known by its name, and `markup!`'s own `if`, `for`
-//! and `match` count as the conditions and loops they are. Tested in
-//! `tests/lint.rs`, with one reported example per rule and clean examples
-//! that must stay silent.
+//! and `match` count as the conditions and loops they are. The server-only
+//! rule resolves unqualified calls, including turbofish and expression-start
+//! `(load)()`, through lexical free/local function items, so a local function
+//! shadows an outer one. Complex `impl`/`trait` blocks and unresolved
+//! parenthesized forms are ignored; associated items and qualified paths are
+//! not treated as free functions, and other bindings are not resolved. It is
+//! not a build transformation: it does not remove code from a client build.
+//! Tested in `tests/lint.rs`, with reported examples and clean examples that
+//! must stay silent.
 
 use crate::format::{tokenize, Kind, Token};
 
-/// Why a call breaks the hook order.
+/// Why a finding was reported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
     /// Inside `if`, `else`, `match` or `let ... else`.
@@ -25,6 +34,8 @@ pub enum Rule {
     InClosure,
     /// After a `return` inside a condition or loop of the same function.
     AfterEarlyReturn,
+    /// A server-only function is called from code that can run on the client.
+    ServerOnly,
 }
 
 impl Rule {
@@ -35,15 +46,17 @@ impl Rule {
             Rule::InLoop => "hook-in-loop",
             Rule::InClosure => "hook-in-closure",
             Rule::AfterEarlyReturn => "hook-after-early-return",
+            Rule::ServerOnly => "server-only-code",
         }
     }
 }
 
-/// One call that breaks the hook order. Lines and columns count from 1;
+/// One call or reference that breaks a lint rule. Lines and columns count from 1;
 /// a column counts characters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
     pub rule: Rule,
+    /// The hook or server-only function named by the finding.
     pub hook: String,
     pub line: usize,
     pub column: usize,
@@ -59,6 +72,7 @@ impl Finding {
             Rule::InLoop => format!("`{hook}` is called inside a loop, so renders call it a different number of times"),
             Rule::InClosure => format!("`{hook}` is called inside a closure, which runs later or not at all"),
             Rule::AfterEarlyReturn => format!("`{hook}` is called after an early return, so renders that return skip it"),
+            Rule::ServerOnly => format!("`{hook}` is server-only but is called from code that can run on the client"),
         }
     }
 
@@ -72,14 +86,18 @@ impl Finding {
                 Some(line) => format!("call `{hook}` before the return on line {line}"),
                 None => format!("call `{hook}` before the early return"),
             },
+            Rule::ServerOnly => "mark the caller with `#[cfg(not(target_arch = \"wasm32\"))]` or move the call into a server-only function".to_string(),
         }
     }
 }
 
-/// Every call in `source` that breaks the hook order, in source order.
+/// Every finding in `source`, in source order.
 pub fn check(source: &str) -> Vec<Finding> {
     let tokens: Vec<Token> = tokenize(source).into_iter().filter(|t| t.kind != Kind::Comment).collect();
-    Checker { source, tokens: &tokens, frames: vec![Frame::new(Scope::Function, Some(0))], findings: Vec::new() }.run()
+    let mut findings = Checker { source, tokens: &tokens, frames: vec![Frame::new(Scope::Function, Some(0))], findings: Vec::new() }.run();
+    findings.extend(server_only_calls(source, &tokens));
+    findings.sort_by_key(|finding| (finding.line, finding.column));
+    findings
 }
 
 /// The findings as an editor reads them, one per line:
@@ -89,6 +107,346 @@ pub fn report(path: &str, source: &str) -> String {
         .iter()
         .map(|f| format!("{path}:{}:{}: warning[{}]: {}; fix: {}\n", f.line, f.column, f.rule.name(), f.message(), f.fix()))
         .collect()
+}
+
+fn token_text<'a>(source: &'a str, tokens: &[Token], index: usize) -> &'a str {
+    tokens.get(index).map_or("", |token| token.text(source))
+}
+
+/// The closing token of a parenthesis, bracket or brace group.
+fn group_end(source: &str, tokens: &[Token], open: usize) -> Option<usize> {
+    let mut stack: Vec<&str> = Vec::new();
+    for i in open..tokens.len() {
+        let text = token_text(source, tokens, i);
+        match text {
+            "(" | "[" | "{" => stack.push(text),
+            ")" | "]" | "}" => {
+                let expected = match text {
+                    ")" => "(",
+                    "]" => "[",
+                    "}" => "{",
+                    _ => unreachable!(),
+                };
+                if stack.pop() != Some(expected) {
+                    return None;
+                }
+                if stack.is_empty() {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The token just after a turbofish's closing `>`, if it is well formed.
+fn generic_end(source: &str, tokens: &[Token], open: usize) -> Option<usize> {
+    let mut angles = 0usize;
+    let mut i = open;
+    while i < tokens.len() {
+        let text = token_text(source, tokens, i);
+        match text {
+            // A const expression or a function parameter list is a group, not
+            // a sequence of generic angle brackets.
+            "(" | "[" | "{" => {
+                i = group_end(source, tokens, i)? + 1;
+                continue;
+            }
+            "<" => angles += 1,
+            // `->` is an arrow, not the end of a generic argument list.
+            ">" if i > open && token_text(source, tokens, i - 1) == "-" => {}
+            ">" => {
+                angles = angles.saturating_sub(1);
+                if angles == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether `(load)()` is a callee rather than another call's argument list.
+/// The allowlist is deliberately conservative: unresolved forms stay silent.
+fn parenthesized_call_at(source: &str, tokens: &[Token], index: usize) -> bool {
+    if index == 0
+        || token_text(source, tokens, index - 1) != "("
+        || token_text(source, tokens, index + 1) != ")"
+        || token_text(source, tokens, index + 2) != "("
+    {
+        return false;
+    }
+    if index == 1 {
+        return true;
+    }
+    matches!(
+        token_text(source, tokens, index - 2),
+        "{" | "}" | ";" | "=" | "," | "(" | "[" | "=>" | "return" | ":"
+    )
+}
+
+/// Whether the identifier at `index` is called, including turbofish and
+/// the parenthesized callee form `(load)()`.
+fn call_at(source: &str, tokens: &[Token], index: usize) -> bool {
+    if index > 0 && token_text(source, tokens, index - 1) == "fn" {
+        return false;
+    }
+    let next = index + 1;
+    if token_text(source, tokens, next) == "(" {
+        return true;
+    }
+    if token_text(source, tokens, next) == "::" && token_text(source, tokens, next + 1) == "<" {
+        let Some(after) = generic_end(source, tokens, next + 1) else { return false };
+        return token_text(source, tokens, after) == "(";
+    }
+    parenthesized_call_at(source, tokens, index)
+}
+
+/// The token range of a function body, if this `fn` has one.
+fn function_body(source: &str, tokens: &[Token], fn_index: usize) -> Option<(usize, usize)> {
+    let mut angles = 0usize;
+    let mut i = fn_index + 1;
+    while i < tokens.len() {
+        let text = token_text(source, tokens, i);
+        match text {
+            // Parameter lists, array types and other groups cannot contain
+            // this function's body. Skipping them also hides `<` in const
+            // expressions such as `[u8; { (1 < 2) as usize }]`.
+            "(" | "[" => {
+                i = group_end(source, tokens, i)? + 1;
+                continue;
+            }
+            "<" => angles += 1,
+            ">" if i > fn_index + 1 && token_text(source, tokens, i - 1) == "-" => {}
+            ">" => angles = angles.saturating_sub(1),
+            // A brace inside a generic argument is a const expression, not
+            // the function body.
+            "{" if angles > 0 => {
+                i = group_end(source, tokens, i)? + 1;
+                continue;
+            }
+            "{" => return Some((i, group_end(source, tokens, i)?)),
+            ";" if angles == 0 => return None,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The exact server marker used by the UI web renderer.
+fn server_attribute_at(source: &str, tokens: &[Token], start: usize) -> bool {
+    const PATTERN: [&str; 12] = [
+        "#", "[", "cfg", "(", "not", "(", "target_arch", "=", "\"wasm32\"", ")", ")", "]",
+    ];
+    PATTERN.iter().enumerate().all(|(offset, expected)| {
+        token_text(source, tokens, start + offset) == *expected
+    })
+}
+
+/// Whether the item ending at `fn_index` carries the server marker.
+fn has_server_attribute(source: &str, tokens: &[Token], fn_index: usize) -> bool {
+    let mut i = fn_index;
+    while i > 0 {
+        i -= 1;
+        if server_attribute_at(source, tokens, i) {
+            return true;
+        }
+        if matches!(token_text(source, tokens, i), ";" | "{" | "}") {
+            break;
+        }
+    }
+    false
+}
+
+#[derive(Clone, Copy)]
+struct Block {
+    open: Option<usize>,
+    close: usize,
+    depth: usize,
+    complex: bool,
+}
+
+struct Function {
+    name: String,
+    server: bool,
+    open: usize,
+    close: usize,
+    block: Block,
+    associated: bool,
+}
+
+fn block_contains(block: Block, index: usize) -> bool {
+    block.open.map_or(true, |open| open < index) && index < block.close
+}
+
+/// Every brace-delimited block, plus the root block.
+fn blocks(source: &str, tokens: &[Token]) -> Vec<Block> {
+    let mut result = vec![Block { open: None, close: tokens.len(), depth: 0, complex: false }];
+    let mut stack = Vec::new();
+    for i in 0..tokens.len() {
+        match token_text(source, tokens, i) {
+            "{" => stack.push(i),
+            "}" => {
+                if let Some(open) = stack.pop() {
+                    result.push(Block { open: Some(open), close: i, depth: stack.len() + 1, complex: false });
+                }
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
+fn block_at(blocks: &[Block], index: usize) -> Block {
+    blocks
+        .iter()
+        .copied()
+        .filter(|block| block_contains(*block, index))
+        .max_by_key(|block| block.depth)
+        .unwrap_or(Block { open: None, close: 0, depth: 0, complex: false })
+}
+
+/// Whether `impl` or `trait` starts an item rather than an `impl Trait` type.
+fn item_start(source: &str, tokens: &[Token], index: usize) -> bool {
+    if !matches!(token_text(source, tokens, index), "impl" | "trait") {
+        return false;
+    }
+    if index == 0 {
+        return true;
+    }
+    matches!(
+        token_text(source, tokens, index - 1),
+        ";" | "{" | "}" | "]" | ")" | "pub" | "unsafe" | "const" | "default" | "auto" | "extern"
+    )
+}
+
+/// Open braces of `impl`/`trait` bodies whose headers need a conservative
+/// limitation: generics, function pointer types, `for`, or other complex syntax.
+fn complex_item_headers(source: &str, tokens: &[Token]) -> Vec<usize> {
+    let mut result = Vec::new();
+    for i in 0..tokens.len() {
+        if !item_start(source, tokens, i) {
+            continue;
+        }
+        let Some((open, _)) = function_body(source, tokens, i) else { continue };
+        let complex = (i + 1..open).any(|j| {
+            matches!(
+                token_text(source, tokens, j),
+                "fn" | "(" | ")" | "[" | "]" | "<" | ">" | "for" | "," | "=" | "where" | ":"
+            )
+        });
+        if complex {
+            result.push(open);
+        }
+    }
+    result
+}
+
+fn mark_complex_blocks(blocks: &mut [Block], source: &str, tokens: &[Token]) {
+    for open in complex_item_headers(source, tokens) {
+        if let Some(block) = blocks.iter_mut().find(|block| block.open == Some(open)) {
+            block.complex = true;
+        }
+    }
+}
+
+/// Whether a function is an item directly inside an `impl` or `trait` body.
+fn associated_function(source: &str, tokens: &[Token], block: Block) -> bool {
+    let Some(open) = block.open else { return false };
+    let mut i = open;
+    let mut item = false;
+    while i > 0 {
+        i -= 1;
+        match token_text(source, tokens, i) {
+            "impl" | "trait" => item = true,
+            // A function body with `impl Trait` in its return type is not an
+            // associated-item body.
+            "fn" => return false,
+            ";" | "{" | "}" => break,
+            _ => {}
+        }
+    }
+    item
+}
+
+/// Function bodies in source order, including nested functions.
+fn functions(source: &str, tokens: &[Token], blocks: &[Block]) -> Vec<Function> {
+    let mut result = Vec::new();
+    for i in 0..tokens.len() {
+        if token_text(source, tokens, i) != "fn"
+            || !tokens.get(i + 1).is_some_and(|token| token.kind == Kind::Ident)
+        {
+            continue;
+        }
+        let Some((open, close)) = function_body(source, tokens, i) else { continue };
+        let block = block_at(blocks, i);
+        result.push(Function {
+            name: tokens[i + 1].text(source).to_string(),
+            server: has_server_attribute(source, tokens, i),
+            open,
+            close,
+            block,
+            associated: associated_function(source, tokens, block),
+        });
+    }
+    result
+}
+
+/// Whether a call is qualified, as in `server::load()` or `self.load()`.
+fn qualified_call(source: &str, tokens: &[Token], index: usize) -> bool {
+    index > 0 && matches!(token_text(source, tokens, index - 1), "::" | ".")
+}
+
+/// Calls to server-marked functions from a caller without the marker.
+fn server_only_calls(source: &str, tokens: &[Token]) -> Vec<Finding> {
+    let mut blocks = blocks(source, tokens);
+    mark_complex_blocks(&mut blocks, source, tokens);
+    let functions = functions(source, tokens, &blocks);
+    if !functions.iter().any(|function| function.server) {
+        return Vec::new();
+    }
+    let mut findings = Vec::new();
+    for i in 0..tokens.len() {
+        if !call_at(source, tokens, i) || qualified_call(source, tokens, i) {
+            continue;
+        }
+        // Complex item headers are not resolved; stay silent in their blocks.
+        if blocks.iter().any(|block| block.complex && block_contains(*block, i)) {
+            continue;
+        }
+        // A nested item inherits the cfg of every body containing it.
+        let in_server = functions
+            .iter()
+            .any(|function| function.server && function.open < i && i < function.close);
+        if in_server {
+            continue;
+        }
+        let name = token_text(source, tokens, i);
+        // The function items of the nearest lexical block win. In particular,
+        // a local `fn load()` shadows an outer server function named `load`.
+        let visible = || {
+            functions.iter().filter(|function| {
+                !function.associated && function.name.as_str() == name && block_contains(function.block, i)
+            })
+        };
+        let Some(depth) = visible().map(|function| function.block.depth).max() else {
+            continue;
+        };
+        // Two items of one name in one block are the sides of a `cfg` split, so
+        // every build has one to call unless each of them is for the server.
+        if !visible().filter(|function| function.block.depth == depth).all(|function| function.server) {
+            continue;
+        }
+        let before = &source[..tokens[i].start];
+        let line = before.matches('\n').count() + 1;
+        let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+        findings.push(Finding { rule: Rule::ServerOnly, hook: name.to_string(), line, column, return_line: None });
+    }
+    findings
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

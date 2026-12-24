@@ -20,7 +20,10 @@
 //!   A message shorter than a tag is [`Error::TooShort`] (its length is public).
 //!   After any error, the buffer of `open_in_place` holds what it held before.
 //!
-//! Plain Rust, tested against the vectors of RFC 8439 and not proved. The keys
+//! Tested against the vectors of RFC 8439 and proved against a plain reading of RFC 8439
+//! section 2.8 (`aead/specs/Lib.antt`), over the proved ChaCha20 and Poly1305: `seal` gives
+//! `ciphertext || tag`, and `open` gives the plaintext exactly when the tag matches. Not proved: that
+//! nothing panics, and that the time does not depend on the secrets. The keys
 //! and the one-time key are not wiped from memory afterwards.
 
 use crate::chacha20;
@@ -28,6 +31,8 @@ use crate::ct;
 use crate::poly1305::{self, Poly1305};
 
 pub use crate::chacha20::{KEY_LEN, NONCE_LEN};
+
+// BEGIN aead/src/aead.rt, without its clauses. The test `proved::text_is_that_of_aead_rt` checks it.
 /// Bytes in the tag that `seal` appends.
 pub const TAG_LEN: usize = poly1305::TAG_LEN;
 /// The longest message in bytes: 2^38 - 64 (RFC 8439 section 2.8).
@@ -70,7 +75,9 @@ fn check_length(text: u64) -> Result<(), Error> {
 pub fn poly1305_key(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN]) -> [u8; poly1305::KEY_LEN] {
     let block = chacha20::block(key, 0, nonce);
     let mut one_time = [0u8; poly1305::KEY_LEN];
-    one_time.copy_from_slice(&block[..poly1305::KEY_LEN]);
+    for i in 0..poly1305::KEY_LEN {
+        one_time[i] = block[i];
+    }
     one_time
 }
 
@@ -88,8 +95,10 @@ fn tag(
     mac.pad_to_block();
     mac.update(ciphertext);
     mac.pad_to_block();
-    mac.update(&(aad.len() as u64).to_le_bytes());
-    mac.update(&(ciphertext.len() as u64).to_le_bytes());
+    let aad_len = (aad.len() as u64).to_le_bytes();
+    let text_len = (ciphertext.len() as u64).to_le_bytes();
+    mac.update(&aad_len);
+    mac.update(&text_len);
     mac.finish()
 }
 
@@ -101,11 +110,17 @@ pub fn seal_in_place(
     aad: &[u8],
     buf: &mut Vec<u8>,
 ) -> Result<(), Error> {
-    check_length(buf.len() as u64)?;
+    match check_length(buf.len() as u64) {
+        Ok(()) => {}
+        Err(e) => return Err(e),
+    }
     // Data blocks start at 1: block 0 made the one-time key. The length check
     // keeps the last block number within u32, so this cannot fail.
-    chacha20::apply(key, 1, nonce, buf).map_err(|_| Error::TooLong)?;
-    let t = tag(key, nonce, aad, buf);
+    match chacha20::apply(key, 1, nonce, buf.as_mut_slice()) {
+        Ok(()) => {}
+        Err(_) => return Err(Error::TooLong),
+    }
+    let t = tag(key, nonce, aad, buf.as_slice());
     buf.extend_from_slice(&t);
     Ok(())
 }
@@ -119,8 +134,10 @@ pub fn seal(
 ) -> Result<Vec<u8>, Error> {
     let mut buf = Vec::with_capacity(plaintext.len() + TAG_LEN);
     buf.extend_from_slice(plaintext);
-    seal_in_place(key, nonce, aad, &mut buf)?;
-    Ok(buf)
+    match seal_in_place(key, nonce, aad, &mut buf) {
+        Ok(()) => Ok(buf),
+        Err(e) => Err(e),
+    }
 }
 
 /// Checks the tag of the `ciphertext || tag` in `buf`; only if it is right,
@@ -132,17 +149,24 @@ pub fn open_in_place(
     aad: &[u8],
     buf: &mut Vec<u8>,
 ) -> Result<(), Error> {
-    let Some(text_len) = buf.len().checked_sub(TAG_LEN) else {
-        return Err(Error::TooShort);
+    let text_len = match buf.len().checked_sub(TAG_LEN) {
+        Some(n) => n,
+        None => return Err(Error::TooShort),
     };
-    check_length(text_len as u64)?;
-    let (ciphertext, given) = buf.split_at(text_len);
+    match check_length(text_len as u64) {
+        Ok(()) => {}
+        Err(e) => return Err(e),
+    }
+    let (ciphertext, given) = buf.as_slice().split_at(text_len);
     let expected = tag(key, nonce, aad, ciphertext);
     if !ct::eq(&expected, given) {
         return Err(Error::Forged);
     }
     buf.truncate(text_len);
-    chacha20::apply(key, 1, nonce, buf).map_err(|_| Error::TooLong)
+    match chacha20::apply(key, 1, nonce, buf.as_mut_slice()) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(Error::TooLong),
+    }
 }
 
 /// Checks the tag of `sealed` (`ciphertext || tag`) and returns the plaintext.
@@ -153,9 +177,12 @@ pub fn open(
     sealed: &[u8],
 ) -> Result<Vec<u8>, Error> {
     let mut buf = sealed.to_vec();
-    open_in_place(key, nonce, aad, &mut buf)?;
-    Ok(buf)
+    match open_in_place(key, nonce, aad, &mut buf) {
+        Ok(()) => Ok(buf),
+        Err(e) => Err(e),
+    }
 }
+// END aead/src/aead.rt
 
 #[cfg(test)]
 mod tests {
@@ -346,5 +373,17 @@ mod tests {
             }
         }
         println!("outside cases: {valid} valid, {invalid} invalid");
+    }
+}
+
+/// The test that ties the rustc text above to the proved one. It is not in `mod tests`, which
+/// `stack/controls.py` reads for the failures that a planted bug causes.
+#[cfg(test)]
+mod proved {
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn text_is_that_of_aead_rt() {
+        crate::proved::same_text(include_str!("aead.rs"), include_str!("../aead/src/aead.rt"), "aead/src/aead.rt");
     }
 }

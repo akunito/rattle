@@ -19,21 +19,23 @@ blocked_ids: []
 # 261244723 is @noler-projects.
 fixup_author_ids: [261244723]
 
-# Size limits. Past any of them the PR waits for a maintainer.
-max_files: 50
-max_changed_lines: 2000
-max_commits: 30
-max_file_bytes: 262144
+# Size limits. Past any of them the PR waits for a maintainer. They are wide on
+# purpose (owner, 22 Dec 2026: "be very generous with auto merge limit"): size
+# alone says nothing about safety, and every other rule of the gate still holds.
+max_files: 500
+max_changed_lines: 50000
+max_commits: 500
+max_file_bytes: 2097152
 
 # How long a head must have existed before it merges. 0: merge at once.
 min_age_minutes: 0
 
 # Caps over the last 24 hours. Past one, the bot waits and a maintainer can land.
-author_merges_per_day: 10
-repo_merges_per_day: 40
-merges_per_run: 5
+author_merges_per_day: 100
+repo_merges_per_day: 500
+merges_per_run: 25
 
 # First-time contributors: how many CI runs the bot approves (GitHub asks a
 # maintainer to approve a first contributor's runs).
-first_time_ci_per_author_per_day: 4
-first_time_ci_per_day: 20
+first_time_ci_per_author_per_day: 10
+first_time_ci_per_day: 100

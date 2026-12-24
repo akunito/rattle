@@ -97,8 +97,60 @@ def codeql_problems(root):
     return out
 
 
+STEP = re.compile(r"      - ")
+GATE = re.compile(r"python3 (?:-B )?\.github/scripts/([a-z_]+\.py)")
+EVEN_AFTER_A_FAILURE = re.compile(r"        if: .*(?:!cancelled\(\)|always\(\))")
+
+
+def steps(text):
+    """The steps of a workflow, each as its own lines (steps sit at six spaces)."""
+    found = []
+    for line in text.splitlines():
+        if STEP.match(line):
+            found.append([line])
+        elif found and (line.startswith("        ") or not line.strip()):
+            found[-1].append(line)
+        elif found and line.strip():
+            found.append([])  # a line that is no step's ends the list of steps
+    return ["\n".join(s) for s in found if s]
+
+
+def judges_problems(name, text):
+    """Each gate of a job that judges a pull request gives its own verdict.
+
+    trusted-base.yml runs three gates in one job. A step runs only while
+    every step before it passed, unless it says otherwise. So when the first
+    gate failed, as it does for every pull request that touches an owner's
+    path, the scan for keys did not run at all, and the red check hid that.
+    Every gate after the first must run whatever the ones before it said.
+    """
+    out = []
+    seen = False
+    for step in steps(text):
+        gate = GATE.search(step)
+        if not gate:
+            continue
+        if seen and not any(EVEN_AFTER_A_FAILURE.match(line) for line in step.splitlines()):
+            out.append(f"{name}: the step that runs {gate.group(1)} is skipped when an earlier gate "
+                       "fails; give it `if: ${{ !cancelled() }}`")
+        seen = True
+    return out
+
+
+JUDGES = ("trusted-base.yml",)
+SCAN = "no_secrets.py"
+
+
 def check(root):
     out = codeql_problems(root)
+    for name in JUDGES:
+        path = root / ".github" / "workflows" / name
+        if not path.exists():
+            continue  # a tree made for another test
+        text = path.read_text()
+        out += judges_problems(name, text)
+        if not any((g := GATE.search(s)) and g.group(1) == SCAN for s in steps(text)):
+            out.append(f"{name}: no step runs {SCAN}; every pull request is scanned for keys here")
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         out += problems(path.name, path.read_text())
     return out

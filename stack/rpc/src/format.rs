@@ -85,9 +85,15 @@ pub(crate) fn number(n: f64) -> Number {
 pub(crate) struct Reader<'a> {
     pub bytes: &'a [u8],
     pub at: usize,
+    /// Heads that the arrays and maps read so far said they hold.
+    promised: u64,
 }
 
 impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { bytes, at: 0, promised: 0 }
+    }
+
     pub fn fail<T>(&self, why: &'static str) -> Result<T, Malformed> {
         Err(Malformed { at: self.at, why })
     }
@@ -114,6 +120,25 @@ impl<'a> Reader<'a> {
     /// rest of the input could not hold them, before anything is allocated.
     pub fn count(&self, n: u64) -> Result<usize, Malformed> {
         if n > (self.bytes.len() - self.at) as u64 { self.fail("a length longer than the input") } else { Ok(n as usize) }
+    }
+
+    /// The `n` heads an array or a map says it holds: one for each item of an
+    /// array, two for each pair of a map. Every item and key starts with a
+    /// head byte of its own, so the heads that all the arrays and maps of one
+    /// input promise, nested ones included, add up to fewer than its bytes.
+    /// Refused when they would not, before anything is allocated: one array
+    /// inside another could each claim the rest of the input, and then each
+    /// level of nesting would reserve room for it again. So an input of
+    /// `n` bytes never has room reserved for more than `n` `Value`s.
+    pub fn heads(&mut self, n: u64) -> Result<usize, Malformed> {
+        let n = self.count(n)?;
+        match self.promised.checked_add(n as u64) {
+            Some(promised) if promised < self.bytes.len() as u64 => {
+                self.promised = promised;
+                Ok(n)
+            }
+            _ => self.fail("more items than the input has bytes"),
+        }
     }
 
     pub fn text(&mut self, n: u64) -> Result<String, Malformed> {

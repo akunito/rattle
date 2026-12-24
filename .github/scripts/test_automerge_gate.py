@@ -67,6 +67,7 @@ class Repo:
         self.write("antt/crates/antt-lsp/src/lib.rs", "pub fn f() {}\n")
         self.write("antt/crates/antt-core/src/lib.rs", "pub fn core() {}\n")
         self.write("rattle/examples/hello.rt", "fn main() {}\n")
+        self.write("docs/sealed.rs", "#![forbid(unsafe_code)]\npub fn f() {}\n")
         self.write("rattle/examples/run.py", "print(1)\n", mode=0o755)
         self.write("REDTEST-CHECKLIST.yaml", "rows: []\n")
         self.write(".github/workflows/ci.yml", "name: ci\n")
@@ -322,6 +323,20 @@ class Gate(unittest.TestCase):
                      "\"axioms\": [\"x\"]", "antt check --unproved"):
             self.held("axiom", edits={"rattle/examples/x.rt": line + "\n"})
 
+    def test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held(self):
+        for line in ("macro_rules! m { () => { unsafe { f() } } }", "#[unsafe(no_mangle)]", "#[no_mangle]",
+                     "// unsafe is fine here", "#![allow(unsafe_code)]", 'include!("notes.md");',
+                     '#[path = "notes.md"] mod notes;'):
+            self.held("unsafe", edits={"docs/x.rs": line + "\n"})
+
+    def test_a_crate_that_no_longer_forbids_unsafe_code_is_held(self):
+        self.held("unsafe", edits={"docs/sealed.rs": "pub fn f() {}\n"})
+        self.held("unsafe", edits={"docs/sealed.rs": None})
+
+    def test_rust_with_no_unsafe_code_is_fine(self):
+        self.assertEqual(self.judge({"docs/sealed.rs": "#![forbid(unsafe_code)]\npub fn g() {}\n",
+                                     "docs/a.md": "This is unsafe.\n"}), ("auto", []))
+
     def test_ci_must_be_finished_and_green(self):
         pending = [dict(GOOD_CHECKS[0], status="in_progress", conclusion=None)] + GOOD_CHECKS[1:]
         failed = GOOD_CHECKS + [{"name": "host-tests", "status": "completed", "conclusion": "failure",
@@ -395,6 +410,69 @@ class Gate(unittest.TestCase):
         self.assertEqual(G.ci_reasons(GOOD_PR, files, ctx), {"rate"})
         ctx = self.repo.ctx(repo_ci_today=POLICY["first_time_ci_per_day"])
         self.assertEqual(G.ci_reasons(GOOD_PR, files, ctx), {"rate"})
+
+
+class Conflicts(unittest.TestCase):
+    """conflicts() and conflict_text(): in which files a pull request conflicts, and whose move that is."""
+
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.tmp.cleanup)
+        self.repo.write("FORK-CHANGES.yaml", "files:\n  - one\n")
+        git(self.repo.dir, "add", "-A")
+        git(self.repo.dir, "commit", "-qm", "the list")
+
+    def both(self, ours, theirs):
+        """main and a pull request branch that each wrote some files; the files they conflict in."""
+        git(self.repo.dir, "checkout", "-q", "-B", "pr", "main")
+        for path, text in theirs.items():
+            self.repo.write(path, text)
+        git(self.repo.dir, "add", "-A")
+        git(self.repo.dir, "commit", "-qm", "pr")
+        git(self.repo.dir, "checkout", "-q", "main")
+        for path, text in ours.items():
+            self.repo.write(path, text)
+        git(self.repo.dir, "add", "-A")
+        git(self.repo.dir, "commit", "-qm", "main moved")
+        return G.conflicts("main", "pr", cwd=self.repo.dir)
+
+    def test_the_files_that_conflict_are_named_and_no_others(self):
+        found = self.both({"FORK-CHANGES.yaml": "files:\n  - one\n  - ours\n", "docs/guide.md": "# Ours\n",
+                           "docs/new.md": "ours\n"},
+                          {"FORK-CHANGES.yaml": "files:\n  - one\n  - theirs\n", "docs/guide.md": "# Theirs\n",
+                           "rattle/examples/hello.rt": "fn main() { }\n"})
+        self.assertEqual(found, ["FORK-CHANGES.yaml", "docs/guide.md"])
+
+    def test_a_pull_request_that_merges_cleanly_has_none(self):
+        self.assertEqual(self.both({"docs/new.md": "ours\n"}, {"docs/guide.md": "# Theirs\n"}), [])
+
+    def test_a_commit_that_is_not_there_is_an_error_not_a_clean_merge(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            G.conflicts("main", "no-such-branch", cwd=self.repo.dir)
+
+    def test_a_conflict_in_code_is_the_authors_move(self):
+        text = G.conflict_text(["FORK-CHANGES.yaml", "stack/client/src/lib.rs"])
+        self.assertIn("- `FORK-CHANGES.yaml`\n- `stack/client/src/lib.rs`\n", text)
+        self.assertIn("your move", text)
+        self.assertNotIn("don't need to do anything", text)
+
+    def test_a_conflict_in_the_lists_alone_needs_no_move_of_the_author(self):
+        text = G.conflict_text(["FORK-CHANGES.yaml", "REDTEST-CHECKLIST.yaml"])
+        self.assertIn("a maintainer can land this as it is, and you don't need to do anything", text)
+        self.assertNotIn("your move", text)
+
+    def test_a_file_name_that_is_not_plain_is_counted_and_not_shown(self):
+        odd = ["docs/@everyone.md", "docs/`x` [y](https://example.invalid).md", "-rf", "docs/a b.md"]
+        text = G.conflict_text(odd + ["docs/guide.md"])
+        self.assertIn("- `docs/guide.md`\n- and 4 more\n", text)
+        for name in odd:
+            self.assertNotIn(name, text)
+        self.assertIn("your move", text)
+
+    def test_a_long_list_is_cut(self):
+        text = G.conflict_text([f"docs/{n:02}.md" for n in range(25)])
+        self.assertIn("- `docs/09.md`\n- and 15 more\n", text)
+        self.assertNotIn("docs/10.md", text)
 
 
 class Blobless(unittest.TestCase):
@@ -492,6 +570,32 @@ class Workflow(unittest.TestCase):
         self.assertEqual(runs, [".github/scripts/redtest_checklist.py"])
 
 
+class ApproveCi(unittest.TestCase):
+    """The bot's own checklist branch is nobody's first contribution."""
+
+    def test_the_bots_own_branch_gets_no_first_contribution_note(self):
+        import automerge_bot as B
+        from unittest import mock
+
+        def pull(number, ref, login, kind, repo="o/r"):
+            return {"number": number, "head": {"sha": f"sha{number}", "ref": ref, "repo": {"full_name": repo}},
+                    "user": {"id": number, "login": login, "type": kind}}
+        prs = [pull(1, G.RECONCILE_BRANCH, "github-actions[bot]", "Bot"),
+               pull(2, "fix", "some-bot[bot]", "Bot", "x/r"),
+               pull(3, G.RECONCILE_BRANCH, "someone", "User", "x/r")]
+        said = []
+        with mock.patch.multiple(
+                B, REPO="o/r", base_context=lambda: {"policy": {}}, open_prs=lambda: prs,
+                gh_pages=lambda path: [{"id": 10 + p["number"], "head_sha": p["head"]["sha"]} for p in prs]
+                if "action_required" in path else [],
+                read_files=lambda *a: [], log=lambda msg: None,
+                say=lambda number, body, mark=None: said.append(number)), \
+                mock.patch.object(G, "ci_reasons", lambda facts, files, ctx: {"author"}):
+            self.assertEqual(B.approve_ci(), 0)
+        # A bot from elsewhere, and a person's fork using the same branch name, still hear why.
+        self.assertEqual(said, [2, 3])
+
+
 def run(id, conclusion="success", event="push", branch="main", repo="o/r"):
     return {"id": id, "conclusion": conclusion, "event": event, "head_branch": branch,
             "head_repository": {"full_name": repo}}
@@ -514,9 +618,53 @@ class MainRed(unittest.TestCase):
         self.assertTrue(self.red([run(1, "cancelled")]))
         self.assertTrue(self.red([]))
 
-    def test_dispatch_fork_or_other_branch_runs_are_ignored(self):
-        for other in (run(1, event="workflow_dispatch"), run(1, repo="x/r"), run(1, branch="pr")):
+    def test_fork_or_other_branch_runs_are_ignored(self):
+        for other in (run(1, repo="x/r"), run(1, branch="pr"), run(1, event="schedule")):
             self.assertTrue(self.red([other, run(2)]), other)
+
+    def test_a_dispatched_run_of_main_counts(self):
+        # The bot's merges start no push run: it dispatches main's gate.
+        self.assertFalse(self.red([run(1, event="workflow_dispatch"), run(2)]))
+        self.assertTrue(self.red([run(2, "failure", event="workflow_dispatch"), run(1)]))
+
+    # ci-ok failed in each; what differs is why.
+    NO_MAC = [{"name": "ci-ok", "conclusion": "failure"},
+              {"name": "release build (macOS arm64)", "conclusion": "cancelled", "runner_name": "", "steps": []},
+              {"name": "repo checks", "conclusion": "success", "runner_name": "GitHub Actions 7", "steps": [{}]}]
+    TEST_FAILED = NO_MAC + [{"name": "stack library tests (part 3)", "conclusion": "failure",
+                             "runner_name": "GitHub Actions 8", "steps": [{}]}]
+    TIMED_OUT = [{"name": "ci-ok", "conclusion": "failure"},
+                 {"name": "release build (macOS arm64)", "conclusion": "cancelled",
+                  "runner_name": "GitHub Actions 9", "steps": [{}]}]
+
+    def test_a_job_that_got_no_machine_says_nothing(self):
+        self.assertIsNone(G.verdict(self.NO_MAC))
+        jobs = {1: self.JOBS[1], 2: self.JOBS[2], 5: self.NO_MAC}
+        red = lambda runs: G.main_red(runs, "o/r", lambda i: jobs[i])  # noqa: E731
+        # The run before it decides: green stays green, red stays red.
+        self.assertFalse(red([run(5, "failure"), run(1)]))
+        self.assertTrue(red([run(5, "failure"), run(2, "failure")]))
+        # And nothing but such runs is red: the bot never guesses.
+        self.assertTrue(red([run(5, "failure")]))
+        self.assertTrue(red([run(5, "failure")] * (G.VERDICT_READS + 1) + [run(1)]))
+
+    def test_a_real_failure_is_red(self):
+        self.assertEqual(G.verdict(self.TEST_FAILED), "red")
+        jobs = {1: self.JOBS[1], 6: self.TEST_FAILED}
+        self.assertTrue(G.main_red([run(6, "failure"), run(1)], "o/r", lambda i: jobs[i]))
+
+    def test_a_job_cut_off_by_its_time_limit_is_red(self):
+        # It had a machine: the code ran and did not finish.
+        self.assertEqual(G.verdict(self.TIMED_OUT), "red")
+
+    def test_an_advisory_job_never_makes_main_red(self):
+        jobs = [{"name": "ci-ok", "conclusion": "success"}, {"name": G.LANDING, "conclusion": "failure"}]
+        self.assertEqual(G.verdict(jobs), "green")
+        self.assertIsNone(G.verdict(self.NO_MAC + [{"name": G.LANDING, "conclusion": "failure"}]))
+
+    def test_a_failed_ci_ok_nothing_explains_is_red(self):
+        self.assertEqual(G.verdict([{"name": "ci-ok", "conclusion": "failure"}]), "red")
+        self.assertIsNone(G.verdict([]))
 
     def test_a_page_of_cancelled_runs_is_read_past(self):
         # Pushes to main share one group: a busy day leaves a whole page of

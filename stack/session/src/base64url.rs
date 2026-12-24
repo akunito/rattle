@@ -27,7 +27,7 @@ pub fn encode(bytes: &[u8]) -> String {
     for group in bytes.chunks(3) {
         let n = group.iter().fold(0u32, |n, b| n << 8 | *b as u32) << (8 * (3 - group.len()));
         for i in 0..=group.len() {
-            out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
+            out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char); // no-panic-ok: the index is masked to 0..=63 and ALPHABET has 64 entries
         }
     }
     out
@@ -55,7 +55,7 @@ pub fn decode(text: &str) -> Result<Vec<u8>, NotCanonical> {
         if n & (0x00ff_ffff >> (8 * bytes)) != 0 {
             return Err(NotCanonical);
         }
-        out.extend_from_slice(&n.to_be_bytes()[1..1 + bytes]);
+        out.extend_from_slice(n.to_be_bytes().get(1..1 + bytes).ok_or(NotCanonical)?);
     }
     Ok(out)
 }

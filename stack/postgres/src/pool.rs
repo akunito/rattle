@@ -48,6 +48,8 @@
 //!   waited and the size (`get_waits_at_most_the_checkout_timeout_and_says_so`);
 //! - a waiting `get` gets a connection when one is returned
 //!   (`a_waiting_get_is_woken_when_a_connection_comes_back`);
+//! - a connection returned while it listens is closed, never handed to the
+//!   next caller (`a_pool_does_not_reuse_a_connection_that_listens`);
 //! - a returned connection is used again: one sign-in serves many calls
 //!   (`a_returned_connection_is_used_again_with_one_sign_in`);
 //! - a connection that saw an I/O error, a timeout, a protocol error or a
@@ -215,6 +217,11 @@ impl Pool {
                 Next::Closed => return Err(PoolError::Closed),
                 Next::Reuse => {
                     let Some(entry) = state.idle.pop_back() else { continue };
+                    if entry.conn.is_listening() {
+                        state.open -= 1;
+                        doomed.push(entry.conn);
+                        continue;
+                    }
                     if reuse::on_idle(&shared.pool, entry.born, entry.since, now).is_some() {
                         state.open -= 1;
                         doomed.push(entry.conn);
@@ -310,18 +317,24 @@ impl DerefMut for PooledConnection {
 
 impl Drop for PooledConnection {
     fn drop(&mut self) {
-        let Some(conn) = self.conn.take() else { return };
+        let Some(mut conn) = self.conn.take() else { return };
+        conn.drop_notifications();
         let shared = &*self.shared;
         let mut state = shared.lock();
         let now = Instant::now();
-        let doomed = match reuse::on_return(&shared.pool, state.closed, conn.is_usable(), conn.tx_status(), self.born, now) {
-            None => {
-                state.idle.push_back(Idle { conn, born: self.born, since: now });
-                None
-            }
-            Some(_) => {
-                state.open -= 1;
-                Some(conn)
+        let doomed = if conn.is_listening() {
+            state.open -= 1;
+            Some(conn)
+        } else {
+            match reuse::on_return(&shared.pool, state.closed, conn.is_usable(), conn.tx_status(), self.born, now) {
+                None => {
+                    state.idle.push_back(Idle { conn, born: self.born, since: now });
+                    None
+                }
+                Some(_) => {
+                    state.open -= 1;
+                    Some(conn)
+                }
             }
         };
         drop(state);

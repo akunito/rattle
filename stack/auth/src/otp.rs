@@ -127,25 +127,18 @@ pub fn generate_secret(len: usize) -> Result<Vec<u8>, Refused> {
 /// four bytes at the offset that the low four bits of its last byte name, the top bit cleared.
 fn truncate(algorithm: Algorithm, secret: &[u8], counter: u64) -> u32 {
     let message = counter.to_be_bytes();
-    // The longest tag is 64 bytes (SHA-512), and the shortest has 20, so the offset (at most 15)
-    // and the three bytes after it are always inside.
-    let mut tag = [0u8; 64];
-    let len = match algorithm {
-        Algorithm::Sha1 => {
-            tag[..20].copy_from_slice(&hmac_sha1(secret, &message));
-            20
-        }
-        Algorithm::Sha256 => {
-            tag[..32].copy_from_slice(&hmac_sha256(secret, &message));
-            32
-        }
-        Algorithm::Sha512 => {
-            tag[..64].copy_from_slice(&hmac_sha512(secret, &message));
-            64
-        }
+    let tag: Vec<u8> = match algorithm {
+        Algorithm::Sha1 => hmac_sha1(secret, &message).to_vec(),
+        Algorithm::Sha256 => hmac_sha256(secret, &message).to_vec(),
+        Algorithm::Sha512 => hmac_sha512(secret, &message).to_vec(),
     };
-    let offset = (tag[len - 1] & 0x0f) as usize;
-    u32::from_be_bytes([tag[offset] & 0x7f, tag[offset + 1], tag[offset + 2], tag[offset + 3]])
+    // The shortest tag has 20 bytes and the offset is at most 15, so the four bytes are always
+    // there; `get` makes that a fact of the code and not a promise about it.
+    let offset = tag.last().map_or(0, |last| (last & 0x0f) as usize);
+    match tag.get(offset..offset + 4) {
+        Some(&[a, b, c, d]) => u32::from_be_bytes([a & 0x7f, b, c, d]),
+        _ => 0,
+    }
 }
 
 /// The code for `counter`: `digits` characters, `0` to `9`, with leading zeros (RFC 4226

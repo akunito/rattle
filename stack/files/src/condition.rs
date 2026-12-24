@@ -108,13 +108,13 @@ pub fn tags(value: &str) -> Option<Vec<Tag<'_>>> {
         };
         let inside = after.strip_prefix('"')?;
         let end = inside.find('"')?;
-        let opaque = &inside[..end];
+        let opaque = inside.get(..end)?;
         // etagc: visible ASCII but the quote, or a byte of 0x80 and up.
         if !opaque.bytes().all(|b| b == 0x21 || (0x23..=0x7e).contains(&b) || b >= 0x80) {
             return None;
         }
         out.push(Tag { weak, opaque });
-        rest = inside[end + 1..].trim_start_matches(is_blank);
+        rest = inside.get(end + 1..)?.trim_start_matches(is_blank);
         if !(rest.is_empty() || rest.starts_with(',')) {
             return None;
         }

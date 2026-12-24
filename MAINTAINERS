@@ -37,15 +37,16 @@ Core maintainers are the GitHub team @openrattleorg/core-maintainers, which
 only the owner changes. A core maintainer may merge any PR once CI is green,
 their own or another person's, with no second review: everything outside the
 owner's paths, vendored code and new top-level folders included. The owner's
-paths are only what could take the repo or the org over: .github/ (bar the
+paths are what could take the repo or the org over: .github/ (bar the
 templates), where workflows hold the secrets and CODEOWNERS sets these
 rules; tools/, which runs on the owner's machine with the owner's login; and
-MAINTAINERS. The trusted-base check fails every PR that touches them,
+MAINTAINERS. The project's two front pages, README.md and site/, are the
+owner's too: only the owner changes how Open Rattle presents itself. The trusted-base check fails every PR that touches them,
 whoever wrote it, and the owner lands it. Everything else, AGENTS.md,
-CLAUDE.md, skills, the site, SECURITY.yaml, LICENSE, NOTICE, build files and
+CLAUDE.md, skills, SECURITY.yaml, LICENSE, NOTICE, build files and
 toolchain pins included, is the core team's; outside the prose lines at the
 end of CODEOWNERS a change there still needs a Soundness section.
-Core maintainers: @AlxcBTW @THEMANnt @ethaenall @DavidNiessen @PrivacyOnion @liamlharris @KunjMaheshwari
+Core maintainers: @THEMANnt @ethaenall @DavidNiessen @PrivacyOnion @liamlharris @KunjMaheshwari @simnJS @papaonlegs @olekspa @ABOY-lm @Schnuffel356 @mitre88 @bayrameker @Zdgsd @Blucky-jpg @Mohitsharma-2007 @ShuoRaa @saromanov @ggerasimenkov @Sprayer115
 
 THE WHOLE TREE (fallback)
 M:	@noler-projects
@@ -64,6 +65,10 @@ M:	@noler-projects
 S:	Maintained
 L:	A-docs
 F:	/MAINTAINERS
+F:	/README.md
+F:	/site/
+F:	/site/index.html
+F:	/site/llms.txt
 
 AGENT RULES, SITE AND LICENSE
 M:	@noler-projects
@@ -75,7 +80,6 @@ F:	/CLAUDE.md
 F:	/SECURITY.yaml
 F:	/LICENSE
 F:	/NOTICE
-F:	/site/
 
 STACK: UI, SERVER AND CLOUD LIBRARIES
 M:	@noler-projects
@@ -86,6 +90,9 @@ F:	stack/
 F:	/stack/crypto/
 F:	/stack/tls/
 F:	/stack/controls.py
+F:	/stack/rattle.sh
+F:	/stack/rattle-std.sh
+F:	/stack/rattle-compiler.sh
 
 CI AND GITHUB ACTIONS
 M:	@noler-projects
@@ -112,6 +119,14 @@ S:	Odd fixes
 L:	A-antt
 F:	/antt/crates/antt-elab/
 F:	/antt/crates/antt-native/
+F:	/antt/crates/antt-appendvec/
+F:	/antt/crates/antt-process-sys/
+F:	/antt/crates/antt-values/
+F:	/antt/crates/antt-bytes/
+F:	/antt/crates/antt-cli/
+F:	/antt/crates/antt-ide/
+F:	/antt/crates/antt-meter/
+F:	/antt/crates/antt-text/
 
 ANTT TOOLS, LIBRARY AND DOCS
 S:	Orphan
@@ -202,11 +217,10 @@ M:	@openrattleorg/core-maintainers
 S:	Maintained
 F:	**/third_party/
 
-PROSE (READMES, CONTRIBUTING, ROADMAP, TEMPLATES, SITE TEXT)
+PROSE (OTHER READMES, CONTRIBUTING, ROADMAP, TEMPLATES)
 M:	@noler-projects
 M:	@openrattleorg/core-maintainers
 S:	Maintained
-F:	/README.md
 F:	/CONTRIBUTING.yaml
 F:	/ROADMAP.yaml
 F:	/antt/README.md
@@ -214,8 +228,6 @@ F:	/rattle/README.md
 F:	/arm64-model/README.md
 F:	/.github/ISSUE_TEMPLATE/
 F:	/.github/pull_request_template.md
-F:	/site/index.html
-F:	/site/llms.txt
 
 ARM64 (AARCH64) TARGET
 S:	Planned
@@ -231,11 +243,11 @@ L:	O-macos, #15
 
 WINDOWS (X86-64 AND ARM64)
 S:	Planned
-L:	O-windows, #16, #17
+L:	O-windows, #16
 
 IOS AND IPADOS
 S:	Planned
-L:	O-ios, #18
+L:	O-ios, #15
 
 ANDROID
 S:	Planned

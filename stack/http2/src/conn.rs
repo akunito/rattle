@@ -269,7 +269,9 @@ impl Connection {
                 self.settings_seen = true;
                 for (id, value) in params {
                     match id {
-                        setting::HEADER_TABLE_SIZE => self.encoder.set_max_table_size(value as usize),
+                        // The client allows a size and the server picks one up to it (RFC 7541 section 4.2):
+                        // never more than the default, so the client does not choose what the server holds.
+                        setting::HEADER_TABLE_SIZE => self.encoder.set_max_table_size((value as usize).min(DEFAULT_TABLE_SIZE)),
                         setting::INITIAL_WINDOW_SIZE => self.streams.recv_initial_window(value)?,
                         setting::MAX_FRAME_SIZE => self.peer_max_frame_size = value,
                         _ => {}

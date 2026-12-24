@@ -8,7 +8,7 @@
 //! passes the source and message as `%s` arguments, so no text a component
 //! logs is read as a console format.
 
-use json::Value;
+use json::quote;
 use std::cell::RefCell;
 use ui_state::devtools::{Record, Sink};
 
@@ -25,19 +25,21 @@ impl Sink for Console {
     }
 }
 
+/// Queues `next` in the place of what is queued now, and gives that back.
+pub(crate) fn exchange(next: Vec<Record>) -> Vec<Record> {
+    QUEUE.replace(next)
+}
+
 /// Every queued record, oldest first, as the frame `ui_log` sends. `None`
 /// when there is nothing to send.
-pub fn take() -> Option<Value> {
+pub fn take() -> Option<String> {
     let records = QUEUE.take();
     if records.is_empty() {
         return None;
     }
-    let line = |r: Record| {
-        Value::Array(vec![
-            Value::String(r.level.name().to_owned()),
-            Value::String(r.source),
-            Value::String(r.message),
-        ])
-    };
-    Some(Value::Array(records.into_iter().map(line).collect()))
+    let mut frame = String::new();
+    crate::list(&records, &mut frame, |r, out| {
+        crate::list([r.level.name(), &r.source, &r.message], out, quote);
+    });
+    Some(frame)
 }

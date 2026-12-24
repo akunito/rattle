@@ -2,11 +2,11 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """Records the certificate chains that real servers send, with the facts about
-each certificate as OpenSSL reads them, in `testdata/chains.txt`. The tests parse
+each certificate as OpenSSL reads them, in `src/testdata/chains.txt`. The tests parse
 every certificate and compare the result with those facts.
 
     capture.py HOST[:PORT]...                  # prints the file, writes nothing
-    capture.py --write HOST[:PORT]...          # writes testdata/chains.txt
+    capture.py --write HOST[:PORT]...          # writes src/testdata/chains.txt
     capture.py --from-s-client FILE... --write # reads saved `openssl s_client -showcerts` output
     capture.py --postgres HOST[:PORT]          # one host that speaks the PostgreSQL SSLRequest
 
@@ -26,7 +26,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "testdata", "chains.txt")
+OUT = os.path.join(HERE, "src", "testdata", "chains.txt")
 
 KU = {"Digital Signature": "digitalSignature", "Non Repudiation": "nonRepudiation",
       "Key Encipherment": "keyEncipherment", "Data Encipherment": "dataEncipherment",
