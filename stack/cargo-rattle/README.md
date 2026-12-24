@@ -1303,7 +1303,7 @@ right program for each name, and passing, failing and unbuildable tests, with an
 nested modules), `?`, each attribute and the refusals, against a stand-in compiler (a shell script); with
 `RATTLE_COMPILER` set to a compiler package it also builds and runs real examples.
 `tests/real_compiler.py COMPILER OUT` makes such a package from a `rattle` and this checkout's library, and runs the
-tests that need one, except those with the C library: none may be skipped. `.github/workflows/rattle-programs.yml`
+tests that need one: none may be skipped. `.github/workflows/rattle-programs.yml`
 does that each week, with the compiler of that week's commit.
 
 `tests/test_bench.py` covers `bench`: finding the targets, the statistics (interval, outliers, change,
