@@ -9,7 +9,6 @@ use crate::{Column, Error, Loaded, Problem, Refused, Row, Stopped, Type, Value};
 use client::Roots;
 use crypto::rsa::{verify_pkcs1_v15, Hash};
 use json::Value as Json;
-use session::base64url;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -180,8 +179,8 @@ fn opened(token: &str) -> (String, String) {
     let [head, claims, signature] = parts[..] else { panic!("{token}") };
     let key = tls::pem::rsa_key(keys::RSA_PKCS8).unwrap();
     let text = format!("{head}.{claims}");
-    assert_eq!(verify_pkcs1_v15(key.public_key(), Hash::Sha256, text.as_bytes(), &base64url::decode(signature).unwrap()), Ok(()));
-    let open = |part: &str| String::from_utf8(base64url::decode(part).unwrap()).unwrap();
+    assert_eq!(verify_pkcs1_v15(key.public_key(), Hash::Sha256, text.as_bytes(), &base64::url::decode(signature).unwrap()), Ok(()));
+    let open = |part: &str| String::from_utf8(base64::url::decode(part).unwrap()).unwrap();
     (open(head), open(claims))
 }
 
