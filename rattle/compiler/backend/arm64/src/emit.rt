@@ -1526,8 +1526,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     return Err(malformed("a system call whose name is no text"));
                 };
                 let sid = self.interner.intern_syscall(name);
-                // A system takes at most six words. Those that std gives after them are the sizes of strings, which
-                // the system finds by their last byte, so they are not passed on.
+                // A system takes six words at most. `compiler/backend/runtime/src/calls.rt` says what the others are.
                 let mut i: usize = 0;
                 while i < ops.len().min(6) {
                     self.load_word(operand(&ops, i)?, arg_reg(i));
