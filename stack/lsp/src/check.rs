@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -18,8 +19,20 @@ pub const PAUSE: Duration = Duration::from_millis(300);
 /// The most of a report that is read.
 const MAX_REPORT: u64 = 4 << 20;
 
+/// The byte after ')' distinguishes even nested calls on the same receiver.
+/// Two different answers for one site leave it undecided.
+pub type Calls = HashMap<usize, Option<Method>>;
+
+#[derive(PartialEq)]
+pub struct Method {
+    pub call_start: usize,
+    pub file: PathBuf,
+    pub name: Range<usize>,
+}
+
 pub struct Check {
     command: Vec<String>,
+    pub calls: HashMap<PathBuf, Calls>,
     /// When the last change was, if no check has started since.
     changed: Option<Instant>,
     running: Option<Running>,
@@ -51,11 +64,12 @@ pub struct Ended {
 
 impl Check {
     pub fn new(command: Vec<String>) -> Check {
-        Check { command, changed: None, running: None }
+        Check { command, calls: HashMap::new(), changed: None, running: None }
     }
 
     /// Asks for a check, and stops the one that runs, since its text is old.
     pub fn change(&mut self, now: Instant) {
+        self.calls.clear();
         if !self.command.is_empty() {
             self.running = None;
             self.changed = Some(now);
@@ -76,7 +90,7 @@ impl Check {
     }
 
     /// The check that ended, once.
-    pub fn end(&mut self) -> io::Result<Option<Ended>> {
+    pub fn end(&mut self, root: &Path) -> io::Result<Option<Ended>> {
         let Some(running) = &mut self.running else {
             return Ok(None);
         };
@@ -90,7 +104,38 @@ impl Check {
         let mut report = Vec::new();
         File::open(shadow.file("report"))?.take(MAX_REPORT).read_to_end(&mut report)?;
         let passed = status?.is_some_and(|s| s.success());
+        if passed && self.command.iter().any(|word| word == "{analysis}") {
+            self.read_analysis(&shadow, root);
+        }
         Ok(Some(Ended { report: String::from_utf8_lossy(&report).into_owned(), passed, shadow }))
+    }
+
+    fn read_analysis(&mut self, shadow: &Shadow, root: &Path) {
+        let path = shadow.file("analysis");
+        let mut text = String::new();
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_REPORT)
+            || File::open(path).and_then(|f| f.take(MAX_REPORT + 1).read_to_string(&mut text)).is_err()
+            || text.len() as u64 > MAX_REPORT
+        {
+            return;
+        }
+        let original = |name: &str| shadow.original(root, Path::new(name));
+        for line in text.lines() {
+            let fields: Vec<_> = line.splitn(8, '\t').collect();
+            let ["method", file, start, end, target, from, to] = fields.as_slice() else { continue };
+            let (Ok(start), Ok(end)) = (start.parse(), end.parse()) else { continue };
+            let (Ok(from), Ok(to)) = (from.parse(), to.parse()) else { continue };
+            if start >= end || from >= to {
+                continue;
+            }
+            let calls = self.calls.entry(original(file)).or_default();
+            let target = Some(Method { call_start: start, file: original(target), name: from..to });
+            calls.entry(end).and_modify(|old| {
+                if *old != target {
+                    *old = None;
+                }
+            }).or_insert(target);
+        }
     }
 }
 
@@ -98,7 +143,13 @@ impl Check {
 fn run(command: &[String], root: &Path, texts: &HashMap<PathBuf, String>) -> io::Result<Running> {
     let shadow = Shadow::new(root, texts)?;
     let out = shadow.file("out");
-    let words: Vec<String> = command.iter().map(|word| word.replace("{out}", &out.to_string_lossy())).collect();
+    let words: Vec<String> = command.iter().map(|word| {
+        if word == "{analysis}" {
+            shadow.file("analysis").to_string_lossy().into_owned()
+        } else {
+            word.replace("{out}", &out.to_string_lossy())
+        }
+    }).collect();
     let Some((program, arguments)) = words.split_first() else {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "the check command is empty"));
     };
