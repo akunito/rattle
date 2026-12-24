@@ -21,7 +21,7 @@ lists their codes.
   target-list      each name that --target takes, with the default first
   compiler-path    the file that this compiler runs from
   cfg              each condition that holds in a crate's `.rs` files, as `cfg(..)` takes it; it
-                   reads --feature, --no-debug-assertions and --tests as a step does
+                   reads --target, --feature, --no-debug-assertions and --tests as a step does
 
 steps:
   build NAME=ROOT[,DEPENDENCY]...
@@ -36,8 +36,14 @@ steps:
   object BODIES EXPORT... write machine code that no theorem covers, given every crate below
   imports OBJECT...       write an ELF object that names their foreign functions, for an image
   link OBJECT...          write an executable that runs the crate's main
+  archive OBJECT...       write a static library with the functions that the crate exports, for any
+                          linker; foreign code that the crate calls has to be linked beside it
   interpret MIR...        interpret the crate's main, print its output and write how it ended
   expand ROOT             write what the crate's macros write outside its bodies, for a reader
+  lint ROOT               warn about variables and private items that the crate never uses and about
+                          its uses of its deprecated items, print the warnings and write them too;
+                          `#[allow(..)]`, `#[deny(..)]` and the like set each lint, and a denied one
+                          fails the step
   logic                   check the logic into a folder, for the steps below
   contracts ROOT          check the crate's specs/, and write what other crates' proofs rely on
   theorem ROOT            check the crate's proofs/ and any --spec, and write its theorem
@@ -47,7 +53,7 @@ steps:
   test-list ROOT          write each test's id and name, and how it has to end
 
 options:
-  --unproved                allow an executable with no verdict; build and link require this
+  --unproved                allow an executable with no verdict; build, link and archive require this
   -g, --debug-info          make build write line tables, which map each function's first
                             instruction to the line of its `fn`, for addr2line, gdb and perf; the
                             lines inside a function have none yet, and no segment loads them
@@ -68,7 +74,8 @@ options:
                             `.rt` files, as it does in `.rs` files and always in build; a step that
                             makes or checks a proof refuses it
   --edition CRATE/YEAR      the edition of that crate's `.rs` files; an older one
-                            changes captures, temporaries, the prelude and `into_iter`
+                            changes captures, temporaries, the prelude, `into_iter`,
+                            `panic!`, what macros match, and the paths of 2015
   --env CRATE/NAME=VALUE    what `env!(\"NAME\")` gives in that crate
   --interface FILE          the interface of a dependency
   --codegen-interface FILE  the codegen interface of a dependency
@@ -104,7 +111,7 @@ options:
                             trial over its cache faster
   --unproved-module MODULE  prove only as much of it as the other modules use
   --bodies FILE             a crate's bodies, which guide a verdict's optimizations
-  --foreign-stack BYTES     with --image, how much stack foreign code can count on
+  --foreign-stack BYTES     with --image or archive, how much stack foreign code can count on
                             (default: 100 KiB)
   --threads COUNT           how many threads to use (default: 1, or for build, up to one per processor)
   --seed NUMBER             what decides the interpret step's choices, such as its schedule (default: 0)
@@ -195,8 +202,10 @@ pub enum Step {
     Bodies,
     Export,
     Link,
+    Archive,
     Interpret,
     Expand,
+    Lint,
     Logic,
     Contracts,
     Theorem,
@@ -588,6 +597,7 @@ impl<'a> Arguments<'a> {
             | Step::Mir
             | Step::Bodies
             | Step::Expand
+            | Step::Lint
             | Step::Contracts
             | Step::Theorem
             | Step::TestList => true,
@@ -595,6 +605,7 @@ impl<'a> Arguments<'a> {
             Step::Export
             | Step::Imports
             | Step::Link
+            | Step::Archive
             | Step::Interpret
             | Step::Logic
             | Step::Typing
@@ -615,11 +626,13 @@ impl<'a> Arguments<'a> {
             | Step::Mir
             | Step::Bodies
             | Step::Expand
+            | Step::Lint
             | Step::TestList => true,
             Step::Object => matches!(self.level(), Level::Baseline | Level::O3),
             Step::Export
             | Step::Imports
             | Step::Link
+            | Step::Archive
             | Step::Interpret
             | Step::Logic
             | Step::Contracts
@@ -905,7 +918,7 @@ fn check_unproved(step: Step, is_allowed: bool) -> Result<(), String> {
 /// Whether the step writes an executable with no verdict.
 fn writes_unproved(step: Step) -> bool {
     match step {
-        Step::Build | Step::Link => true,
+        Step::Build | Step::Link | Step::Archive => true,
         Step::Interface
         | Step::CodegenInterface
         | Step::Shims
@@ -916,6 +929,7 @@ fn writes_unproved(step: Step) -> bool {
         | Step::Export
         | Step::Interpret
         | Step::Expand
+        | Step::Lint
         | Step::Logic
         | Step::Contracts
         | Step::Theorem
@@ -948,8 +962,10 @@ fn parse_step(word: &str) -> Result<Step, String> {
         "export" => Ok(Step::Export),
         "imports" => Ok(Step::Imports),
         "link" => Ok(Step::Link),
+        "archive" => Ok(Step::Archive),
         "interpret" => Ok(Step::Interpret),
         "expand" => Ok(Step::Expand),
+        "lint" => Ok(Step::Lint),
         "logic" => Ok(Step::Logic),
         "contracts" => Ok(Step::Contracts),
         "theorem" => Ok(Step::Theorem),
@@ -1081,7 +1097,7 @@ fn parse_processor(word: &str) -> Result<bool, String> {
 pub(crate) const TARGETS: &[(&str, bool)] = &[("x86_64-linux", false), ("x86_64-windows", true)];
 
 /// Whether it is Windows.
-fn parse_target(word: &str) -> Result<bool, String> {
+pub(crate) fn parse_target(word: &str) -> Result<bool, String> {
     for &(name, is_windows) in TARGETS {
         if name == word {
             return Ok(is_windows);
