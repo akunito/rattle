@@ -15,9 +15,9 @@ ghost { from std.List use map };
 
 use crate::ids::Ids;
 use crate::{bodies, config, notes};
-use arm64_macos::{Arm64Cpu, Arm64Os};
+use arm64_macos::{Arm64Cpu, Arm64Os, Crossing};
 use backend::{Built, Config, Program, Retry};
-use cli::arguments::Arguments;
+use cli::arguments::{Arguments, Level};
 use cli::{disk, messages, mir_file};
 use codegen::BuildError;
 use object::Rope;
@@ -46,10 +46,10 @@ pub fn write_executable(
             limits: verdict.limits(),
             runtime: config,
         };
-        let image = arm64_image(machine, arguments, program, None, pool)?;
+        let image = arm64_image(machine, arguments, program, &[], None, pool)?;
         ids.with_own()?;
         note_unproved_code()?;
-        return disk::write_executable_bytes(arguments.output, &image);
+        return disk::write_executable(arguments.output, &image);
     }
     let bytes = executable(arguments, verdict, config, pool)?;
     ids.with_own()?;
@@ -70,31 +70,19 @@ pub fn note_unproved_code() -> Result<(), String> {
     disk::note("the verdict covers this program's MIR, but no theorem covers the ARM64 code made from it")
 }
 
-/// Both builds and verdicts lower the same MIR for ARM64, on macOS and Linux. The verdict
-/// is about the source MIR. This native code generator is outside that proof.
+/// The executable of a build or a verdict on ARM64. A verdict is about the MIR, and no theorem covers what
+/// this makes of it. `crossings` are the verdict's foreign functions, and `dylib` is where they are.
 #[never_panics]
 #[unconfined]
 pub fn arm64_image(
-    machine: (Arm64Os, Arm64Cpu),
-    arguments: &Arguments<'_>,
-    program: Program<'_>,
-    dylib: Option<&str>,
-    pool: &Pool,
-) -> Result<Vec<u8>, String> {
-    arm64_image_with_crossings(machine, arguments, program, &[], dylib, pool)
-}
-
-#[never_panics]
-#[unconfined]
-pub fn arm64_image_with_crossings(
     (os, cpu): (Arm64Os, Arm64Cpu),
     arguments: &Arguments<'_>,
     program: Program<'_>,
-    extra_crossings: &[&arm64_macos::Crossing],
+    crossings: &[&Crossing],
     dylib: Option<&str>,
     pool: &Pool,
-) -> Result<Vec<u8>, String> {
-    let optimized = if matches!(arguments.level(), cli::arguments::Level::O3) {
+) -> Result<Rope, String> {
+    let optimized = if let Level::O3 = arguments.level() {
         let settings = config::of(arguments).keeping_atomics();
         match worded(arguments, backend::optimized_mir(program, settings, pool)) {
             Ok(changed) => changed,
@@ -114,13 +102,13 @@ pub fn arm64_image_with_crossings(
     let program = arm64_macos::Program {
         units,
         original,
-        crossings: extra_crossings,
+        crossings,
         main_crate: arguments.crate_name,
         dylib,
         dynamic_linker: arguments.dynamic_linker,
         limits: program.limits,
     };
-    arm64_macos::compile_program(os, cpu, &program)
+    Ok(Rope::from_vec(arm64_macos::compile_program(os, cpu, &program)?))
 }
 
 /// The last `requires` is for a verdict with an `asm fn`.

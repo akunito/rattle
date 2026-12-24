@@ -20,6 +20,7 @@ use limits::{
     WATCH_GLANCE_FILES, WATCH_GLANCE_MILLISECONDS, WATCH_LONGEST_LOOK_MILLISECONDS,
     WATCH_PAUSE_MILLISECONDS, WATCH_PAUSE_PER_LOOK,
 };
+use object::Rope;
 use pool::Pool;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
@@ -171,8 +172,8 @@ impl Build {
         listed: &[Crate<'_>],
         pool: &Pool,
     ) -> Result<(), String> {
-        if self.arm64.is_some() {
-            return self.rebuild_arm64(arguments, listed, pool);
+        if let Some(backend) = &mut self.arm64 {
+            return rebuild_arm64(backend, &mut self.crates, &mut self.bases, arguments, listed, pool);
         }
 
         self.executable.set_aside()?;
@@ -202,42 +203,6 @@ impl Build {
         super::note_unproved(arguments)
     }
 
-    #[never_panics]
-    #[unconfined]
-    fn rebuild_arm64(
-        &mut self,
-        arguments: &Arguments<'_>,
-        listed: &[Crate<'_>],
-        pool: &Pool,
-    ) -> Result<(), String> {
-        // Remove any previous executable first so a failed round never leaves a stale binary.
-        disk::remove_old(arguments.output)?;
-
-        let (units, foreign) = round::run_arm64(
-            listed,
-            &mut self.crates,
-            &mut self.bases,
-            pool,
-        )?;
-        for unit in &units {
-            crate::foreign::check_ids(unit, &foreign)?;
-        }
-        let all: Vec<&Unit> = units.iter().map(|it| &**it).collect();
-        steps::check_ids(&all, arguments.crate_name)?;
-
-        let Some(backend) = &mut self.arm64 else {
-            return Err(String::from("error: the build has no ARM64 state"));
-        };
-        let image = backend.compile(
-            &units,
-            arguments.crate_name,
-            arguments.image,
-            arguments.dynamic_linker,
-        )?;
-        disk::write_executable_bytes(arguments.output, &image)?;
-        super::note_unproved(arguments)
-    }
-
     /// Copies that nothing wants any more may be to blame for a failed link.
     #[never_panics]
     fn forget_patched(&mut self) -> bool {
@@ -247,6 +212,37 @@ impl Build {
         }
         has_any
     }
+}
+
+/// Links again from every crate's MIR, of which the backend keeps what it made at the last round.
+#[never_panics]
+#[unconfined]
+fn rebuild_arm64(
+    backend: &mut Arm64Incremental,
+    crates: &mut Vec<Option<Kept>>,
+    bases: &mut Bases,
+    arguments: &Arguments<'_>,
+    listed: &[Crate<'_>],
+    pool: &Pool,
+) -> Result<(), String> {
+    // A failed round leaves no executable of an earlier one.
+    disk::remove_old(arguments.output)?;
+
+    let (units, foreign) = round::run_arm64(listed, crates, bases, pool)?;
+    for unit in &units {
+        crate::foreign::check_ids(unit, &foreign)?;
+    }
+    let all: Vec<&Unit> = units.iter().map(|it| &**it).collect();
+    steps::check_ids(&all, arguments.crate_name)?;
+
+    let image = backend.compile(
+        &units,
+        arguments.crate_name,
+        arguments.image,
+        arguments.dynamic_linker,
+    )?;
+    disk::write_executable(arguments.output, &Rope::from_vec(image))?;
+    super::note_unproved(arguments)
 }
 
 #[never_panics]

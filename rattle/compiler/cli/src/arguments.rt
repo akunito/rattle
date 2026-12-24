@@ -213,7 +213,7 @@ pub enum Step {
     TestList,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub enum Target {
     Arm64Macos,
     Arm64Linux,

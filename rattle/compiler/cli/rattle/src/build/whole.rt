@@ -45,8 +45,8 @@ pub fn write_executable(
         runtime: arguments.runtime(),
     };
     if let Some(machine) = arguments.arm64() {
-        let image = proved::arm64_image(machine, arguments, program, arguments.image, pool)?;
-        return disk::write_executable_bytes(arguments.output, &image);
+        let image = proved::arm64_image(machine, arguments, program, &[], arguments.image, pool)?;
+        return disk::write_executable(arguments.output, &image);
     }
 
     let message = match proved::build(arguments, program, config::of(arguments), pool) {

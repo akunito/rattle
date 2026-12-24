@@ -220,8 +220,8 @@ pub fn arm64_link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> 
         dynamic_linker: arguments.dynamic_linker,
         limits,
     };
-    let image = arm64_macos::compile_program(os, cpu, &program)?;
-    let outcome = disk::write_executable_bytes(arguments.output, &image);
+    let image = Rope::from_vec(arm64_macos::compile_program(os, cpu, &program)?);
+    let outcome = disk::write_executable(arguments.output, &image);
     std::mem::forget((units, image));
     outcome
 }

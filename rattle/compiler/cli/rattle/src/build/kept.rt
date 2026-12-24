@@ -11,7 +11,7 @@ use super::whole;
 use crate::config;
 use backend::Generator;
 use base::Name;
-use cli::arguments::{Arguments, Target};
+use cli::arguments::Arguments;
 use cli::disk;
 use cli::header::Kind;
 use codegen::Unit;
@@ -24,6 +24,9 @@ use object::Object;
 use pool::Pool;
 use std::ops::Range;
 use std::sync::Arc;
+
+const FOR_X86: &[&str] = &["rti", "rtc", "rto", "rts", "rtg"];
+const FOR_ARM64: &[&str] = &["rti", "rtc", "rtb"];
 
 /// Per-crate MIR kept across ARM64 incremental rounds (skipping x86 codegen/specialization).
 #[derive(Drop)]
@@ -113,14 +116,14 @@ impl Kept {
     #[never_panics]
     pub fn new(listed: &Crate<'_>, arguments: &Arguments<'_>, scratches: Scratches) -> Self {
         let (limits, effort) = (arguments.limits, arguments.effort());
-        let is_arm64 = matches!(arguments.target, Target::Arm64Macos | Target::Arm64Linux);
+        let is_arm64 = arguments.arm64().is_some();
         let origin = match listed.built() {
             Some(stem) => Origin::Built(BuiltFiles {
                 stem: String::from(stem),
                 limits,
                 stamps: Vec::new(),
                 is_unread: true,
-                is_arm64,
+                extensions: if is_arm64 { FOR_ARM64 } else { FOR_X86 },
             }),
             None => {
                 let mut session = jobs::new_session(Mode::Incremental, listed, limits, effort);
@@ -134,13 +137,9 @@ impl Kept {
             interfaces: None,
             versions: Versions::none(),
             object: None,
-            specialized: if is_arm64 {
-                None
-            } else {
-                match config::of(arguments).generator() {
-                    Generator::Quick(policy) => Some(Specialized::new(policy, arguments)),
-                    _ => None,
-                }
+            specialized: match config::of_build(arguments).generator() {
+                Generator::Quick(policy) => Some(Specialized::new(policy, arguments)),
+                _ => None,
             },
             arm64: is_arm64.then(Arm64Kept::new),
         }
@@ -382,7 +381,8 @@ struct BuiltFiles {
     stamps: Vec<Option<Seen>>,
     /// Whether they have changed since a build last got as far as this crate.
     is_unread: bool,
-    is_arm64: bool,
+    /// Of those files that the build reads.
+    extensions: &'static [&'static str],
 }
 
 impl BuiltFiles {
@@ -390,14 +390,8 @@ impl BuiltFiles {
     #[unconfined]
     fn stamps_now(&self) -> Vec<Option<Seen>> {
         let mut stamps = Vec::new();
-        if self.is_arm64 {
-            for extension in ["rti", "rtc", "rtb"] {
-                stamps.push(self.stamp(extension));
-            }
-        } else {
-            for extension in ["rti", "rtc", "rto", "rts", "rtg"] {
-                stamps.push(self.stamp(extension));
-            }
+        for &extension in self.extensions {
+            stamps.push(self.stamp(extension));
         }
         stamps
     }
