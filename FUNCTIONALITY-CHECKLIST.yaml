@@ -4256,7 +4256,9 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 70
-    reason: "The Lambda runtime works (cloud-serverless); nothing handles its CDN events yet."
+    reason: "stack/serverless handles the four CDN events behind a small Node.js function, tested with events of the documented form. It has not run on the real service."
+    done_steps: [the four events with what each may change, the Node.js function that starts the program, an answer by the app's own router]
+    open_steps: [a run on the real service, another bucket as the origin, the deploy file]
   - id: infra-entra-sign-in
     area: cloud
     feature: "Azure: sign in with Entra ID"
