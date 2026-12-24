@@ -482,6 +482,22 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.emit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
+        CallKind::BufferList(slot) => {
+            let listed = b.new_label();
+            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit(mov_sp(FP, SP));
+            // Linux takes a list without buffers, and macOS doesn't: it gets one empty buffer.
+            b.cbnz(X2, listed);
+            b.emit(stp_pre(XZR, XZR, SP, -2));
+            b.emit(mov_sp(X1, SP));
+            b.emit(movz(X2, 1, 0));
+            b.bind(listed);
+            b.call_import(slot);
+            check_posix_error(&mut b);
+            b.emit(mov_sp(SP, FP));
+            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit(RET);
+        }
         CallKind::Dirfd(slot) => {
             b.emit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));

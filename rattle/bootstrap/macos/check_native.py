@@ -31,6 +31,8 @@ PROGRAMS = {
     SHARED / 'config/own_sizes.rt': 0,
     # Prints to a pipe with no reader, which is an error and not the end of the program.
     SHARED / 'library/formatting/failed_print.rt': PANIC,
+    # Reads and writes lists of buffers, also empty ones.
+    SHARED / 'buffer_lists/src/main.rt': 0,
 }
 
 # An unproved build's `as` keeps the low bits, as in Rust, through these items of `core` (#943). The minimal
@@ -125,11 +127,12 @@ def name_of(source):
 
 
 def check_program(compiler, folder, args, source, expected, *arguments):
-    """A program whose exit code is `expected` with these arguments, or says which of its checks failed."""
+    """A program whose exit code is `expected` with these arguments. Its input is its own source."""
     built, binary = build(compiler, folder, source, '--target', 'arm64-macos', *args)
     if built.returncode != 0:
         raise SystemExit(f'{source} {args} is not built: {built.stderr}')
-    run = sp.run([binary, *arguments], cwd=folder, capture_output=True, timeout=30)
+    with open(TESTS / source, 'rb') as text:
+        run = sp.run([binary, *arguments], cwd=folder, stdin=text, capture_output=True, timeout=30)
     if run.returncode != expected:
         raise SystemExit(f'{source} {args} {arguments}: exit={run.returncode}, not {expected}, {run.stderr!r}')
     print(f'{name_of(source)} {args[0]} OK', flush=True)

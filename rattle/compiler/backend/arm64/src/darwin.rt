@@ -169,6 +169,8 @@ pub const IMP_SIGNAL: u32 = 80;
 #[derive(Clone, Copy)]
 pub enum CallKind {
     Direct(u32),
+    /// The import takes a list of buffers, whose length is the third argument.
+    BufferList(u32),
     Dirfd(u32),
     Dirfd2(u32),
     Symlinkat,
@@ -208,10 +210,10 @@ pub fn lookup_syscall(name: &str) -> CallKind {
     match name {
         "read" => CallKind::Direct(IMP_READ),
         "write" => CallKind::Direct(IMP_WRITE),
-        "readv" => CallKind::Direct(IMP_READV),
-        "writev" => CallKind::Direct(IMP_WRITEV),
-        "preadv" => CallKind::Direct(IMP_PREADV),
-        "pwritev" => CallKind::Direct(IMP_PWRITEV),
+        "readv" => CallKind::BufferList(IMP_READV),
+        "writev" => CallKind::BufferList(IMP_WRITEV),
+        "preadv" => CallKind::BufferList(IMP_PREADV),
+        "pwritev" => CallKind::BufferList(IMP_PWRITEV),
         "close" => CallKind::Direct(IMP_CLOSE),
         "lseek" => CallKind::Direct(IMP_LSEEK),
         "pread64" => CallKind::Direct(IMP_PREAD),
