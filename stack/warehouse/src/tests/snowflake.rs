@@ -13,9 +13,7 @@ use session::base64url;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// The keys that the tests of `tls` have too.
-#[allow(dead_code)]
-#[path = "../../../tls/src/pem_fixtures.rs"]
+/// A key that the tests of `tls` have too.
 mod keys;
 
 /// Of the public half of `RSA_PKCS8`, as OpenSSL says it:

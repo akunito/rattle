@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Makes testdata/rsa_sign.txt: RSA private keys and the PKCS#1 v1.5 signatures that OpenSSL makes
+"""Makes src/testdata/rsa_sign.txt: RSA private keys and the PKCS#1 v1.5 signatures that OpenSSL makes
 with them. Such a signature has nothing random in it, so ours must be the same bytes.
 
     python3 -I make_rsa_sign_vectors.py
@@ -51,7 +51,7 @@ def main():
             lines.append(" ".join(["key", str(n.bit_length()), *whole]))
             for name in ("sha256", "sha384", "sha512"):
                 lines.append(f"sign {name} {openssl('dgst', '-' + name, '-sign', path, given=MESSAGE).hex()}")
-    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "rsa_sign.txt")
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src", "testdata", "rsa_sign.txt")
     with open(out, "w", encoding="utf-8") as file:
         file.write("\n".join(lines) + "\n")
 
