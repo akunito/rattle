@@ -23,7 +23,10 @@ and a new push has a new commit with none. So the check is green for the
 owner's landing as for any other, and no merge needs to pass over a required
 check (MISTAKES: admin-merge-skips-every-check).
 
-Usage: trusted_base.py BASE_REV HEAD_REV   (PR body in $PR_BODY)
+Whatever the paths, a request for changes that still stands fails the PR too
+(review_hold.py): this is the one required check that no account may pass over.
+
+Usage: trusted_base.py BASE_REV HEAD_REV   (PR body in $PR_BODY, its number in $PR)
        trusted_base.py --paths FILE...     (print the trusted ones; for tests)
 """
 import json
@@ -32,6 +35,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+import review_hold
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -108,8 +113,7 @@ def core_maintainers(text=None):
     """The GitHub logins on MAINTAINERS' `Core maintainers:` line, lower-cased."""
     if text is None:
         text = (ROOT / "MAINTAINERS").read_text()
-    m = re.search(r"^Core maintainers:(.*)$", text, flags=re.M)
-    return {w.lstrip("@").lower() for w in m.group(1).split()} if m else set()
+    return review_hold.core_maintainers(text)
 
 
 def owners(path, text=None):
@@ -184,7 +188,28 @@ def changed_files(base, head, cwd=ROOT):
     return [f for f in diff.split("\0") if f]
 
 
-def main(argv, statuses=statuses_of):
+def review_holds(head):
+    """1 when a request for changes still holds the PR that $PR names, else 0. By hand there is no $PR."""
+    number = os.environ.get("PR", "")
+    if not number:
+        print("trusted-base: no pull request is named in $PR, so its reviews were not read")
+        return 0
+    code = review_hold.main([os.environ.get("GH_REPO", ""), number, head, str(ROOT / "MAINTAINERS")])
+    if code:
+        print("::error::A request for changes holds this PR, or its reviews could not be read "
+              "(CICD.yaml, a-standing-request-holds-every-merge). See the lines above.")
+    return 1 if code else 0
+
+
+def main(argv, statuses=statuses_of, holds=review_holds):
+    """What the changed paths ask for, and then what the reviews say, whichever paths those are."""
+    code = judge(argv, statuses)
+    if argv[:1] == ["--paths"] or len(argv) != 2:
+        return code
+    return holds(commit(argv[1])) or code
+
+
+def judge(argv, statuses):
     try:
         pats = patterns()
     except BadPattern as e:

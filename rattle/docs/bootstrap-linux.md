@@ -90,6 +90,11 @@ Since then the weekly workflow
 commit twice, on runners and in folders of their own. Its last job
 prints both SHA-256 sums and fails if they differ.
 
+After a push to `main` that changes the compiler's sources, the same
+workflow lets the last compiler build the next one, as in
+`./bootstrap.sh build/rattle`, and caches it for the proof workflows.
+The weekly run compares that one with its own two.
+
 ## Run two programs with proofs
 
 Bazelisk 1.31.0 ran Bazel 9.3.1 in batch mode. Both targets used their
