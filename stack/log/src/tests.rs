@@ -146,6 +146,9 @@ fn levels_are_ordered_and_read_in_any_case() {
     assert_eq!(Level::parse("WaRn"), Some(Level::Warn));
     assert_eq!(Level::parse("error"), Some(Level::Error));
     assert_eq!(Level::parse("trace"), None);
+    for (level, name) in [(Level::Debug, "debug"), (Level::Info, "info"), (Level::Warn, "warn"), (Level::Error, "error")] {
+        assert_eq!((level.as_str(), Level::parse(name)), (name, Some(level)));
+    }
 }
 
 #[test]
@@ -225,6 +228,32 @@ fn fields_named_as_secret_are_hidden_in_any_case() {
 }
 
 #[test]
+fn every_name_of_the_default_list_is_hidden_and_a_name_that_holds_one_is_not() {
+    let (log, mem) = logger(Level::Debug);
+    let names = ["authorization", "cookie", "set-cookie", "password", "passwd", "secret", "token", "api_key", "apikey"];
+    log.log(Level::Info, "m", || names.iter().map(|name| field(name, "s3cr3t")).collect());
+    log.log(Level::Info, "m", || names.iter().map(|name| field(&format!("{name}s"), "shown")).collect());
+    let lines = mem.lines();
+    for name in names {
+        assert_eq!(text(&lines[0], name), "[hidden]", "{name}");
+        assert_eq!(text(&lines[1], &format!("{name}s")), "shown", "{name}");
+    }
+}
+
+#[test]
+fn a_logger_made_from_another_leaves_that_one_as_it_was() {
+    let (log, mem) = logger(Level::Info);
+    let made = log.with(vec![field("job", 1)]).hiding(&["who"]).with_clock(|| UNIX_EPOCH);
+    log.log(Level::Info, "first", || vec![field("who", "ann")]);
+    made.log(Level::Info, "second", || vec![field("who", "ann")]);
+    assert_eq!(
+        mem.text(),
+        "{\"time\":\"2024-02-29T23:59:59.123Z\",\"level\":\"info\",\"msg\":\"first\",\"who\":\"ann\"}\n\
+         {\"time\":\"1970-01-01T00:00:00.000Z\",\"level\":\"info\",\"msg\":\"second\",\"job\":1,\"who\":\"[hidden]\"}\n"
+    );
+}
+
+#[test]
 fn a_secret_value_is_hidden_in_debug_display_and_fields() {
     let secret = Secret("SECRET5".to_string());
     assert_eq!(format!("{secret:?}"), "Secret([hidden])");
@@ -265,6 +294,7 @@ fn nothing_in_a_message_key_or_value_ends_a_line_forges_one_or_reaches_a_termina
         "x\u{2028}y\u{2029}z",
         "\u{202e}txt.exe",
         "\u{2066}a\u{2069}\u{200f}\u{061c}",
+        "\u{200e}\u{202a}\u{202b}\u{202c}\u{202d}\u{2067}\u{2068}",
         "\"},{\"level\":\"error\",\"msg\":\"forged\"}\n{\"level\":\"error\"",
         "back\\slash\" quote \0 nul",
         "plain ünïcödé 日本語 😀",
@@ -283,6 +313,14 @@ fn nothing_in_a_message_key_or_value_ends_a_line_forges_one_or_reaches_a_termina
         assert_eq!(text(line, s), s);
         assert_eq!(line.get("error"), None);
     }
+}
+
+#[test]
+fn a_character_beside_those_that_are_escaped_is_written_as_it_is() {
+    let (log, mem) = logger(Level::Debug);
+    let beside = "~\u{a0}\u{61b}\u{61d}\u{200d}\u{2010}\u{2027}\u{202f}\u{2065}\u{206a}";
+    log.log(Level::Info, beside, Vec::new);
+    assert!(mem.text().contains(beside), "{:?}", mem.text());
 }
 
 // ---- the sink
@@ -407,6 +445,32 @@ fn a_line_that_was_cut_is_never_joined_to_the_next() {
     assert_eq!(mem.text(), "{\"a\"\n{\"b\":2}\n{\"c\":3}\n");
 }
 
+/// Counts its flushes; the first `fail` of them fail.
+struct Flushed(Arc<AtomicUsize>, usize);
+
+impl Write for Flushed {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        if self.0.fetch_add(1, Ordering::SeqCst) < self.1 {
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn each_line_is_flushed_and_one_whose_flush_fails_is_lost() {
+    let flushes = Arc::new(AtomicUsize::new(0));
+    let sink = Sink::new(Flushed(flushes.clone(), 1));
+    for (line, lost) in [("a", 1), ("b", 1), ("c", 1)] {
+        sink.write_line(line);
+        assert_eq!(sink.clone().lost(), lost, "{line}");
+    }
+    assert_eq!(flushes.load(Ordering::SeqCst), 3);
+}
+
 struct Panicking(Mem, bool);
 
 impl Write for Panicking {
@@ -428,6 +492,7 @@ fn a_writer_that_panics_is_a_lost_line_and_the_sink_goes_on() {
     sink.write_line("{\"a\":1}");
     sink.write_line("{\"b\":2}");
     assert_eq!(mem.text().trim_start(), "{\"b\":2}\n");
+    assert_eq!(sink.lost(), 1);
 }
 
 // ---- requests
@@ -618,6 +683,9 @@ fn a_higher_version_is_read_by_its_first_four_fields_and_a_long_header_is_ignore
     assert_eq!(parse_traceparent(&ok[..54]), None);
     assert!(parse_traceparent(&format!("{ok}-{}", "a".repeat(400))).is_some());
     assert_eq!(parse_traceparent(&format!("{ok}-{}", "a".repeat(600))), None);
+    // 512 characters are read, 513 are not.
+    assert!(parse_traceparent(&format!("{ok}-{}", "a".repeat(456))).is_some());
+    assert_eq!(parse_traceparent(&format!("{ok}-{}", "a".repeat(457))), None);
 }
 
 #[test]
