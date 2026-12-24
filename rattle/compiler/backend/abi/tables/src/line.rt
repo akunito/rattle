@@ -110,9 +110,10 @@ fn action_of(line: Line) -> Option<Action> {
     let Line::Emit(Instruction::Alu(op, Register::Rsp, Source::Imm(bytes))) = line else {
         return None;
     };
-    match op {
-        AluOp::Sub => Some(Action::Lower(bytes as u32)),
-        AluOp::Add => Some(Action::Raise(bytes as u32)),
+    let amount = bytes.unsigned_abs();
+    match (op, bytes < 0) {
+        (AluOp::Sub, false) | (AluOp::Add, true) => Some(Action::Lower(amount)),
+        (AluOp::Add, false) | (AluOp::Sub, true) => Some(Action::Raise(amount)),
         _ => None,
     }
 }
