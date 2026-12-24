@@ -35,6 +35,13 @@ SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 
 CONTROLS = [
+    # A changed row counts as an added one, so a landing keeps the old and the new text of it.
+    ("scripts/keep_both.py", "if sides[BASE] is None or sides[BASE]:", "if sides[BASE] is None:",
+     "test_keep_both", ("test_an_edit_of_the_same_row_is_left_as_a_conflict", "test_one_edit_among_additions_leaves_all_of_it",
+                        "test_a_merge_with_a_changed_row_stays_stopped")),
+    # A row that a stacked branch and main both bring stays twice.
+    ("scripts/keep_both.py", "[line for line in theirs if line not in ours]", "[line for line in theirs]",
+     "test_keep_both", "test_a_row_both_sides_added_stays_once"),
     # A control whose bug fills the memory took the CI machine with it, and its log (HTTP/3, 23 Dec 2026).
     ("../stack/controls.py", "int(rss) * 1024 for", "int(rss) for",
      "test_stack_controls", "test_a_program_that_fills_the_memory_is_stopped"),
@@ -55,8 +62,12 @@ CONTROLS = [
     ("scripts/rattle_refs.py", 'if end not in (".rt", ".antt") or', 'if end not in (".rt",) or',
      "test_rattle_refs", ("test_compiler_a_lemma_module_in_neither_folder", "test_logic_a_module_whose_file_is_gone")),
     # A listener with a name that is dropped lines later goes unseen, as it did in four tests of stack/.
-    ("scripts/free_ports.py", "in sorted(numbers.union(dropped_later(text))):", "in sorted(numbers):",
+    ("scripts/free_ports.py", "in sorted(numbers.union(dropped_later(text), pair_dropped(text))):",
+     "in sorted(numbers.union(pair_dropped(text))):",
      "test_free_ports", ("test_bind_then_drop_on_later_lines_is_refused", "test_a_block_whose_value_is_the_port_is_refused")),
+    # So does one that a helper made, as in two tests of stack/.
+    ("scripts/free_ports.py", "dropped_later(text), pair_dropped(text))", "dropped_later(text))",
+     "test_free_ports", "test_a_listener_from_a_helper_that_is_dropped_is_refused"),
     # A bound kept in a variable goes unseen.
     ("scripts/flaky_tests.py", "if not elapsed and not re.search(", "if not elapsed or not re.search(",
      "test_flaky_tests", "test_a_tight_elapsed_bound_is_refused"),
@@ -192,6 +203,29 @@ CONTROLS = [
     # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
     ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
      "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
+    # The merge bot merges unsafe Rust that a crate's own ban on it does not see.
+    (G, '    if path.endswith(".rs") and any(', '    if False and any(',
+     "test_automerge_gate", ("test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held",
+                             "test_a_crate_that_no_longer_forbids_unsafe_code_is_held")),
+    # It reads only the lines a pull request adds, so the ban itself can go.
+    (G, "for line in added_lines(f) + removed_lines(f))", "for line in added_lines(f))",
+     "test_automerge_gate", "test_a_crate_that_no_longer_forbids_unsafe_code_is_held"),
+    # The author of a pull request that conflicts in code is told to wait for a maintainer.
+    (G, "    if all(f in SELF_MERGING for f in files):\n", "    if files:\n",
+     "test_automerge_gate", ("test_a_conflict_in_code_is_the_authors_move",
+                             "test_a_file_name_that_is_not_plain_is_counted_and_not_shown")),
+    # A file name the author chose is written into the bot's comment as it is.
+    (G, "shown = [f for f in files if PLAIN_PATH.match(f)][:CONFLICTS_SHOWN]", "shown = list(files)[:CONFLICTS_SHOWN]",
+     "test_automerge_gate", "test_a_file_name_that_is_not_plain_is_counted_and_not_shown"),
+    # A commit git cannot find reads as a pull request with no conflict.
+    (G, '    if done.returncode != 1 or not re.fullmatch(rb"[0-9a-f]{40,64}", fields[0]):\n', "    if done.returncode != 1:\n",
+     "test_automerge_gate", "test_a_commit_that_is_not_there_is_an_error_not_a_clean_merge"),
+    # A conflict is still called unreadable, with nothing for its author to do.
+    ("scripts/automerge_bot.py", ' and not (conflicting and r == "unreadable")]', "]",
+     "test_automerge_bot", "test_a_conflict_is_not_also_called_unreadable_with_nothing_to_do"),
+    # The conflict comment stays after the conflict is gone.
+    ("scripts/automerge_bot.py", "        clear(number, CONFLICT_MARK, CONFLICT_GONE)\n", "        clear(number)\n",
+     "test_automerge_bot", "test_it_is_taken_back_once_the_pull_request_merges_cleanly"),
     # The sweep force-cancels every run it cancelled, runs of main included.
     (Q, "forced = {run_id for run_id, _, force in todo if force is True}",
         "forced = {run_id for run_id, _, _ in todo}",
@@ -349,6 +383,18 @@ CONTROLS = [
     # ci-ok stops reporting on a cancelled or failed run.
     (ANTT, "    name: ci-ok\n    if: always()\n", "    name: ci-ok\n",
      "test_ci_queue", "test_the_required_checks_always_report"),
+    # The files of fork-changes/ are not read, so a row in one counts for nothing.
+    ("scripts/fork_changes.py", '(sorted(folder.glob("*.yaml")) if folder.is_dir() else [])', "[]",
+     "test_fork_changes_parts", ("test_a_row_in_a_file_of_the_folder_counts_like_a_row_of_the_list",
+                                 "test_a_row_for_a_file_that_no_longer_differs_is_refused_in_the_folder_too",
+                                 "test_a_reason_the_list_already_gives_is_refused_and_the_message_names_the_file",
+                                 "test_a_line_the_reader_would_skip_is_refused",
+                                 "test_tidy_takes_a_repeated_reason_out_of_the_file_that_said_it_second",
+                                 "test_two_pull_requests_with_a_file_each_merge_where_two_that_add_to_the_list_conflict")),
+    # A line of such a file that is no row is skipped in silence.
+    ("scripts/fork_changes.py", "for name, part in found[1:] for m in part_problems(name, part)]",
+        "for name, part in found[:0] for m in part_problems(name, part)]",
+     "test_fork_changes_parts", "test_a_line_the_reader_would_skip_is_refused"),
 ]
 
 
