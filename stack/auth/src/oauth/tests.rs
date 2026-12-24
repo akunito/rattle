@@ -86,6 +86,7 @@ fn the_plain_method_is_never_offered() {
             verifier: &v,
             resource: None,
             nonce: None,
+            extra: &[],
         },
     )
     .unwrap();
@@ -107,6 +108,7 @@ fn the_authorization_url_encodes_every_value() {
             verifier: &v,
             resource: Some("https://api.example.com/v1?key=a b"),
             nonce: None,
+            extra: &[],
         },
     )
     .unwrap();
@@ -137,6 +139,7 @@ fn the_authorization_url_refuses_a_bad_endpoint() {
                 verifier: &v,
                 resource: None,
                 nonce: None,
+                extra: &[],
             },
         )
     };
@@ -531,6 +534,7 @@ fn reusing_one_random_buffer_makes_the_state_the_verifier() {
             verifier: &v,
             resource: None,
             nonce: None,
+            extra: &[],
         },
     )
     .unwrap();
@@ -567,6 +571,7 @@ fn a_request_refuses_an_over_long_value() {
                 verifier: &v,
                 resource: None,
                 nonce: None,
+                extra: &[],
             },
         )
     };
@@ -599,6 +604,7 @@ fn a_nonce_is_sent_only_when_given() {
             verifier: &v,
             resource: None,
             nonce,
+            extra: &[],
         };
         authorization_url("https://server.example.com/authorize", &request).unwrap()
     };
@@ -639,4 +645,40 @@ fn basic_authorization_encodes_both_parts_and_then_the_pair() {
     let long = "x".repeat(MAX_VALUE + 1);
     assert_eq!(basic_authorization(&long, "s"), Err(Refused::TooLong));
     assert_eq!(basic_authorization("a", &long), Err(Refused::TooLong));
+}
+
+#[test]
+fn an_extra_parameter_is_encoded_and_takes_no_name_of_the_request() {
+    let (v, s) = (verifier(), state());
+    let url = |extra: &[(&str, &str)]| {
+        let request = AuthorizationRequest {
+            client_id: "client",
+            redirect_uri: "https://client.example.com/cb",
+            scope: None,
+            state: &s,
+            verifier: &v,
+            resource: None,
+            nonce: None,
+            extra,
+        };
+        authorization_url("https://server.example.com/authorize", &request)
+    };
+    let two = url(&[("response_mode", "form_post"), ("a&b", "c=d&state=e")]).unwrap();
+    assert!(two.ends_with("&response_mode=form_post&a%26b=c%3Dd%26state%3De"), "{two}");
+    for name in ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource", "nonce"] {
+        assert_eq!(url(&[(name, "x")]), Err(Refused::Parameter), "{name}");
+    }
+    assert_eq!(url(&[("prompt", "a"), ("prompt", "b")]), Err(Refused::Parameter));
+    let long = "x".repeat(MAX_VALUE + 1);
+    assert_eq!(url(&[("prompt", &long)]), Err(Refused::TooLong));
+    assert_eq!(url(&[(&long, "x")]), Err(Refused::TooLong));
+}
+
+#[test]
+fn another_parameter_of_the_redirect_is_read_like_the_rest() {
+    let read = |query| redirect_parameter(query, "user");
+    assert_eq!(read("code=a&user=%7B%22b%22%3A+1%7D").as_deref(), Some(r#"{"b": 1}"#));
+    for none in ["code=a", "", "user=a&user=b", "user=%zz", "other=user"] {
+        assert_eq!(read(none), None, "{none}");
+    }
 }
