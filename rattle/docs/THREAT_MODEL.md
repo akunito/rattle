@@ -52,6 +52,10 @@ The guarantees don't reach a GPU. The program that writes PTX, `emit_ptx`, has n
 
 A crate can opt into axioms such as excluded middle and choice, and verifying a program prints all of them. We expect AnTT to be consistent with those two, but this has not been proven. Our logic, standard library and compiler don't opt into any.
 
+## As a WebAssembly module
+
+No theorem covers a module, even if its program is verified for Linux. We trust [the backend that writes it](../compiler/backend/README.md#webassembly) and the browser that runs it. The module says so itself, in its section `rattle`. Its memory is as safe as a program's that's built without proofs.
+
 ## Known holes
 
 - **Stale AnTT caches**: AnTT has accepted false statements because of stale files, for example when an allowed axiom changed and files checked before that were still in use. Its soundness record says which of these faults are still open. After changing or moving anything in a library, delete any old file and all checked files, including each step's `.cache` folder, and rebuild every step. We have used an earlier fault of this kind to verify a false contract by running the prover's steps by hand. The ways that we found are now refused or show up in the printed axioms, but there may be others, and we know of none under Bazel.
