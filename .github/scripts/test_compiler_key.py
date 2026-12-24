@@ -122,7 +122,7 @@ class Workflows(unittest.TestCase):
                                        path.read_text()) for path in WORKFLOWS.glob("*.yml")}
         self.assertEqual({name: found for name, found in takes.items() if found},
                          {"bootstrap.yml": ["sources"], "crypto-proofs.yml": ["main"], "last-compiler.yml": ["trial"],
-                          "rattle-programs.yml": ["main"]})
+                          "rattle-programs.yml": ["sources", "sources"]})
 
     def test_main_keeps_its_own_compiler_and_no_trial(self):
         """A compiler of a commit that is not on main, under main's name, would be taken for main's."""
@@ -131,6 +131,19 @@ class Workflows(unittest.TestCase):
                                         path.read_text()))}
         self.assertEqual(names, {"bootstrap.yml": "key", "prove-crates.yml": "trial"})
         self.assertFalse(K.TRIAL.startswith(K.PREFIX))
+
+    def test_the_programs_run_only_with_the_compiler_of_these_sources(self):
+        """An older compiler made the job red for programs that need a newer one, whatever the change was."""
+        text = (WORKFLOWS / "rattle-programs.yml").read_text()
+        self.assertIn("    needs: compiler\n    if: needs.compiler.outputs.found == 'true'\n", text)
+        self.assertIn("      found: ${{ steps.compiler.outputs.exact }}\n", text)
+        step = text[text.index("- name: Name the compiler that is missing\n"):]
+        script = re.search(r"        run: \|\n((?:          .*\n)+)", step)[1]
+        for event, code, word in (("pull_request", 0, "notice"), ("workflow_dispatch", 1, "error"), ("schedule", 1, "error")):
+            out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True,
+                                 env=dict(os.environ, EVENT=event, KEY="compiler-Linux-1", GITHUB_STEP_SUMMARY=os.devnull))
+            self.assertEqual((out.returncode, out.stdout[:len(word) + 4]), (code, f"::{word}::"), event)
+            self.assertIn("(compiler-Linux-1) is not in the cache", out.stdout)
 
 
 if __name__ == "__main__":

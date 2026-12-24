@@ -3162,6 +3162,10 @@ CONTROLS = [
     ("app", "app/src/template.rs",
      "&& bytes[bytes.len() - 1] != b'-'", "",
      "only_plain_lowercase_names_are_valid"),
+    # The page shows a button that does not hear a click yet (the browser test lost three of them on a slow runner).
+    ("app", "app/src/template.rs",
+     'type="button" disabled>', 'type="button">',
+     "the_starter_button_can_be_pressed_only_once_its_script_listens"),
     ("app", "app/src/run.rs",
      "fs::create_dir(&folder)?;", "fs::create_dir_all(&folder)?;",
      "new_refuses_a_bad_name_or_an_existing_folder_and_writes_nothing"),

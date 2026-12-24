@@ -173,6 +173,18 @@ class ConflictNote(unittest.TestCase):
         self.assertIn("`unreadable`", said[0])
 
 
+class Requests(unittest.TestCase):
+    def test_the_gate_is_told_of_a_request_that_still_holds(self):
+        raw = {"number": 7, "state": "open", "base": {"ref": "main"}, "mergeable": True, "created_at": "2026-12-24T00:00:00Z",
+               "head": {"sha": "a" * 40, "ref": "topic"}, "user": {"id": 1, "login": "someone", "type": "User"}}
+        for held, told in (([], False), ([("ann", 5, "held: @ann asked for changes")], True)):
+            with mock.patch.multiple(B, gh=lambda path: raw, gh_pages=lambda path: [], log=mock.DEFAULT,
+                                     open_threads=lambda number: 0), \
+                    mock.patch.object(B.review_hold, "on_pull_request", return_value=(held, [])) as asked:
+                self.assertIs(B.pr_facts({"number": 7})["changes_requested"], told)
+            self.assertEqual(asked.call_args.args[1:3], (7, "a" * 40))
+
+
 class RefusedChecklist(unittest.TestCase):
     def go(self, refuse):
         """merge() with nothing to merge and a stale checklist, whose pull request GitHub may refuse."""

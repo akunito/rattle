@@ -6,6 +6,7 @@ run_all: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
 stack: stack/test.sh (crates), python3 stack/controls.py (negative controls)
 controls: python3 -B .github/scripts/ci_controls.py plants a bug per rule and needs its one test to fail.
 scripts:
+  antt_std_check.py: Checks AnTT's standard library twice with a built antt; the second run must load every module from the cache.
   automerge_bot.py: The merge bot; approves first-time CI runs and merges what the gate passes.
   automerge_gate.py: Decides whether a pull request may merge with no maintainer.
   bootstrap_half.py: Runs half of rattle/bootstrap.sh for the weekly build from source, or all of it with the last compiler, and says at which stage it stopped.
@@ -41,6 +42,7 @@ scripts:
   rattle_refs.py: Fails a link, mount, Bazel label or module in Rattle's build files that names nothing in the tree.
   prove_crates.py: Proves named crates at a named commit for prove-crates.yml, and lists each as passed, failed or NOT RUN.
   redtest_checklist.py: Writes or checks REDTEST-CHECKLIST.yaml.
+  review_hold.py: Says which requests for changes still hold a pull request, whoever wrote it and however it is merged.
   root_yaml.py: Fails a root YAML document that repeats a key or an id, or lacks a field its row_shapes names, and a folder with no lane in AUDIT.yaml.
   same_bytes.py: Compares the compilers that two bootstraps of one commit made, for the weekly build from source.
   rustc_uses.py: Lets the calls of rustc and cargo outside antt/ only become fewer, keeps the list of where each runs (.github/rustc-places.json), and lets rustc leave the stack's build only with proof.
@@ -54,6 +56,6 @@ scripts:
   support_matrix.py: Renders the support grid into the site as text and into the README as drawings.
   table_svg.py: Draws one table as an SVG that shrinks with the page (support_matrix.py uses it).
   tracked_binaries.py: Refuses an executable build output or a file over 8 MB in the index.
-  trusted_base.py: Fails a trusted-base change with no soundness section.
+  trusted_base.py: Fails a trusted-base change with no soundness section, and any pull request that a request for changes still holds.
   windows_paths.py: Refuses paths Git for Windows cannot check out.
   workflow_limits.py: Fails a workflow job with no time limit, a workflow with no concurrency group, and a missing codeql.yml or one that runs on pull requests, and a gate in trusted-base.yml that an earlier gate's failure would skip.

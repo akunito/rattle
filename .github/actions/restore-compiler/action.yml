@@ -14,6 +14,9 @@ inputs:
       sources: only a compiler of exactly these sources. main: with none, the newest of main.
       trial: also one built for a commit that is not on main, before main's newest
     required: true
+  look-only:
+    description: "true: only say whether there is one, and take nothing"
+    default: "false"
 
 outputs:
   key:
@@ -23,7 +26,7 @@ outputs:
     description: The name of these sources for a commit that is not on main
     value: ${{ steps.sources.outputs.trial }}
   matched:
-    description: The name of the compiler that was restored; empty if there was none
+    description: The name of the compiler that was found; empty if there was none
     value: ${{ steps.compiler.outputs.cache-matched-key }}
   exact:
     description: true if it was built from exactly these sources
@@ -55,6 +58,7 @@ runs:
         restore-keys: |
           ${{ inputs.accept == 'trial' && steps.sources.outputs.trial || '' }}
           ${{ inputs.accept != 'sources' && 'compiler-Linux-' || '' }}
+        lookup-only: ${{ inputs.look-only }}
     # A trial's name is no hit for the cache, though its sources are the same.
     - name: Whether it is of these sources
       id: which

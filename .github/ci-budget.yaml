@@ -95,6 +95,7 @@ workflows:
   claim.yml: no-pr
   codeql.yml: no-pr
   last-compiler.yml: no-pr
+  macos-build.yml: no-pr
   pages.yml: no-pr
   plan-drift.yml: no-pr
   prove-crates.yml: no-pr
