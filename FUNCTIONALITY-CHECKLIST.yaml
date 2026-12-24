@@ -436,7 +436,9 @@ rows:
     rust: "libc and io-uring crates"
     openrattle: "No"
     issue: 239
-    reason: "REFERENCE.md: os::linux has only some system calls."
+    reason: "library/mapped gives each block its own pages. Protecting pages, mapping files and io_uring are missing."
+    done_steps: [an allocator of mapped pages]
+    open_steps: [mprotect, file mappings, io_uring]
   - id: lib-async-executor
     area: library
     feature: "An async runtime: executor, timers and non-blocking sockets"
@@ -586,7 +588,7 @@ rows:
     evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md]
     test_file: stack/cargo-rattle/tests/test_package_targets.py
     test_name: test_bin_and_example_each_start_the_right_program
-    reason: "A file of tests/ is a program with a main, not a set of #[test] functions; Bazel's rattle_test runs those. CI runs this against a stand-in for the compiler, not the real one."
+    reason: "A file of tests/ is a program with a main, not a set of #[test] functions; Bazel's rattle_test runs those. CI runs this test against a stand-in for the compiler; rattle-programs.yml builds and runs a sample package with the real one each week."
     achieved_at: 2026-12-23
   - id: tool-docs-generator
     area: tooling
@@ -2087,11 +2089,11 @@ rows:
     feature: "Editions 2015, 2018 and 2021 for .rs files"
     rust: "edition in Cargo.toml, rustc --edition"
     openrattle: "No"
-    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel]
+    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel, rattle/tests/dialect/edition_2018/BUILD.bazel, rattle/tests/dialect/edition_2021/BUILD.bazel, rattle/tests/dialect/expr_2021/BUILD.bazel]
     issue: 1500
-    reason: "An older edition changes only when temporaries are dropped (rattle/tests/dialect/README.md, Older editions); its paths, preludes and closures follow 2024."
-    done_steps: [the drop order of temporaries with a test program that CI runs]
-    open_steps: [the other differences between editions]
+    reason: "The paths of 2015, panic! with a message that is no format string, and c\"a\" as two tokens follow 2024 (rattle/tests/dialect/README.md, Older editions)."
+    done_steps: [the drop order of temporaries, what a closure captures, into_iter on arrays and boxed slices, the traits of the prelude and the type after a panic, each with a test program]
+    open_steps: [the paths of 2015, panic! before 2021, c-string tokens before 2021]
   - id: lang-type-aliases
     area: language
     feature: "Type aliases"
@@ -2671,7 +2673,9 @@ rows:
     rust: "-C instrument-coverage, cargo llvm-cov"
     openrattle: "No"
     issue: 880
-    reason: "The backend emits no coverage counters."
+    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. With --test it runs the package's #[test] functions instead. It stays No: it does not count how often a line ran, and CI does not run a marked program from the real compiler."
+    done_steps: [a report of the lines that a program ran, an lcov file, match arms and closures without braces, coverage of tests]
+    open_steps: [how often a line ran, a CI test with the real compiler]
   - id: tool-fuzzing
     area: tooling
     feature: "Fuzz testing of a user's crate"
@@ -2683,9 +2687,14 @@ rows:
     area: tooling
     feature: "Examples in doc comments run as tests"
     rust: "rustdoc --test"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "Doc comments are kept for docs, but their code blocks are never run."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_doc_tests.py
+    test_name: test_each_example_is_built_and_run
+    reason: "cargo rattle test --doc. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not read: #[doc] attributes and doc comments from macros."
+    achieved_at: 2026-12-23
   - id: tool-workspaces-features
     area: tooling
     feature: "Workspaces, feature flags and a lock file"
@@ -2713,11 +2722,12 @@ rows:
     area: frontend
     feature: "Translations for apps in several languages"
     rust: "Rust UI libraries: i18n helpers"
-    openrattle: "No"
-    issue: 882
-    reason: "Catalog lookup, key fallback, values in named placeholders, plural forms, the choice of a locale from the browser's list of languages and reactive locale changes are implemented and tested; filling the placeholders of a plural form remains."
-    done_steps: [look up a text by key, values in named places, plural forms, the user language and changing it]
-    open_steps: [values inside a plural form]
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui/src/i18n.rs, stack/ui/src/i18n/plural.rs, stack/ui-state/src/i18n.rs]
+    test_file: stack/ui-state/src/tests/i18n.rs
+    test_name: filled_messages_follow_the_locale_and_wake_their_readers
+    achieved_at: 2026-12-23
   - id: lang-inline-format-args
     area: language
     feature: "Variables named inside format strings"
@@ -2817,7 +2827,7 @@ rows:
     openrattle: "No"
     evidence: [rattle/library/std/src/backtrace.rt]
     issue: 1494
-    reason: "Only the types exist, so that an error that carries one compiles. A backtrace has no frames, since nothing can walk the stack."
+    reason: "Only the types exist, so that an error that carries one compiles. `Backtrace::capture` follows `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE`, but a backtrace has no frames, since nothing can walk the stack."
   - id: lib-alloc-layout
     area: library
     feature: "Layouts and raw allocation"
@@ -3026,18 +3036,25 @@ rows:
     area: frontend
     feature: "Async closures as event handlers"
     rust: "Rust UI libraries: async event handlers"
-    openrattle: "No"
-    issue: 887
-    reason: "The async App/Runtime API is partial: no renderer polls Runtime::event_at_async; ui-web and ui-live still call event_at, and there is no end-to-end async renderer test."
-    done_steps: [async handlers in the shared code]
-    open_steps: [Web - the page waits for them, macOS - the window waits for them, a test of one in a renderer]
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/runtime.rs, stack/ui-web/src/js.rs, stack/ui-web/examples/later.rs, stack/ui-desktop/examples/check.rs]
+    test_file: stack/ui-state/src/tests/events.rs
+    test_name: a_spawned_future_leaves_the_app_live_and_ends_in_a_message
+    achieved_at: 2026-12-23
+    web_test: stack/ui-web/tests.js::a_waiting_handler_leaves_the_page_live
+    macos_test: stack/ui-desktop/test.py::main
   - id: ui-server-only-code
     area: frontend
     feature: "Code marked to run only on the server"
     rust: "Rust UI libraries: server-only blocks"
-    openrattle: "No"
-    issue: 887
-    reason: "Nothing in stack/ui-server strips server code from the client build."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui/src/server_only.rs, stack/ui-web/examples/server_only.rs, stack/ui-web/test.py]
+    test_file: stack/ui/src/tests/server_only.rs
+    test_name: a_client_build_holds_no_marked_code
+    achieved_at: 2026-12-23
+    web_test: stack/ui-web/test.py::server_only
   - id: ui-component-registry
     area: frontend
     feature: "Fetch ready-made components into a project from the CLI"
@@ -3202,37 +3219,46 @@ rows:
     area: tooling
     feature: "Print the dependency graph"
     rust: "cargo tree"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no tree command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle]
+    test_file: stack/cargo-rattle/tests/test_tree.py
+    test_name: test_the_tree_is_drawn_like_cargo_tree
+    achieved_at: 2026-12-22
   - id: tool-cargo-vendor
     area: tooling
     feature: "Copy every dependency's source into the repo"
     rust: "cargo vendor"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no vendor command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle]
+    test_file: stack/cargo-rattle/tests/test_vendor.py
+    test_name: test_every_package_is_copied_into_its_folder_and_the_paths_are_printed
+    achieved_at: 2026-12-22
   - id: tool-cargo-install
     area: tooling
     feature: "Build and install a binary package"
     rust: "cargo install"
     openrattle: "No"
     issue: 897
-    reason: "stack/cargo-rattle has no install command."
+    reason: "`cargo rattle install` builds a program in a local module with Bazel and copies it; it cannot install a package by name yet."
   - id: tool-cargo-update
     area: tooling
     feature: "Move dependencies to newer versions within their bounds"
     rust: "cargo update"
     openrattle: "No"
     issue: 897
-    reason: "Dependencies are pinned by sha256 and changed by hand."
+    reason: "`cargo rattle update` works against an index folder; the public index holds no package yet (#405)."
   - id: tool-cargo-metadata
     area: tooling
     feature: "Machine-readable package and dependency data"
     rust: "cargo metadata"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no metadata command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle]
+    test_file: stack/cargo-rattle/tests/test_metadata.py
+    test_name: test_format_version_and_one_line
+    achieved_at: 2026-12-22
 
   # ------------------------------------------------------------------
   # frontend, cloud and compute in detail: one row per input, control and
@@ -3872,21 +3898,27 @@ rows:
     rust: "community runtimes"
     openrattle: "No"
     issue: 1421
-    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+    reason: "stack/serverless serves requests and CloudEvents, tested against a stand-in that sends what the public documentation describes (src/tests/clouds.rs). It has never run on Google Cloud."
+    done_steps: [the loop and its test on one machine]
+    open_steps: [a run on Cloud Run]
   - id: infra-functions-azure
     area: cloud
     feature: "Azure: serverless functions"
     rust: "community runtimes"
     openrattle: "No"
     issue: 1421
-    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+    reason: "stack/serverless serves the custom handler of the Functions host, tested against a stand-in that sends what the public documentation describes (src/tests/clouds.rs). It has never run on Azure."
+    done_steps: [the loop and its test on one machine]
+    open_steps: [a run in the Azure Functions host]
   - id: infra-functions-oracle
     area: cloud
     feature: "Oracle Cloud: serverless functions"
     rust: "community runtimes"
     openrattle: "No"
     issue: 1421
-    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+    reason: "stack/serverless serves the container contract of Fn, tested against a stand-in that sends what the public documentation describes (src/tests/clouds.rs). It has never run on Oracle Cloud."
+    done_steps: [the loop and its test on one machine]
+    open_steps: [a run on Oracle Cloud]
   - id: infra-postgres-managed
     area: cloud
     feature: "Managed Postgres on each cloud, over TLS"
@@ -3902,7 +3934,9 @@ rows:
     rust: "docker push from CI"
     openrattle: "No"
     issue: 1424
-    reason: "Nothing is pushed today, see cloud-registry."
+    reason: "stack/cloud/deploy-google.yml, deploy-aws.yml and deploy-azure.yml push an image with the short-lived identity token of the run; stack/cloud/deploy_test.py runs their steps with stand-ins. No image was pushed to a real registry, and Oracle Cloud has no workflow because its documented sign-in needs a stored key."
+    done_steps: [example workflows for Google Cloud and AWS and Azure, a test of their steps with stand-ins]
+    open_steps: [a real run for each cloud that is linked in the pull request, Oracle Cloud]
   - id: infra-secrets
     area: cloud
     feature: "Read secrets from each cloud's secret store"
@@ -3954,14 +3988,18 @@ rows:
     rust: "community actions"
     openrattle: "No"
     issue: 1424
-    reason: "CI builds and tests the image (cloud-multi-arch-ci); no step deploys it."
+    reason: "The same workflows run the pushed digest on Cloud Run, on Elastic Container Service and on Container Apps, and fail when it is not what runs at the end; stack/cloud/deploy_test.py runs their steps with stand-ins. No cloud has run them, and Oracle Cloud has none."
+    done_steps: [example workflows for Google Cloud and AWS and Azure, a test of their steps with stand-ins]
+    open_steps: [a real run for each cloud that is linked in the pull request, Oracle Cloud]
   - id: infra-as-code
     area: cloud
     feature: "Describe the whole setup as code"
     rust: "Terraform, Pulumi"
     openrattle: "No"
     issue: 1423
-    reason: "No templates yet."
+    reason: "stack/deploy writes a setup for Google Cloud with the app and a database and a bucket. OpenTofu checks it in CI, but it has never made a real setup."
+    done_steps: [the file for Google Cloud with no secret in it, a check of every resource and argument by OpenTofu]
+    open_steps: [a run that makes the setup in a real project, a setup for the other clouds]
   - id: compute-launch-nvidia
     area: compute
     feature: "NVIDIA: load a kernel, copy memory and launch it"
@@ -4245,11 +4283,13 @@ rows:
     area: cloud
     feature: "GitHub: publish built programs as a release"
     rust: "community crates"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1433
-    reason: "stack/app/release.yml publishes built files and their SHA-256 sums as a release and stops when a file or a sum is missing; stack/app/release_test.py runs it with a stand-in for gh. It stays No until a run in a test repository is linked."
-    done_steps: [an example workflow that writes and checks the sums, a test of its steps with a stand-in for gh]
-    open_steps: [a run in a test repository]
+    origin: fork
+    evidence: [stack/app/release.yml, stack/app/README.md]
+    test_file: stack/app/release_test.py
+    test_name: test_every_built_file_is_published_with_its_sum
+    achieved_at: 2026-12-23
   - id: compute-launch-intel
     area: compute
     feature: "Intel: load a kernel, copy memory and launch it"
@@ -4652,9 +4692,13 @@ rows:
     area: cloud
     feature: "Cloud save on your own server"
     rust: "community crates"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cloud-save/src/lib.rs, stack/cloud-save/src/folder.rs, stack/cloud-save/src/routes.rs, stack/cloud-save/src/remote.rs, stack/cloud-save/README.md]
+    test_file: stack/cloud-save/src/tests.rs
+    test_name: two_devices_in_conflict_over_the_network
     issue: 1434
-    reason: "No client yet."
+    achieved_at: 2026-12-23
   - id: games-google
     area: cloud
     feature: "Scores and achievements: Google Play Games"

@@ -4,6 +4,7 @@
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -51,7 +52,7 @@ class Scope(unittest.TestCase):
 
     def test_shared_files_and_the_runner_run_everything(self):
         for f in ("stack/test.sh", "stack/controls.py", "stack/rattle.sh", "stack/assets/x.css",
-                  ".github/workflows/antt.yml", ".github/scripts/stack_scope.py"):
+                  ".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".github/scripts/stack_browser.py"):
             self.assertIsNone(S.scope(["stack/log/src/lib.rs", f], GRAPH), f)
 
     def test_every_real_control_is_in_scope_when_its_planted_file_changes(self):
@@ -158,12 +159,57 @@ class Plan(unittest.TestCase):
         self.assertEqual(S.plan(["antt/x.rs"], GRAPH, PER, per_part=EACH), ([], False, [1]))
 
 
+class Browser(unittest.TestCase):
+    TESTS = {"ws/test.py": {"ws"}, "docs/test.py": {"docs"}, "tls/test_b.py": {"tls", "server"}}
+
+    def picked(self, *files, **kw):
+        return S.browser_plan(files, GRAPH, self.TESTS, **kw)
+
+    def test_a_browser_test_runs_for_its_crate_and_all_that_it_builds_on(self):
+        self.assertEqual(self.picked("stack/docs/src/lib.rs"), ["docs/test.py"])
+        self.assertEqual(self.picked("stack/log/src/lib.rs"), ["ws/test.py", "tls/test_b.py"])
+        self.assertEqual(self.picked("stack/server/src/lib.rs"), ["tls/test_b.py"])
+        self.assertEqual(self.picked("antt/src/lib.rs", "stack/README.md"), [])
+
+    def test_a_shared_file_and_a_run_on_main_open_the_browser_for_every_test(self):
+        self.assertEqual(self.picked("stack/chrome.py"), list(self.TESTS))
+        self.assertEqual(self.picked(everything=True), list(self.TESTS))
+
+    def test_a_new_control_opens_no_browser(self):
+        shared = {"stack/controls.py": {"ws"}}
+        self.assertEqual(self.picked("stack/controls.py", shared=shared), [])
+        self.assertEqual(self.picked("stack/controls.py", "stack/docs/a.rs", shared=shared), ["docs/test.py"])
+
+    def test_the_browser_tests_are_found_by_what_they_say(self):
+        texts = {"ws/test.py": "from chrome import Chrome\n", "ws/build.py": 'for folder in ["log", "nothing"]: pass\n',
+                 "http/browser/test_a.py": 'subprocess.run([browser(), "--headless"])\n', "tls/test.py": "print('no page')\n",
+                 "docs/tool.py": "from chrome import Chrome\n"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in texts.items():
+                (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / name).write_text(text, encoding="utf-8")
+            found = S.browser_tests(Path(tmp), GRAPH)
+        self.assertEqual(found, {"http/browser/test_a.py": {"http"}, "ws/test.py": {"ws", "log"}})
+
+    def test_no_script_that_speaks_of_chrome_is_overlooked(self):
+        graph = S.crates((ROOT / "stack/test.sh").read_text(encoding="utf-8"))
+        found = S.browser_tests(ROOT / "stack", graph)
+        for path in (ROOT / "stack").rglob("*.py"):
+            name = path.relative_to(ROOT / "stack").as_posix()
+            if name in ("chrome.py", "controls.py"):
+                continue
+            if re.search("chrome|chromium", path.read_text(encoding="utf-8"), re.I):
+                self.assertIn(name, found, "name it test*.py and open Chrome with stack/chrome.py")
+
+
 class Workflow(unittest.TestCase):
-    def test_main_prints_the_three_outputs(self):
+    def test_main_prints_the_four_outputs(self):
         out = subprocess.run([sys.executable, "-B", str(ROOT / ".github/scripts/stack_scope.py"), "--all"],
                              input="", capture_output=True, text=True, check=True).stdout
         total = len(S.load_controls(ROOT / "stack/controls.py"))
-        self.assertEqual(out, f"stack_crates=\nstack_controls=true\nstack_parts={S.parts(total)}\n".replace(" ", ""))
+        tests = S.browser_tests(ROOT / "stack", S.crates((ROOT / "stack/test.sh").read_text(encoding="utf-8")))
+        self.assertEqual(out, f"stack_crates=\nstack_controls=true\nstack_parts={S.parts(total)}\n".replace(" ", "")
+                         + f"stack_browser={' '.join(tests)}\n")
 
     def test_antt_yml_feeds_the_stack_job_from_the_scope(self):
         text = (ROOT / ".github/workflows/antt.yml").read_text(encoding="utf-8")
@@ -172,7 +218,12 @@ class Workflow(unittest.TestCase):
         self.assertRegex(job, r"if: strategy\.job-index == 0\n\s+run: \|\n\s+rustc --version\n\s+stack/test\.sh")
         self.assertIn("if: needs.changes.outputs.stack_controls == 'true'", job)
         self.assertRegex(job, r'controls\.py --shard "[^"]+" \$CRATES')
+        self.assertRegex(job, r"if: \$\{\{ !cancelled\(\) && strategy\.job-index == 0 && "
+                              r"needs\.changes\.outputs\.stack_browser != '' \}\}\n"
+                              r"\s+env:\n\s+TESTS: \$\{\{ needs\.changes\.outputs\.stack_browser \}\}\n")
+        self.assertRegex(job, r"rustup target add wasm32-unknown-unknown\n(\s+#.*\n)?\s+python3 -B \.github/scripts/stack_browser\.py \$TESTS")
         changes = text[text.index("\n  changes:\n"):text.index("\n  macos:\n")]
+        self.assertIn("stack_browser: ${{ steps.diff.outputs.stack_browser }}", changes)
         self.assertIn('stack_scope.py --base "$BASE" $all', changes)
         self.assertEqual(len(re.findall(r"stack_scope\.py", changes)), 3, "outputs comment, everything(), the diff")
 

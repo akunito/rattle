@@ -29,15 +29,15 @@ from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {A : Type 0} where
-  is_empty : (list : List A) → length list ≡ 0 → list ≡ []
+  pub is_empty : (list : List A) → length list ≡ 0 → list ≡ []
   is_empty [] _ = refl
   is_empty (_ ∷ _) e = absurd (omega only e)
 
-  last_first : (list : List A) (x : A) → Perm (list ++ [ x ]) (x ∷ list)
+  pub last_first : (list : List A) (x : A) → Perm (list ++ [ x ]) (x ∷ list)
   last_first [] _ = Perm.rfl
   last_first (y ∷ rest) x = Perm.trans (Perm.cons y (last_first rest x)) (Perm.swap x y rest)
 
-  same_perm : {a b c : List A} → a ≡ b → Perm b c → Perm a c
+  pub same_perm : {a b c : List A} → a ≡ b → Perm b c → Perm a c
   same_perm {c = c} e = subst (λ it. Perm it c) (sym e)
 
   pub popped_perm : (list : List A) {x : A}
