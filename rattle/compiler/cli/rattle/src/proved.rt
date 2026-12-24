@@ -37,6 +37,11 @@ pub fn write_executable(
     pool: &Pool,
 ) -> Result<(), String> {
     if let Some(machine) = arguments.arm64() {
+        if !verdict.assembly().is_empty() {
+            return Err(String::from(
+                "error: an `asm fn`'s machine code is for x86-64, so an ARM64 program can't have one",
+            ));
+        }
         let hints = bodies::read_all(&arguments.bodies, verdict.limits())?;
         let program = Program {
             crates: verdict.crates(),
