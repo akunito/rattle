@@ -16,6 +16,7 @@ The exit status is 0 if the programs agree, 1 if a case differs, and 2 if none d
 import argparse
 import json
 import re
+import resource
 import signal
 import subprocess
 import sys
@@ -26,6 +27,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LIBRARIES = ["core", "os", "access", "heap", "global", "alloc", "std"]
 TOPICS = sorted(it.stem for it in (HERE / "src" / "topics").glob("*.rt"))
+# Left out unless --topic names it: Rattle links a call of foreign code only into an image, which a C compiler makes
+# of the output of `rattle imports`. `rattle build` makes none, so every case would break.
+NEEDS_IMAGE = {"foreign"}
 SECONDS_BUILDING = 100  # A constant can run forever. The whole program takes a few seconds.
 SECONDS_RUNNING = 10
 ROUNDS = 60
@@ -388,12 +392,15 @@ def main(argv=None):
     parser.add_argument("--target")
     parser.add_argument("--keep", type=Path)
     args = parser.parse_args(argv)
+    # Many cases end in a panic. Where the system hands each dump to a program, as Ubuntu does, that program soon takes
+    # longer than a case may. Linux starts none at a limit of one byte, but does at zero.
+    resource.setrlimit(resource.RLIMIT_CORE, (1, resource.getrlimit(resource.RLIMIT_CORE)[1]))
     if args.program:
         return compare_file(args)
     differ = missing = 0
     with tempfile.TemporaryDirectory() as folder:
         generator = args.generator or build_generator(Path(folder), args.package.resolve(), args.target)
-        for topic in args.topic or TOPICS:
+        for topic in args.topic or [it for it in TOPICS if it not in NEEDS_IMAGE]:
             for seed in range(args.seed, args.seed + args.seeds):
                 try:
                     differ += compare_seed(generator, topic, seed, args)

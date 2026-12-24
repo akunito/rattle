@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import resource
 import shutil
 import sys
 import tempfile
@@ -175,6 +176,18 @@ class CompareTests(unittest.TestCase):
                     "TRAP", '"ud2"' if os.uname().machine == "x86_64" else '"brk #1"')}
         status, out = self.compare(trap, program=program)
         self.assertEqual(status, 0, out)
+
+    def test_a_panic_leaves_no_dump(self):
+        before = resource.getrlimit(resource.RLIMIT_CORE)
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_CORE, before)
+        self.compare()
+        asked = "import resource; print(resource.getrlimit(resource.RLIMIT_CORE)[0])"
+        self.assertEqual(compare.run([sys.executable, "-c", asked], 30).stdout, b"1\n")
+
+    def test_a_topic_that_needs_an_image_runs_only_when_named(self):
+        with mock.patch.object(compare, "TOPICS", ["foreign", "numbers"]):
+            self.assertNotIn("foreign", self.compare(argv=())[1])
+            self.assertIn("foreign, seed 1:", self.compare(argv=("--topic", "foreign"))[1])
 
     def test_one_program_as_it_is(self):
         file = self.dir / "one.rs"
