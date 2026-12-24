@@ -65,6 +65,151 @@ fn values_that_could_break_out_are_refused() {
 }
 
 #[test]
+fn a_name_is_a_dns_label() {
+    for name in ["a", "a1", "a-b", "a--b2"] {
+        assert!(App::new(name, "x").is_ok(), "{name}");
+    }
+    for name in ["", "-a", "a-", "aB", "a_b", "a.b", "a\"b", "ä"] {
+        assert_eq!(App::new(name, "x"), Err(DeployError::BadName(name.into())));
+    }
+}
+
+#[test]
+fn an_image_a_path_and_a_region_hold_only_their_own_characters() {
+    assert!(App::new("a", "Reg.io:5000/a_b/c-d@sha256:0f").is_ok());
+    for image in ["a b", "a\\b", "a'b", "a#b", "ä"] {
+        assert_eq!(App::new("a", image), Err(DeployError::BadImage(image.into())));
+    }
+    assert!(notes().health("/A1/b_c-d.txt").is_ok());
+    for path in ["", "a/b", "/a:b", "/a@b", "/a?b", "/a\"b", "/ä"] {
+        assert_eq!(notes().health(path), Err(DeployError::BadPath(path.into())));
+    }
+    assert!(notes().region("us-central1").is_ok());
+    for region in ["", "US", "us_1", "us.1", "us\"1", "ü"] {
+        assert_eq!(notes().region(region), Err(DeployError::BadRegion(region.into())));
+    }
+}
+
+#[test]
+fn the_least_numbers_are_let_through() {
+    for (min, max) in [(0, 1), (1, 1), (4, 4)] {
+        assert!(notes().instances(min, max).is_ok(), "{min} to {max}");
+    }
+    assert!(notes().port(1).is_ok());
+    assert!(notes().memory_mb(1).is_ok());
+}
+
+#[test]
+fn a_cloud_run_service_has_every_default_in_its_place() {
+    assert_eq!(
+        cloud_run::service_yaml(&notes()),
+        "apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: \"notes\"
+  labels:
+    cloud.googleapis.com/location: \"iad\"
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: \"1\"
+        autoscaling.knative.dev/maxScale: \"3\"
+    spec:
+      containerConcurrency: 80
+      containers:
+      - image: \"ghcr.io/openrattleorg/notes:1.0\"
+        ports:
+        - containerPort: 8080
+        resources:
+          limits:
+            memory: 256Mi
+            cpu: \"1\"
+        startupProbe:
+          httpGet:
+            path: \"/health\"
+          periodSeconds: 2
+          failureThreshold: 15
+        livenessProbe:
+          httpGet:
+            path: \"/health\"
+          periodSeconds: 15
+"
+    );
+}
+
+#[test]
+fn a_kubernetes_manifest_has_the_deployment_and_its_service() {
+    let app = notes().port(9000).unwrap().health("/ready").unwrap().instances(2, 5).unwrap().memory_mb(512).unwrap();
+    assert_eq!(
+        kubernetes::manifest_yaml(&app),
+        "apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: \"notes\"
+  labels:
+    app: \"notes\"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: \"notes\"
+  template:
+    metadata:
+      labels:
+        app: \"notes\"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: \"notes\"
+        image: \"ghcr.io/openrattleorg/notes:1.0\"
+        env:
+        - name: PORT
+          value: \"9000\"
+        ports:
+        - containerPort: 9000
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [\"ALL\"]
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 512Mi
+        readinessProbe:
+          httpGet:
+            path: \"/ready\"
+            port: 9000
+          periodSeconds: 5
+        livenessProbe:
+          httpGet:
+            path: \"/ready\"
+            port: 9000
+          periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: \"notes\"
+spec:
+  selector:
+    app: \"notes\"
+  ports:
+  - port: 80
+    targetPort: 9000
+"
+    );
+}
+
+#[test]
 fn the_same_app_gives_the_same_fly_toml() {
     assert_eq!(
         fly::fly_toml(&notes()),
@@ -166,6 +311,7 @@ fn ecs_gets_the_smallest_size_that_has_the_memory() {
         (1, 256, 512),
         (513, 256, 1024),
         (1025, 256, 2048),
+        (2048, 256, 2048),
         (2049, 512, 3072),
         (4097, 1024, 5120),
         (8193, 2048, 9216),
@@ -265,7 +411,7 @@ fn a_google_setup_keeps_the_database_and_the_bucket_private() {
 #[test]
 fn a_google_setup_keeps_its_data_when_it_is_taken_down() {
     let tf = google_setup::main_tf(&notes()).unwrap();
-    for line in ["  deletion_protection = true\n", "deletion_protection_enabled = true", "force_destroy               = false", "deletion_policy = \"ABANDON\""] {
+    for line in ["  deletion_protection = true\n", "deletion_protection_enabled = true", "force_destroy               = false", "deletion_policy = \"ABANDON\"", "enabled                        = true", "point_in_time_recovery_enabled = true"] {
         assert!(tf.contains(line), "missing {line}");
     }
 }
@@ -299,6 +445,44 @@ fn a_google_setup_runs_the_app_as_it_was_described() {
         assert!(tf.contains(line), "missing {line}");
     }
     assert_eq!(tf.matches("path = \"/ready\"\n").count(), 2);
+}
+
+/// The server's account gets the database and the bucket, and no role on the
+/// whole project that lets it change anything. Only the site itself is open to everybody.
+#[test]
+fn a_google_setup_gives_the_server_no_more_than_it_needs() {
+    let tf = google_setup::main_tf(&notes()).unwrap();
+    let after = |start: &str| {
+        let block = tf.split_once(start).unwrap_or_else(|| panic!("no {start}")).1;
+        block.split_once("\n}\n").unwrap().0
+    };
+    let roles: Vec<&str> = tf.lines().filter_map(|line| line.trim().strip_prefix("role ")).map(|line| line.trim_start_matches([' ', '='])).collect();
+    assert_eq!(roles, ["\"roles/cloudsql.instanceUser\"", "\"roles/storage.objectUser\"", "\"roles/run.invoker\""]);
+    assert_eq!(tf.matches("allUsers").count(), 1);
+    assert!(after("\"google_cloud_run_v2_service_iam_member\" \"public\"").contains("member   = \"allUsers\""));
+    assert!(after("\"google_cloud_run_v2_service\" \"server\"").contains("service_account = google_service_account.server.email\n"));
+    assert!(after("\"google_storage_bucket_iam_member\" \"server\"").contains("member = google_service_account.server.member"));
+    assert!(after("\"google_project_iam_member\" \"database\"").contains("member  = google_service_account.server.member"));
+}
+
+/// Without these the server can't sign in to its database or reach it.
+#[test]
+fn a_google_setup_connects_the_server_and_its_database() {
+    let tf = google_setup::main_tf(&notes()).unwrap();
+    for line in [
+        "name  = \"cloudsql.iam_authentication\"\n      value = \"on\"\n",
+        "private_network = google_compute_network.main.id\n",
+        "egress = \"PRIVATE_RANGES_ONLY\"\n",
+        "subnetwork = google_compute_subnetwork.server.id\n",
+        "purpose       = \"VPC_PEERING\"\n",
+        "name  = \"DATABASE_HOST\"\n        value = google_sql_database_instance.main.private_ip_address\n",
+        "name  = \"DATABASE_NAME\"\n        value = google_sql_database.main.name\n",
+        "name  = \"DATABASE_USER\"\n        value = google_sql_user.server.name\n",
+        "name  = \"DATABASE_ROOTS\"\n        value = join(\"\\n\", data.google_sql_ca_certs.main.certs[*].cert)\n",
+        "name  = \"BUCKET\"\n        value = google_storage_bucket.files.name\n",
+    ] {
+        assert!(tf.contains(line), "missing {line}");
+    }
 }
 
 /// An image may hold an `@`, so it can look like a mark of the template.
