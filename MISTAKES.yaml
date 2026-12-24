@@ -265,6 +265,8 @@ enforcement:
   - test:.github/scripts/test_ci_slots.py::test_a_pull_request_with_conflicts_takes_no_slot
   refused-step-left-the-run-green:
   - test:.github/scripts/test_automerge_bot.py::test_a_refused_checklist_fails_the_run_after_the_merging
+  required-check-on-a-scarce-machine:
+  - test:.github/scripts/test_ci_queue.py::test_no_merge_waits_for_a_mac
   required-job-fetches-once:
   - test:.github/scripts/test_ci_queue.py::test_the_required_checks_try_a_download_again
   run-status-queued-read-as-not-started:
@@ -637,6 +639,10 @@ lessons:
     cause: GitHub refused the merge bot's checklist pull request (HTTP 403, a repository setting) and the bot only logged it so that merging went on; the run stayed green and nobody heard of it
     prevention: A step that may fail without stopping the rest still ends the run red once the rest is done
     guards: [test_automerge_bot.py and its planted bug in ci_controls.py]
+  required-check-on-a-scarce-machine:
+    cause: A required check ran on a free GitHub-hosted Mac, and GitHub had none for hours at a time; of 148 runs that asked for one 125 got none, no run ever failed on the Mac alone, and nothing merged meanwhile (22 to 24 Dec 2026)
+    prevention: A required check runs only on machines that are always there; a check that needs a scarce machine runs on a timer and before a release
+    guards: [.github/scripts/test_ci_queue.py test_no_merge_waits_for_a_mac and its planted bugs in ci_controls.py, .github/workflows/macos-build.yml]
   required-job-fetches-once:
     cause: The required repo checks download a tool and fetch the original repository with one try each, so one failed download turns every open pull request red
     prevention: A download in a required job is tried again, with a wait between the tries

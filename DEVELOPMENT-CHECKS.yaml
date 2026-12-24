@@ -6,6 +6,7 @@ run_all: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
 stack: stack/test.sh (crates), python3 stack/controls.py (negative controls, listed in each crate's controls.py)
 controls: python3 -B .github/scripts/ci_controls.py plants a bug per rule and needs its one test to fail.
 scripts:
+  antt_std_check.py: Checks AnTT's standard library twice with a built antt; the second run must load every module from the cache.
   automerge_bot.py: The merge bot; approves first-time CI runs and merges what the gate passes.
   automerge_gate.py: Decides whether a pull request may merge with no maintainer.
   bootstrap_half.py: Runs half of rattle/bootstrap.sh for the weekly build from source, or all of it with the last compiler, and says at which stage it stopped.

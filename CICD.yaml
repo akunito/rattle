@@ -54,6 +54,9 @@ enforcement:
   - test:.github/scripts/test_ci_slots.py::test_a_long_job_starts_only_after_the_tests_passed
   - test:.github/scripts/test_ci_slots.py::test_a_long_job_cannot_hide_in_the_tests
   - workflow:.github/workflows/landing.yml::devloop --landing (Linux x86-64)
+  no-merge-waits-for-a-mac:
+  - test:.github/scripts/test_ci_queue.py::test_no_merge_waits_for_a_mac
+  - workflow:.github/workflows/macos-build.yml::release build (macOS arm64)
   main-is-red-only-on-a-real-failure:
   - gate:.github/scripts/automerge_gate.py
   - test:.github/scripts/test_automerge_gate.py::test_a_job_that_got_no_machine_says_nothing
@@ -78,6 +81,7 @@ body:
   a-cached-compiler-is-named-by-its-sources: The cache of main holds compilers that runs of bootstrap.yml built, each under the key that compiler_key.py makes of its sources; a workflow only restores one, and says so when it was built from other sources.
   one-pusher-holds-a-bounded-share-of-ci: One pusher runs at most author_runs pull request test runs at once, the owner's account included, and maintainers never take the last contributor slot.
   long-jobs-start-after-the-tests-pass: A long job on a pull request is started by the sweep, only after that commit's tests passed; antt code still never merges without it.
+  no-merge-waits-for-a-mac: No required check runs on a Mac; the Mac build runs the same checks as the Linux one four times a day, and a release workflow calls it first.
   main-is-red-only-on-a-real-failure: Main is red when a job failed or ran out of time, never because a machine did not come or a run was cancelled.
   limits-are-twice-the-slowest-run: A required job's time limit is at least twice its slowest run; the daily report opens an issue for one that is not.
   stalled-merging-raises-an-alarm: Green pull requests waiting stall_hours with no merge open one issue, which closes at the next merge.

@@ -402,9 +402,21 @@ CONTROLS = [
                      "test_it_waits_for_the_owner_or_a_core_maintainer",
                      "test_the_line_is_asked_for_first_and_trusted_base_asks_for_nothing_else")),
     # A long job starts though a quick check already failed.
-    (ANTT, "needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success')",
-     "needs.changes.outputs.mac == 'true'",
+    (ANTT, "needs.changes.outputs.antt == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success')",
+     "needs.changes.outputs.antt == 'true'",
      "test_pr_box", "test_the_long_jobs_of_a_pull_request_wait_for_the_quick_checks"),
+    # Every merge waits for a Mac again.
+    (ANTT, "    name: release build (Linux x86-64)\n    needs: [changes, repo]\n", "    name: release build (Linux x86-64)\n    runs-on: macos-latest\n    needs: [changes, repo]\n",
+     "test_ci_queue", "test_no_merge_waits_for_a_mac"),
+    # The Mac build checks less than the Linux one.
+    ("workflows/macos-build.yml", "        run: python3 -B ../.github/scripts/first_proof.py target/release/antt\n", "        run: true\n",
+     "test_ci_queue", "test_no_merge_waits_for_a_mac"),
+    # A std cache that checks some modules again passes.
+    ("scripts/antt_std_check.py", "if m is None or m[1] != m[2]:", "if m is None:",
+     "test_antt_std_check", "test_a_module_checked_again_is_told"),
+    # The first run is judged, not the second.
+    ("scripts/antt_std_check.py", "        said = run.stdout\n", "        said = said or run.stdout\n",
+     "test_antt_std_check", "test_the_second_run_is_the_one_that_must_use_the_cache"),
     # The agent that sends a pull request need not declare that the checks passed.
     ("scripts/pr_box.py", "if NO_LLM.search(text) and not LLM.search(text):", "if True:",
      "test_pr_box", ("test_the_agent_declares_it_too", "test_an_agent_that_does_not_say_green_or_who_it_is_is_sent_back",
