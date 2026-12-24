@@ -1,4 +1,4 @@
-# CI for AnTT on free GitHub-hosted runners (public repo: no cost).
+# CI for AnTT, stack/ and the repository's own checks, on free GitHub-hosted runners (public repo: no cost).
 # The full Rattle bootstrap needs 32 GiB and 4-6 hours on 12 cores, which a free runner cannot give, so it is not here.
 name: antt
 
@@ -38,7 +38,6 @@ jobs:
       pull-requests: read   # the description, for pr_box.py
     outputs:
       antt: ${{ steps.diff.outputs.antt }}
-      mac: ${{ steps.diff.outputs.mac }}
       stack: ${{ steps.diff.outputs.stack }}
       # Which crates' negative controls run, on how many parts, and which browser tests (stack_scope.py).
       stack_crates: ${{ steps.diff.outputs.stack_crates }}
@@ -92,7 +91,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           everything() {
-            { echo antt=true; echo mac=true; echo stack=true; } >> "$GITHUB_OUTPUT"
+            { echo antt=true; echo stack=true; } >> "$GITHUB_OUTPUT"
             python3 -B .github/scripts/stack_scope.py --all < /dev/null >> "$GITHUB_OUTPUT"
             exit 0
           }
@@ -121,14 +120,8 @@ jobs:
             tree=$(git merge-tree --write-tree --no-messages "$BASE" "$HEAD") || everything
             files=$(git diff --name-only --no-renames "$BASE" "$tree")
           fi
-          # GitHub is short of Macs for hours at a time, so one is asked for only
-          # when antt/ changed, or what the Mac job does (not when it starts).
-          mac_job() { git show "$1:.github/workflows/antt.yml" | sed -n '/^  macos:$/,/^  [a-z-]*:$/p' | grep -vE '^    (if|needs):'; }
-          mac=$(touches '^antt/')
-          [ "$(mac_job "$BASE")" = "$(mac_job "$tree")" ] || mac=true
-          echo "mac=$mac" >> "$GITHUB_OUTPUT"
           {
-            echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$)')"
+            echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$|\.github/scripts/(antt_std_check|first_proof)\.py$)')"
             echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_(scope|browser)\.py$)')"
           } >> "$GITHUB_OUTPUT"
           # main runs every control; a pull request only those its change can break.
@@ -138,12 +131,15 @@ jobs:
   # The landing gate (devloop --landing, over an hour) is landing.yml: here
   # it kept main's one run, and the bot's verdict on main, open for hours.
 
-  macos:
-    name: release build (macOS arm64)
+  # The macOS build is macos-build.yml, on a timer: here every merge waited
+  # for a Mac that GitHub often did not have.
+
+  antt:
+    name: release build (Linux x86-64)
     needs: [changes, repo]
-    if: ${{ !cancelled() && needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
-    runs-on: macos-latest
-    timeout-minutes: 120
+    if: ${{ !cancelled() && needs.changes.outputs.antt == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: antt
@@ -156,22 +152,10 @@ jobs:
           workspaces: antt
       - name: Build
         run: cargo build --release -p antt -p antt-core
-      - name: Check the standard library
-        run: ./target/release/antt check lib
-      - name: Check it again from the cache
-        run: |
-          ./target/release/antt check lib > out.txt 2>&1
-          cat out.txt
-          if grep -q 'cannot tell which build it is' out.txt; then exit 1; fi
-          # A working cache is shown, not assumed: every module of std must
-          # say it was loaded from the cache on this second run.
-          python3 - out.txt <<'PY'
-          import re, sys
-          m = re.search(r"library `std`: (\d+) module\(s\) \((\d+) unchanged, loaded from the cache", open(sys.argv[1]).read())
-          sys.exit(0 if m and m[1] == m[2] else "the second check did not load every module of std from the cache")
-          PY
+      - name: Check the standard library, then again from the cache
+        run: python3 -B ../.github/scripts/antt_std_check.py target/release/antt
       - name: The first-proof tutorial shows what antt really prints
-        run: python3 ../.github/scripts/first_proof.py target/release/antt
+        run: python3 -B ../.github/scripts/first_proof.py target/release/antt
 
   stack:
     name: stack library tests (part ${{ matrix.part }})
@@ -301,6 +285,8 @@ jobs:
         run: python3 -B .github/scripts/ci_slots.py check
       - name: The project YAML templates, their samples and antt's copy agree
         run: python3 -B .github/scripts/project_yaml.py --check
+      - name: Each root YAML document is readable and in its shape, and every folder has an audit lane
+        run: python3 -B .github/scripts/root_yaml.py
       - name: The page loads each stylesheet and script by its content hash
         run: python3 -B .github/scripts/site_assets.py --check
       - name: The page's FAQ markup matches its visible questions
@@ -363,7 +349,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, macos, stack, stack-rattle, repo]
+    needs: [changes, antt, stack, stack-rattle, repo]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -99,8 +99,9 @@ are there: without `--bin` or `--lib` it goes by `src/` (a lone `lib.rt` or `lib
 library, a lone `main.*` or neither file a program, both is refused). A package name is lowercase letters and digits, starting with a letter (`--name` gives one
 when the folder's name is not).
 
-**Which compiler.** In this order: `--compiler PATH` (the folder, or its `rattle`), `$RATTLE_COMPILER`
-(the same variable that `test --doc` and `bench` read), the `rattle` on `PATH` (with `std/` beside it,
+**Which compiler.** Every command that builds something without Bazel looks for it in one way (`build`, `run`,
+`check`, `test`, `coverage`, `bench` and `fuzz`). In this order: `--compiler PATH` (the folder, or its `rattle`), `$RATTLE_COMPILER`,
+a [toolchain](#toolchains) that you chose, the `rattle` on `PATH` (with `std/` beside it,
 also through a link), then an unpacked package called `rattle-x86_64-linux` or `rattle-x86_64-windows`
 beside this script, in `~/.rattle`, in `~/Downloads` or in `~`. A zip that was unpacked twice
 (`rattle-x86_64-windows\rattle-x86_64-windows`) is found too. `$RATTLE_STD` names another `std/`.
@@ -909,8 +910,7 @@ pass (`--no-run` and `--target` skip them). The package is the nearest folder at
 
 Each example is built as a program of its own that depends on the library (and on the
 library's other crates of the package), with `rattle build --unproved`, and run. The compiler
-is a folder with `rattle` and `std/`, as `stack/rattle.sh` takes it, named by `--compiler` or
-`$RATTLE_COMPILER`. Examples and no compiler is a refusal (exit 1), not a pass. **Nothing is
+is [the one that `build` takes](#start-a-program). Examples and no compiler is a refusal (exit 1), not a pass. **Nothing is
 proved here**: an example checks what the library does, and the proofs stay with `rattle_test`
 and Bazel.
 
@@ -957,8 +957,8 @@ As `cargo bench` does, `bench` builds the programs in the `benches/` folder of t
 you are in (`benches/NAME.rt`, or `benches/NAME/main.rt`; `.rs` too) and reports how long each
 takes. A benchmark is a whole program with a `fn main`, and it names the package's libraries by
 their crate names (`tiny::add`), as the doc tests do. It is built with the same command as a doc
-test, `rattle build --unproved`, against every library crate of the package; the compiler is a
-folder with `rattle` and `std/`, named by `--compiler` or `$RATTLE_COMPILER`. Benchmarks and no
+test, `rattle build --unproved`, against every library crate of the package; the compiler is
+[the one that `build` takes](#start-a-program). Benchmarks and no
 compiler is a refusal (exit 1), also with `--no-run`. The compiler has one build mode and no
 optimization switch, so there is no `--release` to choose. Nothing is proved here.
 
@@ -968,6 +968,7 @@ $ cargo rattle bench
 Benchmarking sum: Warming up for 1.0000 s
 Benchmarking sum: Collecting 20 samples (one run of the program each)
 sum                     time:   [12.318 ms 12.502 ms 12.711 ms]
+                        noise:  3.18% (this run and the last: 3.18%; at least 2%)
                         change: [-1.2213% +0.4120% +2.1402%] (p = 0.71 > 0.05)
                         No change in performance detected.
 Found 1 outlier among 20 measurements (5.00%)
@@ -998,12 +999,23 @@ differences named here:
 - **Change.** Each run saves its samples in `target/rattle-bench/NAME.json` (a list of nanosecond
   times, format 1) of the package, and the next run compares with them: the relative change of the
   mean with its 95% bootstrap interval, and a p-value from a bootstrapped t-test on the two
-  sets. `p < 0.05` and both ends of the interval beyond 2% (criterion's guide) is "Performance
+  sets. `p < 0.05` and both ends of the interval beyond the noise is "Performance
   has improved." or "has regressed."; `p < 0.05` and less is "Change within noise threshold.";
   otherwise "No change in performance detected." Samples that are in the file and cannot be read
   are said so on standard error, and replaced. The saved file is from this machine: compare
   runs of one machine only. `--save-baseline` and `--baseline` are not there; the last run is
   the only baseline.
+- **Noise.** Criterion takes a fixed 2% as noise. A machine that also does other work has more, and
+  then the same program is said to have regressed. So `bench` measures the noise, prints it, and
+  claims a change only beyond it. The number is the largest of three: 2%; how far apart the
+  means of two runs can be by chance (95 times in 100), from the means of five parts of each run
+  in time order, which shows a machine that gets slower or faster for a while; and what two runs of
+  one program really differed by, the last five times. The saved file holds the SHA-256 of the
+  program for that: if the program is byte for byte the one of the last run, the difference is
+  reported as noise and never as a change. To learn the noise of your machine, run
+  `cargo rattle bench` two or three times before you change the code. What the number cannot show:
+  that the machine was different for the whole of a run (another power mode, another load) and had
+  not been so before.
 - **Selecting.** FILTER keeps the benchmarks whose name has that text; `--bench NAME` (repeatable,
   `*` and `?` match) names targets, and a name that matches none is refused. `--no-run` builds and
   prints where each program is (`target/rattle-bench/NAME.bin`). The benchmarks run one after the
@@ -1021,29 +1033,36 @@ benchmarks of a package that is not a folder with a `Rattle.json`.
 ## Coverage
 
 ```console
-$ cargo rattle coverage [--bin NAME] [--lcov FILE] [build options] [-- ARGS]
+$ cargo rattle coverage [--bin NAME] [--counts] [--lcov FILE] [build options] [-- ARGS]
 File            Lines  Missed      Run  Missed lines
 src/main.rt        10       3    70.0%  16, 20-23
 src/shapes.rt       3       2    33.3%  12-13
 Total              13       5    61.5%
-$ cargo rattle coverage --test [--bin NAME] [--lcov FILE] [build options] [-- WORDS]
+$ cargo rattle coverage --test [--bin NAME] [--counts] [--lcov FILE] [build options] [-- WORDS]
 ```
 
 This builds a program, runs it with ARGS, and prints which lines ran. The exit status is the program's
-own. With `--test` it runs the package's tests in place of a program: see below. `--lcov FILE` also writes
-the report in lcov's format, which `genhtml` and most editors read. In a workspace it takes one member's
+own. With `--test` it runs the package's tests in place of a program: see below. `--counts` also prints
+the source with how often each line ran, and `--lcov FILE` writes the lines and their counts in lcov's format, which
+`genhtml` and most editors read. In a workspace it takes one member's
 program, picked as `run` picks it, or with `--test` the tests of one member (`-p NAME`); the other members
 count as other packages. An example or a program of `tests/` cannot be chosen.
 
 The compiler has no coverage counters. The tool copies the package's own crates into
 `target/coverage/marked`, puts a call before each statement and match arm of the copy, on the same line,
 and builds that. Your source is not touched. The copy is built without proofs, and nothing about it is proved. Each
-mark is written to a file when it first runs, so a panic or `std::process::exit` loses nothing.
+mark is written to a file when it first runs, so a panic or `std::process::exit` does not lose that a line ran.
+
+**How often a line ran.** The number is that of its statement that ran most: for `for x in list { f(x) }` on one
+line, how often `f` was called. It is 0 if one of its statements did not run. The runs of all threads, and with
+`--test` of all tests, are added up. The numbers are exact when `main` returns. A process that ends in
+another way (`std::process::exit`, a panic, a signal) leaves out what it had not written yet: a count up to 32 is
+still exact, and a higher one can be up to a 16th too low. A note says so.
 
 **What a line is.** A line counts if a statement starts on it, the value at the end of a block, or the
 value of a match arm or a closure without braces. It ran if all of those on it were reached, so
 `list.map(|x| x + 1)` on one line shows as missed when the closure is never called. A statement over
-several lines counts once, at its first line. The report says whether a line ran, not how often (lcov's counts are 1 or 0).
+several lines counts once, at its first line.
 
 **Tests.** `--test` runs the `#[test]` functions in the package's crates, or only in the program that
 `--bin` names, and then prints the same report. WORDS choose the tests that have one of them in their
@@ -1071,7 +1090,7 @@ folder. Limits:
 
 A marked program is slower and larger, and a panic message names the copy's path and a later column. An
 `include_str!` or a `#[path]` of a file outside `src/` (for `src/bin/NAME.rt`, outside `src/bin/`) does not
-find it from the copy. There is no coverage of doc tests, benchmarks or fuzz targets yet.
+find it from the copy. There is no report for doc tests, benchmarks or fuzz targets yet; `fuzz run` uses the marks to choose inputs.
 
 ## Installing a program
 
@@ -1164,8 +1183,8 @@ sha256 = "988fe8..."                    # optional
   `rattle-toolchain.toml`, then the default. `show` says which one it was, and `which` prints
   the path of its `rattle`. A pinned toolchain that is missing is an error, never the default.
 - **What uses it.** The commands that run a compiler: `build`, `run`, `check`, `test --doc`,
-  `bench`, `coverage` and `fuzz`. With nothing chosen, `build`, `run`, `check` and
-  `coverage` look on `PATH` and in the folders of a downloaded package, as before. A Bazel build does not use it: it uses the
+  `bench`, `coverage` and `fuzz`. With nothing chosen, they
+  look on `PATH` and in the folders of a downloaded package. A Bazel build does not use it: it uses the
   compiler that its module names.
 - **`install` with no name** installs what the file pins. It is the only command that downloads,
   so entering a folder with a pin fetches nothing. With a `sha256` in the file, a toolchain of
@@ -1185,7 +1204,7 @@ sha256 = "988fe8..."                    # optional
 
 ```console
 $ cargo rattle fuzz list
-$ cargo rattle fuzz run TARGET [PATH...] [--runs N] [--max-total-time SECONDS] [--max-len N] [--seed N] [--timeout SECONDS] [--compiler DIR]
+$ cargo rattle fuzz run TARGET [PATH...] [--runs N] [--max-total-time SECONDS] [--max-len N] [--seed N] [--timeout SECONDS] [--no-coverage] [--compiler DIR]
 $ cargo rattle fuzz tmin TARGET FILE [--runs N] [--timeout SECONDS] [--compiler DIR]
 ```
 
@@ -1194,8 +1213,7 @@ As `cargo fuzz` does ([the book](https://rust-fuzz.github.io/book/cargo-fuzz.htm
 `fn main` that reads one input from the file named by its first argument, and that panics, or
 otherwise crashes, when the input shows a bug. It names the package's libraries by their crate names,
 and it is built once, with the command of the doc tests (`rattle build --unproved`, against every
-library crate of the package; the compiler is a folder with `rattle` and `std/`, named by
-`--compiler` or `$RATTLE_COMPILER`). No compiler is a refusal (exit 1). `list` needs none.
+library crate of the package; the compiler is [the one that `build` takes](#start-a-program)). No compiler is a refusal (exit 1). `list` needs none.
 
 ```rust
 // fuzz/fuzz_targets/parse.rt
@@ -1210,7 +1228,8 @@ fn main() {
 then runs inputs that it makes from them: it flips a bit, changes, inserts or deletes bytes, copies a
 piece of the input to another place in it, splices the start of one input and the end of another,
 or writes an interesting number (0, 1, 255, 65535, 2^31 - 1, ... as 1, 2, 4 or 8 bytes, in either
-byte order). Each run is one process, with the input in a file and no standard input. It goes on until
+byte order). An input that runs a statement that no input ran before joins `fuzz/corpus/NAME`, and is
+changed further in its turn. Each run is one process, with the input in a file and no standard input. It goes on until
 `--runs` runs or `--max-total-time` seconds are over, or for ever, as `cargo fuzz` does, until a crash.
 A PATH that is a file is run alone, as `cargo fuzz run TARGET FILE` does, to replay a crash; a PATH
 that is a folder adds seed inputs.
@@ -1221,7 +1240,7 @@ or a run over `--timeout` seconds (default 10: a hang). The input is written to
 `fuzz/artifacts/NAME/crash-SHA1` (`timeout-SHA1` for a hang), the program's last standard error is
 shown, and the command prints how to replay and shrink it. The exit status is 101, as for the other
 commands of this tool that fail a run. (`cargo fuzz` fails with status 1; the program
-under test can also be run by hand: `target/rattle-fuzz/NAME/target.bin FILE`.) A program that
+under test can also be run by hand: `target/rattle-fuzz/NAME/target.bin FILE`, once a replay has built it.) A program that
 ends with some other status, such as 1 to refuse an input, did not crash.
 
 `tmin` runs the crashing file once to see how it crashes (a panic, a hang, or a given signal), then
@@ -1232,22 +1251,26 @@ It refuses an input that does not crash.
 
 **What is different from `cargo fuzz`:**
 
-- **Black box.** The compiler has no coverage counters (checklist row `tool-coverage`), so nothing
-  sees what code an input reached, and no input is kept for reaching new code. An input joins
-  `fuzz/corpus/NAME` only when how the program ended (its status) together with the hash of its
-  standard output has not been seen in the run, and not after 2000 inputs. A target that prints
-  nothing keeps nearly nothing; one that prints something that depends on the input keeps the
-  inputs that print something new. This is a much weaker guide than libFuzzer's, so expect to find
-  shallow bugs (an input that is near a seed, or a number at a border), not a bug behind a four-byte
-  checksum. A target can help by printing a short summary of what it did with the input.
+- **Coverage by statements.** The compiler has no coverage counters, so `run` builds the target
+  and the package's own crates from a copy in `target/rattle-fuzz/NAME/marked`, with the marks of
+  [`cargo rattle coverage`](#coverage) before each statement and match arm. An input is kept when it
+  runs a new one, or ends the program with a new status, and not after 2000 inputs. `cov` in the
+  output is the number of marks that ran so far. That is a weaker guide than libFuzzer's: it does
+  not see how often a statement ran, both sides of `a && b`, or code of the standard library, and
+  it does not learn from comparisons. So a bug behind five conditions on one byte each is found, and
+  one behind a comparison of four bytes at once (a magic number, a checksum) is not: give a seed input
+  that has it. The marks do not move a line, but the columns in a panic message are the copy's.
+  A replay and `tmin` use the program without marks.
+- **Without marks** (`--no-coverage`, or a copy that does not build, which is said on standard
+  error) an input is kept when how the program ended (its status) together with the hash of its
+  standard output is new. Then a target can help by printing a short summary of what it did.
 - **One process for each input** (the cost of starting a process), where libFuzzer runs
   the target in a loop in one process. It is slow, and a crash is cleanly isolated.
 - **`--seed N` makes a run repeatable** (the same inputs in the same order, for a target that gives
   the same answers). Without it, the seed comes from the clock and is printed.
 - Options use `cargo fuzz`'s spelling where one exists, without libFuzzer's `-max_len=N` form after
   `--`: `--runs`, `--max-total-time`, `--max-len` (default 4096), `--seed`, `--timeout`.
-- Not there: `init`, `add` (write `fuzz/fuzz_targets/NAME.rt` yourself), `cmin` (a corpus cannot be
-  cut down to what covers the same code with no coverage), `coverage`, `fmt`, `--jobs`, sanitizers,
+- Not there: `init`, `add` (write `fuzz/fuzz_targets/NAME.rt` yourself), `cmin`, `coverage`, `fmt`, `--jobs`, sanitizers,
   dictionaries, `-fork`, and structured inputs (`Arbitrary`): the input is bytes.
 - Nothing is proved. The target is built with `--unproved` and runs as an ordinary program with the
   rights of the user. `pack` leaves out `target/` but not `fuzz/`: delete `fuzz/artifacts` and
@@ -1280,12 +1303,15 @@ right program for each name, and passing, failing and unbuildable tests, with an
 nested modules), `?`, each attribute and the refusals, against a stand-in compiler (a shell script); with
 `RATTLE_COMPILER` set to a compiler package it also builds and runs real examples.
 `tests/real_compiler.py COMPILER OUT` makes such a package from a `rattle` and this checkout's library, and runs the
-tests that need one, except those with the C library: none may be skipped. `.github/workflows/rattle-programs.yml`
+tests that need one: none may be skipped. `.github/workflows/rattle-programs.yml`
 does that each week, with the compiler of that week's commit.
 
 `tests/test_bench.py` covers `bench`: finding the targets, the statistics (interval, outliers, change,
 the words of the verdict), the saved samples, and the running against a stand-in compiler; with
 `RATTLE_COMPILER` set it also builds and times a real program.
+
+`tests/test_one_compiler.py` covers that `build`, `check`, `test --doc`, `bench` and `fuzz` take one and the same
+compiler, wherever it is found, and the refusals when there is none.
 
 `tests/test_install.py` covers `install`, `install --list` and `uninstall`: the choice of the
 program, the refusals that come before a build, `--force`, the record and its refusals, the
@@ -1297,11 +1323,12 @@ the order of the choice, the pin and its sha256, and links. Its compilers are st
 
 `tests/test_coverage.py` covers `coverage`: where the marks go, the report, and the command with the
 stand-in compiler, for a program and for tests. With `RATTLE_COMPILER` set to a compiler package that builds for
-this machine, it also builds and runs marked programs and the marked tests of three crates.
+this machine, it also builds and runs marked programs, checks how often their lines ran, and runs the marked tests of three crates.
 
 `tests/test_fuzz.py` covers `fuzz`: each mutator, the shrinking and the loop as pure functions with fixed seeds, the
-running against a stand-in compiler (a crash, a signal, a hang, `--seed`, the corpus, `tmin`, each refusal); with
-`RATTLE_COMPILER` set it also finds and shrinks a real panic.
+running against a stand-in compiler (a crash, a signal, a hang, `--seed`, the corpus, `tmin`, the marked
+copy, each refusal); with `RATTLE_COMPILER` set it also finds and shrinks a real panic, and finds one that only
+coverage leads to.
 `tests/test_workspace.py` covers workspaces: the finding of members (paths, globs, `exclude`,
 `default-members`), each refusal, the lock at the root and `--locked` for it, `-p`,
 `--workspace` and `--exclude` for `tree` and `test`, `metadata`, `vendor` and `update`.
