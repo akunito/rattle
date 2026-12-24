@@ -23,6 +23,8 @@ $ cargo rattle lock [FOLDER]     # write Rattle.lock.json; --locked checks that 
 $ cargo rattle vendor [PATH]     # copy every dependency's source into the repo, as cargo vendor does
 $ cargo rattle tree -p NAME      # in a workspace: one member (also --workspace, --exclude)
 $ cargo rattle bench [FILTER]    # time the programs in benches/, as cargo bench and criterion do
+$ cargo rattle coverage [-- ARGS] # run the program and show which of its lines ran
+$ cargo rattle coverage --test [-- WORDS] # the same for the #[test] functions
 $ cargo rattle fuzz list|run|tmin   # feed the programs in fuzz/fuzz_targets/ generated inputs, as cargo fuzz does
 $ cargo rattle publish [FOLDER] # check a package against the index's rules; print its entry
 $ cargo rattle yank NAME VERSION REASON   # the entry that yanks a version (or --undo)
@@ -900,7 +902,7 @@ $ cargo rattle test --no-doc
 ```
 
 As `cargo test` does with rustdoc, `test` also runs the code examples in the doc comments
-(`///` and `//!`) of the libraries of the package that you are in, after the test targets
+(`///` and `//!`, and `/** */` and `/*! */` that start their line) of the libraries of the package that you are in, after the test targets
 pass (`--no-run` and `--target` skip them). The package is the nearest folder at or above you with a
 `Rattle.json`; its libraries are the `crates` that have a `src/lib.rt` (or `lib.rs`).
 `--doc` runs only the examples and needs no Bazel.
@@ -920,13 +922,15 @@ Rustdoc's rules, as far as Rattle has them:
 - **`ignore`** (and `ignore-WORD`) is listed as ignored and never built. **`no_run`** builds the
   example and does not run it. **`compile_fail`** passes if the build fails. **`should_panic`**
   passes if the program panics (it is aborted by an illegal instruction: status 132, or the
-  signal 4). `test_harness` is listed as ignored. The `editionYYYY` words are accepted and mean
+  signal 4; on an arm64 Mac 133, or the signal 5). `test_harness` is listed as ignored. The `editionYYYY` words are accepted and mean
   nothing.
 - **Hidden lines.** A line that starts with `# ` (or is only `#`) is compiled and, in a
   rendering, hidden; `##` is a visible `#`. `#[attr]` and `#![attr]` lines are not hidden.
 - **`fn main`.** An example with no `fn main` is put into one, with its `#![...]` and
   `extern crate` lines above it. The example names the library by its crate name
   (`use tiny::add;`), and its dependencies in the manifest are in reach as well.
+- **`?`.** An example that ends with `(())`, as in `Ok::<(), String>(())` (often a hidden line),
+  may use `?`. It is then the body of a function that returns that `Result`, and an `Err` is a panic.
 - **Names.** `test src/lib.rt - inner::twice (line 14) ... ok`: the file from the package,
   the item's path (empty for the docs of the crate root), and the line of the opening fence.
   FILTER keeps the tests whose name has that text. The summary is
@@ -935,9 +939,8 @@ Rustdoc's rules, as far as Rattle has them:
 - **Which files.** The root and the files that it reaches through `mod name;`
   (`name.rt`, `name/mod.rt`, `.rs` too), not a module with a `#[path]`.
 
-Not supported: `/** */` doc comments, a `?` at the end of an example (the wrapper's `main`
-returns nothing), doc comments from macros, and an example that needs a crate from another
-package (it is refused, as Rattle has none yet). The scan reads lines, not Rattle: a `///` line
+Not supported: doc comments from macros or `#[doc = "..."]`, a `/** */` after code on its line, and
+an example that needs a crate from another package (it is refused). The scan reads lines, not Rattle: a `///` line
 inside a raw string, or braces in a raw string, can confuse the name of a test, never what runs.
 The examples are not run by Bazel, so they do not show in `bazel test //...`.
 
@@ -1014,6 +1017,61 @@ folder out of an archive, as `cargo package` does.
 Not there: `--save-baseline`, `--baseline`, throughput, plots, benchmarks that need a crate of
 another package (refused, as for the doc tests), `#[bench]` functions inside a library, and
 benchmarks of a package that is not a folder with a `Rattle.json`.
+
+## Coverage
+
+```console
+$ cargo rattle coverage [--bin NAME] [--lcov FILE] [build options] [-- ARGS]
+File            Lines  Missed      Run  Missed lines
+src/main.rt        10       3    70.0%  16, 20-23
+src/shapes.rt       3       2    33.3%  12-13
+Total              13       5    61.5%
+$ cargo rattle coverage --test [--bin NAME] [--lcov FILE] [build options] [-- WORDS]
+```
+
+This builds a program, runs it with ARGS, and prints which lines ran. The exit status is the program's
+own. With `--test` it runs the package's tests in place of a program: see below. `--lcov FILE` also writes
+the report in lcov's format, which `genhtml` and most editors read. In a workspace it takes one member's
+program, picked as `run` picks it, or with `--test` the tests of one member (`-p NAME`); the other members
+count as other packages. An example or a program of `tests/` cannot be chosen.
+
+The compiler has no coverage counters. The tool copies the package's own crates into
+`target/coverage/marked`, puts a call before each statement and match arm of the copy, on the same line,
+and builds that. Your source is not touched. The copy is built without proofs, and nothing about it is proved. Each
+mark is written to a file when it first runs, so a panic or `std::process::exit` loses nothing.
+
+**What a line is.** A line counts if a statement starts on it, the value at the end of a block, or the
+value of a match arm or a closure without braces. It ran if all of those on it were reached, so
+`list.map(|x| x + 1)` on one line shows as missed when the closure is never called. A statement over
+several lines counts once, at its first line. The report says whether a line ran, not how often (lcov's counts are 1 or 0).
+
+**Tests.** `--test` runs the `#[test]` functions in the package's crates, or only in the program that
+`--bin` names, and then prints the same report. WORDS choose the tests that have one of them in their
+name. As under Bazel, each test runs in a process of its own for at most 60 seconds, `should_panic` and
+`#[ignore]` count, and a test that ends the program early fails. What a test prints is shown when it
+fails. If one fails, the report still comes and the exit status is 101. The tests run in the package's
+folder. Limits:
+
+- the tests in the folder `tests/` and the examples in doc comments do not run.
+- a test in a crate that calls foreign code (C, libc included) does not build.
+- it is not available for Windows yet.
+- `should_panic` needs a compiler whose panics end a program with `SIGILL`, as on x86-64. With one that
+  raises `SIGTRAP` on ARM64, such a test counts as failed.
+- `should_panic(expected = "...")` finds the message of a `panic!` or `assert!` only in an unconfined crate,
+  since no other crate prints it.
+
+**What is not counted:**
+
+- `const fn` (their number is printed), `asm fn`, and what stands inside a macro call.
+- code under `#[test]` and `#[cfg(test)]`, which a program leaves out. Other `cfg` conditions are not
+  evaluated: a function that one leaves out shows as missed, and a statement that one leaves out shows
+  as run when the program gets there.
+- files that no `mod` of the crate reaches, and other packages.
+- a file that the tool cannot read as Rattle: it is built without marks, and a warning names it.
+
+A marked program is slower and larger, and a panic message names the copy's path and a later column. An
+`include_str!` or a `#[path]` of a file outside `src/` (for `src/bin/NAME.rt`, outside `src/bin/`) does not
+find it from the copy. There is no coverage of doc tests, benchmarks or fuzz targets yet.
 
 ## Installing a program
 
@@ -1106,8 +1164,8 @@ sha256 = "988fe8..."                    # optional
   `rattle-toolchain.toml`, then the default. `show` says which one it was, and `which` prints
   the path of its `rattle`. A pinned toolchain that is missing is an error, never the default.
 - **What uses it.** The commands that run a compiler: `build`, `run`, `check`, `test --doc`,
-  `bench` and `fuzz`. With nothing chosen, `build`, `run` and `check` look on `PATH` and in the
-  folders of a downloaded package, as before. A Bazel build does not use it: it uses the
+  `bench`, `coverage` and `fuzz`. With nothing chosen, `build`, `run`, `check` and
+  `coverage` look on `PATH` and in the folders of a downloaded package, as before. A Bazel build does not use it: it uses the
   compiler that its module names.
 - **`install` with no name** installs what the file pins. It is the only command that downloads,
   so entering a folder with a pin fetches nothing. With a `sha256` in the file, a toolchain of
@@ -1219,8 +1277,11 @@ real programs.
 right program for each name, and passing, failing and unbuildable tests, with and without a Bazel module; with
 `RATTLE_COMPILER` set it also builds and runs a real package.
 `tests/test_doc_tests.py` covers the doc tests: the fences, hidden lines, the wrapper, the names (also in
-nested modules), each attribute and the refusals, against a stand-in compiler (a shell script); with
+nested modules), `?`, each attribute and the refusals, against a stand-in compiler (a shell script); with
 `RATTLE_COMPILER` set to a compiler package it also builds and runs real examples.
+`tests/real_compiler.py COMPILER OUT` makes such a package from a `rattle` and this checkout's library, and runs the
+tests that need one, except those with the C library: none may be skipped. `.github/workflows/rattle-programs.yml`
+does that each week, with the compiler of that week's commit.
 
 `tests/test_bench.py` covers `bench`: finding the targets, the statistics (interval, outliers, change,
 the words of the verdict), the saved samples, and the running against a stand-in compiler; with
@@ -1233,6 +1294,10 @@ and blocks nothing else; the network is blocked.
 
 `tests/test_toolchain.py` covers `toolchain`: the archives that are refused and that nothing is left of them, `--force`,
 the order of the choice, the pin and its sha256, and links. Its compilers are stand-ins, and its downloads a fake.
+
+`tests/test_coverage.py` covers `coverage`: where the marks go, the report, and the command with the
+stand-in compiler, for a program and for tests. With `RATTLE_COMPILER` set to a compiler package that builds for
+this machine, it also builds and runs marked programs and the marked tests of three crates.
 
 `tests/test_fuzz.py` covers `fuzz`: each mutator, the shrinking and the loop as pure functions with fixed seeds, the
 running against a stand-in compiler (a crash, a signal, a hang, `--seed`, the corpus, `tmin`, each refusal); with
