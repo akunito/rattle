@@ -19,7 +19,8 @@ holds every number and lists every workflow with the way it takes machines.
            landing gate only for a pull request whose ci-ok passed, starts a
            run on main when its newest commit has no verdict, and cancels a
            pusher's runs beyond their share when a pull request took the
-           admit step out of its own copy of the workflow.
+           admit step out of its own copy of the workflow (one that holds a
+           machine only when a contributor waits for one).
   watch    the alarm: keeps one issue open while nothing has merged for
            stall_hours though pull requests have been green that long.
   report   who and what used the machines in the last day, as one issue, and
@@ -38,6 +39,7 @@ from __future__ import annotations
 
 import collections
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -176,8 +178,8 @@ def admit_main(env=os.environ, api=None) -> int:
 
 # ---------- pump: start the waiting runs in a fair order ----------
 
-def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[int]:
-    """Runs to cancel: a pusher's own-started runs beyond their share.
+def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[dict]:
+    """A pusher's own-started runs beyond their share; to_cancel says which of them end.
 
     The admit step keeps every pusher within author_runs, so this only finds
     runs of a pull request that changed its own copy of the workflow (or of a
@@ -192,8 +194,23 @@ def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[int]:
             continue
         seen[pusher(run)] += 1
         if seen[pusher(run)] > limits["author_runs"] and now - when(run["created_at"]) > grace:
-            out.append(run["id"])
+            out.append(run)
     return out
+
+
+def holds_a_machine(jobs: list[dict]) -> bool:
+    return any(j.get("status") == "in_progress" for j in jobs)
+
+
+def to_cancel(over: list[dict], jobs_of, contributor_waits) -> list[int]:
+    """Of the runs beyond a share, those to cancel now.
+
+    A run that holds a machine goes on while no contributor waits for one:
+    cancelling it helps nobody and throws away what it has done. One whose
+    jobs all wait still ends. contributor_waits(who): whether a person who is
+    not a maintainer, other than `who`, waits for a machine.
+    """
+    return [r["id"] for r in over if not holds_a_machine(jobs_of(r["id"])) or contributor_waits(pusher(r))]
 
 
 def why_stopped(jobs: list[dict]) -> str:
@@ -410,10 +427,7 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         if not dry_run:
             api(path, "-X", "POST", *fields, check=False)
 
-    for run_id in over_share(tests, now, limits):
-        log(f"pump: cancelling run {run_id}: its pusher is over their share of {limits['author_runs']}")
-        post(f"repos/{repo}/actions/runs/{run_id}/cancel")
-
+    @functools.cache
     def jobs_of(run_id):
         return (api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", check=False) or {}).get("jobs", [])
 
@@ -443,7 +457,29 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         why = why_stopped(jobs_of(run["id"]))
         return box_open(repo, number_of[run["id"]]) if why == "box" else why != "real"
 
-    starts = fair(cands, in_the_way(tests, jobs_of), core_shas, limits, may_start, limits["max_job_reads"], start)
+    # A run that only waits for a Mac let the next one in (admit), so it counts here no more than there.
+    going = in_the_way(tests, jobs_of)
+
+    @functools.cache
+    def contributor_waits(who):
+        if any(r.get("event") == "pull_request" and is_active(r) and r.get("status") != "in_progress"
+               and r.get("head_sha") not in core_shas and pusher(r) != who for r in going):
+            return True
+        line = [c for c in cands if not c["core"] and c["who"] != who]
+        return any(c["run"].get("conclusion") == "cancelled" or may_start(c["run"])
+                   for c in line[:limits["max_job_reads"]])
+
+    over = over_share(going, now, limits)
+    cancelled = to_cancel(over, jobs_of, contributor_waits)
+    for run in over:
+        name = f"run {run['id']}: its pusher is over their share of {limits['author_runs']}"
+        if run["id"] not in cancelled:
+            log(f"pump: leaving {name}, but it holds a machine and no contributor waits for one")
+            continue
+        log(f"pump: cancelling {name}")
+        post(f"repos/{repo}/actions/runs/{run['id']}/cancel")
+
+    starts = fair(cands, going, core_shas, limits, may_start, limits["max_job_reads"], start)
     log(f"pump: {sum(map(is_active, tests))} test run(s) going, {len(cands)} ended without a verdict or failed, "
         f"started {len(starts)}")
     for c in lanes(prs, tests, long_runs, len(cands) > len(starts), limits):

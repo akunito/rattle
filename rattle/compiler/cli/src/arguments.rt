@@ -22,7 +22,7 @@ lists their codes.
   target-list      each name that --target takes, with the default first
   compiler-path    the file that this compiler runs from
   cfg              each condition that holds in a crate's `.rs` files, as `cfg(..)` takes it; it
-                   reads --feature, --no-debug-assertions and --tests as a step does
+                   reads --target, --feature, --no-debug-assertions and --tests as a step does
 
 steps:
   build NAME=ROOT[,DEPENDENCY]...
@@ -225,6 +225,12 @@ pub enum Target {
     Arm64Linux,
     X86_64Linux,
     X86_64Windows,
+}
+
+impl Target {
+    pub(crate) fn is_windows(self) -> bool {
+        matches!(self, Target::X86_64Windows)
+    }
 }
 
 /// How much to optimize. Each names a preset of the backend's `Config`.
@@ -971,7 +977,7 @@ impl<'a> Arguments<'a> {
             "--seed" => self.seed = Some(parse_amount(value)?),
             "--target" => {
                 self.target = parse_target(value)?;
-                self.is_windows = matches!(self.target, Target::X86_64Windows);
+                self.is_windows = self.target.is_windows();
             }
             "--cpu" => self.cpu = Some(parse_cpu(value)?),
             "--dynamic-linker" => self.dynamic_linker = Some(value),
@@ -1210,7 +1216,7 @@ fn default_target(step: Step) -> Target {
 }
 
 /// `arm64-linux` is another name for `aarch64-linux`.
-fn parse_target(word: &str) -> Result<Target, String> {
+pub(crate) fn parse_target(word: &str) -> Result<Target, String> {
     for &(name, target) in TARGETS {
         if name == word {
             return Ok(target);

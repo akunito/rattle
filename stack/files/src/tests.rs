@@ -361,6 +361,7 @@ fn content_types_come_from_the_last_extension_with_an_honest_default() {
         ("a.b.css", "text/css; charset=utf-8"),
         ("app.js", "text/javascript; charset=utf-8"),
         ("data.json", "application/json"),
+        ("manifest.webmanifest", "application/manifest+json"),
         ("logo.svg", "image/svg+xml"),
         ("photo.JPG", "image/jpeg"),
         ("font.woff2", "font/woff2"),
