@@ -37,18 +37,20 @@ S = "scripts/ci_slots.py"
 CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
 CONTROLS = [
-    # A project that comes less far with the new compiler passes for the same.
+    # The result calls a project the same though it comes less far with the new compiler.
     ("scripts/outside_projects.py", 'return "better" if new["passed"] > last["passed"] else "worse"', 'return "better" if new["passed"] > last["passed"] else "same"',
-     "test_outside_projects", ("test_worse_holds_the_release", "test_somebody_who_looked_lets_this_compiler_go_on_and_no_other")),
-    # A release goes on when no outside project ran at all.
-    ("scripts/outside_projects.py", 'ran and not held', 'not held',
-     "test_outside_projects", "test_when_nothing_ran_the_release_waits"),
+     "test_outside_projects", "test_the_result_says_what_changed_and_where_each_stopped"),
+    # An outside project that must pass and fails lets the release go on.
+    ("scripts/outside_projects.py", 'return "passed" if passed else "held"', 'return "passed" if passed else "known"',
+     "test_outside_projects", ("test_a_project_that_must_pass_and_fails_is_red_whatever_the_last_compiler_did",
+                               "test_a_project_that_must_pass_and_has_no_result_is_red",
+                               "test_a_run_in_which_every_project_of_the_list_failed_is_red")),
     # A project that holds the module in its folder builds all of Rattle's own packages, which fails.
     ("scripts/outside_projects.py", '"//..." in step and not', '"//..." in step and False and not',
      "test_outside_projects", "test_a_project_that_holds_the_module_names_its_own_folders"),
-    # A look at one compiler lets every later one pass.
-    ("scripts/outside_projects.py", 'for line in data["looked_at"] if line["new"] == new}', 'for line in data["looked_at"]}',
-     "test_outside_projects", "test_somebody_who_looked_lets_this_compiler_go_on_and_no_other"),
+    # Every outside project is known to fail, so nothing holds a release.
+    ("scripts/outside_projects.py", "must = must or because is None", "must = True",
+     "test_outside_projects", "test_at_least_one_project_must_pass"),
     # A run that left no compiler, or whose compiler is gone, is picked, and nothing can be fetched from it.
     ("scripts/source_build.py", ' if not it["expired"]}', '}',
      "test_source_build.Held", "test_what_is_gone_or_of_another_commit_is_not_there"),

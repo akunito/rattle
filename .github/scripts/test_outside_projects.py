@@ -17,11 +17,11 @@ import outside_projects as op
 WORKFLOW = (op.LIST.parent / "workflows/outside-projects.yml").read_text(encoding="utf-8")
 OLD, NEW, THEIRS = "a" * 40, "b" * 40, "c" * 40
 PROJECT = {"name": "one", "repository": "https://github.com/some/one", "commit": THEIRS, "rattle": "../rattle/rattle",
-           "minutes": 10, "steps": [["build", "//:lib"], ["test", "//:tests"]]}
+           "minutes": 10, "steps": [["build", "//:lib"], ["test", "//:tests"]], "known_to_fail": None}
 
 
 def listed(**changes):
-    return {"projects": [{**copy.deepcopy(PROJECT), **changes}], "looked_at": []}
+    return {"projects": [{**copy.deepcopy(PROJECT), **changes}]}
 
 
 def result(side, passed, end, **changes):
@@ -91,10 +91,12 @@ class TheList(unittest.TestCase):
         limit = re.search(r"  project:\n(?:    .*\n)*?    timeout-minutes: (\d+)", WORKFLOW)
         self.assertGreaterEqual(int(limit.group(1)), op.MOST_MINUTES + 30)
 
-    def test_who_looked_says_at_what_and_why(self):
-        for line, says in (({"name": "one", "new": NEW, "because": " "}, "because"), ({"name": "two", "new": NEW, "because": "x"}, "not a project"),
-                           ({"name": "one", "new": "main", "because": "x"}, "full id")):
-            self.assertIn(says, "\n".join(op.problems({**listed(), "looked_at": [line]})))
+    def test_a_project_known_to_fail_says_why(self):
+        for because in ("", " ", False, "one | two", "one\ntwo"):
+            self.refused("the reason on one line", known_to_fail=because)
+
+    def test_at_least_one_project_must_pass(self):
+        self.refused("no project must pass", known_to_fail="its own proof is wrong")
 
 
 class TheCompilers(unittest.TestCase):
@@ -202,43 +204,55 @@ class OneProject(unittest.TestCase):
 
 
 class TheResult(unittest.TestCase):
-    def say(self, last, new, looked=()):
-        data = {**listed(), "looked_at": [{"name": "one", "new": commit, "because": "their proof was wrong"} for commit in looked]}
-        return op.say(data, [it for it in (last, new) if it], NEW)
+    def say(self, last, new, because=None):
+        return op.say(listed(known_to_fail=because), [it for it in (last, new) if it], NEW)
 
-    def test_worse_holds_the_release(self):
-        for last, new in (((2, "passed"), (1, "failed")), ((1, "failed"), (0, "failed")), ((2, "passed"), (1, "slow"))):
-            text, may_go_on = self.say(result("last", *last), result("new", *new))
-            self.assertIn("| one | worse |", text)
+    def test_a_project_that_must_pass_and_fails_is_red_whatever_the_last_compiler_did(self):
+        for last in ((2, "passed"), (1, "failed"), (0, "failed"), (0, "not run")):
+            for new in ((1, "failed"), (0, "failed"), (1, "slow")):
+                text, may_go_on = self.say(result("last", *last), result("new", *new))
+                self.assertIn("| one | **must pass, and did not** |", text)
+                self.assertIn("did not: one.", text)
+                self.assertFalse(may_go_on)
+
+    def test_a_project_that_must_pass_and_has_no_result_is_red(self):
+        for new in (None, result("new", 0, "not run", why="gone"), result("new", 2, "passed", commit="d" * 40),
+                    result("new", 2, "passed", compiler="d" * 40)):
+            text, may_go_on = self.say(result("last", 2, "passed"), new)
+            self.assertIn("| one | **must pass, and did not** | not run |", text)
             self.assertFalse(may_go_on)
 
-    def test_same_and_better_do_not(self):
-        for last, new, word in (((2, "passed"), (2, "passed"), "same"), ((1, "failed"), (1, "failed"), "same"), ((0, "failed"), (2, "passed"), "better")):
-            text, may_go_on = self.say(result("last", *last), result("new", *new))
-            self.assertIn(f"| one | {word} |", text)
+    def test_a_run_in_which_every_project_of_the_list_failed_is_red(self):
+        data = op.load()
+        results = [{"name": project["name"], "side": side, "commit": project["commit"], "compiler": NEW if side == "new" else OLD,
+                    "passed": 0, "end": "failed", "why": ""} for project in data["projects"] for side in op.SIDES]
+        self.assertFalse(op.say(data, results, NEW)[1])
+
+    def test_a_project_that_passes_lets_the_release_go_on(self):
+        for last in (result("last", 2, "passed"), result("last", 0, "failed"), None):
+            text, may_go_on = self.say(last, result("new", 2, "passed"))
+            self.assertIn("| one | passed |", text)
             self.assertTrue(may_go_on)
 
-    def test_a_project_that_fails_with_both_says_where(self):
+    def test_one_that_is_known_to_fail_is_only_reported_with_its_reason(self):
+        for new in (result("new", 1, "failed"), None):
+            text, may_go_on = self.say(result("last", 1, "failed"), new, because="its own proof is wrong")
+            self.assertIn("| one | known to fail: its own proof is wrong |", text)
+            self.assertNotIn("passes now", text)
+            self.assertTrue(may_go_on)
+
+    def test_the_result_says_when_one_that_is_known_to_fail_passes(self):
+        text, may_go_on = self.say(result("last", 1, "failed"), result("new", 2, "passed"), because="its own proof is wrong")
+        self.assertIn("| one | **passes now** | better |", text)
+        self.assertIn("passes now: one. Set `known_to_fail` to null", text)
+        self.assertTrue(may_go_on)
+
+    def test_the_result_says_what_changed_and_where_each_stopped(self):
+        for last, new, word in (((2, "passed"), (2, "passed"), "same"), ((1, "failed"), (1, "failed"), "same"), ((0, "failed"), (2, "passed"), "better"),
+                                ((2, "passed"), (1, "failed"), "worse"), ((2, "passed"), (1, "slow"), "worse"), ((0, "slow"), (0, "slow"), "not run")):
+            self.assertIn(f" | {word} | ", self.say(result("last", *last), result("new", *new))[0])
         text, _ = self.say(result("last", 1, "failed"), result("new", 1, "failed"))
         self.assertEqual(text.count("failed in `bazel test //:tests`"), 2)
-
-    def test_when_nothing_ran_the_release_waits(self):
-        for last, new in ((None, None), (result("last", 2, "passed"), None), (result("last", 0, "slow"), result("new", 0, "slow")),
-                          (result("last", 0, "not run", why="gone"), result("new", 2, "passed"))):
-            text, may_go_on = self.say(last, new)
-            self.assertIn("| one | not run |", text)
-            self.assertFalse(may_go_on)
-
-    def test_a_result_of_another_commit_does_not_count(self):
-        for changes in ({"commit": "d" * 40}, {"compiler": "d" * 40}):
-            self.assertIn("| one | not run |", self.say(result("last", 2, "passed"), result("new", 2, "passed", **changes))[0])
-
-    def test_somebody_who_looked_lets_this_compiler_go_on_and_no_other(self):
-        worse = result("last", 2, "passed"), result("new", 1, "failed")
-        text, may_go_on = self.say(*worse, looked=[NEW])
-        self.assertTrue(may_go_on)
-        self.assertIn("worse, looked at: their proof was wrong", text)
-        self.assertFalse(self.say(*worse, looked=[OLD])[1])
 
 
 class TheWorkflow(unittest.TestCase):

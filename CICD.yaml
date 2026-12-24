@@ -78,9 +78,9 @@ enforcement:
   - workflow:.github/workflows/ci-sweep.yml::Open an issue when green pull requests wait and nothing merges
   outside-projects-are-built-before-a-release:
   - gate:.github/scripts/outside_projects.py
-  - test:.github/scripts/test_outside_projects.py::test_worse_holds_the_release
+  - test:.github/scripts/test_outside_projects.py::test_a_project_that_must_pass_and_fails_is_red_whatever_the_last_compiler_did
   - test:.github/scripts/test_outside_projects.py::test_the_job_that_runs_their_code_has_no_right_and_no_secret
-  - workflow:.github/workflows/outside-projects.yml::no project is worse
+  - workflow:.github/workflows/outside-projects.yml::every project that must pass did
 body:
   every-job-has-a-time-limit: Every job sets timeout-minutes, so a hung run never holds a free runner for six hours.
   every-workflow-has-a-concurrency-group: Every workflow has a concurrency group, so a new push replaces the run it makes stale.
@@ -99,4 +99,4 @@ body:
   main-is-red-only-on-a-real-failure: Main is red when a job failed or ran out of time, never because a machine did not come or a run was cancelled.
   limits-are-twice-the-slowest-run: A required job's time limit is at least twice its slowest run; the daily report opens an issue for one that is not.
   stalled-merging-raises-an-alarm: Green pull requests waiting stall_hours with no merge open one issue, which closes at the next merge.
-  outside-projects-are-built-before-a-release: Before a release, outside-projects.yml builds the public projects of .github/outside-projects.json with the last compiler and the new one, without a secret. One that is worse holds the release until its looked_at line says why it may go on.
+  outside-projects-are-built-before-a-release: Before a release, outside-projects.yml builds the public projects of .github/outside-projects.json with the last compiler and the new one, without a secret. One that must pass and does not with the new compiler holds the release, whatever the last one did. One whose known_to_fail gives a reason is only reported.

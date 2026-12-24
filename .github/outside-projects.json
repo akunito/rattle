@@ -10,7 +10,8 @@
       "steps": [
         ["build", "--output_groups=code", "--norun_validations", "//benchmark/...", "//boros/...", "//examples/...", "//rattle/...", "//verify/..."],
         ["build", "//examples/demo"]
-      ]
+      ],
+      "known_to_fail": null
     },
     {
       "name": "eth-rattle",
@@ -21,7 +22,8 @@
       "steps": [
         ["build", "--output_groups=code", "--norun_validations", "//..."],
         ["build", "//..."]
-      ]
+      ],
+      "known_to_fail": null
     },
     {
       "name": "ml-with-rattle",
@@ -32,7 +34,8 @@
       "steps": [
         ["build", "--output_groups=code", "--norun_validations", "//crates/...", "//tools/..."],
         ["test", "//crates/rt_data/...", "//crates/rt_plot/..."]
-      ]
+      ],
+      "known_to_fail": null
     },
     {
       "name": "opentick",
@@ -44,7 +47,8 @@
         ["build", "--output_groups=code", "--norun_validations", "//..."],
         ["build", "//crates/server:opentick"],
         ["test", "//tests:conformance_test"]
-      ]
+      ],
+      "known_to_fail": "its own code uses what lock() returns as a value, and lock() returns a Result"
     },
     {
       "name": "ratnes",
@@ -55,7 +59,8 @@
       "steps": [
         ["build", "--output_groups=code", "--norun_validations", "//..."],
         ["build", "//crates/cart"]
-      ]
+      ],
+      "known_to_fail": null
     },
     {
       "name": "rattlesnake",
@@ -66,8 +71,8 @@
       "steps": [
         ["build", "--output_groups=code", "--norun_validations", "//vm", "//fang/memory", "//fang/checker"],
         ["build", "//fang/memory", "//fang/checker"]
-      ]
+      ],
+      "known_to_fail": null
     }
-  ],
-  "looked_at": []
+  ]
 }

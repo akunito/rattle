@@ -1,8 +1,9 @@
 # Builds public projects that use Rattle, before a release: each one with the
-# last compiler and with the new one (#1592). A project that is worse with the
-# new one fails the job "result", and so holds the release until somebody has
-# looked. .github/outside-projects.json is the list, with a pinned commit for
-# each project, and .github/scripts/outside_projects.py says what counts.
+# last compiler and with the new one (#1592). A project that must pass and does
+# not with the new one fails the job "result", and so holds the release.
+# .github/outside-projects.json is the list. It has a pinned commit for each
+# project, and the reason for one that is known to fail.
+# .github/scripts/outside_projects.py says what counts.
 #
 # The projects' code is not ours. The job that runs it has a token with no
 # rights and no secret, and the code runs as a user of its own, who cannot
@@ -128,9 +129,9 @@ jobs:
           retention-days: 30
 
   result:
-    name: no project is worse
+    name: every project that must pass did
     needs: [compilers, project]
-    # A project whose job broke is "not run", which the table has to say.
+    # A project whose job broke has no result, which the table has to say.
     if: ${{ !cancelled() && needs.compilers.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -143,7 +144,7 @@ jobs:
         with:
           pattern: result-*
           path: results
-      - name: Compare them
+      - name: Judge them
         env:
           NEW: ${{ needs.compilers.outputs.new }}
         run: |

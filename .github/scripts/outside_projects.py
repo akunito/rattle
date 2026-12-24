@@ -13,17 +13,19 @@
     rattle      where the project expects the module (the folder rattle/ of this repository), from its own folder
     minutes     how long all its steps may take with one compiler
     steps       the words after "bazel", from the cheapest to the dearest; the first that fails ends the run
+    known_to_fail
+                null for a project that must pass, or else the reason why it does not
 
-Each project is
+A project that must pass holds the release unless all its steps passed with the new compiler, whatever the last
+one did. One that is known to fail holds nothing: the result gives its reason, and says so when it passes. At
+least one project must pass, so a run in which every project failed never lets a release go on.
+
+Beside that the result says what changed. Each project is
 
     same     it came equally far with both compilers. It may fail with both: then the result says where.
     better   it came further with the new compiler
-    worse    it came less far with the new compiler, and the release has to wait
+    worse    it came less far with the new compiler
     not run  with one of the compilers nothing is known, and the result says why
-
-A project that is worse holds the release until somebody has looked: until "looked_at" has a line for it,
-{"name": ..., "new": the commit of the new compiler, "because": what was found}. The line counts for that
-compiler only.
 
 The code of a project is not ours. Its commands run as a user of their own, who may not use sudo, and get
 an environment with nothing in it but the names in ENVIRONMENT.
@@ -54,7 +56,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 REPOSITORY = re.compile(r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 WORD = re.compile(r"--[a-z_]+(?:=[a-z0-9_]+)?|//[A-Za-z0-9_./:-]*")
-FIELDS = {"name", "repository", "commit", "rattle", "minutes", "steps"}
+FIELDS = {"name", "repository", "commit", "rattle", "minutes", "steps", "known_to_fail"}
 SIDES = ("last", "new")
 # The longest that the job in outside-projects.yml leaves for the steps.
 MOST_MINUTES = 150
@@ -86,7 +88,7 @@ def module_folder(project):
 
 def problems(data):
     """What is wrong with the list."""
-    out, names = [], set()
+    out, names, must = [], set(), False
     for project in data.get("projects") or []:
         name = project.get("name", "?")
         if set(project) != FIELDS:
@@ -114,15 +116,15 @@ def problems(data):
                 out.append(f"{name}: a step is build or test, plain options and at least one label, not {step}")
             elif "//..." in step and not project["rattle"].startswith("../"):
                 out.append(f"{name}: //... takes in the module too, which is in the project's folder, so name the project's own folders")
+        because = project["known_to_fail"]
+        must = must or because is None
+        # The reason stands in a row of a table.
+        if because is not None and not (isinstance(because, str) and because.strip() and not set(because) & set("|\n")):
+            out.append(f"{name}: known_to_fail is null, or the reason on one line without a |")
     if not names:
         out.append("there are no projects")
-    for line in data.get("looked_at") or []:
-        if set(line) != {"name", "new", "because"} or not str(line.get("because", "")).strip():
-            out.append(f"looked_at: each line has a name, new and because, not {line}")
-        elif line["name"] not in names:
-            out.append(f"looked_at: {line['name']} is not a project of the list")
-        elif not SHA.fullmatch(line["new"]):
-            out.append(f"looked_at: {line['name']}: new must be the full id of a commit")
+    elif not must:
+        out.append("no project must pass, so nothing could hold the release")
     return out
 
 
@@ -279,35 +281,41 @@ def how_far(project, result):
     return ("out of time in " if result["end"] == "slow" else "failed in ") + f"`{step}`"
 
 
+def verdict(project, now):
+    """What the new compiler's result means for the release: passed, held, known or mended."""
+    passed = now is not None and now["end"] == "passed"
+    if project["known_to_fail"] is None:
+        return "passed" if passed else "held"
+    return "mended" if passed else "known"
+
+
 def say(data, results, new):
     """The text of the summary, and whether the release may go on."""
     found = {(r["name"], r["side"]): r for r in results}
-    looked = {line["name"]: line["because"] for line in data["looked_at"] if line["new"] == new}
-    rows, held, ran = [], [], False
+    rows, by_verdict = [], {}
     for project in data["projects"]:
         name = project["name"]
         last, now = (found.get((name, side)) for side in SIDES)
         # A result of another commit of the project, or of another compiler, says nothing here.
         last = last if last and last["commit"] == project["commit"] else None
         now = now if now and now["commit"] == project["commit"] and now["compiler"] == new else None
-        word = compare(last, now)
-        ran = ran or word != "not run"
-        if word == "worse":
-            if name in looked:
-                word = f"worse, looked at: {looked[name]}"
-            else:
-                held.append(name)
-        rows.append(f"| {name} | {word} | {how_far(project, last)} | {how_far(project, now)} |")
-    lines = ["## Outside projects", "", "| Project | New against last | Last compiler | New compiler |", "| --- | --- | --- | --- |", *rows, ""]
+        found_out = verdict(project, now)
+        by_verdict.setdefault(found_out, []).append(name)
+        words = {"passed": "passed", "held": "**must pass, and did not**", "mended": "**passes now**",
+                 "known": f"known to fail: {project['known_to_fail']}"}[found_out]
+        rows.append(f"| {name} | {words} | {compare(last, now)} | {how_far(project, last)} | {how_far(project, now)} |")
+    lines = ["## Outside projects", "", "| Project | Result | New against last | Last compiler | New compiler |",
+             "| --- | --- | --- | --- | --- |", *rows, ""]
+    held, mended = by_verdict.get("held", []), by_verdict.get("mended", [])
     if held:
-        lines.append(f"**The release waits.** Worse with the new compiler: {', '.join(held)}. Either the compiler gets fixed, "
-                     f"or `looked_at` in `.github/outside-projects.json` gets a line that says why it may go on.")
-    elif not ran:
-        lines.append("**The release waits.** No project ran with both compilers, so this says nothing about the new one.")
+        lines.append(f"**The release waits.** These must pass with the new compiler, and did not: {', '.join(held)}. Either the "
+                     "compiler gets fixed, or the project's row in `.github/outside-projects.json` (its commit, its steps, or "
+                     "the reason in `known_to_fail` if the fault is the project's own).")
     else:
-        lines.append("No project is worse with the new compiler, or somebody has looked at each that is. "
-                     "A project that was not run says nothing.")
-    return "\n".join(lines) + "\n", ran and not held
+        lines.append("Every project that must pass did.")
+    if mended:
+        lines += ["", f"Known to fail, and passes now: {', '.join(mended)}. Set `known_to_fail` to null, so that it must pass from now on."]
+    return "\n".join(lines) + "\n", not held
 
 
 def summary(text):
