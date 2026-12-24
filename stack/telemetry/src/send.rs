@@ -91,16 +91,16 @@ impl Worker {
         }
         let (count, body, mut wait) = (count as u64, json::encode(body), self.settings.retry);
         for left in (0..tries).rev() {
-            // The end cuts this short: what is left then has one more try.
+            // The end cuts this short: then what was never tried has its one try, and nothing is tried again.
             self.queue.pause(self.resume.get().saturating_duration_since(Instant::now()));
+            if left + 1 < tries && self.queue.closing() {
+                break;
+            }
             match self.post(path, body.as_bytes()) {
                 Sent::Taken(refused) => return dropped.add(refused.min(count)),
                 Sent::Later(asked) => {
                     self.resume.set(Instant::now() + pause(asked, wait));
                     wait = (wait * 2).min(MAX_WAIT);
-                    if left == 0 || self.queue.closing() {
-                        break;
-                    }
                 }
                 Sent::Never => break,
             }
