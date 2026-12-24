@@ -74,7 +74,8 @@ pub enum Error {
     Timeout,
     /// The connection failed after it was made.
     Io(io::ErrorKind),
-    /// The server sent something that is not an SMTP reply.
+    /// The server sent something that is not an SMTP reply, or a reply
+    /// that neither completes nor refuses the command.
     Protocol(&'static str),
     /// The server refused a command. The code and the text are the
     /// server's own, with U+FFFD for bytes that are not UTF-8.
@@ -139,7 +140,7 @@ impl Client {
             match TcpStream::connect_timeout(&addr, left) {
                 Ok(stream) => {
                     let mut client = Client { stream, peer: addr, options, deadline };
-                    client.read_reply()?; // the 220 greeting
+                    client.read_completion()?; // the 220 greeting
                     client.ehlo()?;
                     let auth = client.options.auth.clone();
                     if let Some((user, password)) = auth {
@@ -181,7 +182,9 @@ impl Client {
         for recipient in to {
             self.command(&format!("RCPT TO:<{recipient}>"))?;
         }
-        if self.command("DATA")? != 354 {
+        // The one command whose good reply is not a 2xx.
+        self.write_all(b"DATA\r\n")?;
+        if self.read_reply()? != 354 {
             return Err(Error::Protocol("a reply to DATA other than 354"));
         }
         // Dot-stuffing: a line starting with `.` is doubled (RFC 5321
@@ -196,7 +199,7 @@ impl Client {
         } else {
             self.write_all(b"\r\n.\r\n")?;
         }
-        self.read_reply()?;
+        self.read_completion()?;
         Ok(())
     }
 
@@ -226,12 +229,22 @@ impl Client {
         self.command(&format!("AUTH PLAIN {token}")).map(drop)
     }
 
-    /// Sends one command line and reads its reply. A reply with a code
-    /// of 400 or more is an `Error::Server`.
+    /// Sends one command line and reads the reply that completes it.
     fn command(&mut self, line: &str) -> Result<u16, Error> {
         self.write_all(line.as_bytes())?;
         self.write_all(b"\r\n")?;
-        self.read_reply()
+        self.read_completion()
+    }
+
+    /// Reads a reply that must be a 2xx. A 3xx means that the server waits
+    /// for more, and SMTP has no 1xx (RFC 5321 section 4.2.1): neither says
+    /// that the command was done.
+    fn read_completion(&mut self) -> Result<u16, Error> {
+        let code = self.read_reply()?;
+        if code / 100 != 2 {
+            return Err(Error::Protocol("a reply other than 2xx to a finished command"));
+        }
+        Ok(code)
     }
 
     /// Reads a reply, which may span several lines: each line is a
