@@ -2,10 +2,12 @@
 
 //! A macro sees a doc comment in its arguments as the attribute `#[doc = r".."]`, or as an inner one.
 //! So does a derive, in its type. Anywhere else, a doc comment is only a comment.
+//!
+//! The copy of the arguments also has an older edition's tokens for a `c"a"`.
 
-use crate::Error;
 use crate::token::{Placed, Tokens, read, stays_joint};
 use crate::trace::Stamp;
+use crate::{Error, older_text};
 use std::collections::HashSet;
 use syntax::TokenKind::{
     Bang, CloseBrace, CloseParen, Colon, Enum, FatArrow, OpenBrace, OpenBracket, OpenParen, Plus,
@@ -13,11 +15,16 @@ use syntax::TokenKind::{
 };
 use syntax::{Input, Kind, TokenBuf};
 
-/// For a call in the item's own text, whose arguments begin at `offset`. It may give `None` if they
-/// don't change.
-pub(crate) fn in_arguments(input: Input<'_>, offset: usize) -> Result<Option<TokenBuf>, Error> {
+/// For a call in the item's own text, whose arguments begin at `offset`, in a file of this `edition`. It
+/// may give `None` if they don't change.
+pub(crate) fn in_arguments(
+    input: Input<'_>,
+    offset: usize,
+    edition: u16,
+) -> Result<Option<TokenBuf>, Error> {
     let text = input.as_str();
-    if !may_have_any(text) {
+    let may_split = older_text::may_have_any(edition, text);
+    if !may_split && !may_have_any(text) {
         return Ok(None);
     }
 
@@ -25,7 +32,11 @@ pub(crate) fn in_arguments(input: Input<'_>, offset: usize) -> Result<Option<Tok
     for (start, token) in read(input)? {
         add_attributes(text, end, start, &mut list)?;
         end = start.saturating_add(token.spelling().len());
-        list.push((start, token));
+        if may_split && older_text::is_c_string(&token) && !input.is_from_macro(start) {
+            older_text::add_parts(&(start, token), &mut list)?;
+        } else {
+            list.push((start, token));
+        }
     }
     add_attributes(text, end, text.len(), &mut list)?;
 
