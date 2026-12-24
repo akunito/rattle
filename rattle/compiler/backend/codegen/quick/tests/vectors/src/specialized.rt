@@ -8,18 +8,19 @@ use base::{ItemId, Name};
 use flat::Backend;
 use limits::CompilationConfig;
 use mir::PackedFunction;
-use object::Code;
 use specializer::{
     DEFAULT_FUEL, Declared, Defined, Hint, Library, Policy, Session, Shelf, Written,
 };
 use std::collections::HashMap;
+use tables::Slots;
 use test_programs::Program;
+use x64_backend::Compiled;
 
 /// A function whose machine code is added to `done` keeps only its header.
 pub fn program(
     original: &Program,
     tested: Tested,
-    done: &mut HashMap<ItemId, Code>,
+    done: &mut HashMap<ItemId, Compiled>,
 ) -> Option<Program> {
     let (name, mut shelf) = (Name::new("item"), Shelf::new());
     for (id, declaration) in &original.declarations {
@@ -81,10 +82,11 @@ fn compile(
     id: ItemId,
     written: &mut Written<'_, '_>,
     backend: &mut Backend,
-    done: &mut HashMap<ItemId, Code>,
+    done: &mut HashMap<ItemId, Compiled>,
 ) -> PackedFunction {
-    if let Some(machine) = backend.compile_code(written) {
-        done.insert(id, machine);
+    if let Some((code, frame)) = backend.compile_framed(written) {
+        let slots = Slots::new();
+        done.insert(id, Compiled { code, slots, frame });
         return written.header();
     }
     written.pack()

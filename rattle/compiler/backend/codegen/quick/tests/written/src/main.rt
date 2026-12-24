@@ -14,11 +14,8 @@ mod writer;
 use base::ItemId;
 use layout::Layouts;
 use mir::{Format, Function, IntTy};
-use object::Code;
 use std::collections::HashMap;
-use tables::Slots;
 use test_programs::{Backend, executable, is_tested, save};
-use unwind::Frame;
 use x64_backend::{Compiled, Signatures};
 
 const CASTS: [(&str, IntTy, Format); 4] = [
@@ -32,7 +29,7 @@ const CASTS: [(&str, IntTy, Format); 4] = [
 struct Flat {
     backend: flat::Backend,
     /// What has been compiled from the specializer's code.
-    done: HashMap<ItemId, Code>,
+    done: HashMap<ItemId, Compiled>,
     declined: u64,
     uses_frame: bool,
 }
@@ -45,12 +42,8 @@ impl Backend for Flat {
         layouts: &'a Layouts<'a>,
         signatures: &'a Signatures<'a>,
     ) -> Option<Compiled> {
-        if let Some(code) = self.done.remove(&id) {
-            return Some(Compiled {
-                code,
-                slots: Slots::new(),
-                frame: Frame::Unstated,
-            });
+        if let Some(compiled) = self.done.remove(&id) {
+            return Some(compiled);
         }
         if !is_tested(id) || function.generics.parameter_count > 0 {
             return None;
@@ -96,7 +89,7 @@ fn main() {
     println!("casts declined: {}", flat.declined);
 
     let headers = specialized::program(&loops::program(), &mut flat.done);
-    let code = |id| flat.done[&ItemId::from_bits(id)].bytes();
+    let code = |id| flat.done[&ItemId::from_bits(id)].code.bytes();
     println!("loads in repeated: {}", loops::loads(code(loops::REPEATED)));
     println!("products in sixteen: {}", loops::products(code(loops::SIXTEEN)));
     println!("products in stored: {}", loops::products(code(loops::STORED)));

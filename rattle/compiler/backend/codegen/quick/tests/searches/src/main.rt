@@ -14,11 +14,9 @@ use mir::{
     AbortKind, ArmBuf, BinaryOp, BodyBuf, Entry, Function, FunctionRef, Generics, IntTy, List,
     Operand, PackedFunction, Rvalue, Statement, Ty,
 };
-use object::Code;
 use specializer::{DEFAULT_FUEL, Defined, Hint, Library, Policy, Session, Shelf};
 use tables::Slots;
 use test_programs::{Backend, Fixed, Program, executable, save};
-use unwind::Frame;
 use x64_backend::{Compiled, Signatures};
 
 const WORD: Ty = Ty::Int(IntTy::U64);
@@ -203,7 +201,7 @@ fn program(mut body: BodyBuf, expected: fn(u64, u64) -> u64, step: u64) -> Progr
     }
 }
 
-fn from_code(body: &PackedFunction) -> Code {
+fn from_code(body: &PackedFunction) -> Compiled {
     let (name, mut shelf) = (Name::new("subject"), Shelf::new());
     let defined = Defined {
         name: &name,
@@ -216,14 +214,16 @@ fn from_code(body: &PackedFunction) -> Code {
     let library = Library::new(&shelf, Vec::new(), CompilationConfig::default());
     let mut session = Session::new(subject(), &library, Policy::new(DEFAULT_FUEL));
     let mut written = session.function(subject()).ok().expect("it is specialized");
-    flat::Backend::new()
-        .compile_code(&mut written)
-        .expect("it is compiled")
+    let (code, frame) = flat::Backend::new()
+        .compile_framed(&mut written)
+        .expect("it is compiled");
+    let slots = Slots::new();
+    Compiled { code, slots, frame }
 }
 
 /// It has the subject's code, if that is compiled from the specializer's.
 #[derive(Drop)]
-struct Flat(Option<Code>);
+struct Flat(Option<Compiled>);
 
 impl Backend for Flat {
     fn compile<'a>(
@@ -236,15 +236,11 @@ impl Backend for Flat {
         if id != subject() {
             return None;
         }
-        let Some(code) = self.0.take() else {
-            let compiled = flat::Backend::new().compile(id, function, layouts, signatures);
-            return Some(compiled.expect("it is compiled"));
-        };
-        Some(Compiled {
-            code,
-            slots: Slots::new(),
-            frame: Frame::Unstated,
-        })
+        if let Some(compiled) = self.0.take() {
+            return Some(compiled);
+        }
+        let compiled = flat::Backend::new().compile(id, function, layouts, signatures);
+        Some(compiled.expect("it is compiled"))
     }
 }
 

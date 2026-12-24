@@ -6,14 +6,15 @@
 use base::{ItemId, Name};
 use flat::Backend;
 use limits::CompilationConfig;
-use object::Code;
 use specializer::{DEFAULT_FUEL, Defined, Hint, Library, Policy, Session, Shelf};
 use std::collections::HashMap;
+use tables::Slots;
 use test_programs::{Program, is_tested};
+use x64_backend::Compiled;
 
 /// The program has no declarations and no generic functions. A function whose machine code is
 /// added to `done` keeps only its header.
-pub fn program(original: &Program, done: &mut HashMap<ItemId, Code>) -> Program {
+pub fn program(original: &Program, done: &mut HashMap<ItemId, Compiled>) -> Program {
     let (name, mut shelf) = (Name::new("item"), Shelf::new());
     for (id, function) in &original.functions {
         shelf.define(
@@ -36,9 +37,10 @@ pub fn program(original: &Program, done: &mut HashMap<ItemId, Code>) -> Program 
         let mut new = function.clone();
         if is_tested(*id)
             && let Ok(mut written) = session.function(*id)
-            && let Some(machine) = backend.compile_code(&mut written)
+            && let Some((code, frame)) = backend.compile_framed(&mut written)
         {
-            done.insert(*id, machine);
+            let slots = Slots::new();
+            done.insert(*id, Compiled { code, slots, frame });
             new = written.header();
         }
         functions.push((*id, new));

@@ -9,13 +9,10 @@ mod specialized;
 use base::ItemId;
 use layout::Layouts;
 use mir::Function;
-use object::Code;
 use std::collections::HashMap;
-use tables::Slots;
 use test_programs::{
     Backend, Descent, FIRST_DENSE_SEED, Program, descent, executable, is_tested, samples, save,
 };
-use unwind::Frame;
 use x64_backend::{Compiled, Signatures};
 
 const FIRST_SPECIALIZED_SEED: u64 = 2 * FIRST_DENSE_SEED;
@@ -53,7 +50,7 @@ const FRAMES_FROM_CODE: [(Descent, u64); 6] = [
 struct Flat {
     backend: flat::Backend,
     /// What has been compiled from the specializer's code.
-    done: HashMap<ItemId, Code>,
+    done: HashMap<ItemId, Compiled>,
     from_mir: u64,
     from_code: u64,
     /// Generic functions don't count.
@@ -68,13 +65,9 @@ impl Backend for Flat {
         layouts: &'a Layouts<'a>,
         signatures: &'a Signatures<'a>,
     ) -> Option<Compiled> {
-        if let Some(code) = self.done.remove(&id) {
+        if let Some(compiled) = self.done.remove(&id) {
             self.from_code += 1;
-            return Some(Compiled {
-                code,
-                slots: Slots::new(),
-                frame: Frame::Unstated,
-            });
+            return Some(compiled);
         }
         if !is_tested(id) || function.generics.parameter_count > 0 {
             return None;
