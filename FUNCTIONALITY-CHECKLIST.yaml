@@ -250,7 +250,7 @@ rows:
     rust: "crate-type = [cdylib, staticlib]"
     openrattle: "No"
     issue: 1363
-    reason: "rattle builds programs and its own libraries only."
+    reason: "On x86-64 Linux, rattle_shared_library makes a .so, and rattle_static_library or `rattle archive` an .a. There is no .dylib or .dll, and cargo-rattle can't ask for either."
   - id: compiler-lto
     area: compiler
     feature: "Link-time optimization across crates"
@@ -427,8 +427,8 @@ rows:
     rust: "allocator_api (nightly)"
     openrattle: "No"
     issue: 238
-    reason: "REFERENCE.md: Vec and Box take an allocator; String, the maps, VecDeque, Rc and Arc don't."
-    done_steps: [Vec, Box]
+    reason: "REFERENCE.md: Vec, Box and BinaryHeap take an allocator; String, the maps, VecDeque, Rc and Arc don't."
+    done_steps: [Vec, Box, BinaryHeap]
     open_steps: [String, the maps, VecDeque, Rc, Arc]
   - id: lib-linux-mmap-io-uring
     area: library
@@ -543,14 +543,14 @@ rows:
     evidence: [antt/editors/tree-sitter, antt/editors/antt.tmLanguage.json]
   - id: tool-project-yaml
     area: tooling
-    feature: "antt init --project-notes writes the project YAML notes a repository lacks, only when asked"
+    feature: "antt check of a project writes the project YAML notes its repository lacks; they are mandatory"
     rust: "cargo new"
     openrattle: "Owner added function"
     origin: fork
     evidence: [antt/crates/antt-cli/src/project_yaml.rs, docs/templates/project-yaml]
     test_file: antt/crates/antt/tests/cli_init.rs
-    test_name: a_check_writes_no_project_notes
-    owner_decision: "we can put blank in the repo? so people that pick up our language, have their own development checklist etc? to be filled in by their own repo agent (22 Dec 2026: only when the user asks for them, never from antt check)"
+    test_name: a_check_of_a_project_writes_the_missing_notes
+    owner_decision: "we can put blank in the repo? so people that pick up our language, have their own development checklist etc? to be filled in by their own repo agent (24 Dec 2026: mandatory, written by antt check, with nothing to turn it off; the opt-in of 22 Dec is taken back)"
     achieved_at: 2026-12-22
   - id: tool-agent-toolkit
     area: tooling
@@ -1880,8 +1880,8 @@ rows:
     rust: "Tier 1"
     openrattle: "Yes"
     origin: fork
-    evidence: [.github/workflows/antt.yml]
-    test_file: .github/workflows/antt.yml
+    evidence: [.github/workflows/macos-build.yml]
+    test_file: .github/workflows/macos-build.yml
     test_name: macos-latest
     achieved_at: 2026-12-20
   - id: platform-antt-windows
@@ -2089,11 +2089,11 @@ rows:
     feature: "Editions 2015, 2018 and 2021 for .rs files"
     rust: "edition in Cargo.toml, rustc --edition"
     openrattle: "No"
-    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel, rattle/tests/dialect/edition_2018/BUILD.bazel, rattle/tests/dialect/edition_2021/BUILD.bazel, rattle/tests/dialect/expr_2021/BUILD.bazel]
+    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel, rattle/tests/dialect/edition_2018/BUILD.bazel, rattle/tests/dialect/edition_2021/BUILD.bazel, rattle/tests/dialect/expr_2021/BUILD.bazel, rattle/tests/dialect/older_panics/BUILD.bazel, rattle/tests/dialect/older_c_strings/BUILD.bazel, rattle/tests/dialect/older_paths/BUILD.bazel, rattle/tests/dialect/older_fragments/BUILD.bazel, rattle/tests/dialect/older_captures/BUILD.bazel, rattle/tests/dialect/older_never/BUILD.bazel]
     issue: 1500
-    reason: "The paths of 2015, panic! with a message that is no format string, and c\"a\" as two tokens follow 2024 (rattle/tests/dialect/README.md, Older editions)."
-    done_steps: [the drop order of temporaries, what a closure captures, into_iter on arrays and boxed slices, the traits of the prelude and the type after a panic, each with a test program]
-    open_steps: [the paths of 2015, panic! before 2021, c-string tokens before 2021]
+    reason: "Refused: `use *` for the whole root in 2015, and syntax that only 2015 has, such as `async` as a name; a difference that rattle/tests/dialect/README.md (Older editions) doesn't list follows 2024."
+    done_steps: [the drop order of temporaries, what a closure captures, into_iter on arrays and boxed slices, the traits of the prelude, the type after a panic, panic! with one argument, C strings in macros and the paths of 2015, each with a test program]
+    open_steps: [use * for the root in 2015, names of 2015 that are keywords since]
   - id: lang-type-aliases
     area: language
     feature: "Type aliases"
@@ -2461,7 +2461,7 @@ rows:
     rust: "unused/dead_code/deprecated warnings; #[allow], #[deny], #[expect]"
     openrattle: "No"
     issue: 878
-    reason: "erase/attribute.rt says there are no lints: those attributes are accepted and ignored."
+    reason: "`rattle lint` finds unused variables, parameters, private items, imports and `mut`, and an unused Result or #[must_use] of a function of the same crate, and a use of the crate's own deprecated items. It obeys allow, warn, deny, forbid and expect, and reports an unfulfilled #[expect] of unused_variables and unused_mut where it can be sure. Still missing: warnings from an ordinary build, an unused result or a deprecated item of another crate, #[must_use] on a type, a deprecated field or method that needs types, unreachable code, and an unfulfilled #[expect] of any other lint."
   - id: compiler-opt-levels
     area: compiler
     feature: "Optimized builds"
@@ -2567,6 +2567,17 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/library/std/src/path, rattle/library/std/src/env, rattle/tests/library/paths, rattle/tests/ffi/environment/src/main.rt]
+  - id: lib-env-changes
+    area: library
+    feature: "env::set_var and env::remove_var"
+    rust: "std::env"
+    openrattle: "Yes"
+    issue: 1152
+    origin: fork
+    achieved_at: 2026-12-23
+    evidence: [rattle/library/std/src/env/changes.rt, rattle/tests/library/process/changed_variables.rs]
+    test_file: rattle/tests/ffi/doubled_variables/src/main.rt
+    test_name: "fn are_listed"
   - id: lib-ffi-strings
     area: library
     feature: "CString, CStr and OsStr"
@@ -2659,30 +2670,43 @@ rows:
     rust: "clippy"
     openrattle: "No"
     issue: 878
-    reason: "There are no lints yet; see compiler-warnings."
+    reason: "`rattle lint` has only the compiler's lints for unused code (unused_variables, dead_code, unused_imports, unused_mut and unused_must_use), deprecated and unfulfilled_lint_expectations, and no style or correctness check; see compiler-warnings."
   - id: tool-bench
     area: tooling
     feature: "Benchmarks"
     rust: "cargo bench, criterion"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "No benchmark harness; stack/ crates time by hand."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_bench.py
+    test_name: test_a_program_is_built_with_the_library_and_timed_and_compared
+    reason: "cargo rattle bench times whole programs in benches/, not one function, and measures its noise. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in."
+    achieved_at: 2026-12-23
   - id: tool-coverage
     area: tooling
     feature: "Code coverage reports"
     rust: "-C instrument-coverage, cargo llvm-cov"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. With --test it runs the package's #[test] functions instead. It stays No: it does not count how often a line ran, and CI does not run a marked program from the real compiler."
-    done_steps: [a report of the lines that a program ran, an lcov file, match arms and closures without braces, coverage of tests]
-    open_steps: [how often a line ran, a CI test with the real compiler]
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_coverage.py
+    test_name: test_how_often_each_line_ran
+    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran and how often, also as lcov. With --test it runs the package's #[test] functions instead. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not there: branches and regions, HTML."
+    achieved_at: 2026-12-24
   - id: tool-fuzzing
     area: tooling
     feature: "Fuzz testing of a user's crate"
     rust: "cargo fuzz"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "cargo rattle supports user-crate fuzz testing, but it is not coverage-guided and its automated subprocess tests use a compiler stand-in."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_fuzz.py
+    test_name: test_coverage_leads_to_a_panic_behind_five_conditions
+    reason: "cargo rattle fuzz, guided by which statements an input reaches. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not there: cmin, sanitizers, dictionaries, structured inputs, many inputs in one process."
+    achieved_at: 2026-12-23
   - id: tool-doc-tests
     area: tooling
     feature: "Examples in doc comments run as tests"
@@ -3746,9 +3770,14 @@ rows:
     area: frontend
     feature: "Dark mode that follows the system"
     rust: "Rust UI libraries: system theme hooks"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1467
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-state/src/window.rs, stack/ui-web/src/window.rs]
+    test_file: stack/ui-web/test_theme.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "The window reports its size, dark or light color scheme and wish for less motion to a ui_state::window::Window; stack/ui-web/test_theme.py follows all three in Chrome."
   - id: ui-right-to-left
     area: frontend
     feature: "Right-to-left languages"
