@@ -21,7 +21,7 @@ on:
       - "rattle/library/os/src/windows/**"
       - "rattle/library/**.windows.rt"
   push:
-    branches: [windows-runs-trial]
+    branches: [windows-red-zone-runs-trial]
   workflow_dispatch:
 
 permissions:
@@ -112,6 +112,15 @@ jobs:
         run: |
           python3 -B rattle/tests/windows/stack/build.py --jobs 4 rattle/build/one/bootstrap rattle/build/lw/link_windows \
             . "$RUNNER_TEMP/stack"
+      - name: No program uses the stack below rsp
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          failed=0
+          for exe in "$RUNNER_TEMP"/programs/exe/*.exe "$RUNNER_TEMP"/stack/run/*.exe; do
+            python3 -B rattle/tests/windows/check_red_zone.py "$exe" || failed=1
+          done
+          exit $failed
       - name: Keep what Windows needs
         run: |
           mkdir -p "$RUNNER_TEMP/out/programs" "$RUNNER_TEMP/out/stack"
