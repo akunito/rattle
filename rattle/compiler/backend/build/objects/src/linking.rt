@@ -23,6 +23,7 @@ use pool::Pool;
 use specializer::Library;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
+use unwind::Frame;
 
 /// No relocation shows which layouts the code relies on, and what a session looked into depends on what
 /// it did before. So the object imports all that one may be lent.
@@ -174,9 +175,12 @@ fn unstated(definitions: &[Definition]) -> Vec<Framed> {
     for definition in definitions {
         let symbol = definition.symbol();
         if let Symbol::Function(_) | Symbol::Thunk(_) = symbol
-            && let Contents::Code(_) = definition.contents()
+            && let Contents::Code(code) = definition.contents()
         {
-            frames.push(Framed { symbol, frame: o3::frame() });
+            // The thunk's symbol of a function that is its own thunk has no code.
+            let is_label = code.bytes().is_empty();
+            let frame = if is_label { Frame::leaf() } else { o3::frame() };
+            frames.push(Framed { symbol, frame });
         }
     }
     frames

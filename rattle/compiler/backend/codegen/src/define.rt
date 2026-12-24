@@ -120,9 +120,8 @@ pub fn define_compiled(
         &mut out.definitions,
     )?;
     scratch.x64.recycle(slots);
-    if thunk.is_some() {
-        out.state(Symbol::Thunk(id), thunk_frame);
-    }
+    // A function that is its own thunk still has the thunk's symbol, which marks its first byte.
+    out.state(Symbol::Thunk(id), thunk_frame);
     out.state(Symbol::Function(id), frame);
     define_entries(declared, id, thunk, code, &mut out.definitions);
     if function.generics.parameter_count == 0 {

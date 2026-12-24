@@ -100,30 +100,36 @@ jobs:
           given=$PWD/build/rattle
           compile "$given" build/one compiler/cli/bootstrap
           link "$given" build/one bootstrap
+          # The bootstrap compiler has neither tests nor the other generators: this is the second stage of bootstrap.sh.
+          bootstrap/mounts/generate.sh
+          mkdir -p build/stage2
+          compile_with_prover build/one/bootstrap build/stage2
+          build_image
+          link build/one/bootstrap build/stage2 rattle --image $image
           compile "$given" build/lw compiler/cli/link_windows
           link "$given" build/lw link_windows
       - name: The tests of the crates that write unwind data
         shell: bash
         run: |
           code=0
-          bash rattle/tests/windows/trial/unit.sh rattle/build/one/bootstrap compiler/backend/pe compiler/backend/windows \
+          bash rattle/tests/windows/trial/unit.sh rattle/build/stage2/rattle compiler/backend/pe compiler/backend/windows \
             compiler/backend/codegen/quick/tests/frames:flat_frames || code=$?
           exit $code
       - name: The checks of tests/windows
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/checks"; cd "$RUNNER_TEMP/checks"; export RATTLE=$GITHUB_WORKSPACE/rattle/build/one/bootstrap
+          mkdir -p "$RUNNER_TEMP/checks"; cd "$RUNNER_TEMP/checks"; export RATTLE=$GITHUB_WORKSPACE/rattle/build/stage2/rattle
           bash "$GITHUB_WORKSPACE/rattle/tests/windows/build_check.sh" "$RUNNER_TEMP/checks" "$GITHUB_WORKSPACE/rattle/build/lw/link_windows"
       - name: Build the programs of rattle/tests
         if: ${{ !cancelled() }}
         run: |
           python3 -B rattle/tests/windows/programs/build.py --jobs 4 --folders first_programs,programs,library \
-            rattle/build/one/bootstrap rattle/build/lw/link_windows rattle "$RUNNER_TEMP/programs" | tail -n 30
+            rattle/build/stage2/rattle rattle/build/lw/link_windows rattle "$RUNNER_TEMP/programs" | tail -n 30
       - name: Build the crates of stack
         if: ${{ !cancelled() }}
         run: |
-          python3 -B rattle/tests/windows/stack/build.py --jobs 4 rattle/build/one/bootstrap rattle/build/lw/link_windows \
+          python3 -B rattle/tests/windows/stack/build.py --jobs 4 rattle/build/stage2/rattle rattle/build/lw/link_windows \
             . "$RUNNER_TEMP/stack"
       - name: No program uses the stack below rsp
         if: ${{ !cancelled() }}
@@ -208,12 +214,12 @@ jobs:
         with:
           persist-credentials: false
           path: after
-          ref: 867d3dec50384d915c2d4eef05be901dd6a17c9d
+          ref: 089390b4ea16d14fc6752eeb7eddc4c26b5b8cd8
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: before
-          ref: a780a8eb9fee5e749cd548069e7b9b02df031603
+          ref: 961cc71edcf289130613e819a4074d34b13cf322
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: rattle/build/rattle

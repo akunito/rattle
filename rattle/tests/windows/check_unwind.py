@@ -18,7 +18,8 @@ import re, struct, sys
 EXECUTABLE = 0x20000000
 PUSH, ALLOC_LARGE, ALLOC_SMALL, SET_BASE, SAVE, SAVE_FAR, VECTOR, VECTOR_FAR = 0, 1, 2, 3, 4, 5, 8, 9
 RSP, RBP = 4, 5
-LOWERS = re.compile(rb"\x48\x83\xec(.)|\x48\x81\xec(....)", re.S)
+# `sub rsp, by`, and `lea rsp, [rsp - by]`, which leaves the flags alone.
+LOWERS = re.compile(rb"\x48\x83\xec(.)|\x48\x81\xec(....)|\x48\x8d\x64\x24(.)|\x48\x8d\xa4\x24(....)", re.S)
 
 
 class Wrong(Exception):
@@ -100,6 +101,10 @@ def moved(code):
         return number(code[-4:]) * (1 if code[-5] == 0xEC else -1)
     if code[-4:-1] in (b"\x48\x83\xec", b"\x48\x83\xc4"):
         return number(code[-1:]) * (1 if code[-2] == 0xEC else -1)
+    if code[-5:-1] == b"\x48\x8d\x64\x24":
+        return -number(code[-1:])
+    if code[-8:-4] == b"\x48\x8d\xa4\x24":
+        return -number(code[-4:])
     # `and rsp, -16` of the program's entry, where Windows calls it with `rsp` 8 off.
     return 8 if code[-4:] == b"\x48\x83\xe4\xf0" else None
 
@@ -148,7 +153,7 @@ def check(image, entries):
         else:
             total = sum(step[3] for step in steps)
             need(all(step[1] in (ALLOC_SMALL, ALLOC_LARGE) for step in steps), f"the entry at {start:#x} has no prologue")
-            by = moved(image.read(start - 7, 7))
+            by = moved(image.read(start - 8, 8))
             need(by is not None and room.get(start, 0) + by == total, f"rsp is not {total} lower at {start:#x}")
             room[end] = total
         last = end
@@ -163,7 +168,7 @@ def check(image, entries):
             if low >= high:
                 continue
             for use in LOWERS.finditer(image.data[offset + low - address:offset + high - address]):
-                by = number(use[1] or use[2])
+                by = number(use[1] or use[2]) if use[1] or use[2] else -number(use[3] or use[4])
                 need(by <= 0 or by % 8 or low + use.end() in starts, f"{low + use.start():#x} lowers rsp by {by} and has no entry")
     return len(entries)
 

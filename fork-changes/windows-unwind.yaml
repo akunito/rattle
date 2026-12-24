@@ -1,0 +1,70 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/BUILD.bazel", "change": "edited", "why": "Lists the crate `unwind` (#294)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/README.md", "change": "edited", "why": "The adapters of a program for Windows have unwind data (#294)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/adapters/BUILD.bazel", "change": "edited", "why": "An adapter states its frame beside its bytes (#294)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/adapters/specs/Allows.antt", "change": "edited", "why": "An adapter states its frame beside its bytes (#294)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/adapters/src/code.rt", "change": "edited", "why": "An adapter states its frame beside its bytes (#294)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/adapters/src/lib.rt", "change": "edited", "why": "An adapter states its frame beside its bytes (#294)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/adapters/src/pointers.rt", "change": "edited", "why": "An adapter states its frame beside its bytes (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/BUILD.bazel", "change": "edited", "why": "A routine of the tables states its frame (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/proofs/Answers/Routine.antt", "change": "edited", "why": "A routine of the tables states its frame (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/specs/Allows.antt", "change": "edited", "why": "A routine of the tables states its frame (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/src/lib.rt", "change": "edited", "why": "A routine of the tables states its frame (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/src/line.rt", "change": "edited", "why": "A routine of the tables states its frame (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/src/routine.rt", "change": "edited", "why": "A routine of the tables states its frame (#294)"}
+  - {"path": "rattle/compiler/backend/build/objects/BUILD.bazel", "change": "edited", "why": "The frame of each function goes with its code into the object (#294)"}
+  - {"path": "rattle/compiler/backend/build/objects/src/build.rt", "change": "edited", "why": "The frame of each function goes with its code into the object (#294)"}
+  - {"path": "rattle/compiler/backend/build/objects/src/emitted.rt", "change": "edited", "why": "The frame of each function goes with its code into the object (#294)"}
+  - {"path": "rattle/compiler/backend/build/objects/src/emitter.rt", "change": "edited", "why": "The frame of each function goes with its code into the object (#294)"}
+  - {"path": "rattle/compiler/backend/build/objects/src/kept/parts.rt", "change": "edited", "why": "The frame of each function goes with its code into the object (#294)"}
+  - {"path": "rattle/compiler/backend/build/objects/src/linking.rt", "change": "edited", "why": "The frame of each function goes with its code into the object (#294)"}
+  - {"path": "rattle/compiler/backend/build/specializing/src/direct.rt", "change": "edited", "why": "The frame of each function goes with its code into the object (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/BUILD.bazel", "change": "edited", "why": "The frame of each function goes from its generator into the batch (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/BUILD.bazel", "change": "edited", "why": "The baseline generator states each function's and thunk's frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/specs/Allows.antt", "change": "edited", "why": "The baseline generator states each function's and thunk's frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/src/frame.rt", "change": "edited", "why": "The baseline generator states each function's and thunk's frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/src/function.rt", "change": "edited", "why": "The baseline generator states each function's and thunk's frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/src/lib.rt", "change": "edited", "why": "The baseline generator states each function's and thunk's frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/src/thunks.rt", "change": "edited", "why": "The baseline generator states each function's and thunk's frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/tests/fuzz/src/build.rt", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/tests/programs/src/build.rt", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/BUILD.bazel", "change": "edited", "why": "The optimizing generator says that it states no frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/src/lib.rt", "change": "edited", "why": "The optimizing generator says that it states no frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/proofs/Answers/Output.antt", "change": "edited", "why": "The frame of each function goes from its generator into the batch (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/BUILD.bazel", "change": "edited", "why": "The quick generator states the frame of the function that it compiled (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/src/emit.rt", "change": "edited", "why": "The quick generator states the frame of the function that it compiled (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/src/emit/frame.rt", "change": "edited", "why": "The quick generator states the frame of the function that it compiled (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/src/encode.rt", "change": "edited", "why": "The quick generator states the frame of the function that it compiled (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/src/lib.rt", "change": "edited", "why": "The quick generator states the frame of the function that it compiled (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/runs/BUILD.bazel", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/runs/src/main.rt", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/runs/src/specialized.rt", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/searches/BUILD.bazel", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/searches/src/main.rt", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/vectors/BUILD.bazel", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/vectors/src/main.rt", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/vectors/src/specialized.rt", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/written/BUILD.bazel", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/written/src/main.rt", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/tests/written/src/specialized.rt", "change": "edited", "why": "Builds a compiled function with its frame (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/src/define.rt", "change": "edited", "why": "The frame of each function goes from its generator into the batch (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/src/lib.rt", "change": "edited", "why": "The frame of each function goes from its generator into the batch (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/src/output.rt", "change": "edited", "why": "The frame of each function goes from its generator into the batch (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/src/separate.rt", "change": "edited", "why": "The frame of each function goes from its generator into the batch (#294)"}
+  - {"path": "rattle/compiler/backend/object/BUILD.bazel", "change": "edited", "why": "A batch holds the frames of its functions, in memory (#294)"}
+  - {"path": "rattle/compiler/backend/object/proofs/Answers/Batch.antt", "change": "edited", "why": "A batch holds the frames of its functions, in memory (#294)"}
+  - {"path": "rattle/compiler/backend/object/specs/Allows.antt", "change": "edited", "why": "A batch holds the frames of its functions, in memory (#294)"}
+  - {"path": "rattle/compiler/backend/object/src/batch.rt", "change": "edited", "why": "A batch holds the frames of its functions, in memory (#294)"}
+  - {"path": "rattle/compiler/backend/object/src/lib.rt", "change": "edited", "why": "A batch holds the frames of its functions, in memory (#294)"}
+  - {"path": "rattle/compiler/backend/x86/assembler/src/assembler.rt", "change": "edited", "why": "Gives the position within the code, where a frame's step ends (#294)"}
+  - {"path": "rattle/compiler/cli/rattle/src/bodies.rt", "change": "edited", "why": "An object for Windows gets a row for each function's frame (#294)"}
+  - {"path": "rattle/compiler/cli/rattle/src/hosted.rt", "change": "edited", "why": "An object for Windows gets a row for each function's frame (#294)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "An object for Windows gets a row for each function's frame (#294)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "An object for Windows gets a row for each function's frame (#294)"}
+  - {"path": "rattle/compiler/driver/src/back.rt", "change": "edited", "why": "The frames of a series of batches stay together (#294)"}
+  - {"path": "rattle/compiler/driver/src/back/series.rt", "change": "edited", "why": "The frames of a series of batches stay together (#294)"}
+  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "A program for Windows has unwind tables (#294)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Says what unwind data a program for Windows has, and that no generator keeps anything below `rsp` (#294)"}

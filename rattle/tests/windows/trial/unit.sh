@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # unit.sh COMPILER CRATE...: builds each crate with its tests and runs them, each in a process of its own.
 set -eo pipefail
+compiler=$(realpath "$1"); shift
 cd "$(dirname "$0")/../../.."
 source bootstrap/steps.sh
-compiler=$(realpath "$1"); shift
 built=$PWD/build/unit; mkdir -p "$built"
 libs=core,os,access,heap,global,alloc,std
 status=0
