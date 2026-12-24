@@ -32,7 +32,6 @@ use client::request::Request;
 use client::url::Url;
 use client::Options;
 use std::io::Read;
-use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 /// How long an exchange may take unless the caller says otherwise. A model
@@ -204,17 +203,13 @@ impl Client {
             if key.is_empty() {
                 return Err(Error::BadRequest("the key is empty"));
             }
-            if !(request.url().secure || self.allow_cleartext_key || is_this_machine(&request.url().host)) {
+            if !(request.url().is_private() || self.allow_cleartext_key) {
                 return Err(Error::BadRequest("the key would go in clear text: use https://, or allow_cleartext_key on a private network"));
             }
             request = request.header("Authorization", &format!("Bearer {key}"))?;
         }
         Ok(request.body(chat.to_json(stream)?.as_bytes()))
     }
-}
-
-fn is_this_machine(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// The body of an answer that refuses a stream, as far as it came in time

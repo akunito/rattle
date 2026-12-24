@@ -36,7 +36,6 @@
 //! them today; contracts come when a file is renamed to `.rt`.
 
 pub mod azure;
-mod base64;
 pub mod edge;
 mod event;
 pub mod google;
