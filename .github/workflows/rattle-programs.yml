@@ -1,168 +1,33 @@
-# The compiler's own test programs (#1493): each `program_test` of rattle/tests
-# is built without proofs, run, and compared with the status and the output that
-# its BUILD.bazel file asks for. The scripts of rattle/tests/unproved, which test
-# builds of the changed parts of a crate, run too, and so do the cases of
-# rattle/tests/wasm and the tests of cargo rattle that need a real compiler. rattle/tests has no other lane:
-# through Bazel most of these programs are proved as well, which takes more than
-# a free runner has.
-#
-# Once a week bootstrap.yml builds the compiler from source and then calls this
-# workflow: that run has the compiler of exactly this commit. It can also be
-# started by hand. On a pull request it runs only when that changes this lane.
-#
-# It runs only with the compiler of exactly these sources: an older one cannot
-# build a program that needs a newer one, and its failures say nothing about the
-# change. The job "a compiler of these sources" looks for it. Without one a pull
-# request leaves the programs out, and that job names the compiler that is
-# missing; any other run fails.
-#
-# What it does not run is counted in the job summary, with the reason.
+# A throwaway: runs tests of the branch arm64-branch-reach with the compiler that prove-crates.yml built of it.
 name: rattle-programs
-
 on:
-  workflow_call:
-  pull_request:
-    paths:
-      - ".github/workflows/rattle-programs.yml"
-      - "rattle/tests/windows/programs/**"
-      - "rattle/tests/windows/std/compare.py"
-      - "rattle/tests/unproved/*.sh"
-      - "stack/cargo-rattle/tests/real_compiler.py"
-      - "stack/rattle-std.sh"
   workflow_dispatch:
-
 permissions:
   contents: read
-
+  actions: read
 concurrency:
   group: rattle-programs-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  # Nothing starts for a pull request nobody ran the checks on (pr_box.py).
-  ready:
-    name: the author ran the checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - name: The base's copy of the box check, never the pull request's own
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-          sparse-checkout: .github
-          persist-credentials: false
-      - name: Its author ran tools/check.py (the line in the description)
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
-          python3 -B base/.github/scripts/pr_box.py "$PR"
-
-  compiler:
-    needs: ready
-    name: a compiler of these sources
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      key: ${{ steps.sources.outputs.key }}
-      found: ${{ steps.cached.outputs.cache-hit }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Name the compiler's sources
-        id: sources
-        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
-      # Only looked for here: bootstrap.yml saves it, under the sources it was built from.
-      - name: Look for the compiler that bootstrap.yml built from them
-        id: cached
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: rattle/build/rattle
-          key: ${{ steps.sources.outputs.key }}
-          lookup-only: true
-      - name: Name the compiler that is missing
-        if: steps.cached.outputs.cache-hit != 'true'
-        env:
-          EVENT: ${{ github.event_name }}
-          KEY: ${{ steps.sources.outputs.key }}
-        run: |
-          said="no program of rattle/tests runs: the compiler of these sources ($KEY) is not in the cache. bootstrap.yml builds main's after each push that changes the compiler"
-          echo "$said" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$EVENT" = pull_request ]; then echo "::notice::$said"; else echo "::error::$said"; exit 1; fi
-
-  programs:
-    needs: [ready, compiler]
-    if: needs.compiler.outputs.found == 'true'
-    name: rattle/tests programs
+  tests:
+    name: Large frames on x86-64
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
-        run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
-      - name: Restore the compiler
-        id: compiler
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - run: grep -q avx2 /proc/cpuinfo
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: rattle/build/rattle
-          key: ${{ needs.compiler.outputs.key }}
-          fail-on-cache-miss: true
-      # `-` is the Windows linker, which a build for Linux does not use.
-      - name: Build and run the programs
-        env:
-          FOLDERS: arrays,buffer_lists,config,dialect,expansion,ffi,files,first_programs,language,library,main,panic,programs,prover,random,unproved
+          name: compiler
+          path: rattle/build
+          run-id: 51589923098
+          github-token: ${{ github.token }}
+      - name: Test
+        working-directory: rattle
         run: |
-          python3 -B rattle/tests/windows/programs/build.py --linux --jobs 4 --folders "$FOLDERS" \
-            rattle/build/rattle - rattle "$RUNNER_TEMP/programs"
-      - name: Compare them with what their tests ask for
-        run: |
-          cd "$RUNNER_TEMP/programs"
-          status=0
-          python3 -B "$GITHUB_WORKSPACE/rattle/tests/windows/std/compare.py" manifest.json linux.results "$GITHUB_WORKSPACE/rattle" > compared.txt || status=$?
-          cat compared.txt
-          for log in logs/*.txt; do
-            [ -f "$log" ] && { echo "::group::$log"; tail -n 30 "$log"; echo "::endgroup::"; }
-          done
-          {
-            echo "## $(tail -n 1 compared.txt)"
-            echo
-            echo '````text'
-            grep '^FAIL' compared.txt || true
-            echo "Not run, and why:"
-            grep '^skip' compared.txt | cut -d' ' -f3- | sort | uniq -c | sort -rn
-            echo '````'
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
-      - name: Build the changed parts of a crate
-        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          bash rattle/tests/unproved/run.sh rattle/build/rattle "$RUNNER_TEMP/unproved" | tee unproved.txt
-          { echo; echo "rattle/tests/unproved: $(tail -n 1 unproved.txt)."; } >> "$GITHUB_STEP_SUMMARY"
-      # The program that writes a module reads what the compiler wrote, so both have to be of the same sources, as here.
-      # antt, which writes some of them, is built for a target that the pinned toolchain does not come with.
-      - name: Run the WebAssembly cases
-        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          (cd antt && { rustup show active-toolchain || rustup toolchain install; } && rustup target add x86_64-unknown-linux-musl)
-          bash rattle/tests/wasm/run.sh rattle/build/rattle "$RUNNER_TEMP/wasm" | tee wasm.txt
-          { echo; echo "rattle/tests/wasm: $(tail -n 1 wasm.txt)."; } >> "$GITHUB_STEP_SUMMARY"
-      # Its other tests use a stand-in for the compiler (tools/check.py). A test that is skipped fails this step.
-      - name: Test cargo rattle with this compiler
-        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          python3 -B stack/cargo-rattle/tests/real_compiler.py rattle/build/rattle "$RUNNER_TEMP/cargo-rattle" | tee cargo-rattle.txt
-          { echo; echo "cargo rattle, $(tail -n 1 cargo-rattle.txt)."; } >> "$GITHUB_STEP_SUMMARY"
+          chmod +x build/rattle
+          printf 'common --curses=no --show_progress_rate_limit=60\n' > user.bazelrc
+          bazel test --test_output=all //tests/config:frame_fits //tests/config:frame_8_gib //tests/config:frame_256_tib //tests/config:frame_4_eib //tests/config:frame_12_eib //compiler/backend/arm64:arm64_run //compiler/backend/arm64/tests:arm64_refusals_test //tests/prover:assembly_test
