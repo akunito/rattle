@@ -2621,14 +2621,7 @@ fn generate(
 
     // ---- Prologue: stack limit check, frame setup, then arguments directly to homes.
     ctx.b.short_branches = short_branches;
-    let ok_stack = ctx.b.new_label();
-    // As signed numbers, because a frame larger than the address in SP ends below zero.
-    ctx.b.sub_const(X9, SP, reach);
-    ctx.b.emit(cmp_reg(X9, LIMIT_REG));
-    ctx.b.b_cond(Cond::Ge, ok_stack);
-    ctx.b.jump_item(rt_key(RT_OVERFLOW));
-    ctx.b.bind(ok_stack);
-
+    ctx.b.check_stack(reach);
     ctx.b.emit_fit(stp_pre(FP, LR, SP, -2));
     ctx.b.emit(mov_sp(FP, SP));
     ctx.b.sub_const(SP, SP, frame_total);

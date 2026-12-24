@@ -410,6 +410,18 @@ impl CodeBuf {
         self.emit(blr(X16));
     }
 
+    /// Goes to the trap for a full stack unless the stack has room for `reach` more bytes, which an `i64` can
+    /// hold. Uses X9 and X15 as scratch.
+    pub fn check_stack(&mut self, reach: u64) {
+        let has_room = self.new_label();
+        // As signed numbers, because a frame larger than the address in SP ends below zero.
+        self.sub_const(X9, SP, reach);
+        self.emit(cmp_reg(X9, LIMIT_REG));
+        self.b_cond(Cond::Ge, has_room);
+        self.jump_item(rt_key(RT_OVERFLOW));
+        self.bind(has_room);
+    }
+
     /// `rd = rn + n` (safe when `rd` or `rn` is SP; uses X15 as scratch if `n >= 4096`).
     pub fn add_const(&mut self, rd: u32, rn: u32, n: u64) {
         if n == 0 {

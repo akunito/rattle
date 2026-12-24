@@ -184,23 +184,11 @@ fn emit_store_nbytes(b: &mut CodeBuf, src: u32, base: u32, off: i64, size: u64) 
     }
 }
 
-/// Copy `size` bytes from `[src_base]` to `[dst_base + dst_off]`. Uses `X11` as scratch.
+/// Copies an argument that Rattle passes by its address, which is at `home`, to `[SP + to]`.
 #[partial]
-fn emit_memcpy_const(b: &mut CodeBuf, dst_base: u32, dst_off: i64, src_base: u32, size: u64) {
-    let mut off: i64 = 0;
-    let mut left = size;
-    while left >= 8 {
-        b.load_at(Width::B64, X11, src_base, off);
-        b.store_at(Width::B64, X11, dst_base, dst_off.wrapping_add(off));
-        off = off.wrapping_add(8);
-        left = left.wrapping_sub(8);
-    }
-    while left > 0 {
-        b.load_at(Width::B8, X11, src_base, off);
-        b.store_at(Width::B8, X11, dst_base, dst_off.wrapping_add(off));
-        off = off.wrapping_add(1);
-        left = left.wrapping_sub(1);
-    }
+fn copy_argument(b: &mut CodeBuf, home: i64, to: i64, size: u64) {
+    b.load_at(Width::B64, X14, FP, home);
+    b.copy_fixed(SP, to, X14, 0, size);
 }
 
 fn emit_load_word_src(b: &mut CodeBuf, src: WordSrc, dst: u32) {
@@ -485,10 +473,12 @@ pub fn emit_foreign_adapter(
     let c_stack_frame = align_up(nsaa, 16);
     let copy_frame = align_up(copy_area_off, 16);
     let total_frame = 64u64.saturating_add(c_stack_frame).saturating_add(copy_frame);
-    // Every place below is in this frame.
-    offset(total_frame)?;
+    // With the caller's FP and LR. Every place below is in this frame.
+    let reach = total_frame.saturating_add(16);
+    offset(reach)?;
 
     let mut b = CodeBuf::new();
+    b.check_stack(reach);
     // Prologue: save FP/LR, spill X8 (RES_REG) at [FP-8], incoming X0..X5 at [FP-16..-56]
     b.emit_fit(stp_pre(FP, LR, SP, -2));
     b.emit(mov_sp(FP, SP));
@@ -511,18 +501,15 @@ pub fn emit_foreign_adapter(
                     emit_store_nbytes(&mut b, X10, SP, off, size);
                 }
                 CArgAction::StackCopy { off, home, size } => {
-                    b.load_at(Width::B64, X9, FP, home);
-                    emit_memcpy_const(&mut b, SP, off, X9, size);
+                    copy_argument(&mut b, home, off, size);
                 }
                 CArgAction::CopyPtrToReg { copy_off, home, size, .. } => {
                     let sp_copy = c_stack_frame.wrapping_add(copy_off);
-                    b.load_at(Width::B64, X9, FP, home);
-                    emit_memcpy_const(&mut b, SP, offset(sp_copy)?, X9, size);
+                    copy_argument(&mut b, home, offset(sp_copy)?, size);
                 }
                 CArgAction::CopyPtrToStack { off, copy_off, home, size } => {
                     let sp_copy = c_stack_frame.wrapping_add(copy_off);
-                    b.load_at(Width::B64, X9, FP, home);
-                    emit_memcpy_const(&mut b, SP, offset(sp_copy)?, X9, size);
+                    copy_argument(&mut b, home, offset(sp_copy)?, size);
                     b.add_const(X10, SP, sp_copy);
                     b.store_at(Width::B64, X10, SP, off);
                 }
