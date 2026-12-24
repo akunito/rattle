@@ -125,8 +125,8 @@ impl Index {
         Some(units.get(place.unit)?.declarations().get(place.position)?.item())
     }
 
-    /// How deeply the generic arguments of a function can nest. A call past this depth aborts, as it does
-    /// on the targets that make such types while the program runs.
+    /// How deeply the generic arguments of a function can nest: twice what a type can. A call past this
+    /// depth aborts, as `start_procedure` in compiler/backend/abi/tables/runtime does on x86-64.
     pub(crate) fn max_argument_depth(&self) -> u32 {
         self.limits.max_type_depth().saturating_mul(2)
     }

@@ -51,7 +51,6 @@ allowances = [
   ("build::impl-Build::add_in_turn", unrestricted),
   ("build::impl-Build::prepare", unrestricted),
   ("build::impl-Build::shelve_and_read", unrestricted),
-  ("build::incremental::Build::impl-Drop::drop", unrestricted),
   ("build::incremental::answer", calls_named [ "write" ]),
   ("build::incremental::impl-Build", unrestricted),
   ("build::incremental::impl-Build::forget_patched", allocations),

@@ -30,14 +30,13 @@ use std::time::{Duration, UNIX_EPOCH};
 #[never_panics]
 #[unconfined]
 pub fn run(arguments: &Arguments<'_>, listed: &[Crate<'_>], pool: &Pool) -> Result<(), String> {
-    let arm64 = arguments.arm64().map(|(os, cpu)| Arm64Incremental::new(os, cpu, arguments.limits));
+    let mut arm64 = arguments.arm64().map(|(os, cpu)| Arm64Incremental::new(os, cpu, arguments.limits));
     let mut build = Build {
         crates: Vec::new(),
         bases: Bases::new(),
         offered: Vec::new(),
         executable: Executable::new(arguments.output),
         edited: Vec::new(),
-        arm64,
     };
     let scratches = Scratches::new();
     for it in listed {
@@ -45,11 +44,12 @@ pub fn run(arguments: &Arguments<'_>, listed: &[Crate<'_>], pool: &Pool) -> Resu
         build.crates.push(Some(kept));
     }
 
-    let outcome = build.serve(arguments, listed, pool);
+    let outcome = build.serve(&mut arm64, arguments, listed, pool);
     let cleaned = build.executable.clean_up();
 
     // The process is about to exit, so freeing this would only waste time.
     std::mem::forget(build);
+    std::mem::forget(arm64);
     outcome.and(cleaned)
 }
 
@@ -63,15 +63,16 @@ struct Build {
     executable: Executable,
     /// The files that were edited last, which are likely to be again: each one's crate and position.
     edited: Vec<(usize, usize)>,
-    /// Present only for `--target arm64-macos | aarch64-linux`.
-    arm64: Option<Arm64Incremental>,
 }
 
 impl Build {
+    /// `arm64` is present only for `--target arm64-macos | aarch64-linux`. It isn't a field, since the ARM64
+    /// backend has no proof: dropping a `Build` would then be allowed to do anything.
     #[never_panics]
     #[unconfined]
     fn serve(
         &mut self,
+        arm64: &mut Option<Arm64Incremental>,
         arguments: &Arguments<'_>,
         listed: &[Crate<'_>],
         pool: &Pool,
@@ -82,7 +83,7 @@ impl Build {
         }
 
         loop {
-            let outcome = self.rebuild(arguments, listed, pool);
+            let outcome = self.rebuild(arm64, arguments, listed, pool);
             match self.answer_and_wait(&outcome, arguments.watches, listed, pool) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -169,11 +170,12 @@ impl Build {
     #[unconfined]
     fn rebuild(
         &mut self,
+        arm64: &mut Option<Arm64Incremental>,
         arguments: &Arguments<'_>,
         listed: &[Crate<'_>],
         pool: &Pool,
     ) -> Result<(), String> {
-        if let Some(backend) = &mut self.arm64 {
+        if let Some(backend) = arm64 {
             return rebuild_arm64(backend, &mut self.crates, &mut self.bases, arguments, listed, pool);
         }
 
