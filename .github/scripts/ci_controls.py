@@ -35,6 +35,7 @@ SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 
 RC = "scripts/rattle_compiler.py"
+RESTORE = "actions/restore-compiler/action.yml"
 
 CONTROLS = [
     # A pull request's own upload, named like main's, is taken for the compiler.
@@ -57,6 +58,9 @@ CONTROLS = [
     # A workflow takes a compiler its own way, and nothing says so.
     (RC, "if path not in listed:", "if not found:",
      "test_rattle_compiler", "test_a_workflow_that_takes_a_compiler_by_itself_is_refused"),
+    # An action of our own could be the second way, and nobody looks there.
+    (RC, '*(root / ".github/actions").glob("*/action.yml")', "",
+     "test_rattle_compiler", ("test_an_action_of_our_own_is_read_too", "test_the_tree_s_file_keeps_its_rules")),
     # A compiler that one build made, with nothing to compare it with, is pinned.
     (RC, '!= ["success"]:', '== ["failure"]:',
      "test_rattle_compiler", "test_a_run_that_did_not_compare_its_two_builds_gives_nothing"),
@@ -532,9 +536,14 @@ CONTROLS = [
     # A compiler is found under sources that it was not built from.
     ("scripts/compiler_key.py", 'FOLDERS = ("antt", "rattle", "x86-model")', 'FOLDERS = ("antt", "rattle")',
      "test_compiler_key.Key", "test_the_key_changes_with_a_source_and_not_with_a_page"),
-    ("workflows/crypto-proofs.yml", "key: ${{ steps.sources.outputs.key }}",
+    (RESTORE, "key: ${{ steps.sources.outputs.key }}",
      "key: compiler-Linux-${{ hashFiles('rattle/**', 'x86-model/**') }}",
-     "test_compiler_key.Workflows", "test_every_compiler_in_the_cache_has_this_key"),
+     "test_compiler_key.Workflows", "test_the_one_step_that_restores_a_compiler_asks_for_this_key"),
+    # Every caller gets the compiler of some commit that is not on main.
+    (RESTORE, "inputs.accept == 'trial' &&", "inputs.accept != 'sources' &&",
+     "test_compiler_key.Workflows", "test_the_one_step_that_restores_a_compiler_asks_for_this_key"),
+    ("workflows/crypto-proofs.yml", "          accept: main\n", "          accept: trial\n",
+     "test_compiler_key.Workflows", "test_only_a_build_takes_a_compiler_of_a_commit_that_is_not_on_main"),
     # A push that changes antt leaves main without a compiler of its own.
     ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
      "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),
@@ -561,8 +570,8 @@ CONTROLS = [
     ("scripts/source_build.py", "if not own or run", "if run",
      "test_source_build.Find", "test_a_run_that_does_not_count_is_passed_over"),
     # The compiler that was found is built over by the last one's.
-    ("workflows/last-compiler.yml", "        if: steps.source.outputs.run == ''\n", "",
-     "test_source_build.Workflow", "test_the_cache_and_the_build_are_only_for_a_commit_without_one"),
+    ("workflows/last-compiler.yml", "        if: steps.compiler.outputs.exact != 'true'\n", "",
+     "test_source_build.Workflow", "test_nothing_is_built_for_a_commit_whose_compiler_is_there"),
 ]
 
 

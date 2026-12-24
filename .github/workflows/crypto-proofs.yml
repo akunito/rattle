@@ -6,7 +6,7 @@
 #
 # It needs a Rattle compiler, and takes the one that bootstrap.yml builds after
 # a push to main that changes the compiler's sources. compiler_key.py names
-# those. This lane only restores it (actions/cache/restore) and never saves it,
+# those. This lane only restores it (.github/actions/restore-compiler), never saves it,
 # so no compiler is ever stored under a key whose sources it was not built from.
 #
 #   - exact hit: the compiler was built from these sources;
@@ -33,6 +33,7 @@ on:
       - "rattle/library/core/**"
       - "rattle/library/std/**"
       - ".github/workflows/crypto-proofs.yml"
+      - ".github/actions/restore-compiler/**"
   schedule:
     - cron: "47 9 * * *"
   workflow_dispatch:
@@ -99,28 +100,21 @@ jobs:
           path: ${{ runner.temp }}/bazel-disk-cache
           key: crypto-disk-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**', 'stack/crypto/**', 'stack/db-proofs/**') }}
           restore-keys: crypto-disk-${{ runner.os }}-
-      - name: Name the compiler's sources
-        id: sources
-        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
-      # The path, key and restore key of bootstrap.yml: a cache entry is found
-      # only when all three match.
       - name: Restore the compiler that bootstrap.yml built
         id: compiler
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/restore-compiler
         with:
-          path: rattle/build/rattle
-          key: ${{ steps.sources.outputs.key }}
-          restore-keys: compiler-Linux-
+          accept: main
       # "Check the proofs" looks for this step's name in a run started by hand.
       - name: The compiler was built from these sources
-        if: steps.compiler.outputs.cache-hit == 'true'
+        if: steps.compiler.outputs.exact == 'true'
         run: test -x rattle/build/rattle
       - name: Say whether any proof can be checked
         id: compiler_state
         env:
           EVENT: ${{ github.event_name }}
-          EXACT: ${{ steps.compiler.outputs.cache-hit }}
-          MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}
+          EXACT: ${{ steps.compiler.outputs.exact }}
+          MATCHED: ${{ steps.compiler.outputs.matched }}
         run: |
           if [ -x rattle/build/rattle ]; then
             if [ "$EXACT" = true ]; then
@@ -165,7 +159,7 @@ jobs:
         env:
           TARGETS: ${{ steps.targets.outputs.targets }}
           EVENT: ${{ github.event_name }}
-          EXACT: ${{ steps.compiler.outputs.cache-hit }}
+          EXACT: ${{ steps.compiler.outputs.exact }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

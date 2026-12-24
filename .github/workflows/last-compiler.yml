@@ -1,8 +1,9 @@
 # Has the last compiler build the compiler of one commit, which skips the hours of
 # stage 1 (./bootstrap.sh PATH, in rattle/). bootstrap.yml calls it after a push to
 # main, and prove-crates.yml for a commit whose proofs it is to check. Nothing is
-# built if the compiler is there already: from a passed build of the same commit from
-# source (source_build.py), or in the cache for the same sources (compiler_key.py).
+# built if the compiler is there already: in the cache for the same sources
+# (.github/actions/restore-compiler), or from a passed build of the same commit from
+# source (source_build.py).
 #
 # The caller finds the compiler as the artifact `compiler` of its own run.
 name: last-compiler
@@ -42,19 +43,25 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: own
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/actions
+            .github/scripts
           persist-credentials: false
       - name: The compiler needs a CPU with AVX2, as rattle/README.md says
         run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
-      - name: Name the compiler's sources
-        id: sources
-        run: python3 -B own/.github/scripts/compiler_key.py . >> "$GITHUB_OUTPUT"
+      - name: Restore the last compiler
+        id: compiler
+        uses: ./own/.github/actions/restore-compiler
+        with:
+          accept: trial
       - name: Look for a build of this commit from source
         id: source
+        if: steps.compiler.outputs.exact != 'true'
         env:
           COMMIT: ${{ inputs.commit }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -B own/.github/scripts/source_build.py >> "$GITHUB_OUTPUT"
+      # In place of the older one that the cache gave.
       - name: Take the compiler of that build
         if: steps.source.outputs.run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -63,31 +70,20 @@ jobs:
           path: rattle/build
           run-id: ${{ steps.source.outputs.run }}
           github-token: ${{ github.token }}
-      - name: Restore the last compiler
-        id: compiler
-        if: steps.source.outputs.run == ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: rattle/build/rattle
-          key: ${{ steps.sources.outputs.key }}
-          restore-keys: |
-            ${{ steps.sources.outputs.trial }}
-            compiler-Linux-
       - name: Say which compiler it is
         id: found
         env:
-          KEY: ${{ steps.sources.outputs.key }}
-          TRIAL: ${{ steps.sources.outputs.trial }}
-          MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}
+          EXACT: ${{ steps.compiler.outputs.exact }}
+          MATCHED: ${{ steps.compiler.outputs.matched }}
           RUN: ${{ steps.source.outputs.run }}
         run: |
-          if [ -n "$RUN" ]; then
+          if [ "$EXACT" = true ]; then
+            echo "The cache already has the compiler of these sources (\`$MATCHED\`), so nothing was built." >> "$GITHUB_STEP_SUMMARY"
+            echo "from=cache" >> "$GITHUB_OUTPUT"
+          elif [ -n "$RUN" ]; then
             chmod +x rattle/build/rattle
             echo "Run $RUN built the compiler of this commit from source, so nothing was built." >> "$GITHUB_STEP_SUMMARY"
             echo "from=source" >> "$GITHUB_OUTPUT"
-          elif [ "$MATCHED" = "$KEY" ] || [ "$MATCHED" = "$TRIAL" ]; then
-            echo "The cache already has the compiler of these sources (\`$MATCHED\`), so nothing was built." >> "$GITHUB_STEP_SUMMARY"
-            echo "from=cache" >> "$GITHUB_OUTPUT"
           elif [ -n "$MATCHED" ]; then
             echo "Built by the compiler \`$MATCHED\`." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -116,4 +112,4 @@ jobs:
         if: steps.found.outputs.from != 'cache'
         with:
           path: rattle/build/rattle
-          key: ${{ steps.sources.outputs[inputs.name] }}
+          key: ${{ steps.compiler.outputs[inputs.name] }}

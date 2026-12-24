@@ -1,0 +1,67 @@
+# The one step that takes the compiler of a checkout's own sources from the cache, for a
+# workflow that tests the compiler or its library. A job that tests anything else gets the
+# pinned compiler from rattle_compiler.py. It only restores: bootstrap.yml and
+# last-compiler.yml save, each under the name that compiler_key.py gives the sources.
+#
+# The compiler, if there is one, is rattle/build/rattle of the checkout. No compiler is no
+# failure here: the caller reads `matched` and says what it could not do.
+name: Restore the compiler of a commit's sources
+description: Takes the Rattle compiler built from the sources that are checked out from the cache
+
+inputs:
+  accept:
+    description: >-
+      sources: only a compiler of exactly these sources. main: with none, the newest of main.
+      trial: also one built for a commit that is not on main, before main's newest
+    required: true
+
+outputs:
+  key:
+    description: The name of these sources, under which only main's compiler is kept
+    value: ${{ steps.sources.outputs.key }}
+  trial:
+    description: The name of these sources for a commit that is not on main
+    value: ${{ steps.sources.outputs.trial }}
+  matched:
+    description: The name of the compiler that was restored; empty if there was none
+    value: ${{ steps.compiler.outputs.cache-matched-key }}
+  exact:
+    description: true if it was built from exactly these sources
+    value: ${{ steps.which.outputs.exact }}
+
+runs:
+  using: composite
+  steps:
+    - name: What may be restored
+      shell: bash
+      env:
+        ACCEPT: ${{ inputs.accept }}
+      run: |
+        case "$ACCEPT" in
+          sources | main | trial) ;;
+          *) echo "::error::restore-compiler: \`accept\` is '$ACCEPT', not sources, main or trial"; exit 1 ;;
+        esac
+    # The script beside this action, which may be of another commit than the sources.
+    - name: Name the compiler's sources
+      id: sources
+      shell: bash
+      run: python3 -B "$GITHUB_ACTION_PATH/../../scripts/compiler_key.py" . >> "$GITHUB_OUTPUT"
+    - name: Restore the compiler
+      id: compiler
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: rattle/build/rattle
+        key: ${{ steps.sources.outputs.key }}
+        restore-keys: |
+          ${{ inputs.accept == 'trial' && steps.sources.outputs.trial || '' }}
+          ${{ inputs.accept != 'sources' && 'compiler-Linux-' || '' }}
+    # A trial's name is no hit for the cache, though its sources are the same.
+    - name: Whether it is of these sources
+      id: which
+      shell: bash
+      env:
+        KEY: ${{ steps.sources.outputs.key }}
+        TRIAL: ${{ steps.sources.outputs.trial }}
+        MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}
+      run: |
+        if [ "$MATCHED" = "$KEY" ] || [ "$MATCHED" = "$TRIAL" ]; then echo "exact=true" >> "$GITHUB_OUTPUT"; fi

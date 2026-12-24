@@ -48,10 +48,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("          name: rattle-${{ github.sha }}${{ matrix.suffix }}\n", text)
         self.assertIn('            suffix: ""\n', text)
 
-    def test_the_cache_and_the_build_are_only_for_a_commit_without_one(self):
+    def test_nothing_is_built_for_a_commit_whose_compiler_is_there(self):
         text = (WORKFLOWS / "last-compiler.yml").read_text()
         self.assertRegex(text, r"run-id: \$\{\{ steps\.source\.outputs\.run \}\}\n")
-        self.assertRegex(text, r"name: Restore the last compiler\n        id: compiler\n        if: steps\.source\.outputs\.run == ''\n")
+        self.assertRegex(text, r"id: source\n        if: steps\.compiler\.outputs\.exact != 'true'\n")
         self.assertRegex(text, r"name: Stages 0 to 5\n        if: steps\.found\.outputs\.from == ''\n")
 
 

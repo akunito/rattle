@@ -30,6 +30,8 @@ enforcement:
   a-cached-compiler-is-named-by-its-sources:
   - gate:.github/scripts/compiler_key.py
   - test:.github/scripts/test_compiler_key.py::test_every_compiler_in_the_cache_has_this_key
+  - test:.github/scripts/test_compiler_key.py::test_the_one_step_that_restores_a_compiler_asks_for_this_key
+  - test:.github/scripts/test_compiler_key.py::test_only_a_build_takes_a_compiler_of_a_commit_that_is_not_on_main
   - test:.github/scripts/test_compiler_key.py::test_a_push_starts_the_build_for_exactly_the_sources
   a-proof-counts-at-its-own-commit:
   - gate:.github/scripts/prove_crates.py
@@ -92,14 +94,14 @@ body:
   repo-check-scripts-are-tested: The repo-check scripts have unit tests, and each planted bug in ci_controls.py fails exactly its named tests.
   merge-only-the-reviewed-head: A maintainer lands a pull request at the commit they reviewed, after the full check list passes.
   every-workflow-is-in-the-ci-budget: Every workflow has a kind in .github/ci-budget.yaml; a job over long_minutes lives only in a long workflow, and every matrix sets max-parallel.
-  a-cached-compiler-is-named-by-its-sources: The cache of main holds compilers that runs of bootstrap.yml built, each under the key that compiler_key.py makes of its sources; a workflow only restores one, and says so when it was built from other sources.
+  a-cached-compiler-is-named-by-its-sources: The cache of main holds compilers that runs of bootstrap.yml built, each under the key that compiler_key.py makes of its sources; a workflow only restores one, through .github/actions/restore-compiler, and says so when it was built from other sources.
   a-proof-counts-at-its-own-commit: prove-crates.yml proves named crates with the compiler of the same commit; a crate has passed only when a machine says so for that commit, and is failed or NOT RUN otherwise. A compiler built from source is taken only from a passed bootstrap.yml run of this repository for that commit. A fork's commit never runs on main, whose cache every branch reads.
   one-pusher-holds-a-bounded-share-of-ci: One pusher runs at most author_runs pull request test runs at once, the owner's account included, and maintainers never take the last contributor slot.
   long-jobs-start-after-the-tests-pass: A long job on a pull request is started by the sweep, only after that commit's tests passed; antt code still never merges without it.
   main-is-red-only-on-a-real-failure: Main is red when a job failed or ran out of time, never because a machine did not come or a run was cancelled.
   limits-are-twice-the-slowest-run: A required job's time limit is at least twice its slowest run; the daily report opens an issue for one that is not.
   stalled-merging-raises-an-alarm: Green pull requests waiting stall_hours with no merge open one issue, which closes at the next merge.
-  one-script-gets-the-rattle-compiler: A job that needs a Rattle compiler it did not build gets it from rattle_compiler.py, which takes only the pinned bytes that main built for that system; with none it fails, and rustc never stands in.
+  one-script-gets-the-rattle-compiler: A job that needs a Rattle compiler it did not build gets it from rattle_compiler.py, which takes only the pinned bytes that main built for that system; with none it fails, and rustc never stands in. A job that tests the compiler or its library takes the one of its own sources, through .github/actions/restore-compiler and no other step.
   a-system-is-a-row-not-a-copied-job: A system that the stack is built for with Rattle is a row of .github/rattle-compiler.json; a waiting row says what it waits for, and a required one has a compiler and a runner that merges wait for.
   the-pinned-compiler-moves-by-its-own-pull-request: After each build from source on main whose two compilers are the same bytes, bootstrap.yml opens the pull request that moves the pin and starts its tests, so a new compiler can break only that pull request and no pin outlives its artifact.
   every-use-of-rustc-on-a-runner-is-listed: Every file outside antt/ that starts rustc or cargo has a row in .github/rustc-places.json saying where it runs, what blocks the Rattle build there and what removes it; the list is exact and only gets shorter.

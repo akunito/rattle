@@ -19,8 +19,9 @@ Every workflow and script that needs a Rattle compiler it did not build itself a
               row runs nothing and says in `waits_for` what it waits for. A row is added here, never as a
               copied job.
   merges_wait_for   the runners a required row may ask for.
-  other_ways  the workflows that still take a compiler from the cache themselves, each with what it waits for.
-              The list is exact both ways, so a new one is refused and one that is gone leaves its row.
+  other_ways  what else gives a compiler, each with its reason. It is one step, .github/actions/restore-compiler,
+              for the workflows that test the compiler itself. The list is exact both ways, so a second one is
+              refused and one that is gone leaves its row.
 
 Usage: rattle_compiler.py fetch NEW_FOLDER   the pinned compiler for this machine and its standard library,
                                              as NEW_FOLDER/package (needs git, and gh with a login)
@@ -45,8 +46,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / ".github/rattle-compiler.json"
 STATES = ("waiting", "required")
-# A step that takes the compiler from the cache by itself.
-OWN_WAY = re.compile(r"uses: actions/cache[^\n]*\n(?: +[^\n]*\n)*? +path: rattle/build/rattle\n")
+# A step that takes the compiler from the cache by itself. One that saves it is no way to get one.
+OWN_WAY = re.compile(r"uses: actions/cache(?:/restore)?@[^\n]*\n(?:(?! *- ) [^\n]*\n)*? +path: rattle/build/rattle\n")
 WARN_DAYS = 21  # three weekly builds from source can still replace the pin
 BRANCH = "compiler-pin"
 JOB = "stack library tests, built with Rattle ({name})"  # as antt.yml names a part of the job
@@ -61,27 +62,29 @@ def load(path=FILE):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def own_ways(workflows, maker):
-    """The workflows, as {path: text}, that take a compiler from the cache themselves. The one that builds it may."""
-    return sorted(path for path, text in workflows.items() if path != maker and OWN_WAY.search(text))
+def own_ways(workflows):
+    """The workflows and actions, as {path: text}, that take a compiler from the cache themselves."""
+    return sorted(path for path, text in workflows.items() if OWN_WAY.search(text))
 
 
 def tree_workflows(root=ROOT):
-    return {str(path.relative_to(root)): path.read_text(encoding="utf-8") for path in sorted((root / ".github/workflows").glob("*.yml"))}
+    """The workflows, and the actions of our own that they use."""
+    found = [*(root / ".github/workflows").glob("*.yml"), *(root / ".github/actions").glob("*/action.yml")]
+    return {str(path.relative_to(root)): path.read_text(encoding="utf-8") for path in sorted(found)}
 
 
 def problems(data, workflows):
     """What in the file breaks its rules, as sentences. `workflows` is {path: text}."""
     out = []
-    found, listed = own_ways(workflows, data.get("workflow")), data.get("other_ways", {})
+    found, listed = own_ways(workflows), data.get("other_ways", {})
     for path in found:
         if path not in listed:
-            out.append(f"{path} takes a compiler from the cache by itself: get it with `rattle_compiler.py fetch`")
+            out.append(f"{path} takes a compiler from the cache by itself: get it with `rattle_compiler.py fetch`, or with .github/actions/restore-compiler if it tests the compiler")
     for path, why in listed.items():
         if path not in found:
             out.append(f"other_ways: {path} no longer takes a compiler by itself, so its row goes")
         elif not why:
-            out.append(f"other_ways: {path} does not say what it waits for")
+            out.append(f"other_ways: {path} does not say why")
     pin = data.get("pin", {})
     if not re.fullmatch(r"[0-9a-f]{40}", pin.get("commit", "")):
         out.append("pin: `commit` is not a full commit id")

@@ -20,6 +20,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/rattle-programs.yml"
+      - ".github/actions/restore-compiler/**"
       - "rattle/tests/windows/programs/**"
       - "rattle/tests/windows/std/compare.py"
       - "rattle/tests/unproved/*.sh"
@@ -72,23 +73,18 @@ jobs:
           persist-credentials: false
       - name: The compiler needs a CPU with AVX2, as rattle/README.md says
         run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
-      - name: Name the compiler's sources
-        id: sources
-        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
       # Only restored here: bootstrap.yml saves it, under the sources it was built from.
       - name: Restore the compiler that bootstrap.yml built
         id: compiler
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/restore-compiler
         with:
-          path: rattle/build/rattle
-          key: ${{ steps.sources.outputs.key }}
-          restore-keys: compiler-Linux-
+          accept: main
       - name: Say which compiler it is
         id: compiler_state
         env:
           EVENT: ${{ github.event_name }}
-          EXACT: ${{ steps.compiler.outputs.cache-hit }}
-          MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}
+          EXACT: ${{ steps.compiler.outputs.exact }}
+          MATCHED: ${{ steps.compiler.outputs.matched }}
         run: |
           if [ -x rattle/build/rattle ]; then
             if [ "$EXACT" = true ]; then

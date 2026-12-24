@@ -318,17 +318,28 @@ RESTORE = "      - uses: actions/cache/restore@abc # v6\n        with:\n        
 class OneWay(unittest.TestCase):
     def test_a_workflow_that_takes_a_compiler_by_itself_is_refused(self):
         self.assertEqual(R.problems(a_file(), {".github/workflows/new.yml": RESTORE}),
-                         [".github/workflows/new.yml takes a compiler from the cache by itself: get it with `rattle_compiler.py fetch`"])
+                         [".github/workflows/new.yml takes a compiler from the cache by itself: get it with `rattle_compiler.py fetch`, or with .github/actions/restore-compiler if it tests the compiler"])
         self.assertEqual(R.problems(a_file(), {".github/workflows/new.yml": RESTORE.replace("rattle/build/rattle", "~/.cargo")}), [])
 
-    def test_the_workflow_that_builds_the_compiler_may_keep_it(self):
+    def test_a_workflow_that_builds_a_compiler_may_keep_it(self):
         self.assertEqual(R.problems(a_file(), {".github/workflows/bootstrap.yml": RESTORE.replace("/restore", "/save")}), [])
+
+    def test_the_path_of_a_later_step_is_not_the_cache_s(self):
+        other = RESTORE.replace("rattle/build/rattle", "~/.cargo") + RESTORE.replace("cache/restore", "upload-artifact")
+        self.assertEqual(R.problems(a_file(), {".github/workflows/new.yml": other}), [])
+
+    def test_a_long_step_is_read_in_no_time(self):
+        """A pattern that tries every split of every line's spaces would need years for this one."""
+        self.assertEqual(R.own_ways({"a.yml": RESTORE.replace("rattle/build/rattle", "~/.cargo") + "          key: k\n" * 40}), [])
+
+    def test_an_action_of_our_own_is_read_too(self):
+        self.assertIn(".github/actions/restore-compiler/action.yml", R.own_ways(R.tree_workflows()))
 
     def test_a_row_of_a_workflow_that_no_longer_does_goes(self):
         data = {**a_file(), "other_ways": {".github/workflows/old.yml": "something", ".github/workflows/new.yml": ""}}
         self.assertEqual(R.problems(data, {".github/workflows/old.yml": "jobs:\n", ".github/workflows/new.yml": RESTORE}), [
             "other_ways: .github/workflows/old.yml no longer takes a compiler by itself, so its row goes",
-            "other_ways: .github/workflows/new.yml does not say what it waits for"])
+            "other_ways: .github/workflows/new.yml does not say why"])
 
 
 class Workflow(unittest.TestCase):

@@ -46,7 +46,6 @@
     }
   ],
   "other_ways": {
-    ".github/workflows/crypto-proofs.yml": "the compiler of a commit's own sources is kept under the key of those sources, and one shared step restores it",
-    ".github/workflows/rattle-programs.yml": "the compiler of a commit's own sources is kept under the key of those sources, and one shared step restores it"
+    ".github/actions/restore-compiler/action.yml": "a workflow that tests the compiler or its library needs the compiler of the checkout's own sources, which is kept in the cache under their name"
   }
 }

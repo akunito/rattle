@@ -96,25 +96,33 @@ class Workflows(unittest.TestCase):
 
     def test_every_compiler_in_the_cache_has_this_key(self):
         """One that names its sources in another way would never be found, or found for other sources."""
-        users = []
+        saved = {}
         for path in sorted(WORKFLOWS.glob("*.yml")):
             text = path.read_text()
-            steps = [it for it in re.split(r"(?m)^      - ", text) if re.search(r"uses: actions/cache", it)
-                     and "path: rattle/build/rattle\n" in it]
-            for step in steps:
-                users.append(path.name)
-                key = re.search(r"\n          key: \$\{\{ steps\.sources\.outputs(\.key|\[inputs\.name\]) \}\}\n", step)
-                self.assertIsNotNone(key, path.name)
-                # Only last-compiler.yml builds for a commit that may not be on main, under the name its caller says.
-                if key[1] != ".key":
-                    self.assertIn("actions/cache/save", step)
-                    self.assertEqual(path.name, "last-compiler.yml")
-                self.assertNotRegex(step, r"restore-keys: (?!compiler-Linux-\n|\|\n            \$\{\{ steps\.sources\.outputs"
-                                          r"\.trial \}\}\n            compiler-Linux-\n)", path.name)
-            if steps:
-                self.assertRegex(text, r"\n        id: sources\n(?:        if: .*\n)?        run: python3 -B "
-                                       r"(own/)?\.github/scripts/compiler_key\.py( \.)? >> \"\$GITHUB_OUTPUT\"\n", path.name)
-        self.assertLessEqual({"bootstrap.yml", "crypto-proofs.yml", "last-compiler.yml", "rattle-programs.yml"}, set(users))
+            for step in re.split(r"(?m)^      - ", text):
+                if "uses: actions/cache" in step and "path: rattle/build/rattle\n" in step:
+                    self.assertIn("uses: actions/cache/save@", step, path.name)
+                    saved[path.name] = re.search(r"\n          key: \$\{\{ (.*) \}\}\n", step)[1]
+        # Only last-compiler.yml builds for a commit that may not be on main, under the name its caller says.
+        self.assertEqual(saved, {"bootstrap.yml": "steps.sources.outputs.key", "last-compiler.yml": "steps.compiler.outputs[inputs.name]"})
+        self.assertIn('        id: sources\n        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"\n',
+                      (WORKFLOWS / "bootstrap.yml").read_text())
+
+    def test_the_one_step_that_restores_a_compiler_asks_for_this_key(self):
+        text = (K.ROOT / ".github/actions/restore-compiler/action.yml").read_text()
+        self.assertIn('      run: python3 -B "$GITHUB_ACTION_PATH/../../scripts/compiler_key.py" . >> "$GITHUB_OUTPUT"\n', text)
+        self.assertIn("""        key: ${{ steps.sources.outputs.key }}
+        restore-keys: |
+          ${{ inputs.accept == 'trial' && steps.sources.outputs.trial || '' }}
+          ${{ inputs.accept != 'sources' && '""" + K.PREFIX + """' || '' }}
+""", text)
+
+    def test_only_a_build_takes_a_compiler_of_a_commit_that_is_not_on_main(self):
+        takes = {path.name: re.findall(r"uses: \./(?:own/)?\.github/actions/restore-compiler\n        with:\n          accept: (\w+)\n",
+                                       path.read_text()) for path in WORKFLOWS.glob("*.yml")}
+        self.assertEqual({name: found for name, found in takes.items() if found},
+                         {"bootstrap.yml": ["sources"], "crypto-proofs.yml": ["main"], "last-compiler.yml": ["trial"],
+                          "rattle-programs.yml": ["main"]})
 
     def test_main_keeps_its_own_compiler_and_no_trial(self):
         """A compiler of a commit that is not on main, under main's name, would be taken for main's."""
