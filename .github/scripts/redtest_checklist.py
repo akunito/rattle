@@ -193,9 +193,9 @@ def tracked():
 
 
 def patched():
-    """Paths FORK-CHANGES.yaml says we edit; a patched vendored file is ours."""
-    text = (ROOT / "FORK-CHANGES.yaml").read_text()
-    return re.findall(r'^  - \{"path": "([^"]+)"', text, re.M)
+    """Paths FORK-CHANGES.yaml and the files of fork-changes/ say we edit; a patched vendored file is ours."""
+    lists = [ROOT / "FORK-CHANGES.yaml", *sorted((ROOT / "fork-changes").glob("*.yaml"))]
+    return [path for one in lists for path in re.findall(r'^  - \{"path": "([^"]+)"', one.read_text(), re.M)]
 
 
 PATCHED = patched()
