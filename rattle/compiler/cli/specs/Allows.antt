@@ -45,6 +45,7 @@ allowances = [
       calls_named [ "close", "fstat", "newfstatat", "openat", "read", "statx", "unlinkat" ]),
   ("disk::remove_old_output",
       calls_named [ "close", "fstat", "newfstatat", "openat", "read", "statx", "unlinkat" ]),
+  ("disk::warn", calls_named [ "write" ]),
   ("disk::write", calls_named [ "close", "openat", "write" ]),
   ("disk::write_chunks", calls_named [ "close", "openat", "write" ]),
   ("disk::write_each", calls_named [ "close", "openat", "write" ]),
