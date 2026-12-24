@@ -12,6 +12,8 @@
 set -euo pipefail
 
 [ "$(uname -sm)" = "Darwin arm64" ] && is_mac=yes || is_mac=
+# Without this the compiler reads the files for Linux: `NAME.rt`, where a Mac has a `NAME.macos.rt`.
+target=(${is_mac:+--target arm64-macos})
 
 if [ $# -ne 3 ] || [ ! -x "$1" ] || [ ! -f "$2/library/std/src/lib.rt" ]; then
   echo "usage: rattle-std.sh COMPILER RATTLE PACKAGE   (RATTLE is the rattle/ folder that COMPILER was built from)" >&2
@@ -38,7 +40,7 @@ below() {
 }
 
 for crate in "${libraries[@]}"; do
-  common=(--library-crates "$words" --crate-name "$crate")
+  common=(--library-crates "$words" --crate-name "$crate" ${target[@]+"${target[@]}"})
   options=() bodies=()
   for dep in $(dependencies "$crate"); do options+=(--interface "$std/$dep.rti" --codegen-interface "$std/$dep.rtc"); done
   for dep in $(below "$crate"); do bodies+=("$std/$dep.rtb"); done

@@ -50,6 +50,24 @@ mod sys {
         fn poll(fds: *mut PollFd, count: Count, timeout_ms: i32) -> i32;
     }
 
+    /// Why the last call of the C library on this thread failed.
+    #[cfg(not(any(target_os = "macos", all(target_os = "linux", target_env = ""))))]
+    fn last_error() -> io::Error {
+        io::Error::last_os_error()
+    }
+
+    #[cfg(target_os = "macos")]
+    unsafe extern "C" {
+        fn __error() -> *mut i32;
+    }
+
+    /// The same on a Mac, for Rattle too, whose `std` has no `last_os_error`.
+    #[cfg(target_os = "macos")]
+    fn last_error() -> io::Error {
+        // SAFETY: `__error` gives the address of this thread's own error number, which is always there to read.
+        io::Error::from_raw_os_error(unsafe { *__error() })
+    }
+
     /// Waits until one of `fds` is ready or `timeout_ms` passes (-1: no
     /// limit). An interrupted wait returns as if it timed out.
     #[cfg(not(all(target_os = "linux", target_env = "")))]
@@ -60,7 +78,7 @@ mod sys {
         // `revents` it writes, and nothing else; it keeps no pointer.
         let result = unsafe { poll(fds.as_mut_ptr(), count, timeout_ms) };
         if result < 0 {
-            let error = io::Error::last_os_error();
+            let error = last_error();
             if error.kind() != io::ErrorKind::Interrupted {
                 return Err(error);
             }

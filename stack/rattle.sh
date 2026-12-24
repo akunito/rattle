@@ -35,7 +35,7 @@ cd "$(dirname "$0")"
 #   ui: tests::html::translated_html_compiles_and_renders_back_to_the_same_page,
 #       tests::markup::a_misspelled_name_is_a_compile_error_at_the_markup,
 #       tests::props::a_missing_required_prop_is_a_compile_error_and_a_missing_optional_one_is_not
-#       (they run rustc with std::process::Command, which Rattle's std does not have)
+#       (they run rustc)
 #   server: tests::h2::a_connection_that_waits_for_window_holds_no_more_for_what_the_client_goes_on_to_send
 #       (its counting allocator needs std::alloc::GlobalAlloc, which Rattle's std does not have)
 #   ui-state: tests::mapped, the whole module
@@ -43,8 +43,7 @@ cd "$(dirname "$0")"
 #   bindgen: tests::a_program_calls_c_through_the_written_module (runs rustc)
 #   cbindgen: tests::a_c_program_calls_the_crate_through_the_header (runs rustc)
 #   rpc: tests::a_client_build_holds_no_server_body (runs rustc) and
-#       form::tests::a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script (runs node),
-#       both with std::process::Command
+#       form::tests::a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script (runs node)
 #   crypto: each NAME::proved::text_is_that_of_NAME_rt but sha256's (they read a file outside src/ with include_str!)
 
 # The library does not build. Its dependents are not built either, and are not listed.
@@ -54,7 +53,6 @@ KNOWN_LIBRARY=(
 
 # The library builds, but its tests do not.
 KNOWN_TESTS_DO_NOT_BUILD=(
-  "https|they talk to openssl through the pipes of std::process::Child, which Rattle's std does not have"
   "gpu|it calls the driver's functions, and Rattle links a call of foreign code only into a program with an --image"
 )
 
@@ -88,24 +86,39 @@ KNOWN_TEST_FAILS=(
   "server::tests::asynch::a_101_hands_the_socket_over_and_a_switch_that_cannot_be_served_is_refused|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "server::tests::transport::a_connection_that_fails_to_set_up_is_closed_unanswered_counted_and_leaves_its_place|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "ui_desktop::tests::tasks::work_that_panics_is_an_answer|a panic aborts the process under Rattle, so catch_unwind catches nothing"
-  "app::tests::a_packaged_app_has_the_program_its_icon_and_its_files|it starts a process, which Rattle's std does not do yet"
-  "app::tests::bash_completes_commands_options_folders_and_shells|it starts a process, which Rattle's std does not do yet"
-  "app::tests::deb::dpkg_reads_the_package_and_its_program_runs|it starts a process, which Rattle's std does not do yet"
-  "bindgen::tests::the_c_compiler_agrees_with_every_layout_and_constant|it starts a process, which Rattle's std does not do yet"
-  "bindgen::tests::an_array_without_a_length_has_its_place_and_its_element_checked|it starts a process, which Rattle's std does not do yet"
-  "bindgen::tests::a_header_of_includes_alone_asks_for_the_files_that_declare|it starts a process, which Rattle's std does not do yet"
-  "jobs::durable_tests::a_queue_left_by_a_dead_process_can_be_opened|it starts a process, which Rattle's std does not do yet"
-  "jobs::durable_tests::a_refused_queue_keeps_no_lock_while_children_start|it starts a process, which Rattle's std does not do yet"
-  "server::tests::asynch::switched_connections_have_their_own_limit_and_do_not_count_in_the_connection_limit|it starts a process, which Rattle's std does not do yet"
-  "server::tests::asynch::a_stop_ends_every_waiting_connection_whatever_their_number|it starts a process, which Rattle's std does not do yet"
-  "server::tests::asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads|it starts a process, which Rattle's std does not do yet"
+  "app::tests::a_packaged_app_has_the_program_its_icon_and_its_files|it starts its own program: on Linux Rattle's std does not yet, and on a Mac Rattle's harness has other arguments than cargo's"
+  "jobs::durable_tests::a_queue_left_by_a_dead_process_can_be_opened|it starts its own program: on Linux Rattle's std does not yet, and on a Mac Rattle's harness has other arguments than cargo's"
+  "server::tests::asynch::switched_connections_have_their_own_limit_and_do_not_count_in_the_connection_limit|it starts its own program: on Linux Rattle's std does not yet, and on a Mac Rattle's harness has other arguments than cargo's"
+  "server::tests::asynch::a_stop_ends_every_waiting_connection_whatever_their_number|it starts its own program: on Linux Rattle's std does not yet, and on a Mac Rattle's harness has other arguments than cargo's"
+  "server::tests::asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads|it starts its own program: on Linux Rattle's std does not yet, and on a Mac Rattle's harness has other arguments than cargo's"
   "ui_state::tests::selector::selecting_among_ten_thousand_rows_rerenders_only_the_two_that_change|a component that two functions render has two ids under Rattle, one for each (#1165)"
 )
+[ "$(uname -sm)" = "Darwin arm64" ] && is_mac=yes || is_mac=
+unused_here=
+if [ -n "$is_mac" ]; then
+  KNOWN_LIBRARY+=("foreign|its window modules call the system through #[link], foreign statics and blocks, which Rattle does not have")
+  # crypto uses foreign on Windows only, so it can do without it here. A wrong line ends in an error of its build.
+  unused_here="crypto:foreign"
+  # It returns at once without openssl, which no test can start on Linux.
+  KNOWN_TEST_FAILS+=("https::tests::h3::an_answer_that_fails_is_never_taken_for_a_whole_one|a panic aborts the process under Rattle, so catch_unwind catches nothing")
+else
+  KNOWN_TEST_FAILS+=(
+    "app::tests::bash_completes_commands_options_folders_and_shells|it starts a process, which Rattle's std does not do on Linux yet"
+    "app::tests::deb::dpkg_reads_the_package_and_its_program_runs|it starts a process, which Rattle's std does not do on Linux yet"
+    "bindgen::tests::the_c_compiler_agrees_with_every_layout_and_constant|it starts a process, which Rattle's std does not do on Linux yet"
+    "bindgen::tests::an_array_without_a_length_has_its_place_and_its_element_checked|it starts a process, which Rattle's std does not do on Linux yet"
+    "bindgen::tests::a_header_of_includes_alone_asks_for_the_files_that_declare|it starts a process, which Rattle's std does not do on Linux yet"
+    "jobs::durable_tests::a_refused_queue_keeps_no_lock_while_children_start|it starts a process, which Rattle's std does not do on Linux yet"
+  )
+fi
 # ---------------------------------------------------------------------------------------------------------
 
 # folder:crate_name:dependencies (comma separated crate names), in build order: the list of test.sh
 CRATES=()
-while IFS=: read -r folder name deps; do CRATES+=("$folder:$name:$deps"); done < <(sed -n '/^CRATES=(/,/^)/p' test.sh | grep '"' | tr -d ' "')
+while IFS=: read -r folder name deps; do
+  [ "$name:$deps" = "$unused_here" ] && deps=
+  CRATES+=("$folder:$name:$deps")
+done < <(sed -n '/^CRATES=(/,/^)/p' test.sh | grep '"' | tr -d ' "')
 
 if [ $# -lt 1 ] || [ ! -x "$1/rattle" ] || [ ! -f "$1/std/std.rti" ]; then
   echo "usage: rattle.sh PACKAGE [CRATE...]   (PACKAGE holds rattle and std/)" >&2
@@ -128,7 +141,8 @@ if ! [ "$jobs_limit" -gt 0 ] 2>/dev/null; then
   exit 2
 fi
 
-[ "$(uname -sm)" = "Darwin arm64" ] && is_mac=yes || is_mac=
+# What every step gets. Without the target the compiler makes the code for Linux.
+every_step=(--library-crates core,os,access,heap,global,alloc,std ${is_mac:+--target arm64-macos})
 rattle=$package/rattle
 std=$package/std
 libraries=core,os,access,heap,global,alloc,std
@@ -168,7 +182,7 @@ below() { below_seen=; below_walk "$1"; local c; for c in $below_seen; do [ "$c"
 # build_crate NAME ROOT WHERE [--tests]: interface, bodies and object of one crate into WHERE
 build_crate() {
   local name=$1 root=$2 where=$3 tests=${4:-} dep
-  local common=(--library-crates "$libraries" --crate-name "$name" ${tests:+$tests})
+  local common=("${every_step[@]}" --crate-name "$name" ${tests:+$tests})
   local opts; interfaces "$name" "$out/lib"
   local exports=() lib; for lib in ${libraries//,/ }; do exports+=("$std/$lib.rtg"); done
   for dep in $(below "$name"); do exports+=("$out/lib/$dep.rtg"); done
@@ -196,14 +210,14 @@ link_mac_program() {
       crates+=("$lib=$where/$lib.rti,core,alloc,std${below_it:+,${below_it// /,}}")
     done
   done
-  "$rattle" build --unproved --target arm64-macos --threads 1 --library-crates "$libraries" --crate-name "$name" \
+  "$rattle" build --unproved "${every_step[@]}" --threads 1 --crate-name "$name" \
     --output "$out/programs/$name" "${crates[@]}" "$name=$out/programs/$name.rti,core,alloc,std,$(tr -s ' ' , <<< "${direct% }")"
 }
 
 # link_program NAME ROOT DIRECT_DEPENDENCIES TESTS_CRATE_DIR: a program (or harness) crate NAME, linked to every crate below
 link_program() {
   local name=$1 root=$2 direct=$3 tested=${4:-} dep lib
-  local common=(--library-crates "$libraries" --crate-name "$name") opts=() exports=() objects=() seen=
+  local common=("${every_step[@]}" --crate-name "$name") opts=() exports=() objects=() seen=
   for lib in core alloc std; do opts+=(--interface "$std/$lib.rti" --codegen-interface "$std/$lib.rtc"); done
   for lib in ${libraries//,/ }; do exports+=("$std/$lib.rtg"); objects+=("$std/$lib.rts"); done
   for dep in $direct; do
@@ -261,7 +275,7 @@ run_crate() {
     echo "failed to build" > "$log.tests"; first_error "$log.tests.log" >> "$log.tests"; return
   fi
   local opts; interfaces "$name" "$out/lib"
-  if ! "$rattle" test-list --library-crates "$libraries" --crate-name "$name" --tests --output "$log.list" "${opts[@]}" "$here/$folder/src/lib.rs" > "$log.list.log" 2>&1; then
+  if ! "$rattle" test-list "${every_step[@]}" --crate-name "$name" --tests --output "$log.list" "${opts[@]}" "$here/$folder/src/lib.rs" > "$log.list.log" 2>&1; then
     # A crate whose tests are all for other systems (foreign) has none to run.
     if grep -qxF "error: \`$name\` has no tests" "$log.list.log"; then : > "$log.results"; echo ran > "$log.tests"; return; fi
     echo "failed to list" > "$log.tests"; first_error "$log.list.log" >> "$log.tests"; return
@@ -324,9 +338,9 @@ if [ "$(cat "$out/log/notes.main" 2>/dev/null)" = ok ]; then
   server=$!
   answer=
   for _ in $(seq 1 50); do
-    if exec 3<> "/dev/tcp/127.0.0.1/$port" 2> /dev/null; then
+    if { exec 3<> "/dev/tcp/127.0.0.1/$port"; } 2> /dev/null; then
       printf 'GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' >&3
-      answer=$(limited 5 cat <&3); exec 3>&-
+      answer=$(limited 30 cat <&3); exec 3>&-
       break
     fi
     sleep 0.1
