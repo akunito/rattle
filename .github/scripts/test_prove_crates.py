@@ -24,7 +24,12 @@ def passed(*crates):
 class Asked(unittest.TestCase):
     def test_a_comma_starts_another_machine(self):
         self.assertEqual(P.machines(" compiler/cli compiler/cli/rattle,compiler/typeck "),
-                         [["compiler/cli", "compiler/cli/rattle"], ["compiler/typeck"]])
+                         [[*P.LIBRARY], ["compiler/cli", "compiler/cli/rattle"], ["compiler/typeck"]])
+
+    def test_every_run_proves_the_library_once(self):
+        self.assertEqual(P.machines("library/std compiler/cli"), [["library/core"], ["library/std", "compiler/cli"]])
+        self.assertEqual(P.machines("library/std, library/core"), [["library/std"], ["library/core"]])
+        self.assertEqual(len(P.machines(",".join("abcdefgh"))), P.MOST_MACHINES + 1)
 
     def test_what_is_no_list_of_crates_is_refused(self):
         for text in ("", " ", "a,", "a,,b", "/a", "../a", "a/", "a;b", "$(a)", "-a", "//a", "a:b", "a a", "a,a", "A",
@@ -53,7 +58,7 @@ class Plan(unittest.TestCase):
         git(origin, "init", "-q", "-b", "main")
         git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
         git(origin, "config", "uploadpack.allowFilter", "true")
-        for name in ("rattle/compiler/cli/BUILD.bazel", "rattle/compiler/cli/rattle/BUILD.bazel", "rattle/docs/a.md"):
+        for name in (*(f"rattle/{crate}/BUILD.bazel" for crate in P.LIBRARY), "rattle/compiler/cli/BUILD.bazel", "rattle/compiler/cli/rattle/BUILD.bazel", "rattle/docs/a.md"):
             Path(origin, name).parent.mkdir(parents=True, exist_ok=True)
             Path(origin, name).write_text("")
         git(origin, "add", "-A")
@@ -70,7 +75,8 @@ class Plan(unittest.TestCase):
 
     def test_each_machine_has_a_name_and_its_crates(self):
         self.assertEqual(P.plan(self.ours, "compiler/cli/rattle, compiler/cli", P.MAIN),
-                         [{"name": "compiler-cli-rattle", "crates": "compiler/cli/rattle"},
+                         [{"name": "library-core-library-std", "crates": "library/core library/std"},
+                          {"name": "compiler-cli-rattle", "crates": "compiler/cli/rattle"},
                           {"name": "compiler-cli", "crates": "compiler/cli"}])
 
     def test_a_folder_that_is_no_crate_of_the_commit_is_refused(self):
@@ -82,7 +88,7 @@ class Plan(unittest.TestCase):
         """What it leaves in main's cache would be read by the runs of every branch."""
         with self.assertRaisesRegex(ValueError, "on no branch of this repository"):
             P.plan(self.forks, "compiler/cli", P.MAIN)
-        self.assertEqual(len(P.plan(self.forks, "compiler/cli", "refs/heads/another")), 1)
+        self.assertEqual(len(P.plan(self.forks, "compiler/cli", "refs/heads/another")), 2)
 
     def test_a_commit_that_is_nowhere_is_refused(self):
         with self.assertRaisesRegex(ValueError, "has no commit"):
@@ -108,13 +114,20 @@ class Target(unittest.TestCase):
 BAZEL = """#!/bin/bash
 case "$1 $2" in
   "query attr(proved, 0, //open:it)"*) echo //open:it ;;
+  "query --noimplicit_deps") [[ $3 != *"deps(//upper:it)"* ]] || echo //wrong:it ;;
   "query attr"*) ;;
   query*) crate=${3#//}; crate=${crate%:*}; [ "$crate" != unread ] || { echo "no such package" >&2; exit 7; }
           kind=_library; [[ $crate != program* ]] || kind=_binary
           echo "$kind rule //$crate:it" ;;
   "build //program:it"*) exit 0 ;;
   "build //programwrong:it"*) echo "ERROR: /w/rattle/programwrong/BUILD.bazel:6:14: Checking the verdict of //programwrong:it failed: (Exit 1): rattle"; exit 1 ;;
-  test*) grep -o '//[a-z]*:it' prove-crates/BUILD.bazel
+  test*) case "$* $(cat prove-crates/BUILD.bazel)" in
+           *--norun_validations*//library/*) exit 38 ;;
+           *--norun_validations*) ;;
+           *//library/*) exit 0 ;;
+           *) exit 39 ;;
+         esac
+         grep -o '//[a-z]*:it' prove-crates/BUILD.bazel
          case "$(cat prove-crates/BUILD.bazel)" in
            *//good:it*) exit 0 ;;
            *//program*) echo "ERROR: /w/rattle/prove-crates/BUILD.bazel:3:13: '//program:it' does not have mandatory providers: 'ProofInfo'"; exit 1 ;;
@@ -147,9 +160,19 @@ class Prove(unittest.TestCase):
         self.assertIn("no such package", results["unread"]["why"])
 
     def test_a_library_is_proved_by_its_theorem(self):
-        with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(P.check(folder, "_library", "//a:b"), ["test", "//prove-crates:theorem"])
-            self.assertIn('theorem_test(name = "theorem", size = "small", crate = "//a:b")', Path(folder, "prove-crates/BUILD.bazel").read_text())
+        self.assertEqual(P.theorems(["//a:b", "//a:b.tests"]).splitlines()[2:],
+                         ['theorem_test(name = "theorem-0", size = "small", crate = "//a:b")',
+                          'theorem_test(name = "theorem-1", size = "small", crate = "//a:b.tests")'])
+
+    def test_only_the_librarys_machine_proves_the_library(self):
+        """The stand-in for Bazel ends with 38 or 39 if a crate has the options of the other kind."""
+        results = self.prove("library/core library/std good")
+        self.assertEqual({it["state"] for it in results.values()}, {P.PASSED})
+
+    def test_a_wrong_crate_below_that_the_library_does_not_prove_is_red(self):
+        upper = self.prove("upper")["upper"]
+        self.assertEqual(upper["state"], P.NOT_RUN)
+        self.assertIn("Checking the theorem of //wrong:it failed", upper["why"])
 
     def test_a_program_is_proved_by_its_verdict(self):
         """A theorem_test doesn't take a program, and Bazel stops before it proves anything."""
@@ -185,7 +208,8 @@ class Prove(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
-    def main(self, crates, *files):
+    def main(self, crates, *files, library=passed(*P.LIBRARY)):
+        files = ({"commit": ONE, "crates": library}, *files)
         with tempfile.TemporaryDirectory() as folder:
             for number, file in enumerate(files):
                 Path(folder, f"proved-{number}").mkdir()
@@ -201,6 +225,17 @@ class Report(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn(f"## Proofs at {ONE}\n", page)
         self.assertIn("| `c` | passed | 1 min 1 s | 5120 MB |", page)
+
+    def test_without_the_librarys_proof_nothing_has_passed(self):
+        core, std = P.LIBRARY
+        wrong = {std: {"state": P.FAILED, "why": "", "seconds": 5, "log": "std is wrong\n"}}
+        for library, line in (({}, f"| `{core}` | NOT RUN: no machine gave a result |"),
+                              (passed(core), f"| `{std}` | NOT RUN: no machine gave a result |"),
+                              (passed(core) | wrong, f"| `{std}` | failed |")):
+            status, page = self.main("a", {"commit": ONE, "crates": passed("a")}, library=library)
+            self.assertEqual(status, 1)
+            self.assertIn("| `a` | passed |", page)
+            self.assertIn(line, page)
 
     def test_a_machine_that_died_is_listed_and_red(self):
         status, page = self.main("a, b", {"commit": ONE, "crates": passed("a")})
@@ -239,6 +274,15 @@ class Workflow(unittest.TestCase):
         self.assertRegex(text, r"needs: \[plan, compiler\]\n")
         self.assertRegex(text, r"uses: \./\.github/workflows/last-compiler\.yml\n(?:    .*\n)*?      commit: \$\{\{ inputs\.commit \}\}\n      name: trial\n")
         self.assertNotIn("path: rattle/build/rattle\n", text)
+
+    def test_only_main_writes_the_cache_that_the_proofs_read(self):
+        """A commit that is still to be checked could leave a result there that is not true."""
+        writes, reads = ((WORKFLOWS / name).read_text() for name in ("antt-cache.yml", "prove-crates.yml"))
+        self.assertIn("    if: github.ref == 'refs/heads/main'\n", writes)
+        self.assertNotIn("cache/save", reads)
+        key = r"key: (antt-disk-\$\{\{ hashFiles\(.*\) \}\})\n"
+        self.assertEqual(re.findall(key, writes), re.findall(key, reads))
+        self.assertEqual(len(re.findall(key, reads)), 1)
 
 
 if __name__ == "__main__":

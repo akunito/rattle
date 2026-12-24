@@ -88,6 +88,7 @@ workflows:
   trusted-base.yml: light
   x86-run.yml: light
   pr-closed.yml: light
+  antt-cache.yml: no-pr
   automerge.yml: no-pr
   bootstrap.yml: no-pr
   check-branch.yml: no-pr

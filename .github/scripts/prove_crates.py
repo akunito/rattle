@@ -11,8 +11,12 @@ rattle/, such as compiler/cli; a comma starts another machine.
             rattle/build/rattle, and writes what became of each to a file
   report    compares what was asked for with those files, for the job's summary
 
+Every run also proves LIBRARY once, on a machine of its own if nobody asked for it. The compiler's crates
+stand on the library, and a change to one of them can break the library's proofs. The other machines leave
+those proofs out, and no others.
+
 A library's proof is its theorem. A program's is its verdict, which also needs the theorems of all the
-crates below it. A crate has passed only if a machine says so for this commit, and failed only if a step
+crates below it, LIBRARY's among them. A crate has passed only if a machine says so for this commit, and failed only if a step
 of its own proof did. All else is NOT RUN with the reason: no result, no time left, no memory left, no
 proofs in it, or an error before its proof was tried. The status of `prove` and of `report` is 0 only
 when every crate has passed.
@@ -35,7 +39,9 @@ from pathlib import Path
 PASSED, FAILED, NOT_RUN = "passed", "failed", "NOT RUN"
 MOST_MACHINES = 8
 MAIN = "refs/heads/main"
-# The package that prove() adds to a checkout. It has a theorem_test for the library that is proved.
+# Proved in every run, each with its tests and all crates below it. Most crates stand on these.
+LIBRARY = ("library/core", "library/std")
+# The package that prove() adds to a checkout. It has a theorem_test for each library that is proved.
 PACKAGE = "prove-crates"
 NO_MEMORY = re.compile(r"\(Killed\)|Exit 137|signal 9|Out of memory|bad_alloc")
 ERROR = re.compile(r"(?m)^ERROR: (?:\S*/rattle/)?(.*)")
@@ -55,7 +61,9 @@ def machines(crates):
             raise ValueError(f"{crate} is named twice")
     if len(groups) > MOST_MACHINES:
         raise ValueError(f"that is {len(groups)} machines, and one run may take {MOST_MACHINES}")
-    return groups
+    # First, since the other results stand on it.
+    library = [crate for crate in LIBRARY if crate not in named]
+    return [library, *groups] if library else groups
 
 
 def full_id(commit):
@@ -116,20 +124,42 @@ def proved_target(bazel, workspace, crate):
     return kind, label
 
 
-def check(workspace, kind, label):
+def others_below(label):
+    """The query for the crates that a proof of this one checks too, except LIBRARY and what is below that.
+
+    Bazel checks a crate below another if it has `proves_on_build`. NAME.tests is below NAME.
+    """
+    library = " + ".join(f"//{crate}" for crate in LIBRARY)
+    return f"attr(proves_on_build, 1, attr(proved, 1, deps({label}))) except deps({library}) except {label}"
+
+
+def theorems(labels):
+    """The build file of PACKAGE, with a test for each library's theorem."""
+    tests = (f'theorem_test(name = "theorem-{number}", size = "small", crate = "{label}")' for number, label in enumerate(labels))
+    return "\n".join(['load("//tests:defs.bzl", "theorem_test")', "", *tests, ""])
+
+
+def check(bazel, workspace, crate, kind, label):
     """What Bazel has to do for the crate's proof.
+
+    With a library's theorem Bazel also proves the crates below it, as validations. The machine of LIBRARY does
+    just that. The others do without validations, and give each crate below that LIBRARY's machine doesn't prove
+    a test of its own.
 
     The rule of a program gives no theorem to a theorem_test, but its executable comes only from a verdict. A
     verdict_test would do no more than build that, and can only stand in the program's own package.
     """
     if kind == "_binary":
         return ["build", label]
+    below, options = [], []
+    if crate not in LIBRARY:
+        below = ask(bazel, workspace, crate, "--noimplicit_deps", others_below(label)).split()
+        options = ["--norun_validations"]
     package = Path(workspace, PACKAGE)
     package.mkdir(exist_ok=True)
-    Path(package, "BUILD.bazel").write_text(
-        'load("//tests:defs.bzl", "theorem_test")\n\n'
-        f'theorem_test(name = "theorem", size = "small", crate = "{label}")\n')
-    return ["test", f"//{PACKAGE}:theorem"]
+    Path(package, "BUILD.bazel").write_text(theorems([label, *below]))
+    # NAME.tests is visible only to its own package.
+    return ["test", "--nocheck_visibility", *options, f"//{PACKAGE}:all"]
 
 
 def outcome(crate, status, log):
@@ -202,12 +232,12 @@ def prove(crates, workspace, bazel, end):
         state, why, log, most = NOT_RUN, "no time was left", "", 0
         if begun < end:
             try:
-                kind, label = proved_target(bazel, workspace, crate)
+                command = check(bazel, workspace, crate, *proved_target(bazel, workspace, crate))
             except ValueError as error:
                 why = str(error)
             else:
                 with Peak() as peak:
-                    status, log = run([*bazel, *check(workspace, kind, label)], workspace, end - begun)
+                    status, log = run([*bazel, *command], workspace, end - time.monotonic())
                 state, why = (NOT_RUN, "its time ran out") if status is None else outcome(crate, status, log)
                 most = peak.most
         results[crate] = {"state": state, "why": why, "seconds": round(time.monotonic() - begun), "megabytes": most,

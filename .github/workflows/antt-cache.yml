@@ -1,0 +1,58 @@
+# Keeps AnTT's own build for prove-crates.yml. The proofs of crates above
+# compiler/backend/abi/tables/listings need the program `antt` once, to print that
+# crate's source, and compiling it from Rust takes about a third of such a run.
+#
+# It saves a Bazel disk cache with this one build. The key only finds it: Bazel takes
+# a result from there only if the command and every input are the same. Main alone
+# writes it, so no commit that is still to be checked can leave anything in it.
+name: antt-cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "antt/**"
+      - "rattle/MODULE.bazel*"
+      - "rattle/bazel/**"
+      - "rattle/compiler/backend/abi/tables/**"
+      - ".github/workflows/antt-cache.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: antt-cache
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: AnTT for the proofs
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for it
+        id: found
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bazel-disk-cache
+          key: antt-disk-${{ hashFiles('antt/**', 'rattle/MODULE.bazel*', 'rattle/bazel/**', 'rattle/compiler/backend/abi/tables/**') }}
+      - uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
+        if: steps.found.outputs.cache-hit != 'true'
+      - name: Build it
+        if: steps.found.outputs.cache-hit != 'true'
+        working-directory: rattle
+        run: |
+          bazel build --disk_cache="$RUNNER_TEMP/bazel-disk-cache" //compiler/backend/abi/tables/listings:table_listings_source
+          size=$(du -sm "$RUNNER_TEMP/bazel-disk-cache" | cut -f1)
+          echo "The cache has $size MB." >> "$GITHUB_STEP_SUMMARY"
+          [ "$size" -le 2000 ] || { echo "::error::that is over the 2000 MB that it may take"; exit 1; }
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.found.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/bazel-disk-cache
+          key: ${{ steps.found.outputs.cache-primary-key }}

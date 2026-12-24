@@ -11,9 +11,12 @@
 # start this when that run has passed.
 #
 # The last job lists every crate that was asked for as passed, failed or NOT RUN,
-# with the commit, and is red unless all passed. It proves a library itself, given
-# the contracts of the crates below it, whose own proofs it doesn't check. The proof
-# of a program is its verdict, which needs the theorems of all the crates below it.
+# with the commit, and is red unless all passed. The proof of a program is its
+# verdict, which needs the theorems of all the crates below it.
+#
+# Every run also proves library/core and library/std, once and on a machine of their
+# own if nobody asked for them. They are below nearly every crate, and the compiler of
+# the commit may break their proofs. So the other machines leave them out.
 #
 # compiler-proofs.yml (#1103) is for all of the compiler's proofs, by a label and at
 # night. This one is for the few that one change touches.
@@ -99,12 +102,13 @@ jobs:
       - name: Room on the disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
-      - name: Restore Bazel's disk cache
+      # Only main writes it. Bazel takes a result from it only for the same command with the same inputs.
+      - name: Restore AnTT's own build (antt-cache.yml)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bazel-disk-cache
-          key: prove-disk-${{ matrix.group.name }}-${{ inputs.commit }}
-          restore-keys: prove-disk-${{ matrix.group.name }}-
+          key: antt-disk-${{ hashFiles('antt/**', 'rattle/MODULE.bazel*', 'rattle/bazel/**', 'rattle/compiler/backend/abi/tables/**') }}
+          restore-keys: antt-disk-
       - name: Take the commit's compiler
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -123,19 +127,6 @@ jobs:
           name: proved-${{ matrix.group.name }}
           path: proved.json
           retention-days: 30
-      # The repository's cache holds 10 GB in all, main's compiler among it.
-      - name: The size of the disk cache
-        id: size
-        if: "!cancelled()"
-        run: |
-          size=$(du -sm "$RUNNER_TEMP/bazel-disk-cache" | cut -f1)
-          echo "Bazel's disk cache has $size MB."
-          [ "$size" -gt 2000 ] || echo "small=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: "!cancelled() && steps.size.outputs.small == 'true'"
-        with:
-          path: ${{ runner.temp }}/bazel-disk-cache
-          key: prove-disk-${{ matrix.group.name }}-${{ inputs.commit }}
 
   report:
     name: every crate passed
