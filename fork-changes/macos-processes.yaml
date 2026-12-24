@@ -11,3 +11,4 @@ files:
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`process::Command` starts a program on a Mac (#237)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`std` can start a process only on a Mac (#237)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "`std` can start a process only on a Mac (#237)"}
+  - {"path": "rattle/library/std/proofs/System/Linux.antt", "change": "edited", "why": "`mod Children`, the calls on a child's streams (#237)"}
