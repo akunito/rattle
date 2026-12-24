@@ -1,0 +1,100 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A program that grows until single branches don't reach across it, and shrinks again. After each change its
+//! bytes are those of a build that starts from nothing.
+
+use crate::{Arm64Cpu, Arm64Incremental, Arm64Os};
+use base::{ItemId, Name};
+use codegen::{Named, Unit};
+use limits::CompilationConfig;
+use mir::Operand::{Constant, Copy};
+use mir::{
+    BinaryOp, BodyBuf, Entry, Function, FunctionRef, Generics, IntTy, List, Mode, PackedFunction,
+    Rvalue, Statement, Ty,
+};
+use std::sync::Arc;
+
+const STATUS: Ty = Ty::Int(IntTy::U8);
+
+const U64: Ty = Ty::Int(IntTy::U64);
+
+/// More than the runtime's code and a small program's, and less than `LARGE` instructions.
+const REACH: u64 = 0x1_0000;
+
+const SMALL: u32 = 10;
+
+const LARGE: u32 = 40_000;
+
+/// A unit with the function `name`, which has no parameters.
+fn unit(name: &str, variables: &[Ty], body: &BodyBuf) -> Arc<Unit> {
+    let function = PackedFunction::new(&Function {
+        generics: Generics { parameter_count: 0, terms: List::empty() },
+        parameters: List::empty(),
+        result: STATUS,
+        variables: List::new(variables),
+        entry: Entry::Start,
+        body: body.as_body(),
+    });
+    let id = ItemId::root("app").child(name);
+    Arc::new(Unit::new(vec![Named::new(id, Name::new(name), function)], Vec::new()))
+}
+
+/// `main` calls `work`.
+fn caller() -> Arc<Unit> {
+    let mut body = BodyBuf::new();
+    let work = FunctionRef::Function(ItemId::root("app").child("work"), List::empty());
+    body.push(&Statement::Call(0, work, List::empty()));
+    body.push(&Statement::Return(Copy(0)));
+    unit("main", &[STATUS], &body)
+}
+
+/// `work` has at least `count` instructions.
+fn work(count: u32) -> Arc<Unit> {
+    let mut body = BodyBuf::new();
+    for _ in 0..count {
+        let sum = Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), U64, Copy(0), Copy(0));
+        body.push(&Statement::Assign(0, sum));
+    }
+    body.push(&Statement::Return(Constant(STATUS, 0)));
+    unit("work", &[U64], &body)
+}
+
+fn compiler(os: Arm64Os, reach: Option<u64>) -> Arm64Incremental {
+    let mut it = Arm64Incremental::new(os, Arm64Cpu::Armv80A, CompilationConfig::default());
+    if let Some(reach) = reach {
+        it.linker.reach = reach;
+    }
+    it
+}
+
+fn compile(compiler: &mut Arm64Incremental, units: &[Arc<Unit>]) -> Vec<u8> {
+    match compiler.compile(units, "app", None, None) {
+        Ok(image) => image,
+        Err(why) => panic!("{}", why),
+    }
+}
+
+fn check_rounds(os: Arm64Os) {
+    let main = caller();
+    let mut rounds = compiler(os, Some(REACH));
+    for count in [SMALL, LARGE, SMALL, LARGE, LARGE + 1, SMALL] {
+        let units = [Arc::clone(&main), work(count)];
+        let image = compile(&mut rounds, &units);
+        assert!(image == compile(&mut compiler(os, Some(REACH)), &units));
+
+        // Only the large program has the longer calls.
+        let single = compile(&mut compiler(os, None), &units);
+        assert!((image == single) == (count == SMALL));
+    }
+}
+
+#[test]
+fn rounds_on_macos() {
+    check_rounds(Arm64Os::Macos);
+}
+
+#[test]
+fn rounds_on_linux() {
+    check_rounds(Arm64Os::Linux);
+}

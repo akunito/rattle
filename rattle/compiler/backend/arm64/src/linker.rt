@@ -58,16 +58,28 @@ pub(crate) struct Request<'a> {
 pub(crate) struct Linker {
     os: Arm64Os,
     cpu: Arm64Cpu,
-    /// Calls are single branch instructions, until a program is too large for them.
-    short_branches: bool,
+    /// How much code a program can have if its calls are single branches. Only a test changes it.
+    pub(crate) reach: u64,
     cache: Cache,
+}
+
+/// How functions call each other.
+#[derive(Clone, Copy)]
+enum Calls {
+    /// With single branch instructions, which don't reach across every program.
+    Short,
+    /// With an address in a register.
+    Long,
 }
 
 /// The compiled pieces. All of them are good: whoever changes the program takes out the stale ones.
 #[derive(Drop)]
 struct Cache {
     canon: Canon,
-    functions: Vec<Option<Code>>,
+    /// The functions with [`Calls::Short`], and the same ones with [`Calls::Long`]. The generator may choose
+    /// other registers for the longer code, so neither can be made from the other.
+    short_functions: Vec<Option<Code>>,
+    long_functions: Vec<Option<Code>>,
     descriptors: Vec<Option<Data>>,
     tables: Vec<Option<Data>>,
     statics: HashMap<u64, Data>,
@@ -82,13 +94,29 @@ impl Cache {
     fn new() -> Self {
         Cache {
             canon: Canon::new(),
-            functions: Vec::new(),
+            short_functions: Vec::new(),
+            long_functions: Vec::new(),
             descriptors: Vec::new(),
             tables: Vec::new(),
             statics: HashMap::new(),
             locals: HashMap::new(),
             syscalls: Vec::new(),
             adapters: HashMap::new(),
+        }
+    }
+
+    fn function(&self, calls: Calls, callee: u32) -> Option<&Code> {
+        match calls {
+            Calls::Short => slot(&self.short_functions, callee),
+            Calls::Long => slot(&self.long_functions, callee),
+        }
+    }
+
+    #[partial]
+    fn add_function(&mut self, calls: Calls, callee: u32, code: Code) {
+        match calls {
+            Calls::Short => fill(&mut self.short_functions, callee, code),
+            Calls::Long => fill(&mut self.long_functions, callee, code),
         }
     }
 }
@@ -109,7 +137,7 @@ fn fill<T: Drop>(pieces: &mut Vec<Option<T>>, id: u32, piece: T) {
 
 impl Linker {
     pub(crate) fn new(os: Arm64Os, cpu: Arm64Cpu) -> Self {
-        Linker { os, cpu, short_branches: true, cache: Cache::new() }
+        Linker { os, cpu, reach: BRANCH_REACH, cache: Cache::new() }
     }
 
     /// Forgets every piece, as after a change to a type.
@@ -120,10 +148,12 @@ impl Linker {
     /// Forgets the pieces of these functions, statics and thread-locals.
     #[partial]
     pub(crate) fn forget_items(&mut self, ids: &HashSet<u64>) {
-        for (callee, piece) in self.cache.functions.iter_mut().enumerate() {
-            if let Some(id) = self.cache.canon.function(callee as u32) {
-                if ids.contains(&id.to_bits()) {
-                    *piece = None;
+        for pieces in [&mut self.cache.short_functions, &mut self.cache.long_functions] {
+            for (callee, piece) in pieces.iter_mut().enumerate() {
+                if let Some(id) = self.cache.canon.function(callee as u32) {
+                    if ids.contains(&id.to_bits()) {
+                        *piece = None;
+                    }
                 }
             }
         }
@@ -135,11 +165,13 @@ impl Linker {
 
     /// Forgets the pieces that depend on which functions are foreign.
     pub(crate) fn forget_calls(&mut self) {
-        self.cache.functions.clear();
+        self.cache.short_functions.clear();
+        self.cache.long_functions.clear();
         self.cache.adapters.clear();
     }
 
-    /// Makes the executable of a program whose items `index` finds in `units`.
+    /// Makes the executable of a program whose items `index` finds in `units`. Every link tries single
+    /// branches first, so an earlier and larger program changes nothing in the bytes of this one.
     #[partial]
     pub(crate) fn link(
         &mut self,
@@ -147,14 +179,11 @@ impl Linker {
         units: &[&Unit],
         request: &Request<'_>,
     ) -> Result<Vec<u8>, String> {
-        if let Some(image) = self.link_once(index, units, request)? {
+        if let Some(image) = self.link_once(index, units, request, Calls::Short)? {
             return Ok(image);
         }
-        // The code is too large for single branches, so everything that has calls is compiled again.
-        self.short_branches = false;
         self.cache.syscalls.clear();
-        self.forget_calls();
-        self.link_once(index, units, request)?.ok_or_else(
+        self.link_once(index, units, request, Calls::Long)?.ok_or_else(
             || String::from("arm64: text image exceeds branch range"),
         )
     }
@@ -166,6 +195,7 @@ impl Linker {
         index: &Index,
         units: &[&Unit],
         request: &Request<'_>,
+        calls: Calls,
     ) -> Result<Option<Vec<u8>>, String> {
         let main = ItemId::root(request.main_crate).child("main");
         if index.function(units, main).is_none() {
@@ -181,7 +211,8 @@ impl Linker {
         let mut round = Round {
             os: self.os,
             cpu: self.cpu,
-            short_branches: self.short_branches,
+            reach: self.reach,
+            calls,
             index,
             units,
             request,
@@ -264,7 +295,8 @@ impl Reached {
 struct Round<'a, 'c> {
     os: Arm64Os,
     cpu: Arm64Cpu,
-    short_branches: bool,
+    reach: u64,
+    calls: Calls,
     index: &'a Index,
     units: &'a [&'a Unit],
     request: &'a Request<'a>,
@@ -312,9 +344,9 @@ impl<'a, 'c> Round<'a, 'c> {
         match target {
             CanonTarget::Function(callee) => {
                 self.count_copy(callee)?;
-                if slot(&self.cache.functions, callee).is_none() {
+                if self.cache.function(self.calls, callee).is_none() {
                     let code = self.compile_function(callee)?;
-                    fill(&mut self.cache.functions, callee, code);
+                    self.cache.add_function(self.calls, callee, code);
                 }
                 self.reached.code.push(target);
             }
@@ -365,7 +397,7 @@ impl<'a, 'c> Round<'a, 'c> {
         }
         match target {
             CanonTarget::Function(callee) => {
-                if let Some(code) = slot(&self.cache.functions, callee) {
+                if let Some(code) = self.cache.function(self.calls, callee) {
                     self.work.add_all(&code.needs);
                 }
             }
@@ -416,7 +448,7 @@ impl<'a, 'c> Round<'a, 'c> {
             &mut interner,
             self.index.adapters(),
             matches!(self.cpu, Arm64Cpu::Armv80A),
-            self.short_branches,
+            matches!(self.calls, Calls::Short),
         ).map_err(|refusal| refusal.message(function.name().as_str()))?;
         let mentions = self.cache.canon.mentions(&interner, &self.types, &mut self.known)?;
         Code::of_function(&buf, mentions)
@@ -507,7 +539,7 @@ impl<'a, 'c> Round<'a, 'c> {
 
     fn code_of(&self, target: CanonTarget) -> Result<&Code, String> {
         let code = match target {
-            CanonTarget::Function(callee) => slot(&self.cache.functions, callee),
+            CanonTarget::Function(callee) => self.cache.function(self.calls, callee),
             CanonTarget::Syscall(call) => slot(&self.cache.syscalls, call),
             CanonTarget::Runtime(id) => self.routines.get(&id),
             CanonTarget::ForeignAdapter(adapter) => self.imports.of_adapter(adapter).and_then(
@@ -546,7 +578,7 @@ impl<'a, 'c> Round<'a, 'c> {
     #[partial]
     fn image(&self) -> Result<Option<Vec<u8>>, String> {
         let code = self.section(&self.reached.code)?;
-        if self.short_branches && code.size > BRANCH_REACH {
+        if matches!(self.calls, Calls::Short) && code.size > self.reach {
             return Ok(None);
         }
         let constants = self.section(&self.reached.constants)?;
