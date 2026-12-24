@@ -89,7 +89,7 @@ fn the_system_roots_all_parse() {
     for block in text.split("-----BEGIN CERTIFICATE-----").skip(1) {
         let body = block.split("-----END CERTIFICATE-----").next().unwrap();
         let b64: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-        let der = base64(&b64);
+        let der = base64::decode(&b64).unwrap();
         n += 1;
         if let Err(e) = Certificate::parse(&der) {
             failures.push(format!("#{n}: {e}"));
@@ -123,27 +123,4 @@ fn a_corpus_of_certificates_is_read_without_a_panic() {
     for (text, (n, first)) in &by_error {
         println!("{n:6} {text} (first: {first})");
     }
-}
-
-fn base64(s: &str) -> Vec<u8> {
-    let mut out = Vec::new();
-    let (mut acc, mut nbits) = (0u32, 0);
-    for c in s.bytes().filter(|&c| c != b'=') {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => panic!("not base64"),
-        };
-        acc = (acc << 6) | u32::from(v);
-        nbits += 6;
-        if nbits >= 8 {
-            nbits -= 8;
-            out.push((acc >> nbits) as u8);
-            acc &= (1 << nbits) - 1;
-        }
-    }
-    out
 }
