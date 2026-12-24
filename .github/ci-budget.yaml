@@ -83,6 +83,7 @@ workflows:
   model-hardware.yml: paths
   crypto-proofs.yml: paths
   rattle-programs.yml: paths
+  install.yml: paths
   platforms.yml: gated
   windows-tests.yml: own-file
   windows-packages.yml: paths
@@ -104,7 +105,9 @@ workflows:
   pages.yml: no-pr
   plan-drift.yml: no-pr
   prove-crates.yml: no-pr
+  release.yml: no-pr
   release-stale-claims.yml: no-pr
   stack-planted-rattle.yml: no-pr
   upstream-sync.yml: no-pr
   welcome.yml: no-pr
+  windows-compiler.yml: no-pr
