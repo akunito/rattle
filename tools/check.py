@@ -7,6 +7,7 @@
     python3 tools/check.py --quick    # only the repo checks, a few minutes
     python3 tools/check.py --before-ci   # only what CI does not run for your pull request, and the repo checks
     python3 tools/check.py --list     # name the steps, run nothing
+    python3 tools/check.py --merge-of COMMIT   # HEAD is COMMIT merged with main: name COMMIT in the result
 
 It compares your last commit with main, picks the checks that a required CI
 job would run for those files, and stops at nothing: every failure is shown in
@@ -174,6 +175,22 @@ def fetch(url, ref):
     return ref if done.returncode == 0 else None
 
 
+def merge_of(commit, main_ref):
+    """main's commit in HEAD, when HEAD is exactly the clean merge of that and commit; else None.
+
+    The result names commit, so nothing may be in HEAD that is not in commit or in main.
+    """
+    parents = git("rev-parse", "HEAD^@").stdout.split()
+    others = [parent for parent in parents if parent != commit]
+    if len(parents) != 2 or len(others) != 1:
+        return None
+    if others[0] not in git("rev-list", "--first-parent", main_ref).stdout.split():
+        return None
+    clean = git("merge-tree", "--write-tree", "--no-messages", *parents, check=False)
+    same = clean.returncode == 0 and clean.stdout.split()[:1] == git("rev-parse", "HEAD^{tree}").stdout.split()
+    return others[0] if same else None
+
+
 def run(step):
     start = time.time()
     try:
@@ -220,6 +237,7 @@ def main(argv):
     how_much.add_argument("--quick", action="store_true", help="only the repo checks")
     how_much.add_argument("--before-ci", action="store_true", help="leave out what CI runs on the pull request")
     ap.add_argument("--list", action="store_true", help="name the steps, run nothing")
+    ap.add_argument("--merge-of", metavar="COMMIT", help="HEAD is this commit (its full id) merged with main; name it in the result")
     args = ap.parse_args(argv)
     if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
         print("check: commit your changes first; CI sees commits, not your working tree", file=sys.stderr)
@@ -227,6 +245,10 @@ def main(argv):
     main_ref = fetch(OURS, "refs/check/main")
     if main_ref is None:
         print("check: could not fetch main from GitHub, so what your change is compared with is unknown", file=sys.stderr)
+        return 2
+    merged = merge_of(args.merge_of, main_ref) if args.merge_of is not None else None
+    if args.merge_of is not None and not merged:
+        print(f"check: HEAD is not the clean merge of {args.merge_of} with a commit of main", file=sys.stderr)
         return 2
     base = git("merge-base", main_ref, "HEAD", check=False).stdout.strip()
     # CI tests your commit merged into today's main, so judge that merge's files.
@@ -248,17 +270,19 @@ def main(argv):
         print(f"check: left to the pull request's CI: {', '.join(step.name for step in left)}")
     behind = git("rev-list", "--count", f"HEAD..{main_ref}").stdout.strip()
     failed, skipped = report(steps)
-    head = git("rev-parse", "--short=12", "HEAD").stdout.strip()
+    head = (args.merge_of or git("rev-parse", "HEAD").stdout.strip())[:12]
+    merged = merged and merged[:12]
+    where = f"{head}, merged with main at {merged}" if merged else head
     if behind != "0":
         print(f"note: main has {behind} commit(s) your branch lacks; CI tests the two merged")
     if failed:
-        print(f"check: FAILED at {head}: {', '.join(failed)}\n\n{pr_box.HELP}")
+        print(f"check: FAILED at {where}: {', '.join(failed)}\n\n{pr_box.HELP}")
         return 1
     if args.quick:
-        print(f"check: the quick checks passed at {head}; run it without --quick before you tick the box")
+        print(f"check: the quick checks passed at {where}; run it without --quick before you tick the box")
         return 0
-    print(f"check: passed at {head}\n\nPut this line under Checklist in the pull request's description:\n")
-    print(pr_box.receipt(head, args.before_ci))
+    print(f"check: passed at {where}\n\nPut this line under Checklist in the pull request's description:\n")
+    print(pr_box.receipt(head, args.before_ci, merged))
     print(f"\nAn agent that writes or sends the pull request also ticks this one under LLM use, with its own name:\n\n{pr_box.agent_line()}")
     if skipped:
         print(f"\nand this under What I could not check:\n\nNot run here: {', '.join(skipped)}")

@@ -107,11 +107,15 @@ def agent_problem(body):
     return None
 
 
-def receipt(commit, before_ci=False):
-    """The line tools/check.py prints for the pull request's description; it names what was run."""
-    if before_ci:
-        return f"- [x] My checks are green: `{COMMAND} {BEFORE_CI}` passed at `{commit}` (CI runs the tests)"
-    return f"- [x] My checks are green: `{COMMAND}` passed at `{commit}`"
+def receipt(commit, before_ci=False, main=None):
+    """The line tools/check.py prints for the pull request's description; it names what was run.
+
+    main is the commit of main that was merged with commit for the run, if it was.
+    """
+    command = f"{COMMAND} {BEFORE_CI}" if before_ci else COMMAND
+    notes = [f"merged with main at `{main}`"] if main else []
+    notes += ["CI runs the tests"] if before_ci else []
+    return f"- [x] My checks are green: `{command}` passed at `{commit}`" + (f" ({'; '.join(notes)})" if notes else "")
 
 
 def named(body):
