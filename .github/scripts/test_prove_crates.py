@@ -104,7 +104,9 @@ class Target(unittest.TestCase):
 
 
 BAZEL = """#!/bin/bash
-case "$1 $PWD" in
+case "$1 $2" in
+  "query attr(proved, 0, //open:it)"*) echo //open:it ;;
+  "query attr"*) ;;
   query*) crate=${3#//}; crate=${crate%:*}; [ "$crate" != unread ] || { echo "no such package" >&2; exit 7; }
           echo "_library rule //$crate:it" ;;
   test*) grep -o '//[a-z]*:it' prove-crates/BUILD.bazel
@@ -135,6 +137,11 @@ class Prove(unittest.TestCase):
         self.assertIn("out of memory", results["big"]["why"])
         self.assertIn("status 37", results["broken"]["why"])
         self.assertIn("no such package", results["unread"]["why"])
+
+    def test_a_crate_without_proofs_is_not_called_failed(self):
+        results = self.prove("open good")
+        self.assertEqual([(it["state"], it["why"]) for it in results.values()],
+                         [(P.NOT_RUN, "it has no proofs (proved = False)"), (P.PASSED, "")])
 
     def test_the_time_is_shared_and_what_it_does_not_reach_has_not_run(self):
         results = self.prove("good slow good2", seconds=2)

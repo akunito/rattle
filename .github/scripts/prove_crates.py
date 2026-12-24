@@ -12,7 +12,7 @@ rattle/, such as compiler/cli; a comma starts another machine.
   report    compares what was asked for with those files, for the job's summary
 
 A crate has passed only if a machine says so for this commit. All else is failed,
-or NOT RUN with the reason: no result, no time left, no memory left. The status of
+or NOT RUN with the reason: no result, no time left, no memory left, no proofs in it. The status of
 `prove` and of `report` is 0 only when every crate has passed.
 
 Usage: prove_crates.py plan
@@ -95,6 +95,22 @@ def target(crate, kinds):
     return found[0]
 
 
+def ask(bazel, workspace, crate, *query):
+    """What `bazel query` prints about a crate."""
+    said = subprocess.run([*bazel, "query", *query], cwd=workspace, capture_output=True, text=True)
+    if said.returncode:
+        raise ValueError(f"Bazel can't read rattle/{crate}: {said.stderr[-1500:]}")
+    return said.stdout
+
+
+def proved_target(bazel, workspace, crate):
+    """The crate's target. A crate with `proved = False` has no theorem that could pass or fail."""
+    label = target(crate, ask(bazel, workspace, crate, "--output=label_kind", f"//{crate}:*"))
+    if ask(bazel, workspace, crate, f"attr(proved, 0, {label})").strip():
+        raise ValueError("it has no proofs (proved = False)")
+    return label
+
+
 def outcome(status, log):
     """What a run of `bazel test` says of the one theorem that it was given."""
     if status == 0:
@@ -134,12 +150,8 @@ def prove(crates, workspace, bazel, end):
         begun = time.monotonic()
         state, why, log = NOT_RUN, "no time was left", ""
         if begun < end:
-            kinds = subprocess.run([*bazel, "query", "--output=label_kind", f"//{crate}:*"], cwd=workspace,
-                                   capture_output=True, text=True)
             try:
-                if kinds.returncode:
-                    raise ValueError(f"Bazel can't read rattle/{crate}: {kinds.stderr[-1500:]}")
-                label = target(crate, kinds.stdout)
+                label = proved_target(bazel, workspace, crate)
             except ValueError as error:
                 why = str(error)
             else:
