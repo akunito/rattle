@@ -121,11 +121,10 @@ def antt_crates(files):
 def antt_steps(files):
     cargo = None if shutil.which("cargo") else "cargo is not installed (rustup.rs)"
     exe = "target/release/antt" + (".exe" if os.name == "nt" else "")
-    antt = str(ROOT / "antt" / exe)
     steps = [
         Step("cargo fmt", ["cargo", "fmt", "--all", "--check"], "antt", cargo),
         Step("release build", ["cargo", "build", "--release", "-p", "antt", "-p", "antt-core"], "antt", cargo),
-        Step("antt check lib", [antt, "check", "lib"], "antt", cargo),
+        Step("antt check lib", PY + [f"../{SCRIPTS}/antt_std_check.py", exe], "antt", cargo),
         Step("first-proof tutorial", PY + [f"../{SCRIPTS}/first_proof.py", exe], "antt", cargo),
     ]
     for crate in antt_crates(files):

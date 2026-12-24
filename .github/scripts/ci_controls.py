@@ -376,9 +376,21 @@ CONTROLS = [
                      "test_it_waits_for_the_owner_or_a_core_maintainer",
                      "test_the_line_is_asked_for_first_and_trusted_base_asks_for_nothing_else")),
     # A long job starts though a quick check already failed.
-    (ANTT, "needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success')",
-     "needs.changes.outputs.mac == 'true'",
+    (ANTT, "needs.changes.outputs.antt == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success')",
+     "needs.changes.outputs.antt == 'true'",
      "test_pr_box", "test_the_long_jobs_of_a_pull_request_wait_for_the_quick_checks"),
+    # Every merge waits for a Mac again.
+    (ANTT, "    name: release build (Linux x86-64)\n    needs: [changes, repo]\n", "    name: release build (Linux x86-64)\n    runs-on: macos-latest\n    needs: [changes, repo]\n",
+     "test_ci_queue", "test_no_merge_waits_for_a_mac"),
+    # The Mac build checks less than the Linux one.
+    ("workflows/macos-build.yml", "        run: python3 -B ../.github/scripts/first_proof.py target/release/antt\n", "        run: true\n",
+     "test_ci_queue", "test_no_merge_waits_for_a_mac"),
+    # A std cache that checks some modules again passes.
+    ("scripts/antt_std_check.py", "if m is None or m[1] != m[2]:", "if m is None:",
+     "test_antt_std_check", "test_a_module_checked_again_is_told"),
+    # The first run is judged, not the second.
+    ("scripts/antt_std_check.py", "        said = run.stdout\n", "        said = said or run.stdout\n",
+     "test_antt_std_check", "test_the_second_run_is_the_one_that_must_use_the_cache"),
     # The agent that sends a pull request need not declare that the checks passed.
     ("scripts/pr_box.py", "if NO_LLM.search(text) and not LLM.search(text):", "if True:",
      "test_pr_box", ("test_the_agent_declares_it_too", "test_an_agent_that_does_not_say_green_or_who_it_is_is_sent_back",
@@ -403,6 +415,31 @@ CONTROLS = [
     # The owner's approval stands in for the reason the rest of the trusted base needs.
     ("scripts/trusted_base.py", "trusted(f, pats) and f not in alone]", "trusted(f, pats) and not alone]",
      "test_trusted_base", "test_an_approval_does_not_excuse_the_rest_of_the_trusted_base"),
+    # A new commit ends a request for changes.
+    ("scripts/review_hold.py", "    held = []\n    for who, r in", '    held = []\n    reviews = [r for r in reviews if r.get("commit_id") == head]\n    for who, r in',
+     "test_review_hold.Request.test_request_survives_a_new_head", "test_request_survives_a_new_head"),
+    # Anyone's dismissal ends it, the author's own too.
+    ("scripts/review_hold.py", 'review["state"] == "DISMISSED" and by in may', 'review["state"] == "DISMISSED"',
+     "test_review_hold", ("test_dismissal_by_author_side_is_ignored", "test_dismissal_by_owner_on_owner_authored_pr_is_ignored",
+                          "test_dismissal_by_login_without_that_right_is_ignored", "test_the_commits_are_part_of_the_authors_side")),
+    # A merge of main with something added by hand keeps the substitute's approval.
+    ("scripts/review_hold.py", "if now != (their if our in (was, their) else our):", "if False:",
+     "test_review_hold", ("test_a_merge_with_a_hand_in_it_is_not_clean", "test_the_head_before_a_clean_merge_of_the_base_counts_too",
+                          "test_a_substitutes_approval_outlives_a_clean_merge_of_the_base")),
+    # Another reviewer may stand in at once.
+    ("scripts/review_hold.py", "WAIT_DAYS = 7 ", "WAIT_DAYS = 0 ",
+     "test_review_hold", "test_substitute_before_seven_days_does_not_count"),
+    # The landing merges on green checks alone.
+    ("../tools/maintainer/land-pr.sh", 'if ! python3 -B "$review_hold" "$repo" "$pr" "$head" "$roles" >&2; then', "if false; then",
+     "test_land_pr.Landing.test_standing_request_stops_the_merge_call", "test_standing_request_stops_the_merge_call"),
+    # A pull request that takes a reviewer off MAINTAINERS is free of that reviewer's request.
+    ("../tools/maintainer/land-pr.sh", 'git show "$main_before:MAINTAINERS" >"$roles"',
+     'git show "refs/remotes/origin/topic:MAINTAINERS" >"$roles"',
+     "test_land_pr.Landing.test_roles_are_read_from_main_and_not_from_the_pull_request",
+     "test_roles_are_read_from_main_and_not_from_the_pull_request"),
+    # The required check leaves the reviews out.
+    ("scripts/trusted_base.py", "return holds(commit(argv[1])) or code", "return code",
+     "test_trusted_base", "test_standing_request_fails_the_required_check"),
     # Pushes to main cancel the run in progress.
     (ANTT, "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
         "  cancel-in-progress: true\n",
@@ -703,6 +740,18 @@ CONTROLS = [
     ("scripts/fork_changes.py", "for name, part in found[1:] for m in part_problems(name, part)]",
         "for name, part in found[:0] for m in part_problems(name, part)]",
      "test_fork_changes_parts", "test_a_line_the_reader_would_skip_is_refused"),
+    # A compiler is found under sources that it was not built from.
+    ("scripts/compiler_key.py", 'FOLDERS = ("antt", "rattle", "x86-model")', 'FOLDERS = ("antt", "rattle")',
+     "test_compiler_key.Key", "test_the_key_changes_with_a_source_and_not_with_a_page"),
+    ("workflows/crypto-proofs.yml", "key: ${{ steps.sources.outputs.key }}",
+     "key: compiler-Linux-${{ hashFiles('rattle/**', 'x86-model/**') }}",
+     "test_compiler_key.Workflows", "test_every_compiler_in_the_cache_has_this_key"),
+    # A push that changes antt leaves main without a compiler of its own.
+    ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
+     "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),
+    # With an empty cache the job would build from source until its time is up.
+    ("scripts/bootstrap_half.py", "elif COMPILER.is_file():", "elif True:",
+     "test_bootstrap_half.Given", "test_without_a_compiler_nothing_is_built"),
 ]
 
 
@@ -726,6 +775,8 @@ def copy_ci(base):
     (base / "stack").mkdir()
     for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
         shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
+    shutil.copytree(ROOT / "tools/maintainer", base / "tools/maintainer",
+                    ignore=shutil.ignore_patterns("__pycache__"))  # test_land_pr.py runs the landing script
     return base / ".github" / "scripts"
 
 

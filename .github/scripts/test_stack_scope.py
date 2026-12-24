@@ -230,7 +230,7 @@ class Workflow(unittest.TestCase):
                               r"needs\.changes\.outputs\.stack_browser != '' \}\}\n"
                               r"\s+env:\n\s+TESTS: \$\{\{ needs\.changes\.outputs\.stack_browser \}\}\n")
         self.assertRegex(job, r"rustup target add wasm32-unknown-unknown\n(\s+#.*\n)?\s+python3 -B \.github/scripts/stack_browser\.py \$TESTS")
-        changes = text[text.index("\n  changes:\n"):text.index("\n  macos:\n")]
+        changes = text[text.index("\n  changes:\n"):text.index("\n  antt:\n")]
         self.assertIn("stack_browser: ${{ steps.diff.outputs.stack_browser }}", changes)
         self.assertIn('stack_scope.py --base "$BASE" $all', changes)
         self.assertEqual(len(re.findall(r"stack_scope\.py", changes)), 3, "outputs comment, everything(), the diff")
