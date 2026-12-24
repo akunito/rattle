@@ -9,11 +9,11 @@
 # builds and runs differently, is a fault in one of them, and this finds it.
 #
 # PACKAGE is a folder with rattle (the compiler) and std/ (the standard library, built: core.rti,
-# core.rtc, core.rtg and core.rts for each of its seven crates), as the unofficial packages of the compiler
-# ship them. Nothing is proved: every build is --unproved, so run this in a sandbox and trust no result as a
-# theorem. No Bazel and no network. STACK_OUT names the folder for the outputs (default: a new one).
-# STACK_JOBS (a positive integer, default 4) is how many crates run their tests side by side, STACK_TEST_TIMEOUT (default 60)
-# the seconds that one test may take.
+# core.rtc, core.rtg and core.rts for each of its seven crates): rattle-std.sh makes one from a compiler. Nothing is
+# proved: every build is --unproved, so run this in a sandbox and trust no result as a theorem. No Bazel and no network.
+# rattle-compiler.sh gets the compiler that CI uses, and calls rattle-std.sh.
+# STACK_OUT names the folder for the outputs (default: a new one). STACK_JOBS (a positive integer, default 4) is how many
+# crates run their tests side by side, STACK_TEST_TIMEOUT (default 60) the seconds that one test may take.
 #
 # For each crate, in the order of test.sh: its library, then its tests, then each test in a process of its
 # own (the harness of rattle/bazel/harness, as the Bazel rule rattle_test runs it), and the programs
@@ -34,6 +34,8 @@ cd "$(dirname "$0")"
 #       tests::markup::a_misspelled_name_is_a_compile_error_at_the_markup,
 #       tests::props::a_missing_required_prop_is_a_compile_error_and_a_missing_optional_one_is_not
 #       (they run rustc with std::process::Command, which Rattle's std does not have)
+#   server: tests::h2::a_connection_that_waits_for_window_holds_no_more_for_what_the_client_goes_on_to_send
+#       (its counting allocator needs std::alloc::GlobalAlloc, which Rattle's std does not have)
 #   ui-state: tests::mapped, the whole module
 #       (its signals have the type `Mapped<User, str>`, and Rattle refuses `str` as a type argument there)
 #   bindgen: tests::a_program_calls_c_through_the_written_module (runs rustc)
@@ -41,13 +43,22 @@ cd "$(dirname "$0")"
 #   rpc: tests::a_client_build_holds_no_server_body (runs rustc) and
 #       form::tests::a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script (runs node),
 #       both with std::process::Command
+#   crypto: each NAME::proved::text_is_that_of_NAME_rt but sha256's (they read a file outside src/ with include_str!)
 
 # The library does not build. Its dependents are not built either, and are not listed.
 KNOWN_LIBRARY=(
+  "lsp|Rattle's std::process::Stdio is not made from a File, so a child's output cannot go to one"
 )
 
 # The library builds, but its tests do not.
 KNOWN_TESTS_DO_NOT_BUILD=(
+  "https|they talk to openssl through the pipes of std::process::Child, which Rattle's std does not have"
+  "gpu|it calls the driver's functions, and Rattle links a call of foreign code only into a program with an --image"
+)
+
+# The library builds, but its program does not.
+KNOWN_PROGRAM=(
+  "gpu|it calls the driver's functions, and Rattle links a call of foreign code only into a program with an --image"
 )
 
 # The test builds and runs, and fails.
@@ -65,6 +76,30 @@ KNOWN_TEST_FAILS=(
   "ui_live::tests::a_handler_that_panics_ends_only_its_session|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "metrics::tests::a_check_that_panics_fails_alone_and_runs_again_next_time|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "metrics::tests::requests_are_counted_and_timed_by_method_route_pattern_and_status|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "client::pool::tests::a_poisoned_idle_lock_is_recovered|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "runtime::tests::executor::a_panic_fails_only_its_task|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "runtime::tests::executor::block_on_inside_block_on_is_refused|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::head_errors_send_no_body|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::h2::the_server_answers_errors_as_over_http_1|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::asynch::a_streamed_response_gets_the_answer_of_the_thread_mode|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::asynch::a_panicking_handler_gets_500_and_the_server_keeps_serving|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::asynch::a_101_hands_the_socket_over_and_a_switch_that_cannot_be_served_is_refused|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::transport::a_connection_that_fails_to_set_up_is_closed_unanswered_counted_and_leaves_its_place|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "ui_desktop::tests::tasks::work_that_panics_is_an_answer|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "app::tests::a_packaged_app_has_the_program_its_icon_and_its_files|it starts a process, which Rattle's std does not do yet"
+  "app::tests::bash_completes_commands_options_folders_and_shells|it starts a process, which Rattle's std does not do yet"
+  "app::tests::deb::dpkg_reads_the_package_and_its_program_runs|it starts a process, which Rattle's std does not do yet"
+  "app::tests::rpm::rpm_reads_the_package|it starts a process, which Rattle's std does not do yet"
+  "docs::tests::a_search_finds_names_the_best_match_first|it starts a process, which Rattle's std does not do yet"
+  "bindgen::tests::the_c_compiler_agrees_with_every_layout_and_constant|it starts a process, which Rattle's std does not do yet"
+  "bindgen::tests::an_array_without_a_length_has_its_place_and_its_element_checked|it starts a process, which Rattle's std does not do yet"
+  "bindgen::tests::a_header_of_includes_alone_asks_for_the_files_that_declare|it starts a process, which Rattle's std does not do yet"
+  "jobs::durable_tests::a_queue_left_by_a_dead_process_can_be_opened|it starts a process, which Rattle's std does not do yet"
+  "jobs::durable_tests::a_refused_queue_keeps_no_lock_while_children_start|it starts a process, which Rattle's std does not do yet"
+  "server::tests::asynch::switched_connections_have_their_own_limit_and_do_not_count_in_the_connection_limit|it starts a process, which Rattle's std does not do yet"
+  "server::tests::asynch::a_stop_ends_every_waiting_connection_whatever_their_number|it starts a process, which Rattle's std does not do yet"
+  "server::tests::asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads|it starts a process, which Rattle's std does not do yet"
+  "serverless::tests::edge::the_node_function_starts_the_program_and_never_lets_a_failed_event_go_on|it starts a process, which Rattle's std does not do yet"
   "ui_state::tests::selector::selecting_among_ten_thousand_rows_rerenders_only_the_two_that_change|a component that two functions render has two ids under Rattle, one for each (#1165)"
 )
 # ---------------------------------------------------------------------------------------------------------
@@ -193,6 +228,8 @@ run_crate() {
   fi
   local opts=(); mapfile -t opts < <(interfaces "$name" "$out/lib")
   if ! "$rattle" test-list --library-crates "$libraries" --crate-name "$name" --tests --output "$log.list" "${opts[@]}" "$here/$folder/src/lib.rs" > "$log.list.log" 2>&1; then
+    # A crate whose tests are all for other systems (foreign) has none to run.
+    if grep -qxF "error: \`$name\` has no tests" "$log.list.log"; then : > "$log.results"; echo ran > "$log.tests"; return; fi
     echo "failed to list" > "$log.tests"; first_error "$log.list.log" >> "$log.tests"; return
   fi
   if ! link_program "${name}_tests" "$out/harness/plain.rt" "$name" "$name" > "$log.harness.log" 2>&1; then
@@ -274,8 +311,8 @@ listed() { local entry; for entry in "${@:2}"; do [ "${entry%%|*}" = "$1" ] && {
 printf '%-14s %-9s %-26s %s\n' crate library tests "passed/failed"
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
-  selected "$folder" || continue
-  lib=$(cat "$out/log/$name.lib")
+  # Every library is judged, chosen or not: when one does not build, the chosen crates that use it were not tested.
+  lib=$(cat "$out/log/$name.lib" 2> /dev/null) || continue
   tests=$(head -1 "$out/log/$name.tests" 2> /dev/null || echo "-")
   counts=-
   if reason=$(listed "$name" "${KNOWN_LIBRARY[@]}"); then
@@ -284,6 +321,7 @@ for spec in "${CRATES[@]}"; do
     # a crate that is blocked by one that does not build is no news: the one below is judged on its own
     [ "$lib" = failed ] && problem "$name: the library does not build and is not listed: $(first_error "$out/log/$name.lib.log")"
   fi
+  selected "$folder" || continue
   if [ "$lib" = ok ]; then
     if reason=$(listed "$name" "${KNOWN_TESTS_DO_NOT_BUILD[@]}"); then
       [ "$tests" = ran ] && problem "$name: the tests build and run now: delete it from KNOWN_TESTS_DO_NOT_BUILD ($reason)"
@@ -309,7 +347,12 @@ done
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
   selected "$folder" || continue
-  [ -f "$out/log/$name.main" ] && [ "$(cat "$out/log/$name.main")" != ok ] && problem "$name: the program does not build"
+  [ -f "$out/log/$name.main" ] || continue
+  if reason=$(listed "$name" "${KNOWN_PROGRAM[@]}"); then
+    [ "$(cat "$out/log/$name.main")" = ok ] && problem "$name: its program builds now: delete it from KNOWN_PROGRAM ($reason)"
+  else
+    [ "$(cat "$out/log/$name.main")" = ok ] || problem "$name: the program does not build"
+  fi
 done
 [ -f "$out/log/notes.smoke" ] && [ "$(cat "$out/log/notes.smoke")" != ok ] && problem "notes does not answer GET /health"
 if [ $problems -ne 0 ]; then echo "rattle.sh: $problems problem(s); outputs are in $out"; exit 1; fi
