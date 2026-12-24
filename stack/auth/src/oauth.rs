@@ -504,12 +504,7 @@ pub fn basic_authorization(client_id: &str, client_secret: &str) -> Result<Strin
     check_value(client_id)?;
     check_value(client_secret)?;
     let pair = format!("{}:{}", percent_encode(client_id), percent_encode(client_secret));
-    // The same letters as base64url, but for two of them and the padding.
-    let mut text = base64url::encode(pair.as_bytes()).replace('-', "+").replace('_', "/");
-    while text.len() % 4 != 0 {
-        text.push('=');
-    }
-    Ok(format!("Basic {text}"))
+    Ok(format!("Basic {}", base64::encode(pair.as_bytes())))
 }
 
 fn encode_form(params: &[(&str, String)]) -> String {

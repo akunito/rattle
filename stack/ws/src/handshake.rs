@@ -34,7 +34,6 @@
 //! extension offered (or names no extension when none was offered) and has
 //! at most one subprotocol of ours.
 
-use crate::base64;
 use crate::sha1::sha1;
 use http::request::{Framing, Request};
 use http::response::{BadHeader, Response};
@@ -228,7 +227,7 @@ fn accept_inner(request: &Request, protocols: &[&str], deflate: bool) -> Result<
         Some(_) => return Err(Refusal::Version),
     }
     let key = match single(&request.headers, "sec-websocket-key")? {
-        Some(key) if base64::decode_canonical(key).is_some_and(|bytes| bytes.len() == 16) => key,
+        Some(key) if base64::decode(key).is_ok_and(|bytes| bytes.len() == 16) => key,
         _ => return Err(bad("the Sec-WebSocket-Key is not the base64 of 16 bytes")),
     };
     let origin = single(&request.headers, "origin")?.map(str::to_string);
