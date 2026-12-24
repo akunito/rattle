@@ -335,7 +335,7 @@ fn an_unrepresentable_timeout_means_no_deadline() {
     assert!(empty.ok);
     assert!(empty.checks.is_empty());
     assert_eq!(empty.response().status, 200);
-    assert_eq!(String::from_utf8(empty.response().body).unwrap(), "ok\n");
+    assert_eq!(String::from_utf8(empty.response().body.clone()).unwrap(), "ok\n");
 
     let health = Health::new().timeout(Duration::MAX).ready_check("ok", || Ok(()));
     let report = health.ready();
