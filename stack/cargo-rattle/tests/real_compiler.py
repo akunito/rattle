@@ -34,8 +34,8 @@ USES = {
     "std": ["core", "os", "access", "heap", "global", "alloc"],
 }
 MODULES = [
-    "test_doc_tests", "test_bench", "test_fuzz", "test_build", "test_package_targets", "test_workspace_build",
-    "test_crate_type",
+    "test_doc_tests", "test_bench", "test_fuzz", "test_coverage", "test_build", "test_package_targets",
+    "test_workspace_build", "test_crate_type",
 ]
 CLASSES = ("WithTheRealCompiler", "RealCompiler")
 

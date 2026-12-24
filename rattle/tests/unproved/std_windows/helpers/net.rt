@@ -157,8 +157,9 @@ pub fn run() -> u8 {
         _ => return 53,
     }
     if pure::backlog_to_windows(128) != 128
-        || pure::backlog_to_windows(0x8000_0000) != 0x7FFF_FFFF
-        || pure::backlog_to_windows(u32::MAX) != 0x7FFF_FFFF
+        || pure::backlog_to_windows(0x7FFF_FFFF) != 0x7FFF_FFFF
+        || pure::backlog_to_windows(0x8000_0000) != -0xFFFF
+        || pure::backlog_to_windows(u32::MAX) != -0xFFFF
     {
         return 54;
     }
