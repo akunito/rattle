@@ -134,6 +134,21 @@ def check_system_calls(compiler, folder, args):
         print(f'refused calls {target} {args[0]} OK', flush=True)
 
 
+def check_generator(compiler, folder, args):
+    """A program that needs code which the generator can't make is refused, and not built with something else there."""
+    # This one has such code too, but `main` can't reach it.
+    check_program(compiler, folder, args, 'generator/src/main.rt', 55)
+    refused = {'upcast.rt': 'the type that a `dyn` value hides',
+               'generic_method.rt': 'the generic methods of a `dyn` value'}
+    for source, what in refused.items():
+        error = f"error: the program needs {what}, which the compiler can't make for ARM64 yet"
+        for target in ('arm64-macos', 'aarch64-linux'):
+            built, binary = build(compiler, folder, f'generator/src/{source}', '--target', target, *args)
+            if built.returncode == 0 or built.stderr.strip() != error or binary.exists():
+                raise SystemExit(f'{source} {target} {args}: exit={built.returncode}, {built.stderr!r}')
+            print(f'{source} {target} {args[0]} refused OK', flush=True)
+
+
 def check_debug_info(compiler, folder):
     """The ARM64 backend writes no line tables, so `-g` has to fail and not be ignored."""
     source = folder / 'debug_info.rt'
@@ -162,6 +177,7 @@ def main():
             for source, expected in PROGRAMS.items():
                 check_program(compiler, Path(temp), args, source, expected)
             check_system_calls(compiler, Path(temp), args)
+            check_generator(compiler, Path(temp), args)
 
 
 if __name__ == '__main__':

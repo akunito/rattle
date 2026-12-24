@@ -114,6 +114,14 @@ So a program that uses one of these parts of `std` isn't built for a Mac yet:
 
 `std::env::current_exe` is built, but fails when it runs: it reads `/proc/self/exe`, which a Mac doesn't have.
 
+### Code that the generator can't make yet
+
+A program that can reach one of these isn't built for ARM64, and the error names it. Nothing else is put in its place.
+
+* Opening the type that a `dyn` value hides, for example to turn a `&dyn Shape` into a `&dyn Named` when `Shape: Named`.
+* A `dyn` value whose trait has a generic method.
+* The SHA-256 instructions of `x86_64`.
+
 ## Quick Usage
 
 > If you downloaded a prebuilt release tarball, unpack `rattle` and `libantt_facade.dylib` into `build/` (and `chmod +x build/rattle`). Otherwise, follow **Building From Scratch** below.

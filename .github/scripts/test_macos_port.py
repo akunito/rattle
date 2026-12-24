@@ -36,11 +36,11 @@ class Port(unittest.TestCase):
     def test_every_arm64_verdict_says_that_its_code_is_not_proved(self):
         for name in ("proved.rt", "hosted.rt"):
             text = (ROOT / "rattle/compiler/cli/rattle/src" / name).read_text(encoding="utf-8")
-            branch = text[text.index("if let Some(machine) = arguments.arm64() {"):]
-            branch = branch[:branch.index("\n    }\n")]
+            write = text[text.index("arguments.arm64()"):]
+            write = write[:write.index("\n}\n")]
             # Two crates with the same id are refused before anything is written, as on x86-64.
-            self.assertRegex(branch, r"arm64_image[\s\S]*ids\.with_own\(\)\?;[\s\S]*disk::write", name)
-            self.assertRegex(branch, r"note_unproved_code\(\)\?;[\s\S]*disk::write_executable_bytes", name)
+            self.assertRegex(write, r"arm64_(image|executable)\([\s\S]*ids\.with_own\(\)\?;[\s\S]*"
+                                    r"note_unproved_code\(\)\?;[\s\S]*disk::write_executable\(", name)
 
     def test_the_self_test_looks_for_that_note(self):
         note = re.search(r'fn note_unproved_code\(\)[^{]*\{\s*disk::note\("([^"]+)"\)',

@@ -105,6 +105,8 @@ pub struct CodeBuf {
     // Frame addresses materialized by the emitter may be used indirectly.
     escaped: Vec<u64>,
     variable_sp: bool,
+    /// The first thing that was asked for and that the generator can't make.
+    refused: Option<&'static str>,
 }
 
 impl CodeBuf {
@@ -119,7 +121,20 @@ impl CodeBuf {
             after_label: 0,
             escaped: Vec::new(),
             variable_sp: false,
+            refused: None,
         }
+    }
+
+    /// Notes something that the generator can't make. No program gets the code of this buffer then:
+    /// `emit::compile_function` gives an error instead.
+    pub fn refuse(&mut self, what: &'static str) {
+        if self.refused.is_none() {
+            self.refused = Some(what);
+        }
+    }
+
+    pub fn refused(&self) -> Option<&'static str> {
+        self.refused
     }
 
     pub fn emit(&mut self, insn: u32) {
