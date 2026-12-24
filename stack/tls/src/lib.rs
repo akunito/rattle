@@ -46,6 +46,7 @@ pub mod error;
 pub mod extension;
 pub mod handshake;
 pub mod negotiate;
+pub mod outbox;
 pub mod pem;
 pub mod plaintext;
 pub mod quic;
