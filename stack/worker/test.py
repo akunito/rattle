@@ -14,6 +14,7 @@ import http.server
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -52,11 +53,15 @@ def free_port():
 
 @contextmanager
 def running(command, **options):
-    process = subprocess.Popen(command, **options)
+    # A group of its own: the workerd of an npm package is a script that starts the real one.
+    process = subprocess.Popen(command, start_new_session=True, **options)
     try:
         yield process
     finally:
-        process.kill()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # it has ended
         process.wait()
 
 
