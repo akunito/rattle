@@ -38,7 +38,7 @@ use std::hash::BuildHasher;
 use std::io::{self, ErrorKind, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -193,8 +193,13 @@ pub(crate) fn answer(call: &Call, checks: &[Check], state: &Arc<State>, uploads:
         };
         let mut open = uploads.open();
         // Uploads whose body returned and that nobody has ended in `IDLE`
-        // are dropped; so are those whose client went quiet that long.
-        open.retain(|_, upload| lock(upload).touched.elapsed() < IDLE * 2);
+        // are dropped; so are those whose client went quiet that long. One
+        // that is locked is taking a part now: it stays, and a start does
+        // not wait for it, since that part may wait `IDLE` for its body.
+        open.retain(|_, upload| match upload.try_lock() {
+            Ok(upload) => upload.touched.elapsed() < IDLE * 2,
+            Err(e) => matches!(e, TryLockError::WouldBlock),
+        });
         if open.len() >= MAX_UPLOADS {
             return Response::text(503, "too many uploads at once");
         }

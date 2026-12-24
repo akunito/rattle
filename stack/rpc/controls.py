@@ -11,7 +11,7 @@ CONTROLS = [
      "e => (mantissa + 1024.0) * 2f64.powi(i32::from(e) - 25),", "e => (mantissa + 1024.0) * 2f64.powi(i32::from(e) - 24),",
      "binary_formats_write_the_bytes_of_their_specifications"),
     ("src/cbor.rs",
-     "if depth > MAX_DEPTH {", "if depth > MAX_DEPTH + 1 {",
+     "if matches!(major, 4 | 5) && depth == MAX_DEPTH {", "if matches!(major, 4 | 5) && depth == MAX_DEPTH + 1 {",
      "decoders_refuse_what_is_not_one_value"),
     ("src/format.rs",
      "let limit = if negative { (1u64 << 53) - 1 } else { 1u64 << 53 };", "let limit = 1u64 << 53;",
