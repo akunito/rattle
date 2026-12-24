@@ -4,3 +4,6 @@ target_family unix
 target_vendor unknown
 unix true, windows false
 the file files.rt
+x86_64 linux unix
+"lib" ".so" "so"
+"" ""

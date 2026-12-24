@@ -1,0 +1,25 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a program is built for. The compiler's `Platform` has each string, beside what `cfg` says of the target
+//! (`compiler/syntax/expand/src/platform.rt`), so this file is the same for every one.
+
+/// The compiler writes the string of this name for the target.
+macro_rules! of_target {
+    ($name:literal) => { builtin # of_target };
+}
+
+/// The processor, as in `target_arch`.
+pub const ARCH: &str = of_target!("ARCH");
+/// `"unix"` or `"windows"`.
+pub const FAMILY: &str = of_target!("FAMILY");
+/// The system, as in `target_os`.
+pub const OS: &str = of_target!("OS");
+/// What the file name of a shared library starts with.
+pub const DLL_PREFIX: &str = of_target!("DLL_PREFIX");
+/// What the file name of a shared library ends with, with its dot.
+pub const DLL_SUFFIX: &str = of_target!("DLL_SUFFIX");
+pub const DLL_EXTENSION: &str = of_target!("DLL_EXTENSION");
+/// What the file name of a program ends with, with its dot, or nothing.
+pub const EXE_SUFFIX: &str = of_target!("EXE_SUFFIX");
+pub const EXE_EXTENSION: &str = of_target!("EXE_EXTENSION");

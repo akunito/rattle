@@ -1,0 +1,5 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/std/src/env.rt", "change": "edited", "why": "`consts` is a file of its own, which asks the compiler for the target's values (#998)"}

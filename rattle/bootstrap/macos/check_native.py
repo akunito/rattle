@@ -195,14 +195,15 @@ def check_generator(compiler, folder, args):
 
 
 def check_platform(compiler, folder, args):
-    """What `cfg` says in a `.rs` file, and that a crate's `.macos.rt` file is the one that is read."""
+    """What `cfg` says in a `.rs` file and `std::env::consts` in any, and that a crate's `.macos.rt` file is the one that is read."""
     source = SHARED / 'dialect/platform/src/main.rs'
     built, binary = build(compiler, folder, source, '--target', 'arm64-macos', *args)
     if built.returncode != 0:
         raise SystemExit(f'{source} {args} is not built: {built.stderr}')
     run = sp.run([binary], cwd=folder, capture_output=True, text=True, timeout=30)
     expected = ('target_arch aarch64\ntarget_os macos\ntarget_family unix\ntarget_vendor apple\n'
-                'unix true, windows false\nthe file files.macos.rt\n')
+                'unix true, windows false\nthe file files.macos.rt\naarch64 macos unix\n'
+                '"lib" ".dylib" "dylib"\n"" ""\n')
     if (run.returncode, run.stdout) != (0, expected):
         raise SystemExit(f'{source} {args}: exit={run.returncode}, {run.stdout!r}, {run.stderr!r}')
     print(f'{name_of(source)} {args[0]} OK', flush=True)
