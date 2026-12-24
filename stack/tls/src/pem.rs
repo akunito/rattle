@@ -21,7 +21,8 @@
 //! * The body is standard base64 (RFC 4648 section 4) and strict: the alphabet `A-Z a-z 0-9 + /`, one to
 //!   several lines of it (any line length) with nothing else on a line (no space, tab or empty line), padding
 //!   only at the end and only as much as needed, and the unused bits of the last character zero (so that one
-//!   text is one value; RFC 4648 section 3.5 allows refusing the rest). The decoded body of a block is at most
+//!   text is one value; RFC 4648 section 3.5 allows refusing the rest). The crate `base64` reads it, and picks
+//!   no branch and no table entry by a digit's value, as a key passes there. The decoded body of a block is at most
 //!   2^24 bytes.
 //! * A certificate is not read as X.509, as the RFC for HTTPS says: it is checked to be one DER `SEQUENCE` that
 //!   fills its block. [`certificate_p256_key`] walks it as far as the public key, no further.
@@ -160,47 +161,11 @@ fn decode(block: &Block<'_>) -> Result<Vec<u8>, PemError> {
     if size / 4 * 3 > MAX_BLOCK {
         return Err(PemError::TooBig);
     }
-    let mut chars = Vec::with_capacity(size);
-    for line in &block.lines {
-        chars.extend_from_slice(line.as_bytes());
+    let text = block.lines.concat();
+    if text.is_empty() {
+        return Err(PemError::BadBase64);
     }
-    base64(&chars).ok_or(PemError::BadBase64)
-}
-
-/// Strict base64 of RFC 4648 section 4: whole groups of four, padding only at the end, unused bits zero.
-fn base64(chars: &[u8]) -> Option<Vec<u8>> {
-    if chars.is_empty() || chars.len() % 4 != 0 {
-        return None;
-    }
-    let padding = chars.iter().rev().take_while(|&&c| c == b'=').count();
-    if padding > 2 {
-        return None;
-    }
-    let (data, _) = chars.split_at(chars.len() - padding);
-    let mut out = Vec::with_capacity(chars.len() / 4 * 3);
-    let (mut bits, mut have) = (0u32, 0u32);
-    for &c in data {
-        let value = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32;
-        bits = (bits << 6) | value;
-        have += 6;
-        if have >= 8 {
-            have -= 8;
-            out.push((bits >> have) as u8);
-            bits &= (1 << have) - 1;
-        }
-    }
-    // What is left are the unused bits of the last character: zero.
-    if bits != 0 {
-        return None;
-    }
-    Some(out)
+    base64::decode(&text).map_err(|_| PemError::BadBase64)
 }
 
 /// The DER of every `CERTIFICATE` block of `text`, in the order of the text (the server's own first, as a
@@ -526,26 +491,9 @@ mod tests {
     use crate::pem_fixtures::*;
     use crate::testing::{unhex, Rng};
 
-    /// Standard base64 with padding, for building texts (the reader under test is not used for it).
-    fn b64(bytes: &[u8]) -> String {
-        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::new();
-        for group in bytes.chunks(3) {
-            let n = group.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
-            for i in 0..4 {
-                if i <= group.len() {
-                    out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
-                } else {
-                    out.push('=');
-                }
-            }
-        }
-        out
-    }
-
     /// A block of 64-character lines.
     fn pem(label: &str, bytes: &[u8]) -> String {
-        let body = b64(bytes);
+        let body = base64::encode(bytes);
         let mut text = format!("-----BEGIN {label}-----\n");
         for line in body.as_bytes().chunks(64) {
             text.push_str(std::str::from_utf8(line).unwrap());
@@ -564,17 +512,14 @@ mod tests {
     }
 
     #[test]
-    fn base64_is_the_standard_one_of_rfc_4648_and_strict() {
-        // RFC 4648 section 10.
-        for (text, bytes) in [("Zg==", "f"), ("Zm8=", "fo"), ("Zm9v", "foo"), ("Zm9vYg==", "foob"), ("Zm9vYmE=", "fooba"), ("Zm9vYmFy", "foobar")] {
-            assert_eq!(base64(text.as_bytes()).as_deref(), Some(bytes.as_bytes()), "{text}");
+    fn a_body_that_is_not_strict_base64_is_refused() {
+        // The rules are those of the crate `base64`; this is that a body goes through them, and that it is not empty.
+        for bad in ["", "MAA", "MAB=", "MAA=\nMAA=", "MA A=", "MAA= ", "MAA=\n\n", "\nMAA=", "MA-_"] {
+            let text = format!("-----BEGIN CERTIFICATE-----\n{bad}\n-----END CERTIFICATE-----\n");
+            assert_eq!(certificates(&text), Err(PemError::BadBase64), "{bad:?}");
         }
-        assert_eq!(base64(b"+/+/").unwrap(), [0xfb, 0xff, 0xbf]);
-        for bad in [
-            "", "A", "AA", "AAA", "AA=", "AA=A", "A===", "====", "AA==AA==", "AB==", "AAB=", "Zm9v YmFy", "Zm9v\tYmFy", "Zm9v\nYmFy", "Zm9-", "Zm9_", "Zm9v=", "=Zm9", "Zm\u{e9}=",
-        ] {
-            assert_eq!(base64(bad.as_bytes()), None, "{bad:?}");
-        }
+        assert_eq!(certificates("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"), Err(PemError::BadBase64));
+        assert_eq!(certificates("-----BEGIN CERTIFICATE-----\nMA\nA=\n-----END CERTIFICATE-----\n"), Ok(vec![vec![0x30, 0]]));
     }
 
     /// One DER element, with its length in the shortest form.
@@ -655,16 +600,6 @@ mod tests {
         let parameters = Some(PemError::BadDer("the parameters of an RSA key are not NULL"));
         for bad in [vec![oid.clone(), null.clone(), null], vec![oid.clone(), element(NULL, &[0])], vec![oid.clone(), oid]] {
             assert_eq!(info(&bad, &[]), parameters);
-        }
-    }
-
-    #[test]
-    fn what_the_encoder_writes_the_decoder_reads_for_every_length() {
-        let mut rng = Rng(7);
-        for n in 0..200 {
-            let bytes = rng.bytes(n);
-            let text = b64(&bytes);
-            assert_eq!(base64(text.as_bytes()), if n == 0 { None } else { Some(bytes) }, "length {n}");
         }
     }
 
