@@ -438,8 +438,10 @@ def main():
             "VCVARS", r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat")
         with open("sdk_check.cpp", "w", encoding="utf-8", newline="\n") as f:
             f.write(generate())
-        build = f'call "{vcvars}" >nul && cl /nologo /EHsc /std:c++17 /utf-8 sdk_check.cpp /Fe:sdk_check.exe >nul && sdk_check.exe'
-        sys.exit(subprocess.run(["cmd", "/c", build]).returncode)
+        build = f'call "{vcvars}" >nul && cl /nologo /EHsc /std:c++17 /utf-8 sdk_check.cpp /Fe:sdk_check.exe && sdk_check.exe'
+        # One string and not a list: a list would write the quotes inside as \", which cmd does not know. With /s, cmd
+        # takes off the outer pair of quotes and leaves the rest as it is.
+        sys.exit(subprocess.run(f'cmd /s /c "{build}"').returncode)
     elif command == "errno":
         sys.exit(check_errno())
     elif command == "list":
