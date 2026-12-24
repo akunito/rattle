@@ -109,7 +109,7 @@ pub fn run_arm64(
     crates: &mut Vec<Option<Kept>>,
     bases: &mut Bases,
     pool: &Pool,
-) -> Result<(Vec<Arc<Unit>>, Vec<Vec<Name>>), String> {
+) -> Result<(Vec<Arc<Unit>>, Vec<Name>), String> {
     look(listed, crates, pool);
     update_arm64(&*listed, crates, bases, pool)?;
     arm64_units_of(crates)
@@ -470,7 +470,7 @@ fn arm64_unit_at(position: usize, crates: &[Option<Kept>]) -> Option<Arc<Unit>> 
 }
 
 #[never_panics]
-fn arm64_units_of(crates: &[Option<Kept>]) -> Result<(Vec<Arc<Unit>>, Vec<Vec<Name>>), String> {
+fn arm64_units_of(crates: &[Option<Kept>]) -> Result<(Vec<Arc<Unit>>, Vec<Name>), String> {
     let (mut versions, mut units, mut foreign) = (Vec::new(), Vec::new(), Vec::new());
     for it in crates {
         if let Some(kept) = it
@@ -479,7 +479,7 @@ fn arm64_units_of(crates: &[Option<Kept>]) -> Result<(Vec<Arc<Unit>>, Vec<Vec<Na
         {
             versions.push(kept.versions.copy());
             units.push(Arc::clone(unit));
-            foreign.push(arm64.foreign.clone());
+            foreign.append(&mut arm64.foreign.clone());
         }
     }
 

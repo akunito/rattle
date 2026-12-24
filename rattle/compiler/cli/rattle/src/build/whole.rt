@@ -32,7 +32,8 @@ pub fn write_executable(
     for unit in &crates {
         crate::foreign::check_ids(unit, &foreign)?;
     }
-    steps::check_ids(&crates, arguments.crate_name)?;
+    let all: Vec<&Unit> = crates.iter().collect();
+    steps::check_ids(&all, arguments.crate_name)?;
 
     let main = ItemId::root(arguments.crate_name).child("main");
     let program = Program {

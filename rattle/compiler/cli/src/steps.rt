@@ -209,7 +209,8 @@ pub fn arm64_link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> 
         let (_, (unit, _)) = outcome?;
         units.push(unit);
     }
-    check_ids(&units, arguments.crate_name)?;
+    let all: Vec<&Unit> = units.iter().collect();
+    check_ids(&all, arguments.crate_name)?;
     let program = arm64_macos::Program {
         units: &units,
         original: None,
@@ -345,7 +346,7 @@ fn pruned(objects: Vec<Object>, roots: Vec<ItemId>, pool: &Pool) -> Vec<Object> 
 }
 
 /// Refuses two paths with one id, for a step that joins crates' MIR. `main` counts even if it is missing.
-pub fn check_ids(crates: &[Unit], main_crate: &str) -> Result<(), String> {
+pub fn check_ids(crates: &[&Unit], main_crate: &str) -> Result<(), String> {
     let (main, mut names) = (
         Name::from_string(format!("{main_crate}::main")),
         HashMap::new(),
