@@ -150,6 +150,12 @@ enforcement:
   - workflow:.github/workflows/antt.yml::Every job has a time limit, every workflow a concurrency group
   land-pr-ran-pr-scripts-before-sha-check:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
+  landed-over-a-request-for-changes:
+  - gate:.github/scripts/review_hold.py
+  - test:.github/scripts/test_land_pr.py::test_standing_request_stops_the_merge_call
+  - test:.github/scripts/test_land_pr.py::test_reviews_are_read_after_the_checks_and_before_the_merge
+  - test:.github/scripts/test_trusted_base.py::test_standing_request_fails_the_required_check
+  - gate:.github/scripts/ci_controls.py
   ledger-only-its-own-reader-could-read:
   - test:.github/scripts/test_mistakes.py::test_the_real_file_is_plain_yaml
   - test:.github/scripts/test_mistakes.py::test_text_another_yaml_reader_refuses_is_named
@@ -531,6 +537,10 @@ lessons:
     cause: land-pr.sh merged main into the PR and ran the repo checks, which are the PR's own copies of .github/scripts, before it checked that the head was the reviewed commit, so a push after the review ran unread code on the maintainer's machine
     prevention: Check the reviewed head right after fetching the PR, before any step runs a file from it
     guards: [.github/scripts/test_land_pr.py in the repo checks job]
+  landed-over-a-request-for-changes:
+    cause: The landing script waited for the checks and never read the reviews, no required check read them either, and the merge bot forgot a request once it was dismissed, whoever dismissed it. So a request for changes by a maintainer did not stop a merge (23 Dec 2026)
+    prevention: review_hold.py says which requests still hold; trusted-base, a required check, fails on one, the merge bot waits for it, and land-pr.sh reads the reviews right before the merge call, with the roles from main. Only the reviewer's approval ends a request, or a dismissal or a substitute's approval by a core maintainer outside the author's side that answers each point at the exact head
+    guards: [.github/scripts/test_review_hold.py, .github/scripts/test_land_pr.py Landing tests, .github/scripts/ci_controls.py]
   ledger-only-its-own-reader-could-read:
     cause: 'MISTAKES.yaml is read by a small reader of its own, which took any text after the first colon. Ten values held a colon or a # that ends a value in YAML, so every other YAML reader refused the file or lost the end of a lesson, and no check said so.'
     prevention: mistakes.py refuses a value that plain YAML would not read as written, and says to put it in quotes.

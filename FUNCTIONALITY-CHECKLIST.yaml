@@ -2662,25 +2662,38 @@ rows:
     area: tooling
     feature: "Benchmarks"
     rust: "cargo bench, criterion"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "No benchmark harness; stack/ crates time by hand."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_bench.py
+    test_name: test_a_program_is_built_with_the_library_and_timed_and_compared
+    reason: "cargo rattle bench times whole programs in benches/, not one function, and measures its noise. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in."
+    achieved_at: 2026-12-23
   - id: tool-coverage
     area: tooling
     feature: "Code coverage reports"
     rust: "-C instrument-coverage, cargo llvm-cov"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. With --test it runs the package's #[test] functions instead. It stays No: it does not count how often a line ran, and CI does not run a marked program from the real compiler."
-    done_steps: [a report of the lines that a program ran, an lcov file, match arms and closures without braces, coverage of tests]
-    open_steps: [how often a line ran, a CI test with the real compiler]
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_coverage.py
+    test_name: test_how_often_each_line_ran
+    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran and how often, also as lcov. With --test it runs the package's #[test] functions instead. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not there: branches and regions, HTML."
+    achieved_at: 2026-12-24
   - id: tool-fuzzing
     area: tooling
     feature: "Fuzz testing of a user's crate"
     rust: "cargo fuzz"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "cargo rattle supports user-crate fuzz testing, but it is not coverage-guided and its automated subprocess tests use a compiler stand-in."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_fuzz.py
+    test_name: test_coverage_leads_to_a_panic_behind_five_conditions
+    reason: "cargo rattle fuzz, guided by which statements an input reaches. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not there: cmin, sanitizers, dictionaries, structured inputs, many inputs in one process."
+    achieved_at: 2026-12-23
   - id: tool-doc-tests
     area: tooling
     feature: "Examples in doc comments run as tests"

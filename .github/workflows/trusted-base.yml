@@ -17,6 +17,11 @@
 # with an `owner-approved` commit status (trusted_base.py); the job reads the
 # statuses and can write none.
 #
+# A request for changes by someone with a role in MAINTAINERS holds every PR,
+# whatever its paths (review_hold.py), so the job runs again on each review.
+# It has no `if:`: a skipped required check would count as passed. The token
+# of a review on a fork's PR can only read, and reading is all this job does.
+#
 # A PR that a workflow opens with GITHUB_TOKEN (upstream-sync) starts no
 # workflows, so that workflow dispatches this one on the PR's branch with
 # the PR's number.
@@ -25,6 +30,8 @@ name: trusted-base
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
+  pull_request_review:
+    types: [submitted, dismissed]
   workflow_dispatch:
     inputs:
       pr:
@@ -80,6 +87,7 @@ jobs:
           BASE: ${{ steps.pr.outputs.base }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
         run: |
           PR_BODY=$(jq -r '.body // ""' "$RUNNER_TEMP/pr.json")
           PR_AUTHOR=$(jq -r '.user.login // ""' "$RUNNER_TEMP/pr.json")
