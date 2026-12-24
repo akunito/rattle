@@ -4,14 +4,14 @@
 #
 # rattle.sh PACKAGE [CRATE...]: builds the crates of stack/ with the Rattle compiler, and runs their tests.
 #
-# test.sh does the same with rustc. This one is for the compiler that Rattle is: the stack is plain Rust that
-# Rattle takes as it is (a .rs file is in the Rust dialect), so what rustc builds and Rattle refuses, or
+# test.sh does the same with rustc. This one is for the compiler that Rattle is: the stack is written in
+# Rattle's Rust dialect (its .rs files), which rustc reads too, so what rustc builds and Rattle refuses, or
 # builds and runs differently, is a fault in one of them, and this finds it.
 #
 # PACKAGE is a folder with rattle (the compiler) and std/ (the standard library, built: core.rti,
 # core.rtc, core.rtg and core.rts for each of its seven crates): rattle-std.sh makes one from a compiler. Nothing is
 # proved: every build is --unproved, so run this in a sandbox and trust no result as a theorem. No Bazel and no network.
-# rattle-compiler.sh gets the compiler that CI uses, and calls rattle-std.sh.
+# .github/scripts/rattle_compiler.py fetch gets the compiler that CI uses, and calls rattle-std.sh.
 # STACK_OUT names the folder for the outputs (default: a new one). STACK_JOBS (a positive integer, default 4) is how many
 # crates run their tests side by side, STACK_TEST_TIMEOUT (default 60) the seconds that one test may take.
 #
@@ -86,6 +86,7 @@ KNOWN_TEST_FAILS=(
   "server::tests::h2::the_server_answers_errors_as_over_http_1|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "server::tests::asynch::a_streamed_response_gets_the_answer_of_the_thread_mode|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "server::tests::asynch::a_panicking_handler_gets_500_and_the_server_keeps_serving|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::asynch::a_head_request_gets_no_body_after_a_panicking_handler|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "server::tests::asynch::a_101_hands_the_socket_over_and_a_switch_that_cannot_be_served_is_refused|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "server::tests::transport::a_connection_that_fails_to_set_up_is_closed_unanswered_counted_and_leaves_its_place|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "ui_desktop::tests::tasks::work_that_panics_is_an_answer|a panic aborts the process under Rattle, so catch_unwind catches nothing"

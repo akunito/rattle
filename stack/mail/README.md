@@ -29,7 +29,8 @@ Do not use this crate to send credentials across an untrusted network. For anyth
 - No line of a built message exceeds **998 bytes** (RFC 5322 §2.1.1). A header that cannot be folded within this limit is refused with `MessageError::LineTooLong`.
 - Quoted-printable lines wrap at **76 characters** with a soft break.
 - Base64 attachment lines wrap at **76 characters** (RFC 2045 §6.8).
-- Encoded-words are at most **75 characters** (RFC 2047); longer text is split into several encoded-words.
+- Message headers longer than **78 characters**, or **76** with encoded-words, are folded at their white space (RFC 5322 §2.2.3, RFC 2047 §2), address lists after a comma where possible. The headers of an attachment are not folded.
+- Encoded-words are at most **67 characters** (RFC 2047 allows 75), so that the first one fits beside the header name; longer text is split into several encoded-words.
 - SMTP reply lines are at most **512 bytes**.
 
 ## Example
@@ -69,4 +70,4 @@ client.quit()?;
 
 ## Tests
 
-`stack/test.sh mail`. They check the RFC 4648 base64 test vectors, base64 and quoted-printable wrapping, encoded-word limits and escaping, the message builder (required headers, MIME structure, injection refusal including attachment fields, line limits, boundary collisions), and the SMTP client against a fake server thread (full conversation, dot-stuffing, the DATA terminator, server error codes, address refusal, multiline replies, the AUTH PLAIN loopback rule).
+`stack/test.sh mail`. They check the RFC 4648 base64 test vectors, base64 and quoted-printable wrapping, encoded-word limits and escaping, header folding, the message builder (required headers, MIME structure, injection refusal including attachment fields, line limits, boundary collisions), and the SMTP client against a fake server thread (full conversation, dot-stuffing, the DATA terminator, server error codes, address refusal, multiline replies, the AUTH PLAIN loopback rule).
