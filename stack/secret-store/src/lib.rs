@@ -18,7 +18,6 @@
 
 pub mod aws;
 pub mod azure;
-mod base64;
 mod exchange;
 pub mod google;
 pub mod oracle;

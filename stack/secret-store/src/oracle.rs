@@ -5,7 +5,7 @@
 //! SHA-256), and reading the answer. Finding the key is the caller's part.
 
 use crate::exchange::{is_name, Place};
-use crate::{base64, Error, Secret, Version};
+use crate::{Error, Secret, Version};
 use client::request::Request;
 use client::Roots;
 use crypto::rsa::Hash;
@@ -200,6 +200,6 @@ fn read(answer: &Value, version: Version) -> Result<Secret, Error> {
     if field("contentType") != Some("BASE64") {
         return Err(Error::BadAnswer("its value is not in base64"));
     }
-    let value = field("content").and_then(base64::decode).ok_or(Error::BadAnswer("its value is not base64"))?;
+    let value = field("content").and_then(|text| base64::decode(text).ok()).ok_or(Error::BadAnswer("its value is not base64"))?;
     Ok(Secret { value, version: id })
 }

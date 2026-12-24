@@ -6,7 +6,7 @@
 //! file elsewhere. Each token lasts about an hour.
 
 use crate::exchange::{is_name, Place};
-use crate::{base64, Error, Secret, Version};
+use crate::{Error, Secret, Version};
 use client::request::Request;
 use client::Roots;
 use google_storage::checksum::crc32c;
@@ -103,7 +103,7 @@ fn read(answer: &Value, name: &str, version: Version) -> Result<Secret, Error> {
     }
     let payload = answer.get("payload");
     let data = payload.and_then(|payload| payload.get("data")).and_then(Value::as_str);
-    let value = base64::decode(data.ok_or(Error::BadAnswer("it has no value"))?).ok_or(Error::BadAnswer("its value is not base64"))?;
+    let value = base64::decode(data.ok_or(Error::BadAnswer("it has no value"))?).map_err(|_| Error::BadAnswer("its value is not base64"))?;
     // The reference has a checksum in the answer, but doesn't promise that it is always there.
     if let Some(sum) = payload.and_then(|payload| payload.get("dataCrc32c")) {
         if sum.as_str().and_then(|sum| sum.parse().ok()) != Some(crc32c(&value)) {
