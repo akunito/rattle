@@ -657,6 +657,42 @@ fn an_idle_server_stops_and_refuses_what_comes_after() {
     assert_eq!(stopper.stop(LONG).cut_off, 0);
 }
 
+/// The loops wait on one listener, so one connection wakes both, and the one that comes too late must go back to
+/// waiting. With a handle for each loop it did not on Windows: now and then its accept never returned, and the stop
+/// waited for it (issue #1632). No other system shows that, so there this test says only that the rounds work.
+#[test]
+fn many_rounds_of_one_connection_leave_no_loop_behind() {
+    for round in 0..100 {
+        let server = up(router(Arc::new(AtomicUsize::new(0))), config(LONG));
+        let mut client = connect(server.address);
+        client.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+        assert_eq!(status(&read_answer(&mut client)), "200", "round {round}");
+        drop(client);
+        let (report, served) = server.finish(READ);
+        assert_eq!(report, Report { cut_off: 0, woken: true }, "round {round}");
+        served.unwrap();
+    }
+}
+
+/// The accept tasks are woken, so `stop` need not connect to the listener as it does for `serve`: where it would,
+/// another listener stands here, and nobody comes.
+#[test]
+fn a_stop_wakes_the_loops_without_a_connection() {
+    let nobody_comes = own_listener();
+    let mut server = Server::new(own_listener()).unwrap();
+    Arc::get_mut(&mut server.shared).unwrap().wake = vec![nobody_comes.local_addr().unwrap()];
+    let address = server.listener.local_addr().unwrap();
+    let stopper = server.stopper();
+    let serving = std::thread::spawn(move || server.serve_async(router(Arc::new(AtomicUsize::new(0))), config(LONG)));
+    let mut client = connect(address);
+    client.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+    assert_eq!(status(&read_answer(&mut client)), "200", "the loops run");
+    assert_eq!(stopper.stop(LONG), Report { cut_off: 0, woken: true });
+    serving.join().unwrap().unwrap();
+    nobody_comes.set_nonblocking(true).unwrap();
+    assert_eq!(nobody_comes.accept().unwrap_err().kind(), ErrorKind::WouldBlock, "the stop connected");
+}
+
 #[test]
 fn a_stop_with_no_deadline_at_all_waits_and_does_not_overflow() {
     let server = up(router(Arc::new(AtomicUsize::new(0))), config(LONG));
