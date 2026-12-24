@@ -1,5 +1,6 @@
-//! The key schedule of TLS 1.3 (RFC 9846 section 7) and the transcript hash (section 4.1), for the cipher suite
-//! `TLS_CHACHA20_POLY1305_SHA256`: the hash is SHA-256 (32 bytes), the key 32 bytes, the IV 12 bytes.
+//! The key schedule of TLS 1.3 (RFC 9846 section 7) and the transcript hash (section 4.1), for the cipher suites
+//! `TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256`: the hash is SHA-256 (32 bytes), the key 32 or 16 bytes,
+//! the IV 12 bytes. Only the last step, from a traffic secret to the key, differs between the two.
 //!
 //! # The picture
 //!
@@ -32,7 +33,8 @@
 //!
 //! No PSK, so no binder key, no early traffic secret and no early exporter (0-RTT and resumption are not in the
 //! plan). The `exp master` and `res master` secrets are not made either: the plan has no exporters and no
-//! tickets. Another hash (SHA-384) and another key size are not here: the numbers 32 and 12 are the suite's.
+//! tickets. Another hash (SHA-384) is not here, and so neither is
+//! `TLS_AES_256_GCM_SHA384`: the 32 bytes of a hash and of a secret are SHA-256's.
 //!
 //! # The transcript
 //!
@@ -73,7 +75,9 @@ use std::fmt;
 pub const HASH_LEN: usize = 32;
 /// The length of a write key of ChaCha20-Poly1305.
 pub const KEY_LEN: usize = 32;
-/// The length of a write IV of ChaCha20-Poly1305 (the size of its nonce).
+/// The length of a write key of AES-128-GCM.
+pub const AES_128_KEY_LEN: usize = 16;
+/// The length of a write IV of either cipher (the size of its nonce).
 pub const IV_LEN: usize = 12;
 
 /// A SHA-256 hash: of a transcript, or of the empty string.
@@ -268,13 +272,24 @@ impl MainSecret {
 pub struct TrafficSecret([u8; HASH_LEN]);
 
 impl TrafficSecret {
-    /// The key and IV of the records of this secret (section 7.3). Sequence numbers start at 0 with them.
+    /// The key and IV of ChaCha20-Poly1305 for the records of this secret (section 7.3). Sequence numbers start at 0
+    /// with them.
     pub fn keys(&self) -> Keys {
         let mut key = [0u8; KEY_LEN];
         let mut iv = [0u8; IV_LEN];
         expand(&self.0, KEY, &[], &mut key);
         expand(&self.0, IV, &[], &mut iv);
         Keys { key, iv }
+    }
+
+    /// As [`keys`](TrafficSecret::keys), for AES-128-GCM. The length of the output is part of what is hashed, so this
+    /// key is not a prefix of the other.
+    pub fn aes_128_keys(&self) -> Aes128Keys {
+        let mut key = [0u8; AES_128_KEY_LEN];
+        let mut iv = [0u8; IV_LEN];
+        expand(&self.0, KEY, &[], &mut key);
+        expand(&self.0, IV, &[], &mut iv);
+        Aes128Keys { key, iv }
     }
 
     /// The key that signs this side's Finished (section 4.5.3): from the handshake traffic secret.
@@ -304,9 +319,15 @@ impl TrafficSecret {
     }
 }
 
-/// The write key and write IV of one direction and one phase.
+/// The write key and write IV of one direction and one phase, for ChaCha20-Poly1305.
 pub struct Keys {
     pub(crate) key: [u8; KEY_LEN],
+    pub(crate) iv: [u8; IV_LEN],
+}
+
+/// The write key and write IV of one direction and one phase, for AES-128-GCM.
+pub struct Aes128Keys {
+    pub(crate) key: [u8; AES_128_KEY_LEN],
     pub(crate) iv: [u8; IV_LEN],
 }
 
@@ -341,7 +362,7 @@ macro_rules! no_bytes_in_debug {
     )*};
 }
 
-no_bytes_in_debug!(EarlySecret, HandshakeSecret, MainSecret, TrafficSecret, Keys, FinishedKey);
+no_bytes_in_debug!(EarlySecret, HandshakeSecret, MainSecret, TrafficSecret, Keys, Aes128Keys, FinishedKey);
 
 #[cfg(test)]
 mod tests {
