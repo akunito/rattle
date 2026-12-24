@@ -15,12 +15,14 @@
 
 pub mod arguments;
 pub mod disk;
+mod explanations;
 pub mod exports;
 pub mod header;
 pub mod host;
 pub mod messages;
 pub mod mir_file;
 pub mod paths;
+pub mod queries;
 pub mod render;
 mod source_hash;
 pub mod steps;

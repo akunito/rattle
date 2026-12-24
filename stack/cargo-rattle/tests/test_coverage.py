@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from test_build import POSIX, Base, write
 from test_cargo_rattle import SCRIPT, cargo_rattle, make_package
@@ -352,6 +353,173 @@ class Command(Base):
         self.assertEqual([p.name for p in precious.iterdir()], ["keep.txt"])
 
 
+@unittest.skipUnless(POSIX, "the stand-in's programs are shell scripts")
+class Tests(Base):
+    """`coverage --test`, with a stand-in that lists tests and makes the program that runs them."""
+    LIST = "a1 app::tests::one\na2 app::tests::two\na3 app::tests::three panics 626f6f6d\na4 app::tests::four ignored\n"
+
+    def setUp(self):
+        super().setUp()
+        fake, self.lists, self.runs = self.fake, {"app": self.LIST}, {}
+
+        def compiler(command, cwd):
+            name = command[command.index("--crate-name") + 1]
+            if command[1] == "test-list" and name not in self.lists:
+                fake.calls.append((list(command), Path(cwd)))
+                return 1, "", "error: `%s` has no tests\n" % name
+            if command[1] == "build":
+                fake.program_text = self.runs["io" if "io_tests" in " ".join(command) else "plain"]
+            done = fake(command, cwd)
+            if command[1] == "test-list" and done[0] == 0:
+                write(Path(cwd) / command[command.index("--output") + 1], self.lists[name])
+            return done
+        patcher = mock.patch.object(cargo_rattle, "run_compiler", compiler)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def case(self, **ends):
+        """A shell program that ends as "ends" says for the id of a test, and else has no such test."""
+        return "case $1 in %s *) exit 52;; esac" % " ".join("%s) %s;;" % end for end in ends.items())
+
+    def app(self):
+        folder = self.project("app")
+        write(folder / "src/main.rt", "fn main() {\n    a();\n    b();\n}\n#[cfg(test)]\nmod tests {}\n")
+        record = folder / "target/coverage/ran.txt"
+        panic = "echo \"thread 'main' panicked at src/main.rt:1:1:\" >&2; echo 'a boom' >&2; kill -ILL $$"
+        self.runs = {"plain": self.case(a1="printf '0\\n' >> '%s'; exit 50" % record, a3=panic),
+                     "io": self.case(a2="exit 50")}
+        return folder
+
+    def coverage(self, folder, *argv):
+        return self.run_in(folder, "coverage", "--test", "--compiler", str(self.compiler), *argv)
+
+    def test_each_test_runs_and_the_report_follows(self):
+        folder = self.app()
+        code, out, err = self.coverage(folder)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("running 4 tests of `app`\ntest app::tests::one ... ok\ntest app::tests::two ... ok\n"
+                      "test app::tests::three ... ok\ntest app::tests::four ... ignored\n", out)
+        self.assertIn("test result: ok. 3 passed; 0 failed; 1 ignored; 0 filtered out", out)
+        self.assertEqual(out.splitlines()[-1].split(), ["Total", "2", "1", "50.0%"])
+        self.assertIn("nothing was proved", err)
+
+    def test_the_commands(self):
+        folder = self.app()
+        self.coverage(folder)
+        self.assertEqual(self.fake.steps(), ["test-list"] + ["interface", "bodies", "object"] * 2 + ["build"]
+                         + ["interface", "bodies", "object", "build"])
+        for step in ("interface", "bodies"):
+            tested, runner, io_runner = self.fake.commands(step)
+            self.assertIn("--tests", tested)
+            self.assertNotIn("--tests", runner + io_runner)
+            self.assertIn("target/coverage/tests/app.tests.rti", runner)
+        self.assertEqual([c[c.index("--output") + 1] for c in self.fake.commands("object")],
+                         ["target/coverage/tests/" + name for name in
+                          ("app.tests.rts", "app.run_tests.rts", "app.run_io_tests.rts")])
+        build = self.fake.commands("build")[0]
+        self.assertIn("--unproved", build)
+        self.assertIn("app=target/coverage/tests/app.tests.rti,core,std", build)
+        self.assertIn("rattle_coverage_tests=target/coverage/tests/app.run_tests.rti,core,alloc,std,app", build)
+        made = folder / "target/coverage/tests"
+        plain, with_io = ((made / name).read_text(encoding="utf-8") for name in ("app.run_tests.rt", "app.run_io_tests.rt"))
+        self.assertIn("builtin # with_tests }", plain)
+        self.assertIn("fn main() -> u8\n{", plain)
+        self.assertIn("builtin # with_io_tests }", with_io)
+        self.assertIn("fn main() -> u8 always io { ⊤ }\n{", with_io)
+
+    def test_a_second_run_only_lists(self):
+        folder = self.app()
+        self.coverage(folder)
+        self.fake.calls.clear()
+        code, out, _ = self.coverage(folder)
+        self.assertEqual((code, self.fake.steps()), (0, ["test-list"]), out)
+
+    def test_words_choose_tests_and_the_second_program_is_built_only_when_needed(self):
+        folder = self.app()
+        code, out, err = self.coverage(folder, "--", "one", "four")
+        self.assertEqual(code, 0, err)
+        self.assertIn("1 passed; 0 failed; 1 ignored; 2 filtered out", out)
+        self.assertEqual(self.fake.steps().count("build"), 1)
+        code, _, err = self.coverage(folder, "--", "--exact")
+        self.assertEqual(code, 1)
+        self.assertIn("only parts of test names", err)
+
+    def test_a_failure_is_shown_with_its_reason_and_the_report_still_comes(self):
+        folder = self.app()
+        self.runs = {"plain": self.case(a1="echo said; exit 0", a2="exit 51", a3="exit 50"), "io": self.case()}
+        code, out, err = self.coverage(folder, "--lcov", str(self.tmp / "lcov"))
+        self.assertEqual(code, 101)
+        self.assertIn("---- app::tests::one: ended early (exit status: 0) ----\nsaid\n", out)
+        self.assertIn("---- app::tests::two: returned an error ----", out)
+        self.assertIn("---- app::tests::three: did not panic, and has `should_panic` ----", out)
+        self.assertIn("test result: FAILED. 0 passed; 3 failed; 1 ignored; 0 filtered out", out)
+        self.assertEqual(out.splitlines()[-1].split(), ["Total", "2", "2", "0.0%"])
+        self.assertIn("error: 3 tests failed", err)
+        self.assertTrue((self.tmp / "lcov").is_file())
+
+    def test_each_crate_of_the_package_is_tested_or_the_one_that_is_named(self):
+        folder = self.two_crates()
+        write(folder / "src/main.rt", "fn main() {\n    a();\n}\n")
+        self.lists = {"app": "a1 app::one\n", "app_a": "b1 app_a::one\n"}
+        self.runs = {"plain": self.case(a1="exit 50", b1="exit 50")}
+        code, out, err = self.coverage(folder)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(re.findall("of `(.*)`", out), ["app_a", "app"])
+        self.assertIn("target/coverage/tests/app_b.rts", " ".join(sum(self.fake.commands("object"), [])))
+        code, out, _ = self.coverage(folder, "--bin", "app")
+        self.assertEqual((code, re.findall("of `(.*)`", out)), (0, ["app"]))
+        self.lists = {}
+        code, _, err = self.coverage(folder)
+        self.assertEqual(code, 1)
+        self.assertIn("no `#[test]` in `app`", err)
+
+    def test_what_does_not_compile_ends_the_command(self):
+        for step in ("test-list", "interface", "object", "build"):
+            with self.subTest(step=step):
+                folder = self.app() if step == "test-list" else folder
+                shutil.rmtree(folder / "target", ignore_errors=True)
+                self.fake.fail_on = step
+                code, out, err = self.coverage(folder)
+                self.assertEqual(code, 101)
+                self.assertIn("could not compile `app`", err)
+                self.assertNotIn("Total", out)
+
+    def test_a_test_that_does_not_end_is_stopped(self):
+        folder = self.app()
+        self.runs["plain"] = self.case(a1="echo begun; exec /bin/sleep 60")
+        with mock.patch.object(cargo_rattle, "_TEST_SECONDS", 1):
+            code, out, _ = self.coverage(folder, "--", "one")
+        self.assertEqual(code, 101)
+        self.assertIn("one: still ran after 1 seconds ----\nbegun\n", out)
+
+
+class WindowsTests(Base):
+    windows = True
+
+    def test_they_are_refused_in_words(self):
+        code, _, err = self.run_in(self.project("app"), "coverage", "--test", "--compiler", str(self.compiler))
+        self.assertEqual((code, self.fake.calls), (1, []))
+        self.assertIn("coverage --test is not available for Windows yet", err)
+
+
+class HowATestEnds(unittest.TestCase):
+    def test_a_panic_and_its_message(self):
+        how = lambda status, err, text="boom": cargo_rattle.test_failure(
+            "panics " + text.encode().hex(), status, err)
+        self.assertIsNone(how(-4, "panicked: a boom\n"))
+        self.assertIsNone(how(132, "thread 'x' panicked at a.rt:1:2:\na boom\n"))
+        self.assertIsNone(how(-4, "", ""))
+        self.assertIn("does not have \"boom\"", how(-4, "boom\nthread 'x' panicked at boom.rt:1:2:\nno\n"))
+        self.assertIn("printed no message", how(-4, "boom\n"))
+        self.assertIn("without a panic", how(-5, "panicked: boom"))
+        self.assertIn("did not panic", how(50, ""))
+        self.assertIsNone(cargo_rattle.test_failure("panics", -4, ""))
+        self.assertEqual(cargo_rattle.test_failure("", -4, ""), "panicked")
+        self.assertEqual(cargo_rattle.test_failure("", -5, "panicked: no\n"), "panicked")
+        self.assertIn("ended early (signal: 5", cargo_rattle.test_failure("", -5, ""))
+        self.assertIsNone(cargo_rattle.test_failure("", 50, ""))
+
+
 @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
 class InAWorkspace(InWorkspace):
     def test_the_member_that_is_named_is_counted_and_what_it_uses_is_not(self):
@@ -368,6 +536,18 @@ class InAWorkspace(InWorkspace):
     def test_two_programs_need_a_name_and_a_member_without_one_is_refused(self):
         self.assertIn("one (one), two (two)", self.refused(".", "coverage"))
         self.assertIn("no program", self.refused(".", "coverage", "-p", "util"))
+
+    def test_the_tests_of_one_member_run_and_of_several_are_refused(self):
+        self.assertIn("one member at a time: name it with -p; the members are: one, two, util",
+                      self.refused(".", "coverage", "--test"))
+        self.fake.fail_on = "test-list"
+        for folder, argv in ((".", ["-p", "util"]), ("util", [])):
+            _, _, err = self.cargo(folder, "coverage", "--test", *argv)
+            self.assertIn("util", err)
+            command, = self.fake.commands("test-list")
+            self.assertEqual(command[command.index("--crate-name") + 1], "util")
+            self.assertTrue(command[-1].endswith("/target/coverage/marked/util/src/lib.rt"), command)
+            del self.fake.calls[:]
 
 
 @unittest.skipUnless(os.environ.get("RATTLE_COMPILER"), "set RATTLE_COMPILER to a compiler package")
@@ -497,6 +677,89 @@ fn main() {
             self.assertTrue(said["coverage"].startswith(said["run"]), said["coverage"])
             main, = [line for line in said["coverage"].splitlines() if line.startswith("src/")]
             self.assertEqual(main.split(None, 4)[4], "15, 21, 30, 37")
+
+
+    LOW = """\
+#[derive(Drop)]
+pub struct Low {
+    pub value: u32,
+}
+
+pub fn low(x: u32) -> Low {
+    if x > 100 {
+        return Low { value: 100 };
+    }
+    Low { value: x }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn small() {
+        assert!(super::low(3).value == 3);
+    }
+}
+"""
+    TOP = """\
+fn pick(x: u32) -> u32 {
+    match x {
+        0 => 1,
+        _ => middle::middle(x).value,
+    }
+}
+
+fn main() {
+    println!("{}", pick(1));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn zero() {
+        assert!(super::pick(0) == 1);
+    }
+
+    #[test]
+    fn with_io() -> u8
+        always io { ⊤ }
+    {
+        println!("picked {}", super::pick(5));
+        1
+    }
+
+    #[test]
+    fn early() {
+        std::process::exit(0);
+    }
+
+    #[test]
+    #[ignore]
+    fn later() {}
+}
+"""
+
+    def test_the_tests_of_a_chain_of_crates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve() / "app"
+            write(folder / "Rattle.json", json.dumps({"name": "top", "version": "0.1.0", "crates": {
+                "top": {"path": ".", "deps": ["std", "middle"]},
+                "middle": {"path": "middle", "deps": ["std", "low"]}, "low": {"path": "low", "deps": ["std"]}}}))
+            write(folder / "src/main.rt", self.TOP)
+            write(folder / "middle/src/lib.rt", "pub fn middle(x: u32) -> low::Low {\n    low::low(x)\n}\n")
+            write(folder / "low/src/lib.rt", self.LOW)
+            for words, status, missed in (((), 101, {"low": "8", "middle": "", "src": "9"}),
+                                          (("small", "zero"), 0, {"low": "8", "middle": "2", "src": "4-9"})):
+                done = subprocess.run([sys.executable, str(SCRIPT), "coverage", "--test", "--", *words], cwd=folder,
+                                      capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+                self.assertIn("test low::tests::small ... ok\n", done.stdout)
+                self.assertIn("test top::tests::zero ... ok\n", done.stdout)
+                if not words:
+                    self.assertIn("test top::tests::later ... ignored\n", done.stdout)
+                    self.assertIn("top::tests::with_io: returned an error ----\npicked 5\n", done.stdout)
+                    self.assertIn("top::tests::early: ended early (exit status: 0) ----\n", done.stdout)
+                report = done.stdout[done.stdout.index("\nFile "):].splitlines()[2:-1]
+                self.assertEqual({row.split("/")[0]: " ".join(row.split()[4:]) for row in report}, missed)
 
 
 if __name__ == "__main__":

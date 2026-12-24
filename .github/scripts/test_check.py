@@ -102,6 +102,13 @@ class Report(unittest.TestCase):
             self.assertIn(name, lines)
             self.assertEqual(lines[2:-1], ["(the last 40 of 502 lines)", *rest[-40:]])
 
+    def test_why_a_planted_bug_failed_is_shown_too(self):
+        why = ["FAIL a/src/lib.rs: x -> y", "     errored: wanted only one to fail, got ['one', 'two']", "two said:",
+               "thread 'tests::two' (7) panicked at a/src/tests.rs:47:66:", "FAIL a/src/lib.rs: v -> w",
+               "     undetected: every test passed"]
+        rest = [f"ok   {n}" for n in range(500)]
+        self.assertEqual(C.shown("\n".join(why + rest)), [*why, "(the last 40 of 506 lines)", *rest[-40:]])
+
     def test_a_short_output_is_shown_whole_and_a_long_list_of_failures_is_cut(self):
         self.assertEqual(C.shown("FAIL: a\nb\n"), ["FAIL: a", "b"])
         self.assertEqual(C.shown("\n".join(map(str, range(40)))), [str(n) for n in range(40)])

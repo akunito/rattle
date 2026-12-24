@@ -327,7 +327,7 @@ _LINK_ATTRIBUTES = _STEP_ATTRIBUTES | _FUEL | _LEVEL | {"crate": attr.label(prov
 
 _ATTRIBUTES = _STEP_ATTRIBUTES | _FUEL | FOREIGN_ATTRIBUTES | PROOF_ATTRIBUTES | {
     "const_eval": attr.bool(doc = "Its constants run another crate's `const fn`, or need the layout of another crate's type."),
-    "crate_edition": attr.string(doc = "The edition that its `.rs` files were written for. Before 2024, some temporaries end later.", values = ["", "2015", "2018", "2021", "2024"]),
+    "crate_edition": attr.string(doc = "The edition that its `.rs` files were written for. The Rust dialect's README lists what an older one changes.", values = ["", "2015", "2018", "2021", "2024"]),
     "crate_env": attr.string_dict(doc = "What `env!` and `option_env!` find."),
     "crate_features": attr.string_list(doc = "The features for `cfg` in its `.rs` files."),
     "debug_assertions": attr.bool(doc = "Whether its `.rs` files have them.", default = True),

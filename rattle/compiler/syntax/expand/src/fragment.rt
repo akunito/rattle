@@ -175,7 +175,7 @@ pub(crate) fn is_literal(kind: Kind) -> bool {
 }
 
 /// `None` if no such fragment can start with the token.
-type End = Result<Option<usize>, Error>;
+pub(crate) type End = Result<Option<usize>, Error>;
 
 pub(crate) fn fragment_end(
     fragment: Fragment,
