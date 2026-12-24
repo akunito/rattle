@@ -734,3 +734,22 @@ fn the_signature_matches_the_request_as_it_is_sent() {
         assert!(field("authorization").ends_with(&format!("Signature={signature}")), "{key}: {sent}");
     }
 }
+
+#[test]
+fn a_date_comes_from_the_seconds_since_1970() {
+    for (seconds, date) in [
+        (0, "19700101T000000Z"),
+        (86_399, "19700101T235959Z"),
+        (951_782_400, "20000229T000000Z"),
+        (951_868_799, "20000229T235959Z"),
+        (951_868_800, "20000301T000000Z"),
+        (1_798_104_600, "20261224T093000Z"),
+        (253_402_300_799, "99991231T235959Z"),
+    ] {
+        assert_eq!(Date::from_unix(seconds).amz_date(), date);
+        assert!(Date::from_unix(seconds).is_valid(), "{date}");
+    }
+    for seconds in [253_402_300_800, u64::MAX] {
+        assert!(!Date::from_unix(seconds).is_valid(), "{seconds}");
+    }
+}

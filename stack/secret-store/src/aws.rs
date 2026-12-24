@@ -6,7 +6,7 @@
 //! metadata service, and they change every few hours.
 
 use crate::exchange::Place;
-use crate::{base64, Error, Secret, Version};
+use crate::{Error, Secret, Version};
 use client::request::Request;
 use client::Roots;
 use datetime::zone::Offset;
@@ -155,7 +155,7 @@ fn read(answer: &Value, name: &str, version: Version) -> Result<Secret, Error> {
     }
     let value = match (field("SecretString"), field("SecretBinary")) {
         (Some(text), None) => text.as_bytes().to_vec(),
-        (None, Some(text)) => base64::decode(text).ok_or(Error::BadAnswer("its binary value is not base64"))?,
+        (None, Some(text)) => base64::decode(text).map_err(|_| Error::BadAnswer("its binary value is not base64"))?,
         _ => return Err(Error::BadAnswer("it has no value, or two")),
     };
     Ok(Secret { value, version: id.to_string() })
