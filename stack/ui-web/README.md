@@ -114,7 +114,7 @@ in an SVG `title` or `desc` is HTML, and `xml:lang` on an HTML node is a
 plain name, as the parser has them.
 The size check requires the sum of the separately gzipped HTML, JS and Wasm
 files of the counter to stay below 50,000 bytes. An app that sends out no
-value of its own (`emit`, `script::post`) carries no floating-point formatting. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. [The interop example](examples/interop.rs) fetches a `data:` URL, hears a page timer call back three times, and calls `Math.max`. [The every example](examples/every.rs) listens for all 83 standard events on a field and its form, and prints each with its data. [The gestures example](examples/gestures.rs) is touched by one finger, two and a pen, all sent by the test's own script. No server or package install is needed for
+value of its own (`emit`, `script::post`) carries no floating-point formatting. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. [The interop example](examples/interop.rs) fetches a `data:` URL, hears a page timer call back three times, and calls `Math.max`. [The every example](examples/every.rs) listens for all 83 standard events on a field and its form, and prints each with its data. [The gestures example](examples/gestures.rs) is touched by one finger, two and a pen, all sent by the test's own script. [The later example](examples/later.rs) counts clicks while its handler awaits a promise and a fetch, shows a rejection, and a second app hears nothing of the first one's late answer. No server or package install is needed for
 the test.
 
 ## Custom elements and web components
@@ -223,6 +223,17 @@ made on its owner, so `document.getElementById` keeps its `this`. The rules
 of `script` apply: a custom channel, and only during an event `ui-web`
 delivered. There are no handles to live JavaScript objects yet: values cross
 as JSON.
+
+A handler that waits needs no channel: `js::call_async(function, args)` and
+`js::fetch_async(url, method, body)` are futures that give the value or a
+`CallError`. Spawn them with
+[`Outbox::spawn`](../ui-state/README.md#async-event-handlers), and the page
+stays live during the wait. The call is made when the future is first polled.
+`ui.js` returns its answer under the call's own number in an event frame of
+kind 255, and the futures it woke go on in that dispatch. An answer whose
+future is gone, or whose app has stopped, is dropped.
+[The later example](examples/later.rs) awaits a promise of the page and then
+a fetch while its counter keeps counting.
 
 ## Notifications and location
 
