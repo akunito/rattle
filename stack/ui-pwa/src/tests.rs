@@ -46,7 +46,9 @@ fn the_manifest_carries_colors_icons_and_escapes_text() {
 fn the_version_is_stable_and_changes_with_any_byte_or_name() {
     let a = files(&[("index.html", "<p>1</p>"), ("app.js", "x")]);
     assert_eq!(version(&a), version(&a.clone()));
-    assert_eq!(version(&a).len(), 16);
+    // The first 8 bytes of the SHA-256 of both names and texts, each after its length.
+    assert_eq!(version(&a), "2978881cc79abc77");
+    assert_eq!(version(&files(&[("a", "1")])), "9fe2af4305790bd0");
     assert_ne!(version(&a), version(&files(&[("index.html", "<p>2</p>"), ("app.js", "x")])));
     assert_ne!(version(&a), version(&files(&[("index.html", "<p>1</p>"), ("app2.js", "x")])));
 }
@@ -161,4 +163,77 @@ fn the_worker_deletes_only_its_own_older_caches_and_keeps_other_origins_out() {
     assert!(sw.contains(r#"request.method !== "GET" || new URL(request.url).origin !== self.location.origin"#), "{sw}");
     assert!(sw.contains(r#"event.data === "ui-pwa:apply""#), "{sw}");
     assert!(sw.contains(r#"cache: "reload""#), "{sw}");
+}
+
+#[test]
+fn a_manifest_says_each_way_to_show_the_app_and_where_it_starts() {
+    let ways = [
+        (Display::Standalone, "standalone"),
+        (Display::Fullscreen, "fullscreen"),
+        (Display::MinimalUi, "minimal-ui"),
+        (Display::Browser, "browser"),
+    ];
+    for (display, name) in ways {
+        let mut manifest = Manifest::new("Notes");
+        manifest.display = display;
+        manifest.start_url = "./today".into();
+        manifest.scope = "./notes/".into();
+        let want = format!(r#"{{"name":"Notes","start_url":"./today","scope":"./notes/","display":"{name}"}}"#);
+        assert_eq!(manifest.to_json(), want);
+    }
+}
+
+#[test]
+fn the_worker_is_this_script_with_its_cache_its_files_and_its_shell() {
+    let want = r#"// Written by ui-pwa (issue #352). Do not edit: it is written again with each version.
+const CACHE = "ui-pwa-v1";
+const FILES = ["./home.html","./app.js"];
+const SHELL = "./home.html";
+self.addEventListener("install", (event) => {
+event.waitUntil(caches.open(CACHE).then((cache) =>
+cache.addAll(FILES.map((file) => new Request(file, { cache: "reload" })))));
+});
+self.addEventListener("activate", (event) => {
+event.waitUntil(caches.keys().then((keys) => Promise.all(keys
+.filter((key) => key.startsWith("ui-pwa-") && key !== CACHE)
+.map((key) => caches.delete(key)))).then(() => self.clients.claim()));
+});
+self.addEventListener("message", (event) => {
+if (event.data === "ui-pwa:apply") self.skipWaiting();
+});
+self.addEventListener("fetch", (event) => {
+const request = event.request;
+if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
+event.respondWith(caches.open(CACHE).then(async (cache) => {
+const kept = await cache.match(request);
+if (kept) return kept;
+try {
+return await fetch(request);
+} catch (error) {
+const shell = request.mode === "navigate" && await cache.match(SHELL);
+if (shell) return shell;
+throw error;
+}
+}));
+});
+"#;
+    assert_eq!(worker("v1", &["home.html".into(), "app.js".into()], "home.html"), want);
+}
+
+#[test]
+fn a_file_that_cannot_be_put_in_its_place_is_named_and_leaves_nothing_beside_it() {
+    let dir = folder("put");
+    fs::write(dir.join("index.html"), "<p>hi</p>").unwrap();
+    // A folder with something in it stands where the worker goes.
+    fs::create_dir_all(dir.join(WORKER).join("full")).unwrap();
+    let refused = write(&dir, &Manifest::new("Hi"), "index.html", &["index.html"]);
+    assert!(matches!(&refused, Err(PwaError::Write { path, error }) if *path == dir.join(WORKER) && !error.is_empty()), "{refused:?}");
+    assert!(!dir.join("sw.js.partial").exists());
+    // One stands where the worker is written before it is moved.
+    fs::remove_dir_all(dir.join(WORKER)).unwrap();
+    fs::create_dir_all(dir.join("sw.js.partial")).unwrap();
+    let refused = write(&dir, &Manifest::new("Hi"), "index.html", &["index.html"]);
+    assert!(matches!(&refused, Err(PwaError::Write { path, .. }) if *path == dir.join(WORKER)), "{refused:?}");
+    assert!(!dir.join(WORKER).exists());
+    fs::remove_dir_all(&dir).unwrap();
 }

@@ -1,6 +1,6 @@
 //! Pages served with their status: found, not found and failed.
 
-use super::{pages, HTML};
+use super::pages;
 use client::request::Request;
 use client::Options;
 use http::response::Response;
@@ -10,7 +10,7 @@ use std::net::TcpListener;
 use std::time::Duration;
 use ui::element::{Element, Node};
 use ui::head;
-use ui_state::router::{PageError, Route};
+use ui_state::router::{PageError, ParamError, Params, Route};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Page {
@@ -89,12 +89,16 @@ impl Route for Page {
 }
 
 fn serving(run: impl FnOnce(&str)) {
+    serving_app::<Page>(run);
+}
+
+fn serving_app<R: Route + 'static>(run: impl FnOnce(&str)) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = server::Server::new(listener).unwrap();
     let stopper = server.stopper();
     let api: Handler = Box::new(|_: &Call| Response::text(200, "api"));
-    let router = Router::new().route("GET", "/api/status", api).fallback(pages::<Page>());
+    let router = Router::new().route("GET", "/api/status", api).fallback(pages::<R>());
     let serving = std::thread::spawn(move || server.serve(router));
     run(&format!("http://{address}"));
     stopper.stop(Duration::from_secs(5));
@@ -117,7 +121,7 @@ fn get(base: &str, method: &str, path: &str) -> (u16, String) {
     let request = Request::new(method, &format!("{base}{path}")).unwrap();
     let response = client::send(&request, &Options::default()).unwrap();
     if response.status != 405 {
-        assert_eq!(response.header("content-type"), Some(HTML), "{path}");
+        assert_eq!(response.header("content-type"), Some("text/html; charset=utf-8"), "{path}");
     }
     (response.status, String::from_utf8(response.body).unwrap())
 }
@@ -311,4 +315,131 @@ fn no_page_answer_can_panic_by_construction() {
         let found = no_panic::sites(source);
         assert!(found.is_empty(), "{file} can panic here: {found:?}");
     }
+}
+
+/// A page that is found by its query, and one that has no link.
+#[derive(Debug, PartialEq, Eq)]
+enum Search {
+    Find(String),
+    Unlinked,
+}
+
+impl Route for Search {
+    fn from_segments(segments: &[&str]) -> Option<Self> {
+        (segments == ["find"]).then(|| Search::Find(String::new()))
+    }
+    fn segments(&self) -> Vec<String> {
+        match self {
+            Search::Find(_) => vec!["find".into()],
+            Search::Unlinked => vec![String::new()],
+        }
+    }
+    fn with_params(self, params: Params<'_>) -> Result<Self, ParamError> {
+        Ok(Search::Find(params.query("q")?.unwrap_or_default()))
+    }
+    fn query(&self) -> Vec<(&str, String)> {
+        match self {
+            Search::Find(q) if !q.is_empty() => vec![("q", q.clone())],
+            _ => Vec::new(),
+        }
+    }
+    fn view(&self) -> Element {
+        main("Search", &format!("{self:?}"))
+    }
+    fn not_found(path: &str) -> Element {
+        main("Not found", path)
+    }
+}
+
+#[test]
+fn a_page_reads_the_query_of_its_request() {
+    serving_app::<Search>(|base| {
+        let page = |query: &str| get(base, "GET", &format!("/find{query}"));
+        assert_eq!(page(""), (200, plain("<main><h1>Search</h1><p>Find(\"\")</p></main>")));
+        assert_eq!(page("?q=tea"), (200, plain("<main><h1>Search</h1><p>Find(\"tea\")</p></main>")));
+        // A field given twice has no page.
+        assert_eq!(page("?q=a&q=b"), (404, plain("<main><h1>Not found</h1><p>/find</p></main>")));
+    });
+}
+
+#[test]
+fn a_refused_method_is_told_the_two_that_read_a_page() {
+    serving(|base| {
+        for method in ["POST", "PUT", "DELETE"] {
+            let response = client::send(&Request::new(method, &format!("{base}/post/7")).unwrap(), &Options::default()).unwrap();
+            assert_eq!((response.status, response.header("allow")), (405, Some("GET, HEAD")), "{method}");
+            assert_eq!(response.body, b"a page is read with GET", "{method}");
+        }
+    });
+}
+
+#[test]
+fn a_loop_of_redirects_says_so_and_names_no_new_home() {
+    serving(|base| {
+        let response = client::send(&Request::new("GET", &format!("{base}/spin")).unwrap(), &Options::default()).unwrap();
+        assert_eq!((response.status, response.header("location")), (500, None));
+        assert_eq!(response.body, b"this page's redirects never end");
+    });
+}
+
+/// A new, empty folder for one test.
+fn folder(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ui-server-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+#[test]
+fn a_file_has_no_place_outside_the_folder_of_its_site() {
+    use super::site::{file_for, SiteError};
+    let dir = std::path::Path::new("site");
+    for segment in ["", ".", "..", "a/b", "/", "a\\b", "a\0b"] {
+        let refused = SiteError::BadSegment { link: "/x".into(), segment: segment.into() };
+        assert_eq!(file_for(dir, "/x", &["x".into(), segment.into()]), Err(refused));
+    }
+    assert_eq!(file_for(dir, "/x", &["...".into(), "a b".into()]), Ok(dir.join("...").join("a b").join("index.html")));
+}
+
+#[test]
+fn a_page_with_a_query_or_without_a_link_has_no_file() {
+    use super::site::{Site, SiteError};
+    let dir = folder("query");
+    let mut site = Site::new(&dir);
+    assert_eq!(site.regenerate(&Search::Find("tea".into()), 1), Err(SiteError::Query { link: "/find?q=tea".into() }));
+    assert_eq!(site.regenerate(&Search::Unlinked, 1), Err(SiteError::BadLink));
+    assert!(!dir.exists());
+    assert_eq!(site.due(100, 1), Vec::<String>::new());
+}
+
+#[test]
+fn a_build_stops_at_the_first_page_it_cannot_write_and_keeps_the_ones_before() {
+    use super::site::{Site, SiteError};
+    let dir = folder("stop");
+    let mut site = Site::new(&dir);
+    let stopped = site.build(&[Blog::Home, Blog::Draft, Blog::About], 5);
+    assert_eq!(stopped, Err(SiteError::Status { link: "/draft".into(), status: 500 }));
+    assert!(dir.join("index.html").exists() && !dir.join("about").exists());
+    // Only what was written is written again, and once.
+    assert_eq!(site.regenerate(&Blog::Home, 7), Ok(false));
+    assert_eq!(site.due(100, 1), vec!["/"]);
+    // A clock that went back makes nothing due.
+    assert_eq!(site.due(0, 1), Vec::<String>::new());
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["index.html"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_page_that_cannot_be_written_names_its_file_and_is_not_taken_for_written() {
+    use super::site::{Site, SiteError};
+    let dir = folder("blocked");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("about"), "a file where a folder belongs").unwrap();
+    let why = std::fs::create_dir_all(dir.join("about")).unwrap_err().to_string();
+    let mut site = Site::new(&dir);
+    let refused = site.regenerate(&Blog::About, 5);
+    assert_eq!(refused, Err(SiteError::Write { path: dir.join("about/index.html"), error: why }));
+    assert_eq!(site.due(100, 1), Vec::<String>::new());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

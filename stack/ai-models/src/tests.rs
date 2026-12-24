@@ -310,6 +310,8 @@ fn a_key_goes_in_clear_text_only_to_this_machine_or_when_allowed() {
         assert!(sent(base, true), "{base}");
     }
     assert!(Client::new("http://10.0.0.5:8000/v1").unwrap().request(&question(), false).is_ok(), "no key, nothing to protect");
+    let empty = Client::new("https://api.example.com/v1").unwrap().with_key("").request(&question(), false);
+    assert_eq!(empty.err(), Some(Error::BadRequest("the key is empty")));
     for key in ["", "a\r\nX-Admin: 1"] {
         let client = Client::new("https://api.example.com/v1").unwrap().with_key(key);
         assert!(matches!(client.chat(&question()), Err(Error::BadRequest(_))), "{key:?}");
@@ -321,4 +323,127 @@ fn a_key_is_never_printed() {
     let client = Client::new("https://api.example.com/v1").unwrap().with_key("not-a-secret");
     let printed = format!("{client:?} {client:#?}");
     assert!(printed.contains("[redacted]") && !printed.contains("not-a-secret"), "{printed}");
+}
+
+#[test]
+fn every_role_reason_and_kind_of_text_has_its_own_word() {
+    let messages = [Role::System, Role::User, Role::Assistant].map(|role| Message::new(role, "x")).to_vec();
+    let body = Chat::new("m", messages).to_json(false).unwrap();
+    let said = |role: &str| format!(r#"{{"role":"{role}","content":"x"}}"#);
+    assert_eq!(body, format!(r#"{{"model":"m","messages":[{},{},{}],"stream":false}}"#, said("system"), said("user"), said("assistant")));
+    let answer = |message: &str, reason: &str| {
+        crate::Answer::read(format!(r#"{{"choices":[{{"message":{message},"finish_reason":"{reason}"}}]}}"#).as_bytes())
+    };
+    let words = [("stop", Stop::End), ("length", Stop::Length), ("content_filter", Stop::Filter), ("tool_calls", Stop::Other("tool_calls".into()))];
+    for (word, stop) in words {
+        assert_eq!(answer(r#"{"content":"a"}"#, word), Ok(crate::Answer { text: "a".into(), stop, usage: None }));
+    }
+    // No text is an empty answer; text of another kind is not one.
+    for message in ["{}", r#"{"content":null}"#] {
+        assert_eq!(answer(message, "stop").map(|answer| answer.text), Ok(String::new()), "{message}");
+    }
+    assert_eq!(answer(r#"{"content":["a"]}"#, "stop"), Err(Error::Malformed("the content is not text")));
+}
+
+#[test]
+fn a_count_that_is_missing_or_below_nothing_is_no_count() {
+    let counted = |usage: &str| {
+        let body = format!(r#"{{"choices":[{{"message":{{}},"finish_reason":"stop"}}],"usage":{usage}}}"#);
+        crate::Answer::read(body.as_bytes()).unwrap().usage
+    };
+    assert_eq!(counted(r#"{"prompt_tokens":3,"completion_tokens":0}"#), Some(Usage { prompt_tokens: 3, completion_tokens: 0 }));
+    for usage in ["null", "{}", r#"{"prompt_tokens":3}"#, r#"{"completion_tokens":3}"#, r#"{"prompt_tokens":-1,"completion_tokens":3}"#] {
+        assert_eq!(counted(usage), None, "{usage}");
+    }
+}
+
+#[test]
+fn a_count_and_a_reason_stay_when_later_events_have_none() {
+    let used = r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4}}"#;
+    let last = r#"{"error":null,"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}],"usage":null}"#;
+    let want = (vec!["a".to_string()], None, Some(Stop::End), Some(Usage { prompt_tokens: 3, completion_tokens: 4 }));
+    assert_eq!(streamed(&events(&[used, last]), usize::MAX), want);
+    let more = r#"{"choices":[{"delta":{"content":""},"finish_reason":null}]}"#;
+    assert_eq!(streamed(&events(&[used, last, more, "[DONE]"]), usize::MAX), want);
+    // Nothing is read after the end.
+    assert_eq!(streamed(&events(&[used, last, "[DONE]", "hello"]), usize::MAX), want);
+}
+
+#[test]
+fn a_reason_is_found_in_each_of_its_places() {
+    let refused = |body: &str| match whole(&sized("400 Bad Request", "", body)) {
+        Err(Error::Refused { status: 400, message }) => message,
+        other => panic!("{other:?}"),
+    };
+    for body in [r#"{"error":{"message":"why"}}"#, r#"{"error":"why"}"#, r#"{"message":"why"}"#, r#""why""#] {
+        assert_eq!(refused(body), "why", "{body}");
+    }
+    for body in ["why", "{}", r#"{"error":{}}"#, r#"{"error":{"message":5}}"#] {
+        assert_eq!(refused(body), "", "{body}");
+    }
+}
+
+#[test]
+fn a_status_beside_the_successes_is_a_refusal() {
+    let body = r#"{"choices":[{"message":{"content":"a"},"finish_reason":"stop"}]}"#;
+    assert_eq!(whole(&sized("201 Created", "", body)).map(|answer| answer.text), Ok("a".into()));
+    let refused = Error::Refused { status: 300, message: String::new() };
+    let script = sized("300 Multiple Choices", "Content-Type: text/event-stream\r\n", body);
+    assert_eq!(whole(&script), Err(refused.clone()));
+    assert_eq!(client(sends(&script, usize::MAX).0).stream(&question()).err(), Some(refused));
+}
+
+#[test]
+fn a_stream_is_known_by_its_content_type_however_it_is_written() {
+    let last = r#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#;
+    let opened = |kind: &str| {
+        let script = events(&[last]).replace("Content-Type: text/event-stream\r\n", kind);
+        client(sends(&script, usize::MAX).0).stream(&question()).map(|stream| collect(stream).0)
+    };
+    for kind in ["text/event-stream", "Text/Event-Stream", "text/event-stream ; charset=utf-8", "text/event-stream;charset=utf-8"] {
+        assert_eq!(opened(&format!("Content-Type: {kind}\r\n")), Ok(vec!["a".to_string()]), "{kind}");
+    }
+    for field in ["", "Content-Type: application/json\r\n", "Content-Type: text/event-streams\r\n"] {
+        assert_eq!(opened(field), Err(Error::Malformed("not a stream of events")), "{field}");
+    }
+}
+
+#[test]
+fn an_error_tells_a_person_what_happened() {
+    let busy = |retry_after| Error::Busy { status: 429, retry_after, message: "wait".into() };
+    let cases = [
+        (Error::BadRequest("why"), "bad request: why"),
+        (busy(Some(Duration::from_secs(7))), "the service is busy (429), try again in 7 s: wait"),
+        (busy(None), "the service is busy (429): wait"),
+        (Error::Refused { status: 404, message: "none".into() }, "the service refused (404): none"),
+        (Error::Failed("out of memory".into()), "the service failed in the middle of its answer: out of memory"),
+        (Error::Cut, "the answer was cut off"),
+        (Error::Timeout, "timed out"),
+        (Error::TooLarge("the body"), "too large: the body"),
+        (Error::Malformed("not JSON"), "cannot read the answer: not JSON"),
+    ];
+    for (error, said) in cases {
+        assert_eq!(error.to_string(), said);
+    }
+}
+
+#[test]
+fn a_failure_of_the_connection_keeps_its_kind() {
+    use client::Error as Below;
+    assert_eq!(Error::from(Below::BadUrl("why")), Error::BadRequest("why"));
+    assert_eq!(Error::from(Below::BadRequest("why")), Error::BadRequest("why"));
+    assert_eq!(Error::from(Below::Timeout), Error::Timeout);
+    assert_eq!(Error::from(Below::TooLarge("why")), Error::TooLarge("why"));
+    assert_eq!(Error::from(Below::Malformed("why")), Error::Malformed("why"));
+    let refused = Below::Io(std::io::ErrorKind::ConnectionRefused);
+    assert_eq!(Error::from(refused.clone()), Error::Connection(refused));
+}
+
+#[test]
+fn a_whole_answer_is_asked_for_as_json_and_without_a_key_none_is_sent() {
+    let (address, thread) = sends(WHOLE, usize::MAX);
+    client(address).chat(&question()).unwrap();
+    let request = thread.join().unwrap();
+    assert!(request.contains("\r\nAccept: application/json\r\n") && !request.contains("Authorization"), "{request}");
+    assert!(request.ends_with(r#""stream":false}"#), "{request}");
 }
