@@ -109,6 +109,10 @@ fn a_wildcard_is_checked_for_what_it_stands_for() {
     assert_eq!(check(&[], &[dns("a.b.example.com")], &w), Ok(()));
     assert_eq!(check(&[], &[dns("other.com")], &w), Ok(()));
     assert_eq!(check(&[], &[dns("com")], &w), REFUSED);
+    // A leading dot means "below", and none of the names that `*` stands for is below a
+    // subtree that is one label deeper (`.x.example.com` holds nothing of `*.example.com`).
+    assert_eq!(check(&[], &[dns(".x.example.com")], &w), Ok(()));
+    assert_eq!(check(&[], &[dns(".example.com")], &w), REFUSED);
 }
 
 #[test]
