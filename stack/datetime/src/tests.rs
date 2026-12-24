@@ -54,7 +54,21 @@ fn the_calendar_counts_every_day_from_year_0_to_9999() {
     assert_eq!(nth(2024, 11, 1), Date::new(2024, 11, 3).unwrap());
     assert_eq!(nth(2024, 10, 5), Date::new(2024, 10, 27).unwrap());
     assert_eq!(nth(2024, 9, 5), Date::new(2024, 9, 29).unwrap());
-    assert_eq!(Date::nth_weekday(2024, 3, 0, Weekday::Sunday), None);
+    assert_eq!((Date::nth_weekday(2024, 3, 0, Weekday::Sunday), Date::nth_weekday(2024, 3, 6, Weekday::Sunday)), (None, None));
+    // The first of a month is its own first weekday, and the fifth is the
+    // last where the month has only four: 1 March 2024 was a Friday, and
+    // April ended on a Tuesday.
+    let nth = |m, w, weekday| Date::nth_weekday(2024, m, w, weekday).unwrap().day();
+    assert_eq!((nth(3, 1, Weekday::Friday), nth(3, 5, Weekday::Friday), nth(4, 5, Weekday::Tuesday)), (1, 29, 30));
+    assert_eq!(nth(4, 5, Weekday::Wednesday), 24);
+}
+
+#[test]
+fn a_date_and_time_outside_the_years_0_to_9999_do_not_exist() {
+    let new = |year, nanos| DateTime::new(Date::new(year, 1, 1).unwrap(), 0, 0, 0, nanos, Offset::UTC);
+    assert!(new(0, 0).is_some() && new(9999, 999_999_999).is_some());
+    assert_eq!((new(-1, 0), new(10_000, 0), new(2024, 1_000_000_000)), (None, None, None));
+    assert_eq!(DateTime::from_unix(-62_167_219_201, 0, Offset::UTC), None);
 }
 
 #[test]
@@ -82,7 +96,7 @@ fn rfc3339_text_is_written_and_read_strictly() {
     for text in [
         "", "1994-11-06", "1994-11-06T08:49:37", "1994-11-06 08:49:37Z", "1994-11-06T08:49:60Z", "1994-11-06T24:00:00Z",
         "1994-11-31T08:49:37Z", "2023-02-29T00:00:00Z", "1994-1-06T08:49:37Z", "1994-11-06T08:49:37.Z", "1994-11-06T08:49:37+5:00",
-        "1994-11-06T08:49:37+24:00", "1994-11-06T08:49:37+05:60", "1994-11-06T08:49:37+0500", "1994-11-06T08:49:37ZZ",
+        "1994-11-06T08:49:37+24:00", "1994-11-06T08:49:37+05:60", "1994-11-06T08:49:37+0500", "1994-11-06T08:49:37+05-30", "1994-11-06T08:49:37+05:300", "1994-11-06T08:49:37ZZ",
         "+994-11-06T08:49:37Z", "1994-11-06T08:49:37 Z",
     ] {
         assert_eq!(read(text), None, "{text:?}");
@@ -202,6 +216,17 @@ fn a_zone_file_and_its_rule_give_the_offset_at_each_instant() {
     for (t, offset) in [(1_743_868_799, 39_600), (1_743_868_800, 36_000), (1_759_593_599, 36_000), (1_759_593_600, 39_600), (1_735_689_600, 39_600)] {
         assert_eq!(sydney.offset(t).seconds(), offset, "{t}");
     }
+    // The year is the one on the clock there: the first Sunday of 2023 is
+    // its first day, which began in 2022 by UTC.
+    let january = Zone::posix("AAA-10BBB,M1.1.0/0,M7.1.0").unwrap();
+    assert_eq!((january.offset(1_672_495_199).seconds(), january.offset(1_672_495_200).seconds()), (36_000, 39_600));
+    // A change may come up to a week after its day, or before it.
+    let late = Zone::posix("AAA0BBB,M1.1.0/167,M7.1.0").unwrap();
+    assert_eq!((late.offset(1_673_132_399).seconds(), late.offset(1_673_132_400).seconds()), (0, 3600));
+    let early = Zone::posix("<-02>2<-01>,M3.5.0/-1,M10.5.0/0").unwrap();
+    assert_eq!((early.offset(1_711_846_799).seconds(), early.offset(1_711_846_800).seconds()), (-7200, -3600));
+    assert_eq!(early.at(0).abbreviation, "-02");
+    assert_eq!(Zone::posix("LMT-0:01:15").unwrap().offset(0).seconds(), 75);
     // A zone with no daylight time, a quoted name, and a fixed zone.
     let india = Zone::posix("IST-5:30").unwrap();
     assert_eq!((india.offset(0).seconds(), india.at(0).abbreviation), (19_800, "IST".into()));
@@ -238,12 +263,47 @@ fn a_zone_file_that_is_wrong_anywhere_is_refused() {
     assert_eq!(Zone::tzif(&leaps), Err(ZoneError::LeapSeconds));
     let rule = tzif(&[], &YORK_TYPES, YORK_CHARS, 0, "EST5EDT,M3.2.0");
     assert_eq!(Zone::tzif(&rule), Err(ZoneError::BadRule));
-    for text in ["", "E5", "EST", "EST5EDT,M13.2.0,M11.1.0", "EST5EDT,M3.0.0,M11.1.0", "EST5EDT,M3.2.7,M11.1.0", "EST5EDT,J60,M11.1.0", "EST5x"] {
+    for text in ["", "E5", "EST", "EST5EDT,M13.2.0,M11.1.0", "EST5EDT,M3.0.0,M11.1.0", "EST5EDT,M3.2.7,M11.1.0", "EST5EDT,J60,M11.1.0", "EST5x",
+        "ES5", "EST5:60", "EST5EDT,M0.2.0,M11.1.0", "EST5EDT,M3.6.0,M11.1.0", "EST5EDT,M3.2.0/168,M11.1.0", "EST5EDT,M3.2.0,M11.1.0,"] {
         assert_eq!(Zone::posix(text), Err(ZoneError::BadRule), "{text:?}");
+    }
+    let no_types = tzif(&[], &[], YORK_CHARS, 0, "");
+    assert_eq!(Zone::tzif(&no_types), Err(ZoneError::Malformed));
+    let bad_dst = tzif(&[], &[(0, 2, 0)], YORK_CHARS, 0, "");
+    assert_eq!(Zone::tzif(&bad_dst), Err(ZoneError::Malformed));
+    let mut footer = york();
+    let line = footer.len() - "\nEST5EDT,M3.2.0,M11.1.0\n".len();
+    assert_eq!(footer.remove(line), b'\n');
+    assert_eq!(Zone::tzif(&footer), Err(ZoneError::Malformed));
+    for version in [b'1', b'5', 1] {
+        let mut other = york();
+        other[4] = version;
+        assert_eq!(Zone::tzif(&other), Err(ZoneError::NotTzif), "{version}");
     }
     // An empty footer leaves the last listed type in force.
     let fixed = tzif(&[(0, 1)], &YORK_TYPES, YORK_CHARS, 0, "");
     assert_eq!(Zone::tzif(&fixed).unwrap().offset(4_000_000_000).seconds(), -14_400);
+}
+
+/// The first form of the file: 32-bit times and no footer, so the last
+/// listed type goes on for ever.
+#[test]
+fn a_version_1_file_is_its_32_bit_part_alone() {
+    let mut file = york();
+    file[4] = 0;
+    file.truncate(44 + 3 * 5 + 3 * 6 + 12);
+    let zone = Zone::tzif(&file).unwrap();
+    assert_eq!((zone.offset(1_720_094_400).seconds(), zone.offset(1_752_000_000).seconds()), (-14_400, -18_000));
+    // One flag for each type, or none, says how the changes were given: in
+    // local or universal time (at 20) and in standard time (at 24).
+    for count in [20, 24] {
+        for (flags, fits) in [(3, true), (1, false), (4, false)] {
+            let mut flagged = file.clone();
+            flagged[count + 3] = flags;
+            flagged.extend(std::iter::repeat_n(0, flags.into()));
+            assert_eq!(Zone::tzif(&flagged).err(), (!fits).then_some(ZoneError::Malformed), "{flags} at {count}");
+        }
+    }
 }
 
 #[test]

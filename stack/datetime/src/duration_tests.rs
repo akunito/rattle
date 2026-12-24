@@ -119,6 +119,7 @@ fn adding_a_duration_to_a_date_clamps_to_the_months_end() {
     // A time of day cannot be added to a date, and the zero duration changes nothing.
     assert_eq!(d("PT1H").add_to_date(date(2024, 1, 1)), None);
     assert_eq!(d("P1DT1H").add_to_date(date(2024, 1, 1)), None);
+    assert_eq!(d("PT0.5S").add_to_date(date(2024, 1, 1)), None);
     assert_eq!(d("PT0S").add_to_date(date(2024, 1, 31)), Some(date(2024, 1, 31)));
     // A day count that does not fit is refused.
     assert_eq!(d("P18446744073709551615D").add_to_date(date(2024, 1, 1)), None);
@@ -132,6 +133,13 @@ fn huge_years_and_months_are_refused_when_adding_to_a_date() {
     assert_eq!(d("P1000000000000000000M").add_to_date(date(2024, 1, 1)), None);
     assert_eq!(d("-P30000000000000000Y").add_to_date(date(2024, 1, 1)), None);
     assert_eq!(d("-P1000000000000000000M").add_to_date(date(2024, 1, 1)), None);
+    // Cut to 64 bits, these years would be 1 less than none.
+    assert_eq!(d("P18446744073709551615Y").add_to_date(date(2024, 1, 1)), None);
+    // The last day that can be counted to, and the one after it.
+    let last = format!("P{}D", i64::MAX - 719_468);
+    let after = format!("P{}D", i64::MAX - 719_467);
+    assert_eq!(d(&last).add_to_date(date(1970, 1, 1)), Some(Date::from_days(i64::MAX - 719_468)));
+    assert_eq!(d(&after).add_to_date(date(1970, 1, 1)), None);
     // A large duration whose day count still fits works.
     assert_eq!(d("P100000Y").add_to_date(date(2024, 1, 31)), Some(date(102024, 1, 31)));
     // The zero duration changes nothing, even at the ends of the

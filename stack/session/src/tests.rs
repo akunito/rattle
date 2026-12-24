@@ -68,7 +68,7 @@ fn base64url_round_trips_every_byte_and_every_length() {
 
 #[test]
 fn base64url_reads_exactly_one_spelling_of_any_bytes() {
-    for bad in ["Zg==", "Zg=", "Zm9v ", " Zm9v", "Zm9v\n", "Zm+/", "Zm-_\u{e9}", "Z", "Zm9vY", "Zh", "Zm9", "-_9", "Zm9vYh"] {
+    for bad in ["Zg==", "Zg=", "Zm9v ", " Zm9v", "Zm9v\n", "Zm+/", "Zm+v", "Zm/v", "Zm-_\u{e9}", "Z", "A", "Zm9vY", "Zm9vA", "Zh", "Zm9", "-_9", "Zm9vYh"] {
         assert_eq!(base64url::decode(bad), Err(NotCanonical), "{bad:?}");
     }
     // Of all 4096 texts of two characters and all 262144 of three, only
@@ -217,6 +217,23 @@ fn nothing_can_end_the_field_or_add_an_attribute() {
     assert!(SetCookie::new("n", &long[..4095]).build().is_ok());
     assert_eq!(SetCookie::new("n", "v").path(&format!("/{}", "p".repeat(1024))).build(), Err(Invalid::Path));
     assert_eq!(SetCookie::new("n", "v").domain(&"a".repeat(64)).build(), Err(Invalid::Domain));
+}
+
+#[test]
+fn a_path_and_a_domain_are_as_long_as_the_rules_allow_and_no_longer() {
+    let path = |n: usize| SetCookie::new("a", "b").path(&format!("/{}", "p".repeat(n - 1))).build().map(|_| ());
+    assert_eq!((path(1024), path(1025)), (Ok(()), Err(Invalid::Path)));
+    let domain = |text: &str| SetCookie::new("a", "b").domain(text).build().map(|_| ());
+    let label = |n: usize| "d".repeat(n);
+    assert_eq!((domain(&label(63)), domain(&label(64))), (Ok(()), Err(Invalid::Domain)));
+    let three = [label(63), label(63), label(63)].join(".");
+    let (longest, longer) = (format!("{three}.{}", label(61)), format!("{three}.{}", label(62)));
+    assert_eq!((longest.len(), longer.len()), (253, 254));
+    assert_eq!((domain(&longest), domain(&longer)), (Ok(()), Err(Invalid::Domain)));
+    for bad in ["-a.example", "a-.example", "a..example", "a_b.example"] {
+        assert_eq!(domain(bad), Err(Invalid::Domain), "{bad}");
+    }
+    assert_eq!(domain("a-b.example"), Ok(()));
 }
 
 #[test]
@@ -415,7 +432,34 @@ fn keys_must_be_long_enough_and_never_show() {
     assert_eq!(Keys::new(&nine).err(), Some(KeyError::Count));
     assert!(Keys::new(&nine[..8]).is_ok());
     let text = format!("{:?}", Keys::new(&[b"0123456789abcdef0123456789abcdef"]).unwrap());
-    assert!(!text.contains("0123"), "{text}");
+    assert_eq!(text, "Keys(1 keys, hidden)");
+}
+
+#[test]
+fn a_key_that_is_listed_twice_is_not_a_stale_one() {
+    let one = [7u8; 32];
+    let twice = Keys::new(&[&one, &one]).unwrap();
+    let value = signed::sign(&twice, "sid", b"u", NOW).unwrap();
+    let read = signed::verify(&twice, "sid", &value, NOW, &policy()).unwrap();
+    assert_eq!((read.key, read.stale_key()), (0, false));
+}
+
+/// The signature is right here, so only the length is against it. The input
+/// of the signature is written out, as whoever verifies elsewhere needs it.
+#[test]
+fn a_genuine_value_longer_than_a_cookie_is_refused() {
+    let value = |payload: usize| {
+        let mut body = NOW.to_be_bytes().to_vec();
+        body.resize(8 + payload, b'x');
+        let input = [&b"rattle-session/v1\0\0\0\0\x03sid"[..], &body].concat();
+        format!("{}.{}", base64url::encode(&body), base64url::encode(&crypto::hmac_sha256(&[7; 32], &input)))
+    };
+    let keys = Keys::new(&[&[7; 32]]).unwrap();
+    // 4 letters for 3 bytes, a dot and 43 letters of signature: 4096 in all.
+    let (fits, long) = (value(3031), value(3032));
+    assert_eq!((fits.len(), long.len()), (4096, 4098));
+    assert_eq!(signed::verify(&keys, "sid", &fits, NOW, &policy()).unwrap().payload, vec![b'x'; 3031]);
+    assert_eq!(signed::verify(&keys, "sid", &long, NOW, &policy()), Err(Failure::Invalid));
 }
 
 #[test]

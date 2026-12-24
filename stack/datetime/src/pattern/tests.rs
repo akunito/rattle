@@ -50,6 +50,7 @@ fn weekday_and_month_names_are_english_and_must_agree() {
     assert_eq!(parse("sunday, November 06, 1994 08:49:37", "%A, %B %d, %Y %H:%M:%S"), None);
     assert_eq!(parse("Thursday 1970-01-01", "%A %Y-%m-%d"), Some(midnight(1970, 1, 1)));
     assert_eq!(parse("Friday 1970-01-01", "%A %Y-%m-%d"), None);
+    assert_eq!(parse("Wednesday 1970-01-01", "%A %Y-%m-%d"), None);
 }
 
 #[test]
@@ -129,6 +130,8 @@ fn the_fraction_is_one_to_nine_digits() {
     // No digit, or more than nine, is refused.
     assert_eq!(parse("1994-11-06T08:49:37.Z", pattern), None);
     assert_eq!(parse("1994-11-06T08:49:37.1234567890Z", pattern), None);
+    // Nor are the digits that follow taken for the next field.
+    assert_eq!(parse("12345678905", "%f%H"), None);
 }
 
 #[test]

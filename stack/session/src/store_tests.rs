@@ -135,6 +135,12 @@ mod tests {
         let id = store.create_with("u", &random(2), NOW, 0).unwrap();
         assert!(store.get(&id, NOW).is_some());
         assert_eq!(store.get(&id, NOW + 1), None);
+        // Neither another login nor a renewal at the last second ends it.
+        let id = store.create_with("u", &random(3), NOW, 10).unwrap();
+        store.create_with("u", &random(4), NOW + 10, 10).unwrap();
+        assert!(store.get(&id, NOW + 10).is_some());
+        assert!(store.renew(&id, NOW + 10, 5));
+        assert_eq!(store.get(&id, NOW + 15).unwrap().expires, NOW + 15);
     }
 
     #[test]
@@ -145,6 +151,10 @@ mod tests {
         assert!(store.get(&id, u64::MAX).is_some());
         let id = store.create_with("u", &random(2), u64::MAX, 0).unwrap();
         assert!(store.get(&id, u64::MAX).is_some());
+        // A renewal saturates there too.
+        let id = store.create_with("u", &random(3), u64::MAX - 10, 5).unwrap();
+        assert!(store.renew(&id, u64::MAX - 5, 20));
+        assert_eq!(store.get(&id, u64::MAX).unwrap().expires, u64::MAX);
     }
 
     // renew
@@ -206,6 +216,8 @@ mod tests {
         let a = store.create_with("u1", &random(1), NOW, 100).unwrap();
         let b = store.create_with("u1", &random(2), NOW, 100).unwrap();
         let c = store.create_with("u2", &random(3), NOW, 100).unwrap();
+        // A user whose name only begins with the same letters.
+        let longer = store.create_with("u11", &random(4), NOW, 100).unwrap();
         assert_eq!(store.delete_all("u1"), 2);
         assert_eq!(store.get(&a, NOW), None);
         assert_eq!(store.get(&b, NOW), None);
@@ -213,7 +225,8 @@ mod tests {
         // Deleting a user with no sessions forgets nothing.
         assert_eq!(store.delete_all("u1"), 0);
         assert_eq!(store.delete_all("nobody"), 0);
-        assert_eq!(store.len(), 1);
+        assert!(store.get(&longer, NOW).is_some());
+        assert_eq!(store.len(), 2);
     }
 
     // the logout flow of the README, through a signed cookie
