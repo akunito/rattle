@@ -120,6 +120,13 @@ A program that can reach one of these isn't built for ARM64, and the error names
 * A `dyn` value whose trait has a generic method.
 * One generic function with more than 65,536 sets of types. x86-64 makes types as the program runs, and ARM64 makes a copy of the function for each set. A function that calls itself with two types made from its own can need that many.
 
+At the border to C, a program can call the functions that it imports, and the calls can take and give numbers, pointers to data and structs. It isn't built yet if it can reach one of these:
+
+* A pointer for C to a function, for example the comparison that `qsort` calls.
+* A call through a pointer to an `extern "C"` function.
+* A function that the program both imports from C and defines itself. With `--image`, the import is that of the image.
+* A static of C, such as `environ`.
+
 The generator also has no code for the SHA-256 instructions, for carry-less multiplication and for the bits that a mask picks, but so far the front end makes none of these for ARM64. `compiler/backend/arm64/tests` checks that they are refused too, as is MIR that means nothing.
 
 A type can have 128 levels, and a type argument 256. A program that gets past that aborts, as on x86-64.

@@ -191,6 +191,12 @@ def check_generator(compiler, folder, args):
                'many_copies.rt': 'error: the program uses one generic function with more than 65536 sets of types, '
                                  'and the compiler makes a copy for each on ARM64; a function that calls itself with '
                                  'types made from its own type parameters can cause this'}
+    # C and the program call a function in different ways, so a pointer that both could use needs code of its own.
+    refused |= {'pointer_for_c.rt': needs.format('a pointer for C to `app::at_the_end`'),
+                'call_of_pointer.rt': needs.format('a call through a pointer to an `extern "C"` function'),
+                'foreign_static.rt': needs.format('the address of the foreign static `app::environ`'),
+                'own_import.rt': 'error: the program imports `add_one` from C and has it itself, and the compiler '
+                                 "can't join the two for ARM64 yet"}
     for source, error in refused.items():
         for target in ('arm64-macos', 'aarch64-linux'):
             built, binary = build(compiler, folder, f'generator/src/{source}', '--target', target, *args)

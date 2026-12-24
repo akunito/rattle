@@ -14,6 +14,17 @@ pub fn named(shape: &dyn Shape) -> &dyn Named {
     shape
 }
 
+unsafe extern "C" {
+    safe fn atexit(run: extern "C" fn()) -> i32;
+}
+
+extern "C" fn at_the_end() {}
+
+/// This gives C a pointer to a function of the program.
+pub fn register() -> i32 {
+    atexit(at_the_end)
+}
+
 struct Circle(u8);
 
 impl Named for Circle {

@@ -352,6 +352,11 @@ impl<'a, 'c> Round<'a, 'c> {
                 self.reached.code.push(target);
             }
             CanonTarget::Descriptor(callee) => {
+                if let Some(id) = self.cache.canon.function(callee)
+                    && let Some(error) = self.index.refusal_at_border(id)
+                {
+                    return Err(error);
+                }
                 if slot(&self.cache.descriptors, callee).is_none() {
                     fill(&mut self.cache.descriptors, callee, Data::descriptor(callee));
                 }
@@ -435,7 +440,10 @@ impl<'a, 'c> Round<'a, 'c> {
             return Err(String::from("arm64: missing canonical callee"));
         };
         let Some(function) = self.index.function(self.units, id) else {
-            return Err(format!("arm64: missing MIR function id={}", id.to_bits()));
+            let refusal = self.index.refusal_at_border(id);
+            return Err(refusal.unwrap_or_else(|| {
+                format!("internal error: the ARM64 generator has no MIR function {}", id.to_bits())
+            }));
         };
         if self.cache.canon.depth(callee) > self.index.max_argument_depth() {
             return Code::of_routine(&emit::type_overflow(), self.main);
@@ -519,6 +527,16 @@ impl<'a, 'c> Round<'a, 'c> {
                 || String::from("arm64: internal missing foreign crossing"),
             )?,
         };
+        if self.request.dylib.is_none()
+            && let Some(symbol) = crossing.symbol()
+            && self.index.exports(symbol.as_str())
+        {
+            return Err(format!(
+                "error: the program imports `{}` from C and has it itself, and the compiler can't join \
+                 the two for ARM64 yet",
+                symbol.as_str(),
+            ));
+        }
         let import = self.imports.add(adapter, crossing, self.request)?;
         if !self.cache.adapters.contains_key(&(adapter, import)) {
             let buf = self.os.foreign_adapter(crossing, &mut self.types, import)?;

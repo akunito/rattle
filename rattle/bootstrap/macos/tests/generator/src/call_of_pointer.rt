@@ -1,0 +1,13 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+//! Reaches code that the ARM64 generator can't make yet, so it isn't built. It calls a function through a pointer that C
+//! could have given it.
+
+fn main() {
+    // SAFETY: `None` is a pointer of zeros.
+    let given: Option<extern "C" fn()> = unsafe { std::mem::transmute(0usize) };
+    if let Some(run) = given {
+        run();
+    }
+}

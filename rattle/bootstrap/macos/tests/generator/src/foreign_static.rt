@@ -1,0 +1,13 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+//! Reaches code that the ARM64 generator can't make yet, so it isn't built. It reads a variable of C.
+
+unsafe extern "C" {
+    static environ: usize;
+}
+
+fn main() {
+    // SAFETY: nothing changes it.
+    println!("{}", unsafe { environ } != 0);
+}

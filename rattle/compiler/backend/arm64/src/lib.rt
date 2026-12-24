@@ -50,7 +50,7 @@ mod tests;
 pub use incremental::Arm64Incremental;
 pub use target::{Arm64Cpu, Arm64Os};
 
-use crate::index::{Index, adapter_of};
+use crate::index::Index;
 use crate::linker::{Linker, Request};
 use codegen::Unit;
 pub use foreign::Crossing;
@@ -93,9 +93,7 @@ pub fn compile_program(
         units.push(unit);
     }
     for &crossing in program.crossings {
-        if let Some(adapter) = adapter_of(crossing) {
-            index.add_adapter(adapter);
-        }
+        index.add_verdict(crossing);
     }
     let request = Request {
         main_crate: program.main_crate,
