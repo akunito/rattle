@@ -12,8 +12,7 @@ use crate::results;
 use crate::session::Session;
 use base::ItemId;
 use debug_info::{DebugInfo, Function};
-use described::Describer;
-use layout::{ItemMap, Types};
+use described::{Describer, Reached};
 use pool::Pool;
 use resolve::Breaks;
 use syntax::ItemKind;
@@ -31,14 +30,13 @@ impl Session {
         };
 
         let own = OwnMir::new(self, made_up);
-        let mut declarations = ItemMap::new(self.passes.limits);
         let mut ids = Vec::new();
         for it in &functions {
             ids.push(it.0);
         }
-        described::add_reached(&own, ids, &mut declarations);
+        let reached = Reached::of(&own, &mut self.passes.marks.new_tested(self.items()), ids);
 
-        let mut describer = Describer::new(self.items(), Types::new(&declarations));
+        let mut describer = Describer::new(self.items(), &reached);
         for it in functions.iter_mut() {
             if let Some(batch) = own.batch_with(it.0)
                 && let Some(header) = batch.header(it.0)

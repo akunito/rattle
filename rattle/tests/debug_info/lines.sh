@@ -90,9 +90,12 @@ for program in app--baseline.g app--fuel0.g; do
     says function "$program" app::impl-Counter::bump "app::impl-Counter::bump(&mut app::Counter, u64)"
     says function "$program" app::describe \
         "app::describe(&app::Counter, app::Figure, app::Level, (u8, [u16; 3])) -> core::option::Option<u64>"
+    says function "$program" app::look "app::look(&(u32, u8), &app::Held<app::Steps>) -> u64"
     says function "$program" app::inner::first "app::inner::first()"
     says type "$program" app::Counter "8 {total: u64 @0}"
     says type "$program" app::Level "1, u8: 0 Low, 1 High"
+    says type "$program" "(u32, u8)" "8 {__0: u32 @0, __1: u8 @4}"
+    says type "$program" "app::Held<app::Steps>" "8 {item: char @0, count: u32 @4}"
     says type "$program" app::Figure \
         "16, u8 @0: 0 Dot {}, 1 Square {__0: u32 @4}, 2 Named {side: u64 @8, is_big: bool @1}"
 done

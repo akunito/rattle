@@ -1,4 +1,9 @@
 files:
+  - {"path": "rattle/compiler/lower/src/entries.rt", "change": "edited", "why": "`Erasure::of_declared`, so that the description of types asks lowering (#1157)"}
+  - {"path": "rattle/compiler/lower/src/erasure.rt", "change": "edited", "why": "`Erasure::find_type`, so that the description of types asks lowering (#1157)"}
+  - {"path": "rattle/compiler/lower/src/item.rt", "change": "edited", "why": "`written_part` is public, for the description of types (#1157)"}
+  - {"path": "rattle/compiler/lower/src/lib.rt", "change": "edited", "why": "`written_part` is public, for the description of types (#1157)"}
+  - {"path": "rattle/compiler/lower/proofs/Answers/Entries.antt", "change": "edited", "why": "The proof of `Erasure::of_declared` (#1157)"}
   - {"path": "rattle/compiler/BUILD.bazel", "change": "edited", "why": "List the crate `compiler/backend/debug_info` (#1157)"}
   - {"path": "rattle/compiler/backend/link/BUILD.bazel", "change": "edited", "why": "It uses `debug_info` (#1157)"}
   - {"path": "rattle/compiler/backend/link/tests/BUILD.bazel", "change": "edited", "why": "It uses `debug_info` (#1157)"}
