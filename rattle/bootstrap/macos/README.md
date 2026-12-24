@@ -109,6 +109,8 @@ mkdir -p build/ray_tracer
 
 Rattle's runtime names 309 Linux system calls ([`calls.rt`](../../compiler/backend/runtime/src/calls.rt)). On a Mac, 141 of them reach `libSystem` through [`darwin.rt`](../../compiler/backend/arm64/src/darwin.rt). The others are listed in [`unmapped_calls.txt`](unmapped_calls.txt), and each of them returns "Function not implemented" (`ENOSYS`). A program that uses one still builds. These parts of `std` don't work on a Mac yet: signal descriptors (`std::signal`), and in `std::os::linux` `io_uring`, `fork`, `execve`, `wait4` and mapping a file into memory.
 
+The mappings in `darwin.rt` and [`runtime.rt`](../../compiler/backend/arm64/src/runtime.rt) are written by hand as machine code. They stay as they are for now. New support for macOS goes into files `NAME.macos.rt` of `std`, which are Rattle code that calls `libSystem` as foreign functions, as `NAME.windows.rt` files do for Windows. **Follow-up: move the older mappings into such files**, so that only the calls that every program needs stay in the backend.
+
 ## Quick Usage
 
 > If you downloaded a prebuilt release tarball, unpack `rattle` and `libantt_facade.dylib` into `build/` (and `chmod +x build/rattle`). Otherwise, follow **Building From Scratch** below.
