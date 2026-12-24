@@ -241,6 +241,99 @@ fn a_taken_name_a_weak_password_and_a_bad_name_are_refused() {
 }
 
 #[test]
+fn a_name_and_a_password_may_be_as_short_and_as_long_as_the_app_says() {
+    let site = Site::new();
+    let try_up = |name: &str, password: &str| site.ask("POST", "/api/signup", &[], &format!(r#"{{"name": "{name}", "password": "{password}"}}"#));
+    assert_eq!(try_up("a_b", "long enough").status, 201);
+    assert_eq!(try_up("0-9", "long enough").status, 201);
+    // A password is counted in characters, not in bytes: these are 7 and 8 of two bytes each.
+    let short = try_up("eve", &"é".repeat(7));
+    assert_eq!((short.status, short.body.as_str()), (400, "a password has at least 8 characters"));
+    assert_eq!(try_up("eve", &"é".repeat(8)).status, 201);
+    // And it is no longer than auth takes, which counts bytes.
+    let most = auth::password::MAX_PASSWORD;
+    let long = try_up("max", &"p".repeat(most + 1));
+    assert_eq!((long.status, long.body.as_str()), (400, "the password is too long"));
+    assert_eq!(try_up("max", &"p".repeat(most)).status, 201);
+}
+
+#[test]
+fn each_refusal_says_why() {
+    let site = Site::new();
+    let cookie = site.sign_up("ana");
+    let long = format!(r#"{{"text": "{}"}}"#, "x".repeat(MAX_NOTE + 1));
+    for (method, path, body, status, why) in [
+        ("POST", "/api/signup", r#"{"name": "a", "password": "long enough"}"#, 400, "a name has 3 to 32 characters: a to z, 0 to 9, _ and -"),
+        ("POST", "/api/signup", r#"{"name": "ana", "password": "long enough"}"#, 409, "that name is taken"),
+        ("POST", "/api/signup", "{", 400, "the body is not JSON"),
+        ("POST", "/api/signup", "{}", 400, "send a JSON object with the text fields name, password"),
+        ("POST", "/api/notes", "[]", 400, "send a JSON object with the text fields text"),
+        ("POST", "/api/notes", r#"{"text": ""}"#, 400, "the note is empty"),
+        ("POST", "/api/notes", r#"{"text": "\u0000"}"#, 400, "the note has a NUL character"),
+        ("POST", "/api/notes", long.as_str(), 400, "the note is longer than 500 characters"),
+        ("GET", "/api/notes/7", "", 404, "no such note"),
+        ("PUT", "/api/notes/7", r#"{"text": "x"}"#, 404, "no such note"),
+        ("DELETE", "/api/notes/7", "", 404, "no such note"),
+    ] {
+        let reply = site.send(method, path, &cookie, body);
+        assert_eq!((reply.status, reply.body.as_str()), (status, why), "{method} {path} {body}");
+        assert_eq!(reply.header("Content-Type"), Some("text/plain; charset=utf-8"), "{method} {path} {body}");
+    }
+    let crossed = site.ask("POST", "/api/notes", &[("Origin", "http://evil.example")], "");
+    assert_eq!((crossed.status, crossed.body.as_str()), (403, "a request from another site is refused"));
+    // A form that is not the page's own shows the page again, with the reason on it.
+    for (path, body, why) in [("/signup", "name=ana", "the form is not the one this page sends"), ("/notes", "text=", "the note is empty")] {
+        let reply = site.send("POST", path, &cookie, body);
+        assert_eq!(reply.status, 400, "{path}");
+        assert!(reply.body.contains(&format!("<p role=\"alert\">{why}</p>")), "{path}: {}", reply.body);
+        // Whoever is signed in stays so on that page.
+        assert!(reply.body.contains("Signed in as ana."), "{path}: {}", reply.body);
+    }
+}
+
+#[test]
+fn a_body_that_is_not_utf_8_is_refused_with_the_reason() {
+    let site = Site::new();
+    for path in ["/api/signup", "/signup"] {
+        let Ok(Parsed::Done(request, _)) = parse(format!("POST {path} HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\n").as_bytes()) else { panic!("{path}") };
+        let Found::Route(handler, params) = site.router.find("POST", path) else { panic!("{path}") };
+        let response = handler(&Call { request: &request, params, body: b"\xff", peer: None });
+        assert_eq!(response.status, 400, "{path}");
+        assert!(String::from_utf8_lossy(&response.body).contains("the body is not UTF-8"), "{path}");
+    }
+}
+
+#[test]
+fn an_answer_names_the_account_and_says_what_it_is() {
+    let site = Site::new();
+    let person = r#"{"name": "ana", "password": "correct horse"}"#;
+    let kind = |reply: &Reply| reply.header("Content-Type").unwrap_or("").to_string();
+    let up = site.ask("POST", "/api/signup", &[], person);
+    assert_eq!((up.status, up.body.as_str(), kind(&up).as_str()), (201, r#"{"name":"ana"}"#, "application/json"));
+    let login = site.ask("POST", "/api/login", &[], person);
+    assert_eq!((login.status, login.body.as_str(), kind(&login).as_str()), (200, r#"{"name":"ana"}"#, "application/json"));
+    let cookie = login.cookie();
+    let added = site.send("POST", "/api/notes", &cookie, r#"{"text": "a \"b\""}"#);
+    assert_eq!((added.status, added.body.as_str(), kind(&added).as_str()), (201, r#"{"id":1,"text":"a \"b\""}"#, "application/json"));
+    assert_eq!(kind(&site.get("/api/notes", &cookie)), "application/json");
+    assert_eq!(kind(&site.get("/api/notes/1", &cookie)), "application/json");
+    assert_eq!(kind(&site.send("PUT", "/api/notes/1", &cookie, r#"{"text": "c"}"#)), "application/json");
+    assert_eq!(kind(&site.get("/", &cookie)), "text/html; charset=utf-8");
+}
+
+#[test]
+fn a_new_app_has_the_limits_that_its_documentation_names() {
+    let config = Config::new(keys(&KEY), false);
+    assert_eq!((config.attempts, config.attempts_per), (10, Duration::from_secs(600)));
+    assert_eq!((config.max_hashing, config.iterations), (4, auth::password::RECOMMENDED_ITERATIONS));
+    assert!(config.client_header.is_none() && !config.secure);
+    assert!(Config::new(keys(&KEY), true).secure);
+    let since_1970 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    assert!(((config.clock)()).abs_diff(since_1970) <= 60);
+    assert_eq!((SESSION_SECONDS, MAX_NOTES, MAX_USERS), (604_800, 100, 1000));
+}
+
+#[test]
 fn a_wrong_password_and_an_unknown_name_get_the_same_answer() {
     let site = Site::new();
     site.sign_up("ana");
@@ -400,6 +493,27 @@ fn the_database_ends_a_session_that_a_good_cookie_still_names() {
 }
 
 #[test]
+fn a_session_lasts_its_week_to_the_second_and_a_later_sign_in_removes_only_what_ended() {
+    let site = Site::new();
+    let first = site.sign_up("ana");
+    let sessions = || db::store::Database::open(&site.path).unwrap().execute("SELECT sid FROM sessions", &[]).unwrap().rows.len();
+    let again = || {
+        let reply = site.ask("POST", "/api/login", &[], r#"{"name": "ana", "password": "correct horse"}"#);
+        assert_eq!(reply.status, 200);
+        reply.cookie()
+    };
+    pass_time(SESSION_SECONDS - 1);
+    assert_eq!(site.get("/api/notes", &first).status, 200);
+    let second = again();
+    assert_eq!(sessions(), 2);
+    pass_time(1);
+    assert_eq!(site.get("/api/notes", &first).status, 401);
+    assert_eq!(site.get("/api/notes", &second).status, 200);
+    again();
+    assert_eq!(sessions(), 2, "the first ended this second, so its row is gone");
+}
+
+#[test]
 fn a_session_the_database_forgot_is_no_session_even_with_a_good_cookie() {
     let site = Site::new();
     let cookie = site.sign_up("ana");
@@ -522,6 +636,30 @@ fn the_page_follows_the_session() {
 }
 
 #[test]
+fn the_page_is_forms_that_a_password_manager_and_a_screen_reader_can_use() {
+    let site = Site::new();
+    let nobody = site.get("/", "").body;
+    let head = r#"<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Notes, an Open Rattle stack example</title></head><body><h1>Notes</h1><section>"#;
+    assert!(nobody.contains(head), "{nobody}");
+    for (title, action, password) in [("Sign in", "/login", "current-password"), ("Sign up", "/signup", "new-password")] {
+        let form = format!(
+            r#"<section><h2>{title}</h2><form method="post" action="{action}"><p><label>Name <input name="name" type="text" autocomplete="username" autocapitalize="none" required=""></label></p><p><label>Password <input name="password" type="password" autocomplete="{password}" required=""></label></p><button type="submit">{title}</button></form></section>"#
+        );
+        assert!(nobody.contains(&form), "{form} is not in {nobody}");
+    }
+    let cookie = site.sign_up("ana");
+    let empty = site.get("/", &cookie).body;
+    assert!(empty.contains(r#"<p>Signed in as ana.</p><form method="post" action="/logout"><button type="submit">Sign out</button></form>"#), "{empty}");
+    assert!(empty.contains(r#"<form method="post" action="/notes"><p><label>New note <input name="text" type="text" required=""></label></p><button type="submit">Add</button></form><ul id="notes"></ul>"#), "{empty}");
+    site.add(&cookie, "one");
+    site.add(&cookie, "two");
+    let note = |id: i64, text: &str| format!(r#"<li><span>{text}</span><form method="post" action="/notes/{id}/delete"><button type="submit">Delete</button></form></li>"#);
+    let page = site.get("/", &cookie).body;
+    assert!(page.contains(&format!(r#"<ul id="notes">{}{}</ul>"#, note(1, "one"), note(2, "two"))), "{page}");
+    assert!(!page.contains("role=\"alert\""), "{page}");
+}
+
+#[test]
 fn the_forms_sign_up_add_delete_and_sign_out() {
     let site = Site::new();
     let up = site.ask("POST", "/signup", &[], "name=ana&password=correct+horse%21");
@@ -568,7 +706,7 @@ fn every_answer_says_not_to_cache_and_not_to_run_anything() {
     for reply in [site.get("/", &cookie), site.get("/", ""), site.get("/api/notes", ""), site.get("/api/notes", &cookie)] {
         assert_eq!(reply.header("Cache-Control"), Some("no-store"));
         assert_eq!(reply.header("X-Content-Type-Options"), Some("nosniff"));
-        assert!(reply.header("Content-Security-Policy").unwrap_or("").starts_with("default-src 'none'"));
+        assert_eq!(reply.header("Content-Security-Policy"), Some("default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"));
     }
 }
 
@@ -738,6 +876,10 @@ fn no_header_names_the_client_unless_the_app_is_told_which() {
     // `X-Forwarded-For` is still not believed, and a value with spaces around it is the same client.
     assert_eq!(status(&[("X-Real-IP", "198.51.100.1"), ("X-Forwarded-For", "9.9.9.9")]), 429);
     assert_eq!(status(&[("X-Real-IP", "  198.51.100.1 ")]), 429);
+    // A value of 64 characters is still a client of its own.
+    let (longest, another) = ("y".repeat(64), "z".repeat(64));
+    assert_eq!((status(&[("X-Real-IP", longest.as_str())]), status(&[("X-Real-IP", longest.as_str())])), (401, 401));
+    assert_eq!((status(&[("X-Real-IP", longest.as_str())]), status(&[("X-Real-IP", another.as_str())])), (429, 401));
     // A request with no value, an empty one or a very long one goes to one shared bucket.
     let long = "x".repeat(65);
     assert_eq!((status(&[]), status(&[("X-Real-IP", "")]), status(&[("X-Real-IP", long.as_str())])), (401, 401, 429));
@@ -996,6 +1138,36 @@ fn the_table_of_slowed_names_is_bounded_and_a_flood_of_names_resets_none() {
     assert_eq!(throttle.wait("ana", 5000), None);
     throttle.succeeded("nobody");
     assert_eq!(throttle.wait("nobody", 5000), None);
+}
+
+#[test]
+fn a_name_is_forgotten_only_when_the_whole_time_has_gone_by() {
+    let throttle = Throttle::new();
+    for _ in 0..6 {
+        throttle.failed("ana", 1000);
+    }
+    // To the second it is still remembered: the seventh in a row makes the delay 2 seconds.
+    let last = 1000 + guard::FORGET_AFTER;
+    throttle.failed("ana", last);
+    assert_eq!((throttle.wait("ana", last), throttle.wait("ana", last + 1), throttle.wait("ana", last + 2)), (Some(2), Some(1), None));
+    // A second more than that since the last one, and the count starts from nothing.
+    throttle.failed("ana", last + guard::FORGET_AFTER + 1);
+    assert_eq!(throttle.wait("ana", last + guard::FORGET_AFTER + 1), None);
+
+    // A full table keeps a name for as long, and drops it a second later.
+    let throttle = Throttle::new();
+    for n in 0..guard::MAX_TRACKED {
+        throttle.failed(&format!("name-{n}"), 1000);
+    }
+    throttle.failed("late", last);
+    assert_eq!(throttle.tracked(), guard::MAX_TRACKED);
+    // A name that is in the full table is still counted.
+    for _ in 0..5 {
+        throttle.failed("name-7", last);
+    }
+    assert_eq!(throttle.wait("name-7", last), Some(1));
+    throttle.failed("late", last + 1);
+    assert_eq!(throttle.tracked(), 2);
 }
 
 fn args(list: &[&str]) -> Vec<String> {
