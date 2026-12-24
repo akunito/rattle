@@ -86,6 +86,8 @@ def repo_steps(base, upstream):
         Step("one plan", script("plan.py", "--check")),
         Step("Markdown links", script("md_links.py")),
         Step("unit tests of the repo checks", PY + ["-m", "unittest", "discover", "-s", SCRIPTS, "-p", "test_*.py"]),
+        Step("the tool that makes a failing program small",
+             PY + ["-m", "unittest", "discover", "-s", "rattle/tools/shrink"]),
         Step("FORK-CHANGES.yaml", script("fork_changes.py", upstream or "-"),
              missing=None if upstream else f"{UPSTREAM} could not be fetched"),
         Step("floor documents", script("floor_docs.py")),
