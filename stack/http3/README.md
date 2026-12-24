@@ -13,7 +13,7 @@ All code here is pure (no sockets, no clocks, no threads, no `unsafe`, only the 
 | `quic::header` | What a datagram holds before any key is used (section 17): Initial, 0-RTT, Handshake, 1-RTT, Retry and Version Negotiation packets, those of other versions, and several packets in one datagram. A bad one is dropped with a reason and never closes a connection, since anyone can send it |
 | `quic::frame` | All frame types, 0x00 to 0x1e, both ways (section 19). A frame that breaks a rule is refused with its error code when read and isn't written. `decode_all` also checks which packets a frame may be in and which side may send it |
 | `quic::params` | Transport parameters, with their limits and defaults (section 18). Unknown ones are ignored; one sent twice, or a server's own from a client, is refused |
-| `quic::protect` | Keys from a secret, sealing and opening packets, header protection, key updates and the tag of a Retry packet (RFC 9001 section 5), with AES-128-GCM and ChaCha20-Poly1305 |
+| `quic::protect` | Keys from a secret, sealing and opening packets, header protection, key updates and the tag of a Retry packet (RFC 9001 section 5), with AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, and how many packets one key may seal |
 
 ## Current scope: lost packets
 
@@ -88,7 +88,9 @@ A client follows one Retry packet: it sends the same hello again with the server
 
 A server follows a client that moves, once the handshake is confirmed (section 9). On another network it measures the round-trip time and the window anew; after a change of the port alone it goes on with what it knows (section 9.4). `peer_address` tells the last address that the client has shown to be at.
 
-What it doesn't do: it neither offers nor takes 0-RTT, a client never moves of its own wish and takes no preferred address, and a server offers none. It never looks for a larger datagram size than `Config` says, sets no ECN marks, and speaks only ChaCha20-Poly1305 after the Initial packets, as `tls` does.
+What it doesn't do: it neither offers nor takes 0-RTT, a client never moves of its own wish and takes no preferred address, and a server offers none. It never looks for a larger datagram size than `Config` says, and sets no ECN marks.
+
+The cipher suite is the one that `tls` agrees on: ChaCha20-Poly1305 whenever both sides have it, else AES-128-GCM, else AES-256-GCM. A key of AES-GCM may seal 2^23 packets (RFC 9001 section 6.6). The 1-RTT keys are updated at half of that at the latest, whatever `Config::update_after` says, and a key that comes to its limit all the same, because the peer acknowledges nothing or because it is a Handshake key, ends the connection with `AEAD_LIMIT_REACHED`.
 
 ## Current scope: HTTP/3 on streams
 
@@ -120,7 +122,6 @@ assert_eq!(decoder.decode(0, &section).unwrap(), http3::qpack::Section::Fields(v
 |---|---|
 | A client that moves of its own wish, or to a server's preferred address | The connection |
 | A client's side of HTTP/3 | The connection |
-| AES-256-GCM packets | HKDF with SHA-384 in `crypto` |
 
 ## Tests
 
@@ -128,7 +129,7 @@ assert_eq!(decoder.decode(0, &section).unwrap(), http3::qpack::Section::Fields(v
 stack/test.sh http3
 ```
 
-They check the examples of both RFCs byte for byte: the integers and packet numbers of RFC 9000 Appendix A, and from RFC 9001 Appendix A the client's and the server's Initial packets, the Retry packet, the ChaCha20-Poly1305 packet and the secret after a key update. Every frame type is compared with its bytes, read back, and refused when cut anywhere. Each limit is tested on both sides of its border, each frame in each kind of packet, and a packet with any one bit changed must not open. Random and damaged input must not make a reader panic.
+They check the examples of both RFCs byte for byte: the integers and packet numbers of RFC 9000 Appendix A, and from RFC 9001 Appendix A the client's and the server's Initial packets, the Retry packet, the ChaCha20-Poly1305 packet and the secret after a key update. The RFC has no packet with AES-256-GCM: those come from `make_aes256_packets.py`, a second implementation in Python with OpenSSL's AES, which first has to make the server's Initial packet of the RFC. Whole connections run with each of the three suites. Every frame type is compared with its bytes, read back, and refused when cut anywhere. Each limit is tested on both sides of its border, each frame in each kind of packet, and a packet with any one bit changed must not open. Random and damaged input must not make a reader panic.
 
 For recovery, each time and window is worked out by hand from RFC 9002, with the example of its section 7.6.3, and 200 simulated transfers over paths that drop up to 70% of the packets must end with each packet acknowledged or lost exactly once.
 

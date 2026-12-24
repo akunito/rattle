@@ -1,5 +1,5 @@
 use super::{Numbers, protected};
-use crate::quic::connection::{Arrival, Config, Connection, MAX_FORGED, MAX_QUIET, Start, StartError};
+use crate::quic::connection::{Arrival, Config, Connection, KEPT_FOR_CLOSE, MAX_FORGED, MAX_QUIET, Start, StartError};
 use crate::quic::error::ErrorCode;
 use crate::quic::frame::{Direction, Frame};
 use crate::quic::handshake::MAX_WAITING;
@@ -14,6 +14,7 @@ use crate::rfc9001_vectors::{CLIENT_PACKET, SERVER_PACKET};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use tls::Suite;
 use tls::client::{CertError, CertVerifier, ClientConfig, Presented, ServerName};
 use tls::connection::{EcdsaP256, Random, RandomError, ServerConfig};
 use tls::quic::QuicHandshake;
@@ -53,10 +54,18 @@ fn key() -> crypto::p256::SigningKey {
     crypto::p256::SigningKey::from_bytes(&[7; 32]).unwrap()
 }
 
+pub(super) const SUITES: [Suite; 3] = [Suite::ChaCha20Poly1305, Suite::Aes128Gcm, Suite::Aes256Gcm];
+
 pub(super) fn client_tls(alpn: &[u8]) -> Arc<ClientConfig> {
+    client_tls_with(alpn, &SUITES)
+}
+
+/// A client that offers only these suites.
+fn client_tls_with(alpn: &[u8], suites: &[Suite]) -> Arc<ClientConfig> {
     let verifier = Box::new(Pinned(key().verifying_key()));
     let mut config = ClientConfig::new(ServerName::parse("example.test").unwrap(), verifier);
     config.alpn = vec![alpn.to_vec()];
+    config.suites = suites.to_vec();
     Arc::new(config)
 }
 
@@ -139,8 +148,13 @@ fn through_retry(mut c: Connection, seed: u64) -> (Connection, Connection) {
     (c, s)
 }
 
+/// More datagrams than any test here sends at one moment.
+const MOST_AT_ONCE: usize = 10_000;
+
 pub(super) fn all(from: &mut Connection, now: u64) -> Vec<Vec<u8>> {
-    std::iter::from_fn(|| from.send(now)).map(|it| it.1).collect()
+    let out: Vec<_> = std::iter::from_fn(|| from.send(now)).map(|it| it.1).take(MOST_AT_ONCE + 1).collect();
+    assert!(out.len() <= MOST_AT_ONCE, "a side that never stops sending");
+    out
 }
 
 pub(super) fn give(to: &mut Connection, datagrams: &[Vec<u8>], now: u64) {
@@ -151,7 +165,7 @@ pub(super) fn give(to: &mut Connection, datagrams: &[Vec<u8>], now: u64) {
 
 /// Everything goes both ways until both are silent.
 fn settle(a: &mut Connection, b: &mut Connection, now: u64) {
-    loop {
+    for _ in 0..MOST_AT_ONCE {
         let (up, down) = (all(a, now), all(b, now));
         if up.is_empty() && down.is_empty() {
             return;
@@ -159,10 +173,17 @@ fn settle(a: &mut Connection, b: &mut Connection, now: u64) {
         give(b, &up, now);
         give(a, &down, now);
     }
+    panic!("two sides that never fall silent");
 }
 
 fn connected() -> (Connection, Connection) {
-    let (mut c, mut s) = (client(), server());
+    connected_with(Suite::ChaCha20Poly1305)
+}
+
+fn connected_with(suite: Suite) -> (Connection, Connection) {
+    let tls = client_tls_with(b"h3", &[suite]);
+    let mut c = Connection::client(start(CLIENT_ID), Vec::new(), tls, random(1)).unwrap();
+    let mut s = server();
     settle(&mut c, &mut s, MS);
     // Late acknowledgments, so that both are silent.
     for it in [&mut c, &mut s] {
@@ -170,6 +191,7 @@ fn connected() -> (Connection, Connection) {
     }
     settle(&mut c, &mut s, 40 * MS);
     assert!(c.is_confirmed() && s.is_confirmed());
+    assert_eq!((c.suite(), s.suite()), (Some(suite), Some(suite)));
     (c, s)
 }
 
@@ -315,15 +337,19 @@ impl Net {
 #[test]
 fn both_sides_talk_over_a_path_that_drops_repeats_and_reorders() {
     for seed in 1..=60 {
+        // Each suite with each of the key updates below, and with and without a Retry packet.
+        let suite = SUITES[seed as usize / 12 % 3];
+        let tls = client_tls_with(b"h3", &[suite]);
         let (mut ours, mut theirs) = (start(CLIENT_ID), start(SERVER_ID));
         // Many key updates in some of the runs, from one side or from both.
         ours.config.update_after = if seed % 3 == 0 { 7 } else { u64::MAX };
         theirs.config.update_after = if seed % 2 == 0 { 11 } else { u64::MAX };
-        let c = Connection::client(ours, Vec::new(), client_tls(b"h3"), random(seed)).unwrap();
+        let c = Connection::client(ours, Vec::new(), tls, random(seed)).unwrap();
         let s = Connection::server(theirs, arrival(CLIENT_ID), server_tls(), random(seed + 100)).unwrap();
         let (c, s) = if seed % 4 == 0 { through_retry(c, seed) } else { (c, s) };
         let mut net = Net::new(seed * 7919, c, s);
         net.run_until("complete", |it| it.client.is_complete());
+        assert_eq!(net.client.suite(), Some(suite));
         let mut sent = BTreeMap::new();
         for _ in 0..4 {
             let len = net.numbers.below(40_000);
@@ -741,16 +767,93 @@ fn a_connection_ends_when_a_key_was_used_too_often() {
     s.receive(&forged, home(), None, now);
     assert_eq!(code(&s), Some(ErrorCode::AEAD_LIMIT_REACHED));
 
-    // And so do the Initial packets that this side seals.
-    let (mut c, mut s) = (client(), server());
-    s.max_initial = 3;
-    for sent in 0..3 {
-        s.receive(&c.forge(Space::Initial, &[1, 0, 0, 0], 0), home(), None, 0);
-        // The last packet that the keys may seal is the one that closes.
-        assert_eq!(all(&mut s, 0).len(), if sent == 2 { 2 } else { 1 });
-        assert_eq!(code(&s).is_some(), sent == 2, "{sent}");
+    // And so do the Initial and the Handshake packets that this side seals.
+    for space in [Space::Initial, Space::Handshake] {
+        let (mut c, mut s) = (client(), server());
+        if space == Space::Handshake {
+            give(&mut s, &all(&mut c, 0), 0);
+            give(&mut c, &all(&mut s, 0), 0);
+        }
+        // The server has sealed one Handshake packet by now, and no Initial packet.
+        s.most_sealed = if space == Space::Initial { |_| KEPT_FOR_CLOSE + 3 } else { |_| KEPT_FOR_CLOSE + 4 };
+        for sent in 0..3 {
+            s.receive(&c.forge(space, &[1, 0, 0, 0], 0), home(), None, 0);
+            // The last packet that the keys may seal is the one that closes.
+            assert_eq!(all(&mut s, 0).len(), if sent == 2 { 2 } else { 1 }, "{space:?} {sent}");
+            assert_eq!(code(&s).is_some(), sent == 2, "{space:?} {sent}");
+        }
+        assert_eq!(code(&s), Some(ErrorCode::AEAD_LIMIT_REACHED));
     }
-    assert_eq!(code(&s), Some(ErrorCode::AEAD_LIMIT_REACHED));
+}
+
+/// The limits of the suites, small enough for a test.
+fn small_limits(suite: Suite) -> u64 {
+    if protect::most_sealed(suite) == u64::MAX { u64::MAX } else { KEPT_FOR_CLOSE + 40 }
+}
+
+#[test]
+fn keys_with_a_limit_are_updated_at_half_of_it_and_end_the_connection_if_they_cannot_be() {
+    for suite in SUITES {
+        let has_limit = suite != Suite::ChaCha20Poly1305;
+        // A peer that acknowledges: the keys change, though the program asked for no update.
+        let (mut c, mut s) = connected_with(suite);
+        s.most_sealed = small_limits;
+        let stream = s.streams().open(Direction::Bidirectional).unwrap();
+        let (mut changes, mut phase) = (0, s.key_phase());
+        for round in 1..=100 {
+            s.streams().write(stream, b"more").unwrap();
+            for wait in [0, 30, 900] {
+                let now = (round * 1000 + wait) * MS;
+                c.on_timeout(now);
+                s.on_timeout(now);
+                settle(&mut c, &mut s, now);
+            }
+            if s.key_phase() != phase {
+                (changes, phase) = (changes + 1, s.key_phase());
+            }
+        }
+        assert_eq!((c.cause(), s.cause()), (None, None));
+        assert_eq!(changes >= 4, has_limit, "{suite:?}: {changes}");
+
+        // One that never does: one update, since a packet with the first keys had arrived.
+        let (mut c, mut s) = connected_with(suite);
+        s.most_sealed = small_limits;
+        let (now, phase) = (50 * MS, s.key_phase());
+        let (mut with_first, mut with_next) = (0, 0);
+        for _ in 0..200 {
+            if s.cause().is_some() {
+                break;
+            }
+            // Two packets, so that they are acknowledged at once.
+            for _ in 0..2 {
+                s.receive(&c.forge(Space::Application, &[1, 0, 0, 0], now), home(), None, now);
+            }
+            while with_first + with_next < 200 && s.send(now).is_some() {
+                *(if s.key_phase() == phase { &mut with_first } else { &mut with_next }) += 1;
+            }
+        }
+        assert_eq!(code(&s), has_limit.then_some(ErrorCode::AEAD_LIMIT_REACHED), "{suite:?}");
+        // The packets of the handshake count for the first keys, and the last packet closes.
+        assert!(!has_limit || (10..20).contains(&with_first) && with_next == 41, "{with_first} {with_next}");
+    }
+}
+
+#[test]
+fn a_server_takes_the_suite_that_it_prefers_of_those_that_the_client_offers() {
+    use Suite::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305};
+    let offers = [
+        (&[Aes256Gcm, Aes128Gcm, ChaCha20Poly1305][..], ChaCha20Poly1305),
+        (&[Aes256Gcm, Aes128Gcm], Aes128Gcm),
+        (&[Aes256Gcm], Aes256Gcm),
+    ];
+    for (offered, taken) in offers {
+        let tls = client_tls_with(b"h3", offered);
+        let mut c = Connection::client(start(CLIENT_ID), Vec::new(), tls, random(1)).unwrap();
+        let mut s = server();
+        assert_eq!((c.suite(), s.suite()), (None, None));
+        settle(&mut c, &mut s, MS);
+        assert_eq!((c.suite(), s.suite()), (Some(taken), Some(taken)));
+    }
 }
 
 #[test]
@@ -982,17 +1085,18 @@ fn a_connection_starts_only_from_what_can_be_sent() {
 
 #[test]
 fn the_initial_packets_of_rfc_9001_reach_tls() {
-    // Appendix A.2: the server opens the packet, and TLS refuses a hello without the
-    // cipher that it speaks. Appendix A.3: the answer is not to this client's hello.
+    // Appendix A.2: the server opens the packet, and TLS refuses a hello without a
+    // protocol that it speaks. Appendix A.3: its ServerHello, with AES-128-GCM, is one that
+    // any client can take, and the keys that come from it are not those of the example.
     let example = |source: &[u8]| Start { original: super::unhex("8394c8f03e515708"), ..start(source) };
     let mut s = Connection::server(example(SERVER_ID), arrival(b""), server_tls(), random(2)).unwrap();
     s.receive(&super::unhex(CLIENT_PACKET), home(), None, 0);
-    assert_eq!((s.forged, code(&s)), (0, Some(ErrorCode(0x128))));
+    assert_eq!((s.forged, code(&s)), (0, Some(ErrorCode(0x178))));
     let mut c = Connection::client(example(b""), Vec::new(), client_tls(b"h3"), random(1)).unwrap();
     all(&mut c, 0);
     c.receive(&super::unhex(SERVER_PACKET), home(), None, 0);
-    assert_eq!(c.forged, 0);
-    assert!(code(&c).is_some_and(|it| it.0 >= 0x100));
+    assert_eq!((c.forged, code(&c)), (0, None));
+    assert!(c.has_keys(Space::Handshake) && !c.is_complete());
 }
 
 #[test]
