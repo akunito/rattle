@@ -162,7 +162,7 @@ No contract rules out:
 - A `Vec` has `drain`, `splice`, `extract_if` and `leak` only in `Global`. The first three hold the buffer until their iterator is dropped, so forgetting it leaves the vector empty. `Drain` is invariant in its element's type.
 - A slice's `sort`, `to_vec`, `concat`, `join` and `repeat` come from traits in the prelude. A stable sort of more than 20 items allocates.
 - A `VecDeque` moves to the start of a new block when it grows. Its binary searches may give any match, and not the last. Its `Drain` is invariant in `T`, and leaking one empties the queue. Elements of no size have a capacity too.
-- A `BinaryHeap` gives equal elements in no promised order.
+- A `BinaryHeap` gives equal elements in no promised order. One with an allocator other than `Global` has no `drain`, `retain` or `peek_mut`. The dialect's takes no allocator.
 - A `LinkedList` checks its length for overflow as it grows. Its `Iter` takes five words, and is shown as a list. Forgetting its `ExtractIf` loses the elements that weren't tested.
 - Some of the collections' iterators are other names for a slice's, a `Vec`'s or each other's, so a trait can't have an impl for each, and they may be shown differently.
 - A `vec!` that lists about 200,000 elements reaches the limit on macro steps. Raise `--max-macro-steps`, or write `Vec::from([..])`.

@@ -684,4 +684,10 @@ CONTROLS = [
     ("src/store.rs",
      "partial.push(\".partial\");", "partial.push(\"\");",
      "a_failed_commit_leaves_the_old_file_and_the_old_tables"),
+    ("src/engine.rs",
+     ".skip(skip).take(take).map(|(_, row)| row)", ".skip(skip.min(0)).take(take).map(|(_, row)| row)",
+     ("grouped_queries_order_limit_and_offset_the_groups", "select_orders_limits_offsets_and_counts")),
+    ("src/engine.rs",
+     ".skip(skip).take(take).map(|(_, row)| row)", ".skip(skip).take(take.max(1)).map(|(_, row)| row)",
+     "select_orders_limits_offsets_and_counts"),
 ]
