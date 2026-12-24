@@ -13042,7 +13042,7 @@ CONTROLS = [
      "format!(\"{name} {time}\")", "format!(\"{time}{}\", &name[..0])",
      "a_scheduled_call_is_known_and_has_a_name"),
     ("cloud-jobs", "cloud-jobs/src/web.rs",
-     "if !url.secure && !here {", "if !url.secure && !here && url.host.is_empty() {",
+     "if !url.is_private() {", "if !url.is_private() && url.host.is_empty() {",
      "clouds::another_machine_is_asked_over_https_only"),
     ("cloud-jobs", "cloud-jobs/src/web.rs",
      "if url.target != \"/\" {", "if url.target.is_empty() {",
