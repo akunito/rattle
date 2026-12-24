@@ -108,7 +108,7 @@ fn why_one(item: Item<'_>, items: &CrateItems<'_>) -> Option<Why> {
 
 /// Whether the body may have something else with that name, such as a variable or an inner function.
 #[never_panics]
-fn is_hidden(tokens: &Tokens<'_>, name: &str) -> bool {
+pub fn is_hidden(tokens: &Tokens<'_>, name: &str) -> bool {
     // The function's own name comes first.
     let own = (0..tokens.len()).find(|&at| tokens.before(at, 1) == "fn");
     (0..tokens.len()).any(
