@@ -8,6 +8,7 @@ import tempfile
 
 TESTS = Path(__file__).resolve().parent / 'tests'
 
+DEPTH = TESTS.parents[2] / 'tests/config/type_depth.rt'
 # How a program ends on a Mac when a type in it is too deep.
 OVERFLOW = -signal.SIGTRAP
 
@@ -103,7 +104,7 @@ def build(compiler, folder, source, *args):
     built = sp.run([compiler, 'build', '--unproved', *args,
                     '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
                     *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
-                    f'app={TESTS}/{source},core,os,std'], cwd=folder, capture_output=True, text=True, timeout=90)
+                    f'app={TESTS / source},core,os,std'], cwd=folder, capture_output=True, text=True, timeout=90)
     return built, binary
 
 
@@ -142,9 +143,11 @@ def check_generator(compiler, folder, args):
     """A program that needs code which the generator can't make is refused, and not built with something else there."""
     # This one has such code too, but `main` can't reach it.
     check_program(compiler, folder, args, 'generator/src/main.rt', 55)
-    # A type that is too deep isn't refused: the program aborts if it gets there, as on x86-64.
-    check_program(compiler, folder, args, 'generator/src/deep_types.rt', 55)
-    check_program(compiler, folder, args, 'generator/src/deep_types.rt', OVERFLOW, 'too', 'deep')
+    # A type that is too deep isn't refused: the program aborts if it gets there. tests/config/BUILD.bazel
+    # runs the same cases on x86-64, so that the backends agree on the depth.
+    for what in ('type', 'argument', 'witness'):
+        check_program(compiler, folder, args, DEPTH, 0, what)
+        check_program(compiler, folder, args, DEPTH, OVERFLOW, what, 'past')
     needs = "error: the program needs {}, which the compiler can't make for ARM64 yet"
     refused = {'upcast.rt': needs.format('the type that a `dyn` value hides'),
                'generic_method.rt': needs.format('the generic methods of a `dyn` value'),

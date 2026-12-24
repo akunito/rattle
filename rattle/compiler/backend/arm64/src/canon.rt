@@ -229,8 +229,10 @@ impl CanonTypes {
             CanonNode::Array(inner, _) | CanonNode::Simd(inner, _) | CanonNode::MaybeUninit(inner) => {
                 self.deepest(&[*inner]).wrapping_add(1)
             }
+            // What takes no arguments adds no level, as in `measure_key_procedure` in
+            // compiler/backend/abi/tables/runtime.
             CanonNode::Instance(_, arguments) | CanonNode::Witness(_, arguments) => {
-                self.deepest(arguments).wrapping_add(1)
+                if arguments.is_empty() { 0 } else { self.deepest(arguments).wrapping_add(1) }
             }
         };
         self.depths.push(depth);

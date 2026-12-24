@@ -646,6 +646,7 @@ files:
   - {"path": "rattle/compiler/cli/proofs/Invariants/Steps.antt", "change": "edited", "why": "The loop of `arm64_link`"}
   - {"path": "rattle/compiler/cli/rattle/proofs/Invariants.antt", "change": "edited", "why": "The loop over waves is in `round::settle`"}
   - {"path": "rattle/compiler/cli/rattle/proofs/Invariants/Build/Round.antt", "change": "edited", "why": "The loop over waves is in `round::settle`"}
+  - {"path": "rattle/tests/config/BUILD.bazel", "change": "edited", "why": "Run `type_depth.rt`, which shows how deep a type and a generic argument can be on each backend (macOS port)"}
   - {"path": "rattle/compiler/cli/rattle/src/build/whole.rt", "change": "edited", "why": "Whole builds for `arm64-macos` and `aarch64-linux` (macOS port, from xymoxy/rattle); An O3 build adds line tables to its executable with `-g` (#234)"}
   - {"path": "rattle/compiler/cli/rattle/src/hosted.rt", "change": "edited", "why": "Hosted runs for the ARM64 targets (macOS port, from xymoxy/rattle)"}
   - {"path": "rattle/compiler/cli/rattle/src/proved.rt", "change": "edited", "why": "Proved builds for the ARM64 targets and `--cpu` (macOS port, from xymoxy/rattle)"}
