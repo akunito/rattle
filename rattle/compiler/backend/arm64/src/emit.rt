@@ -3,8 +3,9 @@
 
 //! Makes the ARM64 code of one MIR function for one set of generic arguments.
 //!
-//! A function with a type that is too deep or too large aborts when it's called, as on x86-64, and the rest of
-//! the program is built.
+//! A function that can't run aborts when it's called, as on x86-64, and the rest of the program is built: one
+//! with a type that is too deep or too large, and one whose frame is so large that no `i64` holds its size.
+//! A frame that is only too large for the stack aborts at the function's own check.
 
 #[cfg(test)]
 mod tests;
@@ -2640,6 +2641,12 @@ fn generate(
     measure_body(types, &env, &func.body, cursor, &mut max_depth, &mut max_call_extra);
 
     let frame_total = align_up(max_depth.saturating_add(max_call_extra.saturating_mul(8)), 16);
+    // With the caller's FP and LR. No stack has room for more than an `i64` can say, so such a function
+    // aborts when it's called, as one does whose frame is just too large for the stack.
+    let reach = frame_total.saturating_add(16);
+    if i64::try_from(reach).is_err() {
+        return Err(Stop::TypeOverflow);
+    }
 
     let mut ctx = FnCtx {
         types,
@@ -2660,9 +2667,10 @@ fn generate(
     // ---- Prologue: stack limit check, frame setup, then arguments directly to homes.
     ctx.b.short_branches = short_branches;
     let ok_stack = ctx.b.new_label();
-    ctx.b.sub_const(X9, SP, frame_total.wrapping_add(16));
+    // As signed numbers, because a frame larger than the address in SP ends below zero.
+    ctx.b.sub_const(X9, SP, reach);
     ctx.b.emit(cmp_reg(X9, LIMIT_REG));
-    ctx.b.b_cond(Cond::Hs, ok_stack);
+    ctx.b.b_cond(Cond::Ge, ok_stack);
     ctx.b.jump_item(rt_key(RT_OVERFLOW));
     ctx.b.bind(ok_stack);
 

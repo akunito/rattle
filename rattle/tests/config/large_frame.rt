@@ -1,0 +1,29 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A function whose locals need more than any stack has aborts when it's called. Its frame would end below
+//! address zero, or even have a size that no signed number holds, and must not pass for a small one.
+//! The argument is the number of the case. A function that is only there, and isn't called, does no harm.
+
+use std::env;
+use std::hint::black_box;
+
+fn one<const N: usize>(index: usize) -> u8 {
+    let bytes = [7u8; N];
+    black_box(&bytes)[index]
+}
+
+fn three<const N: usize>(index: usize) -> u8 {
+    let (first, second, third) = ([1u8; N], [2u8; N], [4u8; N]);
+    black_box(&first)[index] + black_box(&second)[index] + black_box(&third)[index]
+}
+
+fn main() -> u8 {
+    match env::args().nth(1).as_deref() {
+        Some("8_gib") => one::<{ 1 << 33 }>(0),
+        Some("256_tib") => one::<{ 1 << 48 }>(0),
+        Some("4_eib") => one::<{ 1 << 62 }>(0),
+        Some("12_eib") => three::<{ 1 << 62 }>(0),
+        _ => one::<4096>(0) + three::<4096>(0),
+    }
+}

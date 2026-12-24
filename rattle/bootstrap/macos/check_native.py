@@ -12,6 +12,7 @@ TESTS = Path(__file__).resolve().parent / 'tests'
 # Programs that Bazel runs on x86-64, so that both backends agree.
 SHARED = TESTS.parents[2] / 'tests'
 DEPTH = SHARED / 'config/type_depth.rt'
+FRAMES = SHARED / 'config/large_frame.rt'
 # How a program ends when it panics, and when a type in it is too deep or its stack is full.
 PANIC = -signal.SIGILL
 OVERFLOW = -signal.SIGTRAP
@@ -180,6 +181,10 @@ def check_generator(compiler, folder, args):
     for what in ('type', 'argument', 'witness'):
         check_program(compiler, folder, args, DEPTH, 0, what)
         check_program(compiler, folder, args, DEPTH, OVERFLOW, what, 'past')
+    # The same goes for a function whose locals no stack has room for.
+    for case in ('8_gib', '256_tib', '4_eib', '12_eib'):
+        check_program(compiler, folder, args, FRAMES, OVERFLOW, case)
+    check_program(compiler, folder, args, FRAMES, 14, 'fits')
     needs = "error: the program needs {}, which the compiler can't make for ARM64 yet"
     refused = {'upcast.rt': needs.format('the type that a `dyn` value hides'),
                'generic_method.rt': needs.format('the generic methods of a `dyn` value'),

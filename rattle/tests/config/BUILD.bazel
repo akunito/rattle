@@ -112,6 +112,27 @@ _HOSTED_STACKS = [it for it in _STACKS if it[1] != "ignores_a_limit_above_memory
     ]
 ]
 
+# bootstrap/macos/check_native.py runs the same cases on ARM64.
+[
+    program_test(
+        name = "frame_" + case,
+        srcs = ["large_frame.rt"],
+        arguments = [case],
+        interpret = False,
+        proved = False,
+        root = "large_frame.rt",
+        status = status,
+        deps = ["//library/std"],
+    )
+    for case, status in [
+        ("fits", 14),
+        ("8_gib", OVERFLOWED),
+        ("256_tib", OVERFLOWED),
+        ("4_eib", OVERFLOWED),
+        ("12_eib", OVERFLOWED),
+    ]
+]
+
 program_test(
     name = "large_locals",
     srcs = [
