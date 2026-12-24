@@ -191,6 +191,9 @@ fn two_of_a_header_are_refused() {
     // Names are not case-sensitive.
     assert!(passes(&handler, "POST", "SEC-FETCH-SITE: same-origin\r\n"));
     assert!(refused(&handler, "POST", "sec-fetch-site: cross-site\r\n"));
+    // Even when `Sec-Fetch-Site` says the request is the app's own: two `Origin`s are still no browser's.
+    assert!(refused(&handler, "POST", "Sec-Fetch-Site: same-origin\r\nOrigin: https://a.example\r\nOrigin: https://evil.example\r\n"));
+    assert!(refused(&handler, "POST", "Sec-Fetch-Site: none\r\nOrigin: https://a.example\r\nOrigin: https://a.example\r\n"));
 }
 
 #[test]
