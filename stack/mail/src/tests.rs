@@ -912,6 +912,17 @@ fn auth_plain_works_on_loopback() {
 }
 
 #[test]
+fn a_refused_sign_in_keeps_the_code_and_not_the_servers_words() {
+    // base64 of \0user\0pass.
+    let (addr, handle) = fake_server("220 ready", vec!["250 hello", "500 unknown command: AUTH PLAIN AHVzZXIAcGFzcw=="]);
+    let options = Options { auth: Some(("user".into(), "pass".into())), ..Options::default() };
+    let error = Client::connect("127.0.0.1", addr.port(), options).err().expect("the server refused");
+    assert_eq!(error, crate::smtp::Error::Server(500, "the server refused AUTH PLAIN".to_string()));
+    let received = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
+    assert!(received.contains("AUTH PLAIN AHVzZXIAcGFzcw=="), "got: {received}");
+}
+
+#[test]
 fn multiline_replies_are_read_correctly() {
     let (addr, _handle) = fake_server(
         "220-fake.server ESMTP\r\n220-second line\r\n220 third line",

@@ -100,6 +100,10 @@ body:
     - rule: 'Name things as Rust does: Rust''s word, or a plain English one; never an invented name, brand or nickname'
       why: A newcomer reads what each thing is. [NAMING.yaml](NAMING.yaml) lists the words; `naming.py` refuses a new word or
         a retired name in CI
+    - rule: 'We write Rattle: a new file is `.rt`, or `.rs` (Rattle''s Rust dialect) inside a crate of `stack/` that the
+        Rattle compiler builds; real Rust only in `antt/`'
+      why: rustc accepts more than Rattle does, so code that only rustc builds stops being Rattle without anyone seeing it.
+        `source_language.py` refuses a file in the wrong place in CI, and the `stack-rattle` job builds the crates with Rattle
     - rule: Licensed under Apache 2.0, like upstream
       why: 'Inbound = outbound: what you send is licensed as the project is (see below)'
   commit-messages:

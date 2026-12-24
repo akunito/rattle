@@ -13411,6 +13411,12 @@ CONTROLS = [
     ("client", "client/src/url.rs",
      "        self.secure || self.host", "        self.host",
      "only_tls_and_this_machine_are_private"),
+    ("redis", "redis/src/lib.rs",
+     "{} the server refused AUTH\", code.unwrap_or(\"ERR\")", "{} {text}\", code.unwrap_or(\"ERR\")",
+     "a_refused_sign_in_keeps_the_code_and_not_the_servers_words"),
+    ("mail", "mail/src/smtp.rs",
+     "Error::Server(code, _) => Error::Server(code, \"the server refused AUTH PLAIN\".to_string())", "Error::Server(code, text) => Error::Server(code, text)",
+     "a_refused_sign_in_keeps_the_code_and_not_the_servers_words"),
 ]
 
 
