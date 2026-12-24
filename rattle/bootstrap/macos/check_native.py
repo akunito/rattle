@@ -2,6 +2,7 @@
 """Run ARM64 engine regressions through the installed Rattle driver, without a network."""
 from pathlib import Path
 import argparse
+import os
 import signal
 import subprocess as sp
 import tempfile
@@ -138,6 +139,18 @@ def check_program(compiler, folder, args, source, expected, *arguments):
     print(f'{name_of(source)} {args[0]} OK', flush=True)
 
 
+def check_many_threads(compiler, folder, args):
+    """The system frees a thread's stack when the thread ends. What is left of one is at least a page of 16 KiB."""
+    source = 'many_threads/src/main.rt'
+    built, binary = build(compiler, folder, source, '--target', 'arm64-macos', *args)
+    if built.returncode != 0:
+        raise SystemExit(f'{source} {args} is not built: {built.stderr}')
+    _, status, used = os.wait4(sp.Popen([binary], cwd=folder).pid, 0)
+    if status != 0 or used.ru_maxrss > 32 << 20:
+        raise SystemExit(f'{source} {args}: status {status}, {used.ru_maxrss} bytes')
+    print(f'{source} {args[0]} OK', flush=True)
+
+
 def check_system_calls(compiler, folder, args):
     """What becomes of a system call: it is made, or `std` goes on without it, or the program is refused."""
     (folder / 'original').write_text('twelve bytes')
@@ -208,6 +221,7 @@ def main():
             check(compiler, Path(temp), 'registers', args, 0, b'')
             for source, expected in PROGRAMS.items():
                 check_program(compiler, Path(temp), args, source, expected)
+            check_many_threads(compiler, Path(temp), args)
             check_system_calls(compiler, Path(temp), args)
             check_generator(compiler, Path(temp), args)
 

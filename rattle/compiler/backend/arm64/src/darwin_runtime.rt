@@ -212,8 +212,8 @@ pub fn emit_spawn() -> CodeBuf {
     let mut b = CodeBuf::new();
     let fail_early = b.new_label();
     let skip_tls = b.new_label();
-    let tls_ok = b.new_label();
     let create_fail = b.new_label();
+    let fail_no_tls = b.new_label();
     let ret_spawn = b.new_label();
     let trampoline = b.new_label();
     let no_tls_free = b.new_label();
@@ -254,10 +254,7 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(movz(X5, 0, 0));
     b.call_import(IMP_MMAP);
     b.emit(cmn_imm(X0, 1));
-    b.b_cond(Cond::Ne, tls_ok);
-    b.b(skip_tls);
-
-    b.bind(tls_ok);
+    b.b_cond(Cond::Eq, fail_no_tls);
     b.emit(mov_reg(X23, X0));
     b.load_item_offset(X9, rt_key(MARKER_LOCALS_START), 0);
     b.emit(add_reg(X9, BASE_REG, X9));
@@ -296,10 +293,18 @@ pub fn emit_spawn() -> CodeBuf {
 
     b.emit(cmp_imm(X19, 0));
     b.b_cond(Cond::Ne, create_fail);
+    // Nothing joins it, so the system frees its stack when it ends.
+    b.emit(ldr_uoff(Width::B64, X0, SP, 16));
+    b.call_import(IMP_PTHREAD_DETACH);
     b.emit(movz(X0, 1, 0));
     b.b(ret_spawn);
 
     b.bind(create_fail);
+    b.cbz(X23, fail_no_tls);
+    b.emit(mov_reg(X0, X23));
+    b.load_item_offset(X1, rt_key(MARKER_LOCALS_SIZE), 0);
+    b.call_import(IMP_MUNMAP);
+    b.bind(fail_no_tls);
     b.emit(mov_reg(X0, X22));
     b.emit(movz(X1, 4096, 0));
     b.call_import(IMP_MUNMAP);
