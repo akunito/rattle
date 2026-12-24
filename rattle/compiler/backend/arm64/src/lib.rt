@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The ARM64 backend: makes executables for macOS (Mach-O, signed ad hoc) and Linux (ELF) from MIR
-//! [`Unit`]s, without an assembler, a linker or a signing tool. No theorem covers it.
+//! [`Unit`]s, without an assembler, a linker or a signing tool. Its theorem says that it never panics;
+//! none says that its code does what the MIR says.
 //!
 //! - `index` finds the items of a program in its units.
 //! - `linker` finds what `main` reaches, has it compiled, and makes the image. `incremental` tells it what
