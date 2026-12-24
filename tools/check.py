@@ -20,18 +20,20 @@ description: without it CI starts no long job and nothing merges (pr_box.py).
 request (test_check.py compares the two), and its line says so. A failure in
 one of those then shows on the pull request and not here.
 
-A step that cannot run on this machine (no Chrome, no bash on Windows) is
-printed as NOT RUN. Copy those lines into "What I could not check" in the pull
+A step that cannot run on this machine (no Chrome, no bash on Windows, no
+Rattle compiler for its system) is printed as NOT RUN. Copy those lines into "What I could not check" in the pull
 request; CI runs them. Exit status: 0 passed, 1 failed, 2 could not start.
 
 Standard library only; Python 3.9 or newer on Linux, macOS or Windows.
 """
 import argparse
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -42,10 +44,13 @@ UPSTREAM = "https://github.com/anthropics/rattle.git"
 PY = [sys.executable, "-B"]
 sys.path.insert(0, str(ROOT / SCRIPTS))
 import pr_box  # noqa: E402  (the lines for the description)
+import rattle_compiler  # noqa: E402  (which Rattle compiler this machine gets)
 import tree_checks  # noqa: E402  (the list of the quick checks)
 # Their tests need more memory or time than a check before each push should
 # take, and no required job runs them.
 LONG_TESTS = {"antt", "antt-elab"}
+# Where a job of antt.yml puts what it downloads. main() names a new folder of this run in its place.
+CI_TEMP = "$RUNNER_TEMP"
 # How much of a failed step's output is shown: its end, and before that the lines that name what failed.
 END, NAMED = 40, 30
 # (stack/controls.py says on the lines after its FAIL what went wrong, and what the tests that failed said)
@@ -127,11 +132,37 @@ def stack_scope(files, base):
     return dict(line.split("=", 1) for line in said.splitlines() if "=" in line)
 
 
-def stack_steps(files, base):
+def no_bash(script):
+    return None if shutil.which("bash") else f"{script} needs bash (Git for Windows has one)"
+
+
+def no_rattle():
+    """Why this machine cannot get the pinned Rattle compiler, or None. rustc never stands in for it."""
+    try:
+        rattle_compiler.compiler_for(rattle_compiler.load(), platform.system(), platform.machine())
+    except rattle_compiler.Refused as why:
+        return str(why)
+    if not shutil.which("gh"):
+        return "gh is not installed (cli.github.com), and the compiler is an artifact on GitHub"
+    if subprocess.run(["gh", "auth", "token"], capture_output=True).returncode:
+        return "gh has no login here (gh auth login), and GitHub gives the compiler only to a login"
+    return None
+
+
+def rattle_steps(crates, temp):
+    """The job `stack-rattle` of antt.yml: the same crates, built and tested with the compiler that Rattle is."""
+    missing = no_rattle() or no_bash("rattle.sh")
+    return [Step("the Rattle compiler", script("rattle_compiler.py", "fetch", f"{temp}/rattle"), missing=missing,
+                 job="stack-rattle"),
+            Step("stack crate tests, built with Rattle", ["bash", "stack/rattle.sh", f"{temp}/rattle/package", *crates],
+                 missing=missing, job="stack-rattle")]
+
+
+def stack_steps(files, base, temp):
     scope = stack_scope(files, base)
     crates = scope["stack_crates"].split()
     rustc = None if shutil.which("rustc") else "rustc is not installed (rustup.rs)"
-    bash = None if shutil.which("bash") else "test.sh needs bash (Git for Windows has one)"
+    bash = no_bash("test.sh")
     web = (None if has_wasm() else "run: rustup target add wasm32-unknown-unknown") or \
           (None if has_chrome() else "no Chrome or Chromium found; set CHROME to one")
     steps = [Step("stack crate tests", ["bash", "stack/test.sh"], missing=rustc or bash, job="stack")]
@@ -142,11 +173,18 @@ def stack_steps(files, base):
                       job="stack"))
     if browser := scope["stack_browser"].split():
         steps.append(Step("browser tests", script("stack_browser.py", *browser), missing=rustc or web, job="stack"))
-    return steps
+    return steps + rattle_steps(crates, temp)
 
 
-def steps_for(files, base, upstream, quick=False):
-    """What a pull request changing `files` must pass."""
+def touches_stack(files):
+    """Whether antt.yml's `changes` job starts the jobs of stack/ for these files (test_check.py compares the two)."""
+    own = {".github/workflows/antt.yml", ".github/rattle-compiler.json",
+           *(f"{SCRIPTS}/{name}.py" for name in ("stack_scope", "stack_browser", "rattle_compiler"))}
+    return any(f in own or f.startswith("stack/") for f in files)
+
+
+def steps_for(files, base, upstream, quick=False, temp=CI_TEMP):
+    """What a pull request changing `files` must pass. What a step downloads goes below `temp`."""
     steps = repo_steps(base, upstream)
     if any(f.startswith(".github/") for f in files):
         steps.append(controls_step())
@@ -155,8 +193,8 @@ def steps_for(files, base, upstream, quick=False):
     ci = ".github/workflows/antt.yml" in files
     if ci or any(f.startswith("antt/") for f in files):
         steps += antt_steps(files)
-    if ci or any(f"{SCRIPTS}/{own}" in files for own in ("stack_scope.py", "stack_browser.py")) or any(f.startswith("stack/") for f in files):
-        steps += stack_steps(files, base)
+    if touches_stack(files):
+        steps += stack_steps(files, base, temp)
     return steps
 
 
@@ -257,7 +295,13 @@ def main(argv):
         print("check: your branch does not merge cleanly into main; merge main into it first", file=sys.stderr)
         return 1
     files = [f for f in git("diff", "--name-only", "--no-renames", main_ref, tree.stdout.split()[0]).stdout.splitlines() if f]
-    steps = steps_for(files, base, fetch(UPSTREAM, "refs/check/upstream"), args.quick)
+    with tempfile.TemporaryDirectory(prefix="check-") as temp:
+        return checked(args, files, base, main_ref, merged, temp)
+
+
+def checked(args, files, base, main_ref, merged, temp):
+    """Runs the steps and prints the result. `temp` is a folder of this run alone, gone when it ends."""
+    steps = steps_for(files, base, fetch(UPSTREAM, "refs/check/upstream"), args.quick, temp)
     left = []
     if args.before_ci:
         steps, left = before_ci(steps)

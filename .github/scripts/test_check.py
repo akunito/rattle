@@ -72,7 +72,8 @@ class Ci:
             for line in (run[1] or run[2]).splitlines():
                 words = [w for word in shlex.split(line, comments=True)
                          for w in (self.outputs[env[word[1:]]].split() if word[1:] in env else [word])]
-                found.append((at[1] if at else ".", plain(words)))
+                if words:  # a line that is only a comment runs nothing
+                    found.append((at[1] if at else ".", plain(words)))
         return found
 
 
@@ -80,7 +81,7 @@ class SameAsCi(unittest.TestCase):
     CHANGES = ([".github/workflows/antt.yml"], [".github/scripts/stack_browser.py"], [".github/scripts/stack_scope.py"],
                ["antt/lib/x.antt"], ["antt/crates/antt-text/src/lib.rs"], ["stack/ui-web/src/lib.rs"],
                ["stack/postgres/src/lib.rs"], ["stack/cargo-rattle/cargo-rattle"], ["stack/README.md"], ["stack/test.sh"],
-               ["docs/a.md"])
+               [".github/scripts/rattle_compiler.py"], [".github/rattle-compiler.json"], ["docs/a.md"])
 
     def setUp(self):
         self.jobs = jobs(workflow_texts()["antt.yml"])
@@ -105,9 +106,20 @@ class SameAsCi(unittest.TestCase):
                 self.assertNotIn("continue-on-error", ci.jobs[step.job])
                 jobs_named.add(step.job)
             for step in here[repo:]:
-                for job in ("antt", "stack"):
+                for job in ("antt", "stack", "stack-rattle"):
                     self.assertNotIn((step.cwd, plain(step.cmd)), ci.commands(job), f"{files}: {step.name}")
-        self.assertEqual(jobs_named, {"antt", "stack"})
+        self.assertEqual(jobs_named, {"antt", "stack", "stack-rattle"})
+
+    def test_the_stack_is_checked_here_for_the_files_that_start_its_jobs_in_ci(self):
+        for files in self.CHANGES:
+            self.assertEqual(C.touches_stack(files), Ci(files).outputs["stack"] == "true", files)
+
+    def test_every_command_of_the_rattle_job_runs_here(self):
+        # Both of them, in the job's order, for the crates of the change and for all of them.
+        for files in (["stack/postgres/src/lib.rs"], ["stack/test.sh"]):
+            ours = [(s.cwd, plain(s.cmd)) for s in C.steps_for(files, "BASE", "UP") if s.job == "stack-rattle"]
+            self.assertEqual(ours, Ci(files).commands("stack-rattle"), files)
+            self.assertEqual(len(ours), 2)
 
     def test_every_folder_of_python_tests_in_stack_has_a_step(self):
         folders = {p.parent.relative_to(ROOT).as_posix() for p in (ROOT / "stack").glob("*/tests/test_*.py")}
@@ -122,7 +134,7 @@ class SameAsCi(unittest.TestCase):
             self.assertIn(cmd, here)
 
     def test_every_stack_test_of_ci_runs_here(self):
-        here = words(C.stack_steps(["stack/test.sh"], "BASE"))
+        here = words(C.stack_steps(["stack/test.sh"], "BASE", C.CI_TEMP))
         for path in re.findall(r"stack/[\w./-]+", self.jobs["stack"].split("steps:")[1]):
             if not path.endswith("/"):
                 self.assertIn(path, here)
@@ -131,7 +143,7 @@ class SameAsCi(unittest.TestCase):
         self.assertIn("stack_browser.py $TESTS", self.jobs["stack"])
         for files, wanted in ((["stack/test.sh"], ["app/test.py", "ui-web/test.py", "ui-web/test_lazy.py"]),
                               (["stack/ui-pwa/src/lib.rs"], ["ui-pwa/test.py"]), (["stack/postgres/src/lib.rs"], [])):
-            steps = [s.cmd for s in C.stack_steps(files, "BASE") if s.name == "browser tests"]
+            steps = [s.cmd for s in C.stack_steps(files, "BASE", C.CI_TEMP) if s.name == "browser tests"]
             self.assertEqual(len(steps), 1 if wanted else 0, files)
             for test in wanted:
                 self.assertIn(test, steps[0])
@@ -160,6 +172,29 @@ class Scope(unittest.TestCase):
     def test_the_long_test_programs_are_named_and_not_run(self):
         step = [s for s in C.antt_steps(["antt/crates/antt-elab/src/lib.rs"]) if "antt-elab" in s.name][0]
         self.assertIn("devloop.sh antt-elab", step.missing)
+
+
+class Rattle(unittest.TestCase):
+    """The steps that build with the Rattle compiler run where there is one, and say so where there is none."""
+
+    def missing(self, system, machine, gh="/usr/bin/gh", login=0):
+        with mock.patch.object(C.platform, "system", lambda: system), mock.patch.object(C.platform, "machine", lambda: machine), \
+                mock.patch.object(C.shutil, "which", lambda name: gh if name == "gh" else name), \
+                mock.patch.object(C.subprocess, "run", lambda cmd, **kw: mock.Mock(returncode=login)) as _:
+            return {s.missing for s in C.rattle_steps([], "TEMP")}
+
+    def test_a_machine_with_no_rattle_compiler_is_told_so_and_nothing_stands_in(self):
+        have = C.rattle_compiler.load()["compilers"][0]
+        self.assertEqual(self.missing(have["system"], have["machine"]), {None})
+        for system, machine in ((have["system"], "riscv64"), ("Plan9", have["machine"])):
+            for why in self.missing(system, machine):
+                self.assertRegex(str(why), f"no Rattle compiler for {system} {machine} .*Nothing is built with rustc instead")
+
+    def test_without_a_login_the_steps_are_not_run_and_say_why(self):
+        have = C.rattle_compiler.load()["compilers"][0]
+        for said, how in (("gh is not installed", {"gh": None}), ("gh has no login", {"login": 1})):
+            for why in self.missing(have["system"], have["machine"], **how):
+                self.assertIn(said, str(why))
 
 
 class Report(unittest.TestCase):
@@ -223,6 +258,19 @@ class Report(unittest.TestCase):
         self.assertIn("`tools/check.py --before-ci` passed at", said)
         self.assertEqual(self.ran, [s.name for s in C.repo_steps("BASE", "UP") if not s.missing])
         self.assertRegex(said, "left to the pull request's CI: stack crate tests, .*cargo rattle, browser tests")
+
+    def test_what_a_step_downloads_goes_to_a_folder_of_this_run(self):
+        folders = []
+
+        def steps_for(files, base, upstream, quick=False, temp=C.CI_TEMP):
+            folders.append((temp, Path(temp).is_dir()))
+            return []
+        with mock.patch.object(C, "steps_for", steps_for):
+            self.assertEqual(self.run_main(0, files="stack/log/src/lib.rs")[0], 0)
+        (temp, there), = folders
+        self.assertTrue(there)
+        self.assertNotEqual(temp, C.CI_TEMP)
+        self.assertFalse(Path(temp).exists())  # nothing of the run stays behind
 
     def test_before_ci_runs_what_no_job_of_ci_runs(self):
         with mock.patch.object(C.shutil, "which", lambda name: name), mock.patch.object(C.tree_checks, "missing", lambda *_: None):

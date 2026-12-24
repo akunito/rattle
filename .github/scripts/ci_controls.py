@@ -258,6 +258,25 @@ CONTROLS = [
     # --before-ci leaves out a step that no job of CI runs.
     (CHECK, '"--all", "--check"], "antt", cargo)', '"--all", "--check"], "antt", cargo, job="antt")',
      "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
+    # The check here builds every crate with Rattle where CI builds the crates of the change.
+    (CHECK, 'f"{temp}/rattle/package", *crates],', 'f"{temp}/rattle/package"],',
+     "test_check.SameAsCi", ("test_ci_runs_what_check_runs", "test_every_command_of_the_rattle_job_runs_here")),
+    # The tests with Rattle are started here with no compiler fetched for them.
+    (CHECK, 'return [Step("the Rattle compiler", script("rattle_compiler.py", "fetch", f"{temp}/rattle"), missing=missing,\n'
+            '                 job="stack-rattle"),\n            Step(', "return [Step(",
+     "test_check.SameAsCi", "test_every_command_of_the_rattle_job_runs_here"),
+    # A change to the script that fetches the compiler starts the stack's jobs in CI, and no step of them here.
+    (CHECK, '("stack_scope", "stack_browser", "rattle_compiler")', '("stack_scope", "stack_browser")',
+     "test_check.SameAsCi", "test_the_stack_is_checked_here_for_the_files_that_start_its_jobs_in_ci"),
+    # On a machine that has no Rattle compiler the steps start anyway, and fail with a download error.
+    (CHECK, "        return str(why)\n", "        return None\n",
+     "test_check.Rattle", "test_a_machine_with_no_rattle_compiler_is_told_so_and_nothing_stands_in"),
+    # Without a login the fetch is started and fails, where the step should be named as not run.
+    (CHECK, '["gh", "auth", "token"], capture_output=True).returncode:', '["gh", "auth", "token"], capture_output=True).returncode < 0:',
+     "test_check.Rattle", "test_without_a_login_the_steps_are_not_run_and_say_why"),
+    # The compiler is fetched to a folder that every run shares, so the second run finds it taken and fails.
+    (CHECK, 'fetch(UPSTREAM, "refs/check/upstream"), args.quick, temp)', 'fetch(UPSTREAM, "refs/check/upstream"), args.quick)',
+     "test_check.Report", "test_what_a_step_downloads_goes_to_a_folder_of_this_run"),
     # --before-ci also skips the merge with main, which CI needs before it can start.
     (CHECK, "if not base or tree.returncode:", "if not base or (tree.returncode and not args.before_ci):",
      "test_check.Report", "test_a_branch_that_conflicts_with_main_gets_no_line"),
