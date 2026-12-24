@@ -132,6 +132,23 @@ fn no_interface_is_written_over_a_source() {
     );
 }
 
+/// A FILE that is empty or names a folder is refused before the check, and no record is left beside it.
+#[test]
+fn no_interface_is_written_without_a_file_name() {
+    let room = Room::new("no-file-name");
+    room.library("a", "a", &[], UNIT);
+    // (`b` fails its check, which would end with status 1)
+    room.library("b", "b", &[], "pub mod Prim\n");
+    for file in ["", "a", ".", "a/"] {
+        for dir in ["a", "b"] {
+            room.is(&["interface", dir, file], 2, "so no interface is written");
+        }
+    }
+    for stray in [".record", "a.record", "..record", "a/.record"] {
+        assert!(!room.0.join(stray).exists(), "{stray} was written");
+    }
+}
+
 /// `d.T` is a path into `d` if the text may name that library, also while its root file cannot be had. Else it is the opened field's.
 #[test]
 fn no_field_is_read_for_a_library_whose_root_cannot_be_had() {
