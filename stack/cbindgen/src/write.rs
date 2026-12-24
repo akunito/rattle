@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::lex::{self, Token};
 use crate::names::{Crate, Found};
-use crate::parse::{Export, Kind, Type};
+use crate::parse::{Export, Field, Kind, Type};
 use crate::value;
 
 const MAX_DEPTH: usize = 64;
@@ -39,22 +39,6 @@ enum CType {
     Function(Vec<(String, CType)>, Box<CType>),
     /// What takes no place.
     Nothing,
-}
-
-/// Why a type has no form in C.
-#[derive(Clone, Debug)]
-enum No {
-    /// It isn't known how long it is, so a pointer to it has two words.
-    Wide(String),
-    Unsaid(String),
-}
-
-impl No {
-    fn reason(self) -> String {
-        match self {
-            No::Wide(reason) | No::Unsaid(reason) => reason,
-        }
-    }
 }
 
 struct Settled {
@@ -102,8 +86,8 @@ struct Writer<'a> {
     open: Vec<usize>,
 }
 
-fn unsaid<T>(reason: &str) -> Result<T, No> {
-    Err(No::Unsaid(reason.to_string()))
+fn unsaid<T>(reason: &str) -> Result<T, String> {
+    Err(reason.to_string())
 }
 
 /// The types that are C's under a name of Rattle's.
@@ -155,7 +139,7 @@ fn is_standard(path: &[String]) -> bool {
 
 impl<'a> Writer<'a> {
     /// The type as C has it where its value is, or, unless `by_value`, where only its address is.
-    fn settle(&mut self, module: usize, ty: &Type, by_value: bool, depth: usize) -> Result<Settled, No> {
+    fn settle(&mut self, module: usize, ty: &Type, by_value: bool, depth: usize) -> Result<Settled, String> {
         if depth > MAX_DEPTH {
             return unsaid("a type with too many layers");
         }
@@ -163,8 +147,7 @@ impl<'a> Writer<'a> {
         match ty {
             Type::Unit | Type::Never => plain(CType::Nothing),
             Type::Other(reason) => unsaid(reason),
-            Type::Slice(_) => Err(No::Wide("a slice that isn't behind a parameter's or a field's reference".to_string())),
-            Type::Dyn => Err(No::Wide("a `dyn` type".to_string())),
+            Type::Slice(_) | Type::Dyn => Err(self.wide(module, ty, depth).unwrap_or_default()),
             Type::Pointer(mutable, to) => plain(self.pointer(module, *mutable, to, depth)?),
             Type::Reference(mutable, to) => Ok(Settled { ty: self.pointer(module, *mutable, to, depth)?, never_null: true }),
             Type::Array(element, length) => {
@@ -194,16 +177,18 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn pointer(&mut self, module: usize, mutable: bool, to: &Type, depth: usize) -> Result<CType, No> {
+    fn pointer(&mut self, module: usize, mutable: bool, to: &Type, depth: usize) -> Result<CType, String> {
+        if let Some(reason) = self.wide(module, to, 0) {
+            return unsaid(&format!("a pointer to {reason}"));
+        }
         let to = match self.settle(module, to, false, depth + 1) {
-            Ok(Settled { ty: CType::Nothing, .. }) | Err(No::Unsaid(_)) => CType::Base("void".to_string()),
+            Ok(Settled { ty: CType::Nothing, .. }) | Err(_) => CType::Base("void".to_string()),
             Ok(settled) => settled.ty,
-            Err(No::Wide(reason)) => return unsaid(&format!("a pointer to {reason}")),
         };
         Ok(CType::Pointer(mutable, Box::new(to)))
     }
 
-    fn outside(&mut self, module: usize, path: &[String], arguments: &[Type], depth: usize) -> Result<Settled, No> {
+    fn outside(&mut self, module: usize, path: &[String], arguments: &[Type], depth: usize) -> Result<Settled, String> {
         let name = path.last().map(|name| name.as_str()).unwrap_or_default();
         let plain = |name: &str| Ok(Settled { ty: CType::Base(name.to_string()), never_null: false });
         if path.len() == 1 && let Some(found) = number(name) {
@@ -217,7 +202,6 @@ impl<'a> Writer<'a> {
             return unsaid(&format!("`{}`, which is another crate's", path.join("::")));
         }
         match (name, arguments) {
-            ("str" | "CStr" | "OsStr" | "Path", []) => Err(No::Wide(format!("`{name}`"))),
             ("PhantomData", _) => Ok(Settled { ty: CType::Nothing, never_null: false }),
             ("NonNull", [to]) => Ok(Settled { ty: self.pointer(module, true, to, depth)?, never_null: true }),
             ("Option", [inner]) => {
@@ -234,7 +218,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn item(&mut self, index: usize, by_value: bool, depth: usize) -> Result<Settled, No> {
+    fn item(&mut self, index: usize, by_value: bool, depth: usize) -> Result<Settled, String> {
         let all = self.all;
         let (item, module) = &all.items[index];
         let name = &item.name;
@@ -246,23 +230,16 @@ impl<'a> Writer<'a> {
         }
         match &item.kind {
             Kind::Alias(ty) => return self.settle(*module, ty, by_value, depth + 1),
-            Kind::Struct(fields) => {
-                // A struct is as wide as its last field.
-                if let Some(last) = fields.last() && let Err(No::Wide(reason)) = self.settle(*module, &last.ty, false, depth + 1) {
-                    return Err(No::Wide(format!("`{name}`, which ends with {reason}")));
+            Kind::Struct(fields) if item.repr == ["transparent"] => {
+                if self.open.contains(&index) {
+                    return unsaid(&format!("`{name}`, which holds itself"));
                 }
-                if item.repr == ["transparent"] {
-                    let mut held = Settled { ty: CType::Nothing, never_null: false };
-                    for field in fields {
-                        let settled = self.settle(*module, &field.ty, by_value, depth + 1)?;
-                        if settled.ty != CType::Nothing {
-                            held = settled;
-                        }
-                    }
-                    return Ok(held);
-                }
+                self.open.push(index);
+                let held = self.held(*module, fields, by_value, depth);
+                self.open.pop();
+                return held;
             }
-            Kind::Enum(_) | Kind::Union | Kind::Const(..) => {}
+            Kind::Struct(_) | Kind::Enum(_) | Kind::Union | Kind::Const(..) => {}
         }
         if by_value && let Body::Opaque(reason) = self.body(index) {
             return unsaid(&match reason {
@@ -271,6 +248,50 @@ impl<'a> Writer<'a> {
             });
         }
         Ok(Settled { ty: CType::Item(index), never_null: false })
+    }
+
+    /// The only field of a transparent struct that takes a place.
+    fn held(&mut self, module: usize, fields: &[Field], by_value: bool, depth: usize) -> Result<Settled, String> {
+        let mut held = Settled { ty: CType::Nothing, never_null: false };
+        for field in fields {
+            let settled = self.settle(module, &field.ty, by_value, depth + 1)?;
+            if settled.ty != CType::Nothing {
+                held = settled;
+            }
+        }
+        Ok(held)
+    }
+
+    /// Why a pointer to the type has two words, if it has: it isn't known how long the type is.
+    fn wide(&self, module: usize, ty: &Type, depth: usize) -> Option<String> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let (path, arguments) = match ty {
+            Type::Slice(_) => return Some("a slice that isn't behind a parameter's or a field's reference".to_string()),
+            Type::Dyn => return Some("a `dyn` type".to_string()),
+            Type::Path(path, arguments) => (path, arguments),
+            _ => return None,
+        };
+        match self.all.find(module, path, false) {
+            Found::Item(index) => {
+                let (item, home) = &self.all.items[index];
+                match &item.kind {
+                    Kind::Alias(ty) => self.wide(*home, ty, depth + 1),
+                    Kind::Struct(fields) => {
+                        let reason = self.wide(*home, &fields.last()?.ty, depth + 1);
+                        reason.map(|reason| format!("`{}`, which ends with {reason}", item.name))
+                    }
+                    _ => None,
+                }
+            }
+            Found::Outside(path) if is_standard(&path) => match (path.last()?.as_str(), &arguments[..]) {
+                (name @ ("str" | "CStr" | "OsStr" | "Path"), []) => Some(format!("`{name}`")),
+                ("MaybeUninit" | "ManuallyDrop" | "UnsafeCell" | "Cell", [inner]) => self.wide(module, inner, depth + 1),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// What C can know of a struct or an enum.
@@ -288,7 +309,7 @@ impl<'a> Writer<'a> {
             Kind::Struct(fields) if item.repr == ["C"] => match self.fields(*module, fields) {
                 Ok(fields) if fields.is_empty() => Body::Opaque(Some("no field".to_string())),
                 Ok(fields) => Body::Fields(fields),
-                Err(no) => Body::Opaque(Some(no.reason())),
+                Err(no) => Body::Opaque(Some(no)),
             },
             Kind::Struct(_) if item.repr.iter().any(|word| word == "C") => {
                 Body::Opaque(Some(format!("its fields as `repr({})` says", item.repr.join(", "))))
@@ -302,7 +323,7 @@ impl<'a> Writer<'a> {
         body
     }
 
-    fn fields(&mut self, module: usize, fields: &[crate::parse::Field]) -> Result<Vec<Place>, No> {
+    fn fields(&mut self, module: usize, fields: &[Field]) -> Result<Vec<Place>, String> {
         let mut found: Vec<Place> = Vec::new();
         for (index, field) in fields.iter().enumerate() {
             if let Some(condition) = &field.condition {
@@ -315,7 +336,7 @@ impl<'a> Writer<'a> {
     }
 
     /// A parameter or a field, which is two if it is a slice. Says whether it is never null.
-    fn places(&mut self, module: usize, name: &str, ty: &Type, docs: Vec<String>, found: &mut Vec<Place>, depth: usize) -> Result<bool, No> {
+    fn places(&mut self, module: usize, name: &str, ty: &Type, docs: Vec<String>, found: &mut Vec<Place>, depth: usize) -> Result<bool, String> {
         let mut free = in_c(name);
         while found.iter().any(|place| place.name == free) {
             free.push('_');
@@ -367,12 +388,13 @@ impl<'a> Writer<'a> {
         if names.is_empty() {
             return Err("no variant".to_string());
         }
-        let base = if repr == "C" { None } else { number(repr).map(|base| base.to_string()) };
+        // C isn't a number: such an enum is one of C's own.
+        let base = number(repr).map(|base| base.to_string());
         Ok(Body::Names(base, names))
     }
 
     /// The parameters in C's words, and the names of those that are never null.
-    fn parameters(&mut self, module: usize, parameters: &[(Option<String>, Type)], depth: usize) -> Result<(Vec<Place>, Vec<String>), No> {
+    fn parameters(&mut self, module: usize, parameters: &[(Option<String>, Type)], depth: usize) -> Result<(Vec<Place>, Vec<String>), String> {
         let mut found: Vec<Place> = Vec::new();
         let mut never_null = Vec::new();
         for (index, (name, ty)) in parameters.iter().enumerate() {
@@ -398,8 +420,8 @@ impl<'a> Writer<'a> {
             return Err("C can't have a function of that name".to_string());
         }
         let (parameters, mut never_null) =
-            self.parameters(module, &export.parameters, 0).map_err(|no| format!("a parameter has {}", no.reason()))?;
-        let result = self.settle(module, &export.result, true, 0).map_err(|no| format!("the result has {}", no.reason()))?;
+            self.parameters(module, &export.parameters, 0).map_err(|no| format!("a parameter has {}", no))?;
+        let result = self.settle(module, &export.result, true, 0).map_err(|no| format!("the result has {}", no))?;
         if matches!(result.ty, CType::Array(..)) {
             return Err("the result has an array by value".to_string());
         }
@@ -461,28 +483,20 @@ fn number_name(name: &str) -> bool {
 
 /// `ty` declared around `inside`, which is a name and what is written next to it.
 fn declared(ty: &CType, constant: bool, inside: &str, names: &BTreeMap<usize, String>) -> String {
-    let base = |name: &str| {
-        let gap = if inside.is_empty() || inside.starts_with('[') { "" } else { " " };
-        format!("{}{name}{gap}{inside}", if constant { "const " } else { "" })
-    };
+    let base = |name: &str| format!("{}{name} {inside}", if constant { "const " } else { "" });
+    let pointer = if constant { format!("*const {inside}") } else { format!("*{inside}") };
     match ty {
         CType::Base(name) => base(name),
         CType::Nothing => base("void"),
         CType::Item(index) => base(names.get(index).map(|name| name.as_str()).unwrap_or("void")),
         CType::Pointer(mutable, to) => {
-            let gap = if inside.is_empty() { "" } else { " " };
-            let mut found = if constant { format!("*const{gap}{inside}") } else { format!("*{inside}") };
-            if matches!(**to, CType::Array(..)) {
-                found = format!("({found})");
-            }
+            let found = if matches!(**to, CType::Array(..)) { format!("({pointer})") } else { pointer };
             declared(to, !mutable, &found, names)
         }
         CType::Array(element, length) => declared(element, constant, &format!("{inside}[{length}]"), names),
         CType::Function(parameters, result) => {
             let words: Vec<String> = parameters.iter().map(|(name, ty)| declared(ty, false, name, names)).collect();
             let words = if words.is_empty() { "void".to_string() } else { words.join(", ") };
-            let gap = if inside.is_empty() { "" } else { " " };
-            let pointer = if constant { format!("*const{gap}{inside}") } else { format!("*{inside}") };
             declared(result, false, &format!("({pointer})({words})"), names)
         }
     }
@@ -694,8 +708,12 @@ pub fn header(all: &Crate, title: &str) -> Written {
     }
 
     let mut macros = String::new();
-    let mut used = words(&format!("{opaque}{enums}{structs}{calls}"));
-    used.append(&mut taken);
+    let mut guard: String = title.to_ascii_uppercase().chars().map(|letter| if letter.is_ascii_alphanumeric() { letter } else { '_' }).collect();
+    if guard.starts_with(|first: char| first.is_ascii_digit()) {
+        guard.insert(0, '_');
+    }
+    guard.push_str("_H");
+    let mut used = words(&format!("{guard} {opaque}{enums}{structs}{calls}"));
     for (item, module) in &all.items {
         let Kind::Const(ty, value) = &item.kind else { continue };
         if !item.public || item.condition.is_some() || !is_c_name(&item.name) || in_c(&item.name) != item.name || number_name(&item.name) {
@@ -707,7 +725,6 @@ pub fn header(all: &Crate, title: &str) -> Written {
         }
     }
 
-    let guard: String = title.to_ascii_uppercase().chars().map(|letter| if letter.is_ascii_alphanumeric() { letter } else { '_' }).collect();
     let mut out = format!("/* Written by cbindgen from the crate `{title}`. Don't change it by hand. */\n");
     if !left_out.is_empty() {
         out.push_str("\n/*\n * Left out:\n");
@@ -717,7 +734,7 @@ pub fn header(all: &Crate, title: &str) -> Written {
         }
         out.push_str(" */\n");
     }
-    out.push_str(&format!("\n#ifndef {guard}_H\n#define {guard}_H\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n"));
+    out.push_str(&format!("\n#ifndef {guard}\n#define {guard}\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n"));
     for part in [macros, opaque] {
         if !part.is_empty() {
             out.push_str(&part);
@@ -726,6 +743,6 @@ pub fn header(all: &Crate, title: &str) -> Written {
     }
     out.push_str(&enums);
     out.push_str(&structs);
-    out.push_str(&format!("#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n{calls}#ifdef __cplusplus\n}}\n#endif\n\n#endif /* {guard}_H */\n"));
+    out.push_str(&format!("#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n{calls}#ifdef __cplusplus\n}}\n#endif\n\n#endif /* {guard} */\n"));
     Written { header: out, left_out, functions: functions.len() }
 }

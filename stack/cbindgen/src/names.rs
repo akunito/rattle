@@ -56,6 +56,8 @@ struct Waiting {
     /// The file, and the folder of the modules that it names.
     file: PathBuf,
     folder: PathBuf,
+    /// Where a `#[path]` starts.
+    start: PathBuf,
     condition: Option<String>,
 }
 
@@ -80,7 +82,7 @@ pub fn read_crate(root: &Path, read: &dyn Fn(&Path) -> Result<Option<String>, St
     let parsed = |file: &Path, text: &str| parse::read(text).map_err(|error| format!("{}: {error}", file.display()));
     let text = read(root)?.ok_or_else(|| format!("{}: no such file", root.display()))?;
     let folder = root.parent().unwrap_or(Path::new("")).to_path_buf();
-    let mut waiting = vec![Waiting { path: Vec::new(), parent: 0, text: parsed(root, &text)?, file: root.to_path_buf(), folder, condition: None }];
+    let mut waiting = vec![Waiting { path: Vec::new(), parent: 0, text: parsed(root, &text)?, file: root.to_path_buf(), start: folder.clone(), folder, condition: None }];
     while let Some(next) = waiting.pop() {
         if all.modules.len() >= MAX_MODULES {
             return Err(format!("more than {MAX_MODULES} modules"));
@@ -109,24 +111,26 @@ pub fn read_crate(root: &Path, read: &dyn Fn(&Path) -> Result<Option<String>, St
             let mut path = next.path.clone();
             path.push(child.name.clone());
             let condition = child.condition.or(next.condition.clone());
-            let (text, file, folder) = match (child.inside, child.path) {
-                (Some(inside), None) => (inside, next.file.clone(), next.folder.join(&child.name)),
+            let folder_of = |file: &Path| file.parent().unwrap_or(Path::new("")).to_path_buf();
+            let inside = next.folder.join(&child.name);
+            let (text, file, folder, start) = match (child.inside, child.path) {
+                (Some(text), None) => (text, next.file.clone(), inside.clone(), inside),
                 (Some(_), Some(_)) => return Err(format!("{}: `#[path]` on `mod {} {{ .. }}` isn't read", next.file.display(), child.name)),
                 (None, Some(place)) => {
-                    let file = next.file.parent().unwrap_or(Path::new("")).join(place);
+                    let file = next.start.join(place);
                     match read(&file)? {
-                        Some(text) => (parsed(&file, &text)?, file.clone(), file.parent().unwrap_or(Path::new("")).to_path_buf()),
+                        Some(text) => (parsed(&file, &text)?, file.clone(), folder_of(&file), folder_of(&file)),
                         None if condition.is_some() => continue,
                         None => return Err(format!("module {}: no {}", child.name, file.display())),
                     }
                 }
                 (None, None) => match module_file(&next.folder, &child.name, read)? {
-                    Some((file, text)) => (parsed(&file, &text)?, file, next.folder.join(&child.name)),
+                    Some((file, text)) => (parsed(&file, &text)?, file.clone(), inside, folder_of(&file)),
                     None if condition.is_some() => continue,
                     None => return Err(format!("module {}: it has no file in {}", child.name, next.folder.display())),
                 },
             };
-            waiting.push(Waiting { path, parent: here, text, file, folder, condition });
+            waiting.push(Waiting { path, parent: here, text, file, folder, start, condition });
         }
     }
     Ok(all)

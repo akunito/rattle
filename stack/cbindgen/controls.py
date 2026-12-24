@@ -4,8 +4,6 @@
 
 # (file in this folder, exact text, replacement, the test that must fail or a tuple of them)
 CONTROLS = [
-    # google-storage: who gets the token, what a name can reach, and what arrives.
-    # google-storage: what an account signs, for whom, and what is said when it is refused.
     ("src/parse.rs",
      "                let mut inside = self.until(';');\n                self.eat_sign(';');\n                inside.until('=');\n                inside.eat_sign('=');\n                Some(Kind::Alias(inside.ty()))", "                self.until('=');\n                self.eat_sign('=');\n                Some(Kind::Alias(self.ty()))",
      "text_that_only_looks_like_code_is_no_code"),
@@ -40,7 +38,7 @@ CONTROLS = [
      "                if !inner.never_null {", "                if false && !inner.never_null {",
      "what_has_no_form_in_c_is_left_out_with_its_reason"),
     ("src/write.rs",
-     "            Err(No::Wide(reason)) => return unsaid(&format!(\"a pointer to {reason}\")),", "            Err(No::Wide(_)) => CType::Base(\"void\".to_string()),",
+     "            return unsaid(&format!(\"a pointer to {reason}\"));", "            return Ok(CType::Pointer(reason.is_empty(), Box::new(CType::Base(\"void\".to_string()))));",
      "what_has_no_form_in_c_is_left_out_with_its_reason"),
     ("src/write.rs",
      "            Kind::Struct(_) if item.repr.iter().any(|word| word == \"C\") => {", "            Kind::Struct(_) if item.repr.iter().all(|word| word == \"C\") => {",
