@@ -168,7 +168,11 @@ git merge -q --ff-only origin/main
 git branch -D "land-$pr" >/dev/null
 echo "land-pr: #$pr merged"
 
-# The web page is served from Cloudflare Pages; publish it when the PR changed it.
-if git diff --name-only "$main_before" HEAD | grep -qE '^(site/|\.github/scripts/(build_site\.sh|fork_table\.py))'; then
+# The web page is served from Cloudflare Pages; publish it when the PR changed
+# anything the page is built from. This is pages.yml's path list (test_land_pr.py
+# keeps the two in step): the GitHub workflow only builds, so a publish
+# happens here or not at all.
+page_paths='^(site/|\.github/workflows/pages\.yml$|\.github/wrangler/|\.github/scripts/(build_site\.sh|fork_table\.py|support_matrix\.py|table_svg\.py)$|FUNCTIONALITY-CHECKLIST\.yaml$|tools/site-stats/numbers\.json$)'
+if git diff --name-only "$main_before" HEAD | grep -qE "$page_paths"; then
   tools/maintainer/deploy-site.sh || echo "land-pr: #$pr landed but the site did not publish; run tools/maintainer/deploy-site.sh" >&2
 fi
