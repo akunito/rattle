@@ -188,8 +188,7 @@ fn work(shared: &Shared) {
             Err(error) => {
                 waiting.errors.push(error);
                 if runs < waiting.job.tries {
-                    let doublings = (runs - 1).min(30);
-                    waiting.ready = Instant::now() + waiting.job.backoff.saturating_mul(1 << doublings).min(LONGEST_WAIT);
+                    waiting.ready = Instant::now() + wait_after(runs, waiting.job.backoff);
                     state.waiting.push(waiting);
                 } else {
                     state.failed.push(Failed { name: waiting.job.name, errors: waiting.errors });
@@ -199,6 +198,12 @@ fn work(shared: &Shared) {
         drop(state);
         shared.changed.notify_all();
     }
+}
+
+/// The wait after `runs` failed runs: `backoff`, doubled for each run but
+/// the first, and never over `LONGEST_WAIT`.
+pub(crate) fn wait_after(runs: u32, backoff: Duration) -> Duration {
+    backoff.saturating_mul(1 << (runs - 1).min(30)).min(LONGEST_WAIT)
 }
 
 fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {

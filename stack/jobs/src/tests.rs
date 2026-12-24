@@ -1,3 +1,4 @@
+use crate::queue::wait_after;
 use crate::{system_clock, Cron, CronError, Job, Queue, Scheduler};
 use datetime::calendar::Date;
 use datetime::zone::{Offset, Zone};
@@ -267,4 +268,171 @@ fn a_scheduler_hands_each_due_task_to_the_queue_once() {
     running.stop();
     assert_eq!(count.load(Ordering::SeqCst), 1);
     assert!(system_clock() > at(2026, 1, 1, 0, 0, 0));
+}
+
+#[test]
+fn each_name_stands_for_its_five_fields() {
+    for (name, fields) in [
+        ("@yearly", "0 0 1 1 *"),
+        ("@annually", "0 0 1 1 *"),
+        ("@monthly", "0 0 1 * *"),
+        ("@weekly", "0 0 * * 0"),
+        ("@daily", "0 0 * * *"),
+        ("@midnight", "0 0 * * *"),
+        ("@hourly", "0 * * * *"),
+    ] {
+        assert_eq!(Cron::parse(name), Cron::parse(fields), "{name}");
+        assert_eq!(Cron::parse(&format!(" {name}\n")), Cron::parse(fields), "{name} between blanks");
+    }
+}
+
+#[test]
+fn names_are_read_in_any_case_and_only_as_values() {
+    assert_eq!(Cron::parse("0 0 * FEB Mon"), Cron::parse("0 0 * 2 1"));
+    assert_eq!(Cron::parse("* * * * */mon"), Err(CronError::Field("weekday")));
+    // A weekday starting with "*" is not "given": both must match. The 2nd
+    // of June 2024 is a Sunday (0), the 13th a Thursday (4).
+    let both = Cron::parse("0 12 13 * */2").unwrap();
+    assert_eq!(both.next_after(at(2024, 6, 1, 0, 0, 0), &utc()), Some(at(2024, 6, 13, 12, 0, 0)));
+}
+
+#[test]
+fn a_refused_cron_time_says_why() {
+    assert_eq!(CronError::Fields(4).to_string(), "a cron time has 5 fields, not 4");
+    assert_eq!(CronError::Field("hour").to_string(), "the hour field is not valid");
+    assert_eq!(CronError::Never.to_string(), "no date matches this cron time");
+}
+
+/// Waits until `ready` says yes, for at most ten seconds.
+fn soon(ready: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    ready()
+}
+
+#[test]
+fn a_wait_doubles_up_to_a_day() {
+    let second = Duration::from_secs(1);
+    assert_eq!([1, 2, 3, 4].map(|runs| wait_after(runs, second).as_secs()), [1, 2, 4, 8]);
+    assert_eq!(wait_after(100, Duration::from_nanos(1)), Duration::from_nanos(1 << 30));
+    assert_eq!(wait_after(17, second), Duration::from_secs(65_536));
+    assert_eq!(wait_after(18, second), Duration::from_secs(86_400));
+    assert_eq!(wait_after(3, Duration::MAX), Duration::from_secs(86_400));
+}
+
+#[test]
+fn a_job_is_tried_once_and_waits_a_second_if_more_tries_are_set() {
+    let queue = Queue::new(1);
+    let word = String::from("words");
+    queue.push(Job::new("once", move |_| panic!("some {word}"))).map_err(|_| ()).unwrap();
+    queue.wait_idle();
+    assert_eq!(queue.take_failed()[0].errors, ["panicked: some words"]);
+
+    let start = Instant::now();
+    queue.push(Job::new("twice", |_| Err("no".into())).tries(2)).map_err(|_| ()).unwrap();
+    queue.wait_idle();
+    assert!(start.elapsed() >= Duration::from_secs(1));
+    assert_eq!(queue.take_failed()[0].errors, ["no", "no"]);
+}
+
+#[test]
+fn a_queue_has_a_worker_and_takes_ready_jobs_in_order() {
+    // Asked for none, it has one.
+    let queue = Queue::new(0);
+    let (order, gate) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicU32::new(0)));
+    let push = |name: &'static str, gate: Option<Arc<AtomicU32>>| {
+        let order = Arc::clone(&order);
+        let job = Job::new(name, move |_| {
+            order.lock().unwrap().push(name);
+            match &gate {
+                Some(gate) if !soon(|| gate.load(Ordering::SeqCst) == 1) => Err("never let go".into()),
+                _ => Ok(()),
+            }
+        });
+        queue.push(job).map_err(|_| ()).unwrap();
+    };
+    push("held", Some(Arc::clone(&gate)));
+    assert!(soon(|| !order.lock().unwrap().is_empty()));
+    for name in ["a", "b", "c"] {
+        push(name, None);
+    }
+    gate.store(1, Ordering::SeqCst);
+    assert!(soon(|| queue.done() == 4));
+    assert_eq!(*order.lock().unwrap(), ["held", "a", "b", "c"]);
+
+    // A job waiting for its next try does not hold up a later one.
+    let tried = Arc::new(AtomicU32::new(0));
+    let seen = Arc::clone(&tried);
+    let again = Job::new("again", move |_| {
+        seen.store(1, Ordering::SeqCst);
+        Err("no".into())
+    });
+    queue.push(again.tries(2).backoff(Duration::from_secs(3600))).map_err(|_| ()).unwrap();
+    assert!(soon(|| tried.load(Ordering::SeqCst) == 1));
+    push("later", None);
+    assert!(soon(|| queue.done() == 5));
+}
+
+#[test]
+fn waiting_shutting_down_and_dropping_let_the_running_job_finish() {
+    type End = fn(Queue);
+    let ends: [(&str, End); 3] = [
+        ("wait_idle", |queue| {
+            queue.wait_idle();
+            // Not dropped here: that would wait for the job too.
+            std::mem::forget(queue);
+        }),
+        ("shutdown", |queue| {
+            queue.shutdown();
+            std::mem::forget(queue);
+        }),
+        ("drop", drop),
+    ];
+    for (name, end) in ends {
+        let queue = Queue::new(1);
+        let step = Arc::new(AtomicU32::new(0));
+        let steps = Arc::clone(&step);
+        let job = Job::new("slow", move |_| {
+            steps.store(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(100));
+            steps.store(2, Ordering::SeqCst);
+            Ok(())
+        });
+        queue.push(job).map_err(|_| ()).unwrap();
+        assert!(soon(|| step.load(Ordering::SeqCst) > 0));
+        end(queue);
+        assert_eq!(step.load(Ordering::SeqCst), 2, "{name}");
+    }
+}
+
+/// Says when it is gone, and takes its time over it.
+struct Gone(Arc<AtomicU32>);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        std::thread::sleep(Duration::from_millis(100));
+        self.0.store(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_stopped_or_dropped_scheduler_has_ended_its_thread() {
+    for stopped in [true, false] {
+        let gone = Arc::new(AtomicU32::new(0));
+        let held = Gone(Arc::clone(&gone));
+        let mut scheduler = Scheduler::new(utc());
+        scheduler.add(Cron::parse("@yearly").unwrap(), 0, move || {
+            let _held = &held;
+            Job::new("never due", |_| Ok(()))
+        });
+        let mut running = scheduler.spawn(Arc::new(Queue::new(1)), || 0);
+        if stopped {
+            running.stop();
+        } else {
+            drop(running);
+        }
+        assert_eq!(gone.load(Ordering::SeqCst), 1, "stopped: {stopped}");
+    }
 }

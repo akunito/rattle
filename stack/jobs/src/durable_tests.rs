@@ -531,3 +531,77 @@ fn a_long_tail_of_zeros_is_cut_off() {
     std::fs::write(&path, [record, zeros, vec![1]].concat()).unwrap();
     assert!(matches!(Durable::open(&path), Err(Error::Corrupt)));
 }
+
+#[test]
+fn every_refusal_says_why() {
+    for (error, text) in [
+        (Error::Io(std::io::Error::other("no disk")), "I/O error: no disk"),
+        (Error::Corrupt, "the queue file is corrupt"),
+        (Error::Locked, "another process holds the queue lock"),
+        (Error::TooBig, "kind or payload over the limit"),
+        (Error::Full, "too many jobs not done and not dead"),
+        (Error::NoJob, "no such job"),
+    ] {
+        assert_eq!(error.to_string(), text);
+        let source = std::error::Error::source(&error).map(|e| e.to_string());
+        assert_eq!(source.as_deref(), matches!(error, Error::Io(_)).then_some("no disk"), "{text}");
+    }
+}
+
+#[test]
+fn a_dead_job_leaves_its_place_and_a_taken_one_keeps_it() {
+    let dir = tempdir("places");
+    let path = dir.join("queue.log");
+    let mut records = [enqueue_record(1, 1, "dead", b""), mark_record(3, 1)].concat();
+    for id in 2..=MAX_PENDING as u64 {
+        records.extend(enqueue_record(id, 1, "j", b""));
+    }
+    std::fs::write(&path, records).unwrap();
+    let mut q = Durable::open(&path).unwrap();
+    assert!(q.enqueue("the last place", b"", 1).is_ok());
+    assert!(matches!(q.enqueue("j", b"", 1), Err(Error::Full)));
+    q.take().unwrap();
+    assert!(matches!(q.enqueue("j", b"", 1), Err(Error::Full)));
+}
+
+#[test]
+fn jobs_added_after_a_compaction_are_kept() {
+    let dir = tempdir("compact-then-add");
+    let path = dir.join("queue.log");
+    // Left by a compaction that was cut short, and longer than the new file.
+    std::fs::write(dir.join("queue.log.compact"), [0xFF; 4096]).unwrap();
+    let mut q = Durable::open(&path).unwrap();
+    q.enqueue("before", b"", 1).unwrap();
+    q.compact().unwrap();
+    q.enqueue("after", b"", 1).unwrap();
+    drop(q);
+    let mut q = Durable::open(&path).unwrap();
+    let kinds = [q.take().unwrap().kind, q.take().unwrap().kind];
+    assert_eq!(kinds, ["before", "after"]);
+}
+
+#[test]
+fn a_record_no_queue_writes_is_refused() {
+    let dir = tempdir("never-written");
+    let path = dir.join("queue.log");
+    let one = enqueue_record(1, 1, "a", b"");
+    // The length of a body over the largest one, and nothing after it: not
+    // a record cut short.
+    let len = (17 + MAX_KIND as u32 + MAX_PAYLOAD as u32 + 1).to_le_bytes();
+    let too_long = [len, len.map(|b| !b), [0; 4]].concat();
+    for (name, records) in [
+        ("an enqueue cut short", record(&[1; 16])),
+        ("no tries", enqueue_record(1, 0, "a", b"")),
+        ("a kind over the limit", enqueue_record(1, 1, &"k".repeat(MAX_KIND + 1), b"")),
+        ("a payload over the limit", enqueue_record(1, 1, "a", &vec![0; MAX_PAYLOAD + 1])),
+        ("a body over the limit", too_long),
+        ("an id again", [one.clone(), one.clone()].concat()),
+        ("a smaller id", [enqueue_record(2, 1, "b", b""), one.clone()].concat()),
+        ("the last id there is", enqueue_record(u64::MAX, 1, "a", b"")),
+        ("a next id already used", [one, mark_record(4, 1)].concat()),
+        ("no id left", mark_record(4, u64::MAX)),
+    ] {
+        std::fs::write(&path, &records).unwrap();
+        assert!(matches!(Durable::open(&path), Err(Error::Corrupt)), "{name}");
+    }
+}
