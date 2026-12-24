@@ -14,6 +14,16 @@ carry-less product in lanes: error: the program needs carry-less multiplication,
 rounds: error: the program needs the SHA-256 instructions, which the compiler can't make for ARM64 yet
 schedule: error: the program needs the SHA-256 instructions, which the compiler can't make for ARM64 yet
 
+vectors:
+a constant's lanes: it is built
+one lane of a constant: error: the program needs a vector operation that takes its lanes from a constant, which the compiler can't make for ARM64 yet
+a shuffled constant: error: the program needs a vector operation that takes its lanes from a constant, which the compiler can't make for ARM64 yet
+a constant to shuffle in: error: the program needs a vector operation that takes its lanes from a constant, which the compiler can't make for ARM64 yet
+a constant as a table: error: the program needs a vector operation that takes its lanes from a constant, which the compiler can't make for ARM64 yet
+a mask of 64 lanes: it is built
+a mask of 65 lanes: internal error: the ARM64 generator was given a type that means nothing, which no checked program has
+lanes of a number: internal error: the ARM64 generator was given a vector operation on something that is no vector, which no checked program has
+
 operations:
 negated bool: internal error: the ARM64 generator was given this operation on a single value, which no checked program has
 negated unit: internal error: the ARM64 generator was given this operation on a single value, which no checked program has

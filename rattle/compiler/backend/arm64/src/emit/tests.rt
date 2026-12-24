@@ -53,3 +53,22 @@ fn depths_of_storage() {
         assert!(constant_depth(depth, u64::MAX) == u64::MAX);
     }
 }
+
+fn lanes(size: u64) -> Lanes {
+    Lanes { ty: Concrete::scalar(Ty::Usize), count: 16 / size, size }
+}
+
+/// Each lane of a constant has its own number, and not that of the first.
+#[test]
+fn lanes_of_constants() {
+    let vector = 0x0F0E_0D0C_0B0A_0908_0706_0504_0302_0100u128;
+    for lane in 0..16u64 {
+        assert!(matches!(lanes(1).pick(vector, lane), Ok(it) if it == lane));
+    }
+    assert!(matches!(lanes(2).pick(vector, 7), Ok(0x0F0E)));
+    assert!(matches!(lanes(4).pick(vector, 2), Ok(0x0B0A_0908)));
+    assert!(matches!(lanes(8).pick(vector, 0), Ok(0x0706_0504_0302_0100)));
+    assert!(matches!(lanes(8).pick(vector, 1), Ok(0x0F0E_0D0C_0B0A_0908)));
+    assert!(matches!(lanes(8).pick(vector, 2), Ok(0)));
+    assert!(matches!(lanes(8).pick(vector, u64::MAX), Ok(0)));
+}

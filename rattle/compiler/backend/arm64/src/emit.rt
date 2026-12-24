@@ -107,6 +107,10 @@ fn mask_bit(lane: u64) -> Result<u32, Stop> {
     }
 }
 
+fn constant_vector() -> Stop {
+    Stop::Failed(Refusal::NotYet("a vector operation that takes its lanes from a constant"))
+}
+
 /// What a vector is made of.
 #[derive(Clone, Copy)]
 struct Lanes {
@@ -127,6 +131,14 @@ impl Lanes {
 
     fn top_bit(self) -> Result<u32, Stop> {
         Ok(bit_count(self.size)?.wrapping_sub(1))
+    }
+
+    /// One lane of a vector that is a constant.
+    fn pick(self, vector: u128, lane: u64) -> Result<u64, Stop> {
+        let bits = bit_count(self.size)?;
+        let first = u32::try_from(lane.saturating_mul(bits as u64)).unwrap_or(u32::MAX);
+        let (low, _) = halves(vector.checked_shr(first).unwrap_or(0));
+        Ok(low & u64::MAX.wrapping_shr(64u32.wrapping_sub(bits)))
     }
 }
 
@@ -1704,7 +1716,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
             }
             VectorOp::GetLane(vec_op, idx_op) => {
                 let Operand::Copy(vl) = *vec_op else {
-                    return Ok(());
+                    return Err(constant_vector());
                 };
                 let vh = self.home(vl);
                 self.load_word(*idx_op, X11);
@@ -1936,7 +1948,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                 let lanes = self.lanes(h.ty)?;
                 let fcount = self.lanes(fty)?.count;
                 let (Operand::Copy(fl), Operand::Copy(sl)) = (*first, *second) else {
-                    return Ok(());
+                    return Err(constant_vector());
                 };
                 let fh = self.home(fl);
                 let sh = self.home(sl);
@@ -1975,7 +1987,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                 let lanes = self.lanes(h.ty)?;
                 let tcount = self.lanes(tty)?.count;
                 let Operand::Copy(tl) = *table else {
-                    return Ok(());
+                    return Err(constant_vector());
                 };
                 let th = self.home(tl);
                 let room = self.make_room(h.size);
@@ -2152,7 +2164,8 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                 let at = neg_off(self.home(l).depth).wrapping_add(lanes.offset(lane)?);
                 self.b.load_at(lanes.width(), dst, FP, at);
             }
-            Operand::Constant(..) | Operand::WideConstant(..) => self.load_word(op, dst),
+            Operand::Constant(_, bits) => self.b.load_imm(dst, lanes.pick(bits as u128, lane)?),
+            Operand::WideConstant(_, bits) => self.b.load_imm(dst, lanes.pick(bits, lane)?),
         }
         Ok(())
     }

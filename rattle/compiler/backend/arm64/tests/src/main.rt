@@ -41,6 +41,7 @@ fn main() {
     show("a type that is too large", &huge, &[Ty::Usize], &Statement::Assign(0, Rvalue::SizeOf(TERM)));
 
     not_yet();
+    vectors();
     operations();
     places();
     types();
@@ -65,6 +66,28 @@ fn not_yet() {
     }
     lanes("rounds", VectorOp::Sha256Rounds(Copy(0), Copy(0)));
     lanes("schedule", VectorOp::Sha256Schedule(Copy(0)));
+}
+
+fn vectors() {
+    println!("\nvectors:");
+    let four = [Term::FixedSimd(U32, 4)];
+    let constant = Operand::WideConstant(TERM, 0x4_0000_0003_0000_0002_0000_0001);
+    let ours = Copy(0);
+    let shown = [
+        ("a constant's lanes", VectorOp::EachLane(Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), U32, ours, constant))),
+        ("one lane of a constant", VectorOp::GetLane(constant, Copy(1))),
+        ("a shuffled constant", VectorOp::ShuffleBy(constant, ours, ours)),
+        ("a constant to shuffle in", VectorOp::ShuffleBy(ours, constant, ours)),
+        ("a constant as a table", VectorOp::Swizzle(None, constant, ours)),
+    ];
+    for (name, op) in shown {
+        show(name, &four, &[TERM, Ty::Usize], &Statement::Vector(0, op));
+    }
+    for (name, count) in [("a mask of 64 lanes", 64), ("a mask of 65 lanes", 65)] {
+        let mask = Statement::Vector(0, VectorOp::ToBitmask(Copy(1)));
+        show(name, &[Term::FixedSimd(Ty::Bool, count)], &[U64, TERM], &mask);
+    }
+    show("lanes of a number", &[], &[U32], &Statement::Vector(0, VectorOp::LaneIndices));
 }
 
 fn operations() {
