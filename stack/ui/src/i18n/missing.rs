@@ -35,7 +35,7 @@ impl Catalog {
         let keys: BTreeSet<&str> = self.messages.values().flat_map(|of| of.keys()).map(String::as_str).collect();
         // The plural form that `key` is, as the message it is a form of.
         let counted = |key: &str| {
-            let (base, _) = key.rsplit_once('.').filter(|(_, form)| Plural::NAMES.contains(form))?;
+            let (base, _) = key.rsplit_once('.').filter(|(_, form)| Plural::ALL.iter().any(|plural| plural.name() == *form))?;
             keys.contains(other(base).as_str()).then(|| base.to_string())
         };
         let plurals: BTreeSet<String> = keys.iter().filter_map(|key| counted(key)).collect();
