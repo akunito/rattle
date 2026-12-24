@@ -2702,6 +2702,8 @@ fn generate(
             }
             li = li.wrapping_add(1);
         }
+        // Resuming at a tag with no label aborts, as after the coroutine has returned.
+        ctx.b.jump_item(rt_key(RT_PANIC));
     }
 
     ctx.emit_body(&func.body, cursor)?;

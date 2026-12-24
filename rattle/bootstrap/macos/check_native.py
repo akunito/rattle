@@ -24,6 +24,8 @@ PROGRAMS = {
     'casts/src/rust.rs': 55,
     # Panics.
     SHARED / 'dialect/panics/add.rt': PANIC,
+    # Polls a future that has finished.
+    SHARED / 'dialect/polls/src/main.rs': PANIC,
 }
 
 # An unproved build's `as` keeps the low bits, as in Rust, through these items of `core` (#943). The minimal
