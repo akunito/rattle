@@ -186,6 +186,10 @@ jobs:
             build "$name" "$source" baseline --baseline
             build "$name" "$source" o3 -O3 --whole-program --no-fallback
           done
+          # Only the processor's name differs from what it prints on Linux on x86-64.
+          build platform tests/dialect/platform/src/main.rs baseline --baseline
+          build platform tests/dialect/platform/src/main.rs o3 -O3 --whole-program --no-fallback
+          sed s/x86_64/aarch64/ tests/dialect/platform/expected.txt > "$out/platform.txt"
           ./bootstrap/macos/rattle-macos prove "$tests/proved_demo/proved_demo.rt" -o "$out/proved_demo" \
             --proof "Lib.antt=$tests/proved_demo/proofs.antt" --target aarch64-linux
           tar -C "$out" -cf ../build/linux.tar .
@@ -212,6 +216,7 @@ jobs:
             echo "== $level"
             RATTLE_ARM64_TEST=verified_ok timeout 120 "./suite-$level" alpha beta42
             timeout 60 "./fs_test-$level"
+            timeout 60 "./platform-$level" | diff platform.txt -
           done
           status=0
           ./proved_demo || status=$?

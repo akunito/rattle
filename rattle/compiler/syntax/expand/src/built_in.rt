@@ -81,6 +81,7 @@ impl<'a> BuiltIn<'a> {
             "pin" => self.pin(first),
             "env" => variable(first, conditions),
             "option_env" => self.optional_variable(first, conditions),
+            "of_target" => constant_of_target(first, conditions),
             "with_tests" => self.with_tests(first, conditions, false),
             "with_io_tests" => self.with_tests(first, conditions, true),
             "derive_debug" => debug::write(self, first),
@@ -284,6 +285,15 @@ fn variable(name: Value<'_>, conditions: Conditions<'_>) -> Result<TokenBuf, Err
     let value = conditions.configuration.variable(&name);
     let mut out = TokenBuf::new();
     push_string(value.ok_or(Error::NoVariable)?, &mut out)?;
+    Ok(out)
+}
+
+/// A string of `std::env::consts`, by its name there. Only the library asks, so an unknown name is its mistake.
+fn constant_of_target(name: Value<'_>, conditions: Conditions<'_>) -> Result<TokenBuf, Error> {
+    let name = name_in(name)?;
+    let value = conditions.configuration.platform.constant(&name);
+    let mut out = TokenBuf::new();
+    push_string(value.ok_or(Error::MalformedRules)?, &mut out)?;
     Ok(out)
 }
 

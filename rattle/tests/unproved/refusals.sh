@@ -105,6 +105,19 @@ target_pointer_width="64"
 target_vendor="pc"
 windows
 END
+# Each ARM64 target has the conditions of Linux on x86-64, but for these.
+"$rattle" --print cfg > linux.cfg
+differs() {
+    diff - <("$rattle" --print cfg --target "$1" | diff linux.cfg - | grep '^>')
+}
+differs aarch64-linux << 'END'
+> target_arch="aarch64"
+END
+differs arm64-macos << 'END'
+> target_arch="aarch64"
+> target_os="macos"
+> target_vendor="apple"
+END
 says cfg --target windows <<< "error: unknown target \`windows\`"
 says sysroot <<< "error: \`--print\` takes \`target-list\`, \`cfg\` or \`compiler-path\`, and not \`sysroot\`"
 says target-list --tests <<< "error: this \`--print\` doesn't take \`--tests\`"

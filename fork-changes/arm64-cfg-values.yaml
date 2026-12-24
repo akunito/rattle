@@ -1,0 +1,23 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Which files and which `cfg` conditions the ARM64 targets have (#998)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build.rt", "change": "edited", "why": "It reads the target from `Arguments::platform` (#998)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/crates.rt", "change": "edited", "why": "A crate holds its `Platform`, not whether that is Windows (#998)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/jobs.rt", "change": "edited", "why": "A session gets the `Platform` (#998)"}
+  - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "It reads the target from `Arguments::platform` (#998)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`TARGETS` gives each name its `Platform`, which takes the place of `Target` and `is_windows` (#998)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "A session gets the `Platform` (#998)"}
+  - {"path": "rattle/compiler/driver/src/lib.rt", "change": "edited", "why": "It gives out `Platform` (#998)"}
+  - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "For macOS, `NAME.macos.rt` takes the place of `NAME.rt` (#998)"}
+  - {"path": "rattle/compiler/driver/src/modules/again.rt", "change": "edited", "why": "It finds a file by the `Platform` (#998)"}
+  - {"path": "rattle/compiler/driver/src/outputs.rt", "change": "edited", "why": "`claimed_target` says which name of `#![targets(..)]` each `Platform` needs (#998)"}
+  - {"path": "rattle/compiler/driver/src/scope.rt", "change": "edited", "why": "It asks the `Platform` whether the crate is for Windows (#998)"}
+  - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "The tests of the twins of a file are in `twins` (#998)"}
+  - {"path": "rattle/compiler/syntax/expand/specs/Allows.antt", "change": "edited", "why": "`Platform` is copied with no effect (#998)"}
+  - {"path": "rattle/compiler/syntax/expand/src/built_in.rt", "change": "edited", "why": "`of_target`, a string of `std::env::consts` for the target (#998)"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "The values that differ by target are in `platform` (#998)"}
+  - {"path": "rattle/compiler/syntax/expand/src/lib.rt", "change": "edited", "why": "It gives out `Platform` (#998)"}
+  - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "`expand_for` expands for a given target (#998)"}
+  - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "`--print cfg` for the ARM64 targets (#998)"}

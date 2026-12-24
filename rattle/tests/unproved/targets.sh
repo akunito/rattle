@@ -2,13 +2,14 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Checks that `--target x86_64-windows` lets a file NAME.windows.rt stand in for NAME.rt, that the default target
-# reads what it always read, and that a step which makes or checks a proof refuses the target.
+# Checks that `--target x86_64-windows` lets a file NAME.windows.rt stand in for NAME.rt, and `arm64-macos` a file
+# NAME.macos.rt, that the other targets read what they always read, and that a step which makes or checks a proof
+# refuses the target.
 set -euo pipefail
 
 rattle=$(realpath -s "$RATTLE")
 core=$(realpath -s "$(dirname "$0")/../../library/core/src/lib.rt")
-mkdir -p "$1"/{plain,twin}
+mkdir -p "$1"/{plain,twin,mac}
 cd "$1"
 
 # step STEP CRATE ARGUMENT...
@@ -25,11 +26,12 @@ step interface core "$core"
 step codegen-interface core "$core"
 below=(--interface ../core.interface --codegen-interface ../core.codegen-interface)
 
-for folder in plain twin; do
+for folder in plain twin mac; do
     echo 'mod a; fn main() -> u8 { a::value() }' > $folder/app.rt
     echo 'pub fn value() -> u8 { 1 }' > $folder/a.rt
 done
 echo 'pub fn value() -> u8 { 2 }' > twin/a.windows.rt
+echo 'pub fn value() -> u8 { 3 }' > mac/a.macos.rt
 
 # mir FOLDER OUTPUT [OPTION...]. It runs in the folder, so that the files have the same names in each.
 mir() {
@@ -49,6 +51,16 @@ cmp twin.linux twin.explicit
 cmp plain.linux plain.windows
 # With one, it reads the twin.
 if cmp -s twin.linux twin.windows; then echo "the Windows target read the same files as Linux"; exit 1; fi
+
+# Each target reads its own twin, and no other one's.
+for target in x86_64-linux aarch64-linux x86_64-windows; do
+    mir mac mac.other --target $target
+    cmp plain.linux mac.other
+done
+mir twin twin.macos --target arm64-macos
+cmp plain.linux twin.macos
+mir mac mac.macos --target arm64-macos
+if cmp -s plain.linux mac.macos; then echo "the macOS target read the same files as Linux"; exit 1; fi
 
 # Only a `rattle` that runs on Windows builds for Windows (tests/windows/build), so this one refuses the target, names
 # the program that links for Windows, and leaves no file.

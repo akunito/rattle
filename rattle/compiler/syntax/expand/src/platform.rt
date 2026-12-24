@@ -1,0 +1,100 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a crate is built for. It decides which files are read, which conditions of `cfg` hold, and what
+//! `std::env::consts` says.
+
+#[derive(Clone, Copy)]
+pub enum Platform {
+    /// Linux on x86-64.
+    Linux,
+    /// Windows on x86-64.
+    Windows,
+    Arm64Linux,
+    Arm64Macos,
+}
+
+impl Platform {
+    pub fn is_windows(self) -> bool {
+        matches!(self, Platform::Windows)
+    }
+
+    /// The file `NAME.SUFFIX.rt` stands in for `NAME.rt`.
+    pub fn twin_suffix(self) -> Option<&'static str> {
+        match self {
+            Platform::Linux | Platform::Arm64Linux => None,
+            Platform::Windows => Some("windows"),
+            Platform::Arm64Macos => Some("macos"),
+        }
+    }
+
+    /// The one of `unix` and `windows` that holds.
+    pub(crate) fn family(self) -> &'static str {
+        if self.is_windows() { "windows" } else { "unix" }
+    }
+
+    /// Each name with a value that only the crates for this platform have.
+    pub(crate) fn values(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Platform::Linux => LINUX_VALUES,
+            Platform::Windows => WINDOWS_VALUES,
+            Platform::Arm64Linux => ARM64_LINUX_VALUES,
+            Platform::Arm64Macos => ARM64_MACOS_VALUES,
+        }
+    }
+
+    /// The string of this name in `std::env::consts`.
+    pub(crate) fn constant(self, name: &str) -> Option<&'static str> {
+        match name {
+            "ARCH" => self.value("target_arch"),
+            "FAMILY" => Some(self.family()),
+            "OS" => self.value("target_os"),
+            "DLL_PREFIX" => Some(if self.is_windows() { "" } else { "lib" }),
+            "DLL_EXTENSION" => Some(match self {
+                Platform::Linux | Platform::Arm64Linux => "so",
+                Platform::Windows => "dll",
+                Platform::Arm64Macos => "dylib",
+            }),
+            "EXE_EXTENSION" => Some(if self.is_windows() { "exe" } else { "" }),
+            _ => None,
+        }
+    }
+
+    fn value(self, name: &str) -> Option<&'static str> {
+        for &(known, value) in self.values() {
+            if known == name {
+                return Some(value);
+            }
+        }
+        None
+    }
+}
+
+const LINUX_VALUES: &[(&str, &str)] = &[
+    ("target_arch", "x86_64"),
+    ("target_family", "unix"),
+    ("target_os", "linux"),
+    ("target_vendor", "unknown"),
+];
+
+/// `target_env` is empty here too: a program calls Windows itself, and no C library.
+const WINDOWS_VALUES: &[(&str, &str)] = &[
+    ("target_arch", "x86_64"),
+    ("target_family", "windows"),
+    ("target_os", "windows"),
+    ("target_vendor", "pc"),
+];
+
+const ARM64_LINUX_VALUES: &[(&str, &str)] = &[
+    ("target_arch", "aarch64"),
+    ("target_family", "unix"),
+    ("target_os", "linux"),
+    ("target_vendor", "unknown"),
+];
+
+const ARM64_MACOS_VALUES: &[(&str, &str)] = &[
+    ("target_arch", "aarch64"),
+    ("target_family", "unix"),
+    ("target_os", "macos"),
+    ("target_vendor", "apple"),
+];

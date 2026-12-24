@@ -153,7 +153,7 @@ def module_problems(tree):
             folder, base = posixpath.split(s)
             roots.add(s)
             if end == ".rt":
-                roots.add(posixpath.join(folder, base.removesuffix(".windows")))
+                roots.add(posixpath.join(folder, base.removesuffix(".windows").removesuffix(".macos")))
                 if base in ("lib", "main", "mod"):
                     roots.add(folder)
             else:
@@ -162,7 +162,7 @@ def module_problems(tree):
                 # A crate's lemmas lie in lemmas/ or, when a spec reaches them, in specs/Lemmas/.
                 if "/specs/Lemmas" in s:
                     roots.add(s.replace("/specs/Lemmas", "/lemmas", 1))
-        ends = (".rt", ".rs", "/mod.rt", "/mod.rs", ".windows.rt") if end == ".rt" else (".antt", "/Lib.antt")
+        ends = (".rt", ".rs", "/mod.rt", "/mod.rs", ".windows.rt", ".macos.rt") if end == ".rt" else (".antt", "/Lib.antt")
         for name in sorted(set(found)):
             # "mod _" opens a nameless module in the file itself.
             if name != "_" and not any(tree.has(f"{root}/{name}{e}") for root in roots for e in ends):

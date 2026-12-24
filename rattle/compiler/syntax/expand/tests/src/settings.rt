@@ -3,8 +3,10 @@
 
 //! What a build says holds is what `cfg` finds to hold.
 
-use expansion::{Conditions, Configuration, Tests, erase_in_file};
+use expansion::{Conditions, Configuration, Error, Platform, Tests, erase_in_file};
 use syntax::Input;
+
+use crate::nesting::expand_for;
 
 fn holds(configuration: &Configuration, condition: &str) -> bool {
     let conditions = Conditions {
@@ -43,21 +45,54 @@ fn a_setting_that_is_off_is_left_out() {
 #[test]
 fn the_target_decides_which_system_holds() {
     let mut configuration = Configuration::without_features(Tests::Erased);
-    let linux = ["unix", "target_os=\"linux\"", "target_family=\"unix\"", "target_vendor=\"unknown\""];
+    let linux = ["unix", "target_os=\"linux\"", "target_family=\"unix\"", "target_arch=\"x86_64\""];
     let windows = ["windows", "target_os=\"windows\"", "target_family=\"windows\"", "target_vendor=\"pc\""];
-    for (is_windows, on, off) in [(false, linux, windows), (true, windows, linux)] {
-        configuration.is_windows = is_windows;
+    let arm64 = ["target_arch=\"aarch64\""];
+    let macos = ["unix", "target_os=\"macos\"", "target_family=\"unix\"", "target_vendor=\"apple\""];
+    let all: [(Platform, &[&str], &[&str]); 7] = [
+        (Platform::Linux, &linux, &windows),
+        (Platform::Linux, &linux, &arm64),
+        (Platform::Windows, &windows, &linux[..3]),
+        (Platform::Arm64Linux, &linux[..3], &windows),
+        (Platform::Arm64Linux, &arm64, &["target_arch=\"x86_64\"", "target_os=\"macos\""]),
+        (Platform::Arm64Macos, &macos, &["windows", "target_os=\"linux\"", "target_vendor=\"unknown\""]),
+        (Platform::Arm64Macos, &arm64, &["target_arch=\"x86_64\""]),
+    ];
+    for (platform, on, off) in all {
+        configuration.platform = platform;
         let settings = configuration.settings();
         for setting in &settings {
             assert!(holds(&configuration, setting.as_str()));
         }
-        for setting in on {
+        assert!(settings.contains(&String::from("target_pointer_width=\"64\"")));
+        for &setting in on {
             assert!(holds(&configuration, setting));
             assert!(settings.contains(&String::from(setting)));
         }
-        for setting in off {
+        for &setting in off {
             assert!(!holds(&configuration, setting));
             assert!(!settings.contains(&String::from(setting)));
         }
     }
+}
+
+/// `std::env::consts` asks for each by name, in a `.rt` file.
+#[test]
+fn the_library_asks_for_the_targets_strings() {
+    let rules = "{ (const $name:tt) => { const TEXT: &str = m!($name); }; ($name:literal) => { builtin # of_target } }";
+    let asked = |platform: Platform, name: &str| {
+        expand_for(platform, false, rules, &format!("const \"{name}\""))
+    };
+    let names = ["ARCH", "FAMILY", "OS", "DLL_PREFIX", "DLL_EXTENSION", "EXE_EXTENSION"];
+    for (platform, expected) in [
+        (Platform::Linux, ["x86_64", "unix", "linux", "lib", "so", ""]),
+        (Platform::Windows, ["x86_64", "windows", "windows", "", "dll", "exe"]),
+        (Platform::Arm64Linux, ["aarch64", "unix", "linux", "lib", "so", ""]),
+        (Platform::Arm64Macos, ["aarch64", "unix", "macos", "lib", "dylib", ""]),
+    ] {
+        for (name, value) in names.iter().zip(expected) {
+            assert_eq!(asked(platform, name), Ok(format!("const TEXT : & str = | \"{value}\" | ;")));
+        }
+    }
+    assert_eq!(asked(Platform::Linux, "EDITOR"), Err(Error::MalformedRules));
 }

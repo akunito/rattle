@@ -126,7 +126,7 @@ pub fn new_session(
     session.set_lossy_casts(true);
     session.set_edition(listed.edition);
     session.set_variables(listed.variables.clone());
-    session.set_windows(listed.is_windows);
+    session.set_platform(listed.platform);
     session
 }
 

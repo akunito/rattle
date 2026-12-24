@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use base::{ItemId, Name, Span};
-use expansion::{Conditions, Configuration, Error, Expander, Macro, Scope, Tests};
+use expansion::{Conditions, Configuration, Error, Expander, Macro, Platform, Scope, Tests};
 use limits::{DEFAULT_MACRO_DEPTH, EffortConfig, Limit};
 use syntax::{Input, Origin};
 
@@ -44,8 +44,18 @@ pub(crate) fn expand(rules: &str, arguments: &str) -> Result<String, Error> {
 }
 
 fn expand_in(is_rs: bool, rules: &str, arguments: &str) -> Result<String, Error> {
+    expand_for(Platform::Linux, is_rs, rules, arguments)
+}
+
+pub(crate) fn expand_for(
+    platform: Platform,
+    is_rs: bool,
+    rules: &str,
+    arguments: &str,
+) -> Result<String, Error> {
     let rules = Macro::new(ItemId::root("test"), Input::source(rules), false, 2024)?;
-    let configuration = Configuration::without_features(Tests::Erased);
+    let mut configuration = Configuration::without_features(Tests::Erased);
+    configuration.platform = platform;
     let text = format!("m! {{ {arguments} }}");
     let file = syntax::parse_file(&text);
     let calls = file.items().get(0).expect("it is there").calls();

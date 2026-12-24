@@ -172,7 +172,7 @@ fn joined(objects: &[Object]) -> Object {
 #[never_panics]
 #[unconfined]
 fn note_unproved(arguments: &Arguments<'_>) -> Result<(), String> {
-    if arguments.is_windows {
+    if arguments.platform.is_windows() {
         return disk::note("this build checks no proof, and nothing models Windows, so nothing about this program is proved");
     }
     disk::note("this build checks no proof, so no theorem covers it")

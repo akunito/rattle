@@ -44,6 +44,15 @@ class Refs(unittest.TestCase):
     def test_a_tree_with_every_name_passes(self):
         self.assertEqual(problems(), [])
 
+    def test_a_module_may_have_only_a_systems_own_file(self):
+        for system in ("windows", "macos"):
+            own = f"rattle/compiler/lexer/src/words.{system}.rt"
+            with self.subTest(system):
+                self.assertEqual(problems({"rattle/compiler/lexer/src/words.rt": None, own: ""}), [])
+                # The modules below it are in the same folder as those of `words.rt`.
+                files = {own: "mod roots;\n", "rattle/compiler/lexer/src/words/roots.rt": ""}
+                self.assertEqual(problems(files), [])
+
     def test_compiler_a_label_of_a_package_that_is_gone(self):
         self.one({"rattle/compiler/base/BUILD.bazel": None}, "lexer/BUILD.bazel:3", "//compiler/base")
 

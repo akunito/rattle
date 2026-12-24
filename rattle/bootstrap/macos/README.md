@@ -110,7 +110,7 @@ So a program that uses one of these parts of `std` isn't built for a Mac yet:
 
 `std::env::current_exe` is built, but fails when it runs: it reads `/proc/self/exe`, which a Mac doesn't have.
 
-For both ARM64 targets, the `cfg` conditions in `.rs` files are still those of `x86_64-linux`: `target_arch` is `"x86_64"` and `target_os` is `"linux"`. `rattle --print cfg --target arm64-macos` shows them.
+In `.rs` files the `cfg` conditions are those of the target: `rattle --print cfg --target arm64-macos` shows them. For `arm64-macos`, a file `NAME.macos.rt` stands in for `NAME.rt`. `std::env::consts` still has the strings of `x86_64-linux` for both ARM64 targets.
 
 ### Code that the generator can't make yet
 

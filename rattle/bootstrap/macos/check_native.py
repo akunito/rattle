@@ -194,6 +194,20 @@ def check_generator(compiler, folder, args):
             print(f'{source} {target} {args[0]} refused OK', flush=True)
 
 
+def check_platform(compiler, folder, args):
+    """What `cfg` says in a `.rs` file, and that a crate's `.macos.rt` file is the one that is read."""
+    source = SHARED / 'dialect/platform/src/main.rs'
+    built, binary = build(compiler, folder, source, '--target', 'arm64-macos', *args)
+    if built.returncode != 0:
+        raise SystemExit(f'{source} {args} is not built: {built.stderr}')
+    run = sp.run([binary], cwd=folder, capture_output=True, text=True, timeout=30)
+    expected = ('target_arch aarch64\ntarget_os macos\ntarget_family unix\ntarget_vendor apple\n'
+                'unix true, windows false\nthe file files.macos.rt\n')
+    if (run.returncode, run.stdout) != (0, expected):
+        raise SystemExit(f'{source} {args}: exit={run.returncode}, {run.stdout!r}, {run.stderr!r}')
+    print(f'{name_of(source)} {args[0]} OK', flush=True)
+
+
 def check_debug_info(compiler, folder):
     """The ARM64 backend writes no line tables, so `-g` has to fail and not be ignored."""
     source = folder / 'debug_info.rt'
@@ -224,6 +238,7 @@ def main():
             check_many_threads(compiler, Path(temp), args)
             check_system_calls(compiler, Path(temp), args)
             check_generator(compiler, Path(temp), args)
+            check_platform(compiler, Path(temp), args)
 
 
 if __name__ == '__main__':

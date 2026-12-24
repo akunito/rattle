@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+# bootstrap/macos/check_native.py runs it on a Mac, and .github/workflows/macos.yml on Linux on ARM64.
+program_test(
+    name = "platform",
+    output = "expected.txt",
+    deps = ["//library/std"],
+)
