@@ -1,20 +1,56 @@
-# Builds the compiler from source with no compiler given, once a week. No
-# other workflow does. Main had stopped building so twice (#1327, #1353), and
-# nobody saw it: whoever has a compiler lets it build the next one, which
-# skips stage 1. It does so twice, on machines and in folders of their own, and
-# the job `same` fails if the two compilers aren't the same bytes (#233).
+# Builds the compiler, in two ways.
+#
+# After a push to main that changes the compiler's sources, the last compiler in
+# the cache builds the next one (the job `last`), which skips the hours of stage
+# 1. So the workflows that need a compiler find main's own. While one is built,
+# only the newest push waits for its turn.
+#
+# Once a week it is built from source with no compiler given. No other workflow
+# does. Main had stopped building so twice (#1327, #1353), and nobody saw it:
+# whoever has a compiler lets it build the next one. It does so twice, on
+# machines and in folders of their own, and the job `same` fails if the two
+# compilers aren't the same bytes (#233), or if the cache has one of the same
+# sources that isn't. So a fault that one compiler hands on to the next shows.
+#
+# By hand it does either. On a branch, the compiler is only for that branch:
+# GitHub shows main none of a branch's caches.
 name: bootstrap
 
 on:
+  push:
+    branches: [main]
+    # The rule of compiler_key.py. Its test compares the two.
+    paths:
+      - "antt/**"
+      - "rattle/**"
+      - "x86-model/**"
+      - "!antt/bench/**"
+      - "!antt/docs/**"
+      - "!antt/editors/**"
+      - "!antt/fixtures/**"
+      - "!antt/mathlib/**"
+      - "!rattle/docs/**"
+      - "!rattle/examples/**"
+      - "!rattle/reference/**"
+      - "!rattle/tests/**"
+      - "!x86-model/x86-demo/**"
+      - "!x86-model/x86-examples/**"
+      - "!**/README.md"
   schedule:
     - cron: "23 1 * * 0"
   workflow_dispatch:
+    inputs:
+      from:
+        description: "Build it from source, which takes hours, or with the last compiler"
+        type: choice
+        options: [source, last]
+        default: source
 
 permissions:
   contents: read
 
 concurrency:
-  group: bootstrap-${{ github.ref }}
+  group: bootstrap-${{ github.ref }}-${{ github.event_name }}-${{ inputs.from }}
   cancel-in-progress: false
 
 env:
@@ -23,9 +59,20 @@ env:
   JOB_MEMORY: "2"
 
 jobs:
+  last:
+    name: with the last compiler
+    if: inputs.from == 'last' || (github.event_name == 'push' && github.repository == 'openrattleorg/rattle')
+    uses: ./.github/workflows/last-compiler.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      commit: ${{ github.sha }}
+      name: key
+
   first:
     name: stages 0 and 1${{ matrix.suffix }}
-    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    if: github.event_name != 'push' && inputs.from != 'last' && (github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle')
     runs-on: ubuntu-24.04
     strategy:
       # One that fails doesn't keep the other from saying whether main builds.
@@ -91,13 +138,9 @@ jobs:
         with:
           persist-credentials: false
           path: ${{ matrix.folder }}
-      # Named before anything is built: rattle/build would change the hash.
-      - name: Name the sources for the cache
+      - name: Name the compiler's sources
         id: sources
-        if: matrix.folder == '.'
-        env:
-          KEY: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
-        run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
+        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
       - name: Room on the disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - name: Install the pinned toolchain
@@ -127,7 +170,7 @@ jobs:
           retention-days: 90
       # The proof workflows take their compiler from the cache, and none of them
       # can build the first one (#640, #1214). Path and key are the ones they
-      # look for. A run on main fills it for every branch.
+      # look for. A run on main fills it for every branch. One that is there stays.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.folder == '.'
         with:
@@ -153,9 +196,21 @@ jobs:
           name: rattle-${{ github.sha }}-again
           path: two
       - run: python3 -B .github/scripts/same_bytes.py one/rattle two/rattle
+      - name: Name the compiler's sources
+        id: sources
+        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
+      - name: Restore the compiler that the cache has for these sources
+        id: compiler
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/rattle
+          key: ${{ steps.sources.outputs.key }}
+      # The last compiler may have built it, after a push. If none did, it is one of the two above.
+      - name: The one in the cache is the same bytes too
+        if: steps.compiler.outputs.cache-hit == 'true'
+        run: python3 -B .github/scripts/same_bytes.py one/rattle rattle/build/rattle
 
-  # The new compiler on the programs of rattle/tests (#1493): it is of exactly
-  # this commit, and no pull request's lane has one that is.
+  # The new compiler on the programs of rattle/tests (#1493).
   programs:
     needs: second
     uses: ./.github/workflows/rattle-programs.yml
