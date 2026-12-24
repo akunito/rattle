@@ -38,7 +38,35 @@ S = "scripts/ci_slots.py"
 TOOL = "stack/cargo-rattle/"  # a file named from here is outside .github/, and its tests are in tests/
 R = TOOL + "cargo-rattle"
 
+CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
+
 CONTROLS = [
+    # Of two equal ids in a list the second goes unseen, or only the lists at the top are read.
+    ("scripts/root_yaml.py", "            seen.add(one)", "            seen = {one}",
+     "test_root_yaml", "test_an_id_used_twice_with_another_between_is_refused"),
+    ("scripts/root_yaml.py", 'yield from lists(inner, f"{where}[{name}]")', "pass",
+     "test_root_yaml", "test_an_id_used_twice_deep_in_a_document_is_refused"),
+    # A field that is there but empty counts as filled in.
+    ("scripts/root_yaml.py", 'row.get(f) in (None, "", [])', "f not in row",
+     "test_root_yaml", "test_a_row_with_an_empty_field_is_refused"),
+    # A new top-level folder goes without an audit lane.
+    ("scripts/root_yaml.py", "sorted(folders - paths)", "sorted(folders - paths - folders)",
+     "test_root_yaml", "test_a_folder_in_no_lane_is_refused"),
+    # The second of two equal keys wins without a word.
+    (CHECKER, "        if key in out:\n", "        if key in out and out[key] is None:\n",
+     "test_root_yaml", "test_a_key_written_twice_is_refused"),
+    # An apostrophe in plain text opens a quote and swallows the comment, or the lines after it.
+    (CHECKER, 'if text[i] in "\\"\'" and (not before or (flow and before in "[{,:")):', 'if text[i] in "\\"\'":',
+     "test_root_yaml", "test_an_apostrophe_in_plain_text_opens_no_quote"),
+    # The second of two equal keys between braces wins without a word.
+    (CHECKER, "            if name in out:\n", "            if name in out and out[name] is None:\n",
+     "test_root_yaml", "test_a_key_written_twice_between_braces_is_refused"),
+    # Block text at the start of a list row swallows the keys after it, and an id used twice with them.
+    (CHECKER, "> indent + owner)", "> indent)",
+     "test_root_yaml", "test_block_text_in_a_list_row_ends_at_the_next_key"),
+    # A list that never closes counts as a filled-in field.
+    (CHECKER, 'if text[0] in "[{" and not _is_closed(text):', 'if text[0] in "[{" and not _is_closed(text) and text[-1] in "]}":',
+     "test_root_yaml", "test_brackets_that_do_not_match_are_refused"),
     # A changed row counts as an added one, so a landing keeps the old and the new text of it.
     ("scripts/keep_both.py", "if sides[BASE] is None or sides[BASE]:", "if sides[BASE] is None:",
      "test_keep_both", ("test_an_edit_of_the_same_row_is_left_as_a_conflict", "test_one_edit_among_additions_leaves_all_of_it",
@@ -692,6 +720,8 @@ def copy_ci(base):
     shutil.copy2(ROOT / "GC.yaml", base / "GC.yaml")  # ci_queue.py reads its limits there
     shutil.copy2(ROOT / "MAINTAINERS", base / "MAINTAINERS")  # pr_box.py asks who is a core maintainer
     shutil.copy2(ROOT / "MISTAKES.yaml", base / "MISTAKES.yaml")  # test_mistakes.py reads the real file
+    shutil.copytree(ROOT / "docs/templates", base / "docs/templates",
+                    ignore=shutil.ignore_patterns("__pycache__"))  # root_yaml.py reads with its reader
     shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
     (base / "stack").mkdir()
     for name in ("test.sh", "controls.py"):  # stack_scope.py reads both

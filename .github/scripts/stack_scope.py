@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Which stack/ crates a pull request's negative controls cover, on how many runners, and which browser tests run.
 
-stack/controls.py holds over 2600 controls, and every pull request touching
+stack/controls.py holds thousands of controls, and every pull request touching
 stack/ ran all of them however small the change (22 Dec 2026). A control plants a bug in one crate and
 needs that crate's tests to catch it, so a change can only break the controls
 of the crates it changes and of the crates built on them (test.sh's CRATES

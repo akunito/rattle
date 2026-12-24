@@ -23,7 +23,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from test_cargo_rattle import _cwd, cargo_rattle, run_cargo_rattle
+from test_cargo_rattle import _cwd, cargo_rattle, no_compiler_around, run_cargo_rattle
 
 MANIFEST = '{"name": "tiny", "version": "0.1.0", "crates": {"tiny": {"path": ".", "deps": ["std"]}}}'
 
@@ -518,9 +518,10 @@ class Running(unittest.TestCase):
     def test_without_a_compiler_it_is_refused_before_any_output_even_with_no_run(self):
         self.benches(fib="fn main() {}\n")
         for extra in ([], ["--no-run"]):
-            code, out, err = self.bench(*extra, compiler=False)
+            with no_compiler_around():
+                code, out, err = self.bench(*extra, compiler=False)
             self.assertEqual(code, 1)
-            self.assertIn("no compiler to build them", err)
+            self.assertIn("no Rattle compiler found to build 1 benchmark:", err)
             self.assertEqual(out, "")
         self.assertEqual(self.calls("build"), [])
 

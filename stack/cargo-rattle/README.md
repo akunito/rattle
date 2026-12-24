@@ -99,8 +99,9 @@ are there: without `--bin` or `--lib` it goes by `src/` (a lone `lib.rt` or `lib
 library, a lone `main.*` or neither file a program, both is refused). A package name is lowercase letters and digits, starting with a letter (`--name` gives one
 when the folder's name is not).
 
-**Which compiler.** In this order: `--compiler PATH` (the folder, or its `rattle`), `$RATTLE_COMPILER`
-(the same variable that `test --doc` and `bench` read), the `rattle` on `PATH` (with `std/` beside it,
+**Which compiler.** Every command that builds something without Bazel looks for it in one way (`build`, `run`,
+`check`, `test`, `coverage`, `bench` and `fuzz`). In this order: `--compiler PATH` (the folder, or its `rattle`), `$RATTLE_COMPILER`,
+a [toolchain](#toolchains) that you chose, the `rattle` on `PATH` (with `std/` beside it,
 also through a link), then an unpacked package called `rattle-x86_64-linux` or `rattle-x86_64-windows`
 beside this script, in `~/.rattle`, in `~/Downloads` or in `~`. A zip that was unpacked twice
 (`rattle-x86_64-windows\rattle-x86_64-windows`) is found too. `$RATTLE_STD` names another `std/`.
@@ -909,8 +910,7 @@ pass (`--no-run` and `--target` skip them). The package is the nearest folder at
 
 Each example is built as a program of its own that depends on the library (and on the
 library's other crates of the package), with `rattle build --unproved`, and run. The compiler
-is a folder with `rattle` and `std/`, as `stack/rattle.sh` takes it, named by `--compiler` or
-`$RATTLE_COMPILER`. Examples and no compiler is a refusal (exit 1), not a pass. **Nothing is
+is [the one that `build` takes](#start-a-program). Examples and no compiler is a refusal (exit 1), not a pass. **Nothing is
 proved here**: an example checks what the library does, and the proofs stay with `rattle_test`
 and Bazel.
 
@@ -957,8 +957,8 @@ As `cargo bench` does, `bench` builds the programs in the `benches/` folder of t
 you are in (`benches/NAME.rt`, or `benches/NAME/main.rt`; `.rs` too) and reports how long each
 takes. A benchmark is a whole program with a `fn main`, and it names the package's libraries by
 their crate names (`tiny::add`), as the doc tests do. It is built with the same command as a doc
-test, `rattle build --unproved`, against every library crate of the package; the compiler is a
-folder with `rattle` and `std/`, named by `--compiler` or `$RATTLE_COMPILER`. Benchmarks and no
+test, `rattle build --unproved`, against every library crate of the package; the compiler is
+[the one that `build` takes](#start-a-program). Benchmarks and no
 compiler is a refusal (exit 1), also with `--no-run`. The compiler has one build mode and no
 optimization switch, so there is no `--release` to choose. Nothing is proved here.
 
@@ -1183,8 +1183,8 @@ sha256 = "988fe8..."                    # optional
   `rattle-toolchain.toml`, then the default. `show` says which one it was, and `which` prints
   the path of its `rattle`. A pinned toolchain that is missing is an error, never the default.
 - **What uses it.** The commands that run a compiler: `build`, `run`, `check`, `test --doc`,
-  `bench`, `coverage` and `fuzz`. With nothing chosen, `build`, `run`, `check` and
-  `coverage` look on `PATH` and in the folders of a downloaded package, as before. A Bazel build does not use it: it uses the
+  `bench`, `coverage` and `fuzz`. With nothing chosen, they
+  look on `PATH` and in the folders of a downloaded package. A Bazel build does not use it: it uses the
   compiler that its module names.
 - **`install` with no name** installs what the file pins. It is the only command that downloads,
   so entering a folder with a pin fetches nothing. With a `sha256` in the file, a toolchain of
@@ -1213,8 +1213,7 @@ As `cargo fuzz` does ([the book](https://rust-fuzz.github.io/book/cargo-fuzz.htm
 `fn main` that reads one input from the file named by its first argument, and that panics, or
 otherwise crashes, when the input shows a bug. It names the package's libraries by their crate names,
 and it is built once, with the command of the doc tests (`rattle build --unproved`, against every
-library crate of the package; the compiler is a folder with `rattle` and `std/`, named by
-`--compiler` or `$RATTLE_COMPILER`). No compiler is a refusal (exit 1). `list` needs none.
+library crate of the package; the compiler is [the one that `build` takes](#start-a-program)). No compiler is a refusal (exit 1). `list` needs none.
 
 ```rust
 // fuzz/fuzz_targets/parse.rt
@@ -1310,6 +1309,9 @@ does that each week, with the compiler of that week's commit.
 `tests/test_bench.py` covers `bench`: finding the targets, the statistics (interval, outliers, change,
 the words of the verdict), the saved samples, and the running against a stand-in compiler; with
 `RATTLE_COMPILER` set it also builds and times a real program.
+
+`tests/test_one_compiler.py` covers that `build`, `check`, `test --doc`, `bench` and `fuzz` take one and the same
+compiler, wherever it is found, and the refusals when there is none.
 
 `tests/test_install.py` covers `install`, `install --list` and `uninstall`: the choice of the
 program, the refusals that come before a build, `--force`, the record and its refusals, the

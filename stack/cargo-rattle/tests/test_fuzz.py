@@ -22,7 +22,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from test_cargo_rattle import _cwd, cargo_rattle, run_cargo_rattle
+from test_cargo_rattle import _cwd, cargo_rattle, no_compiler_around, run_cargo_rattle
 
 MANIFEST = '{"name": "tiny", "version": "0.1.0", "crates": {"tiny": {"path": ".", "deps": ["std"]}}}'
 
@@ -541,9 +541,10 @@ with open("ran.txt", "a") as ran:
 
     def test_no_compiler_is_a_refusal_before_anything_is_written(self):
         self.targets(magic=PANICS_ON_FF)
-        code, _, err = self.fuzz("run", "magic", compiler=False)
+        with no_compiler_around():
+            code, _, err = self.fuzz("run", "magic", compiler=False)
         self.assertEqual(code, 1)
-        self.assertIn("needs a compiler", err)
+        self.assertIn("no Rattle compiler found to build the fuzz target `magic`:", err)
         self.assertFalse((self.package / "fuzz" / "corpus").exists())
 
     def test_an_unknown_target_a_build_error_and_bad_options(self):

@@ -73,7 +73,10 @@ fn compiler_path() -> Result<String, String> {
     let path = std::env::current_exe().map_err(|error| {
         format!("error: can't find the compiler's own path: {error}")
     })?;
-    Ok(format!("{}\n", path.display()))
+    let text = path.into_os_string().into_string();
+    let mut text = text.map_err(|_| String::from("error: the compiler's own path isn't UTF-8"))?;
+    text.push('\n');
+    Ok(text)
 }
 
 /// A line for each condition that holds in the crate's `.rs` files.

@@ -4039,22 +4039,6 @@ def collect_doc_tests(package):
     return tests
 
 
-def find_compiler(option):
-    """The folder with `rattle` and `std/`, from --compiler or the toolchain that is active in
-    this folder (see `active_toolchain`), or None."""
-    if option:
-        folder = Path(option)
-    else:
-        active = active_toolchain(Path.cwd().resolve())
-        if active is None:
-            return None
-        folder = active[1]
-    if not (folder / "rattle").is_file() or not (folder / "std" / "std.rti").is_file():
-        die("%s has no `rattle` and `std/std.rti`: --compiler names the folder of a compiler "
-            "package (see stack/rattle.sh)" % folder)
-    return folder.resolve()
-
-
 def _crate_closure(name, crates):
     """`name` and the crates of the package below it, the ones that it needs first."""
     order = []
@@ -4081,10 +4065,10 @@ def build_command(compiler, crates, test, example, output):
 def app_command(compiler, crates, direct, example, output):
     """The `rattle build` command line for a program, `example`, that uses the crates `direct`
     of the package (each one's own crates below it are built first)."""
-    libraries = [lib for lib in _DOC_LIBRARIES if (compiler / "std" / (lib + ".rti")).is_file()]
-    command = [str(compiler / "rattle"), "build", "--unproved", "--crate-name", "app",
+    libraries = compiler.libraries()
+    command = [str(compiler.exe), "build", "--unproved", "--crate-name", "app",
                "--output", str(output), "--library-crates", ",".join(libraries)]
-    command += ["%s=%s" % (lib, compiler / "std" / (lib + ".rti")) for lib in libraries]
+    command += ["%s=%s" % (lib, compiler.std / (lib + ".rti")) for lib in libraries]
     order = []
     for name in direct:
         order += [c for c in _crate_closure(name, crates) if c not in order]
@@ -4164,14 +4148,14 @@ def run_doc_tests(package, args):
     crates = {name: (root, deps) for name, root, deps in doc_crates(package)}
     chosen_of = {name: [t for t in found if not args.filter or args.filter in t.name]
                  for name, found in tests.items()}
-    # A pinned toolchain that is not installed is an error only when something needs it.
-    compiler = find_compiler(args.compiler) if args.compiler or any(chosen_of.values()) else None
-    for name, chosen in chosen_of.items():  # refuse before the first line of output
-        todo = [t for t in chosen if t.flags.isdisjoint({"ignore", "test_harness"})]
-        if todo and compiler is None:
-            die("%d doc test%s in `%s`, and no compiler to run them: name a compiler package "
-                "(`rattle` and `std/`) with --compiler or $RATTLE_COMPILER, choose one with "
-                "`cargo rattle toolchain`, or leave them out with --no-doc" % (len(todo), "" if len(todo) == 1 else "s", name))
+    todo_of = {name: [t for t in chosen if t.flags.isdisjoint({"ignore", "test_harness"})]
+               for name, chosen in chosen_of.items()}
+    # No compiler, or a pinned toolchain that is not installed, is an error only when something needs it.
+    count = sum(map(len, todo_of.values()))
+    compiler = (compiler_for_programs(args.compiler, " to run %d doc test%s (--no-doc leaves them out)"
+                                      % (count, "" if count == 1 else "s"))
+                if args.compiler or count else None)
+    for name, todo in todo_of.items():  # refuse before the first line of output
         unknown = [d for d in crates[name][1] if d not in crates and d not in _DOC_LIBRARIES]
         if todo and unknown:
             die("`%s` depends on %s, which is not a crate of this package or of the compiler's "
@@ -4534,12 +4518,8 @@ def cmd_bench(args):
             package, " match %r" % args.filter if args.filter and targets else ""))
         return
     crates = {name: (root, deps) for name, root, deps in doc_crates(package)}
-    compiler = find_compiler(args.compiler)
-    if compiler is None:
-        die("%d benchmark%s, and no compiler to build them: name a compiler package (`rattle` and "
-            "`std/`) with --compiler or $RATTLE_COMPILER, or choose one with `cargo rattle "
-            "toolchain`" % (len(chosen), "" if len(chosen) == 1
-                                                              else "s"))
+    compiler = compiler_for_programs(args.compiler, " to build %d benchmark%s"
+                                     % (len(chosen), "" if len(chosen) == 1 else "s"))
     unknown = sorted({d for _, _, deps in doc_crates(package) for d in deps
                       if d not in crates and d not in _DOC_LIBRARIES})
     if unknown:
@@ -4849,11 +4829,7 @@ def _fuzz_build(package, name, file, args, marked=False):
     """Build the target; returns the program's path, and with `marked` its marks, or None for them
     when there are none or when the marked copy does not build."""
     crates = {n: (root, deps) for n, root, deps in doc_crates(package)}
-    compiler = find_compiler(args.compiler)
-    if compiler is None:
-        die("the fuzz target `%s` needs a compiler to build it: name a compiler package (`rattle` "
-            "and `std/`) with --compiler or $RATTLE_COMPILER, or choose one with `cargo rattle "
-            "toolchain`" % name)
+    compiler = compiler_for_programs(args.compiler, " to build the fuzz target `%s`" % name)
     unknown = sorted({d for _, _, deps in doc_crates(package) for d in deps
                       if d not in crates and d not in _DOC_LIBRARIES})
     if unknown:
@@ -5839,7 +5815,8 @@ class Compiler:
     """A compiler package: `exe` is the compiler, `std` the folder of the standard library."""
 
     def __init__(self, exe, std):
-        self.exe, self.std = Path(exe), Path(std)
+        # whole paths, since a step may run in another folder than the one that a user named them from
+        self.exe, self.std = Path(exe).absolute(), Path(std).absolute()
         self.target = compiler_names()[2]
 
     @property
@@ -5955,7 +5932,7 @@ def locate_compiler(option):
         return _named_compiler(option, "--compiler")
     if _plus_toolchain is None and os.environ.get("RATTLE_COMPILER"):
         return _named_compiler(os.environ["RATTLE_COMPILER"], "$RATTLE_COMPILER")
-    active = active_toolchain(Path.cwd().resolve())  # the same choice as `test`, `bench` and `fuzz`
+    active = active_toolchain(Path.cwd().resolve())
     if active is not None:
         return _named_compiler(str(active[1]), "the toolchain %s (%s)" % (active[0], active[2]))
     on_path = which_on_path(compiler_names()[0])
@@ -5977,20 +5954,29 @@ def _quote_argument(text):
     return '"%s"' % text if IS_WINDOWS else "'%s'" % text.replace("'", "'\\''")
 
 
-def compiler_or_die(option):
+def compiler_or_die(option, use=""):
+    """The Compiler that `locate_compiler` finds. `use` says in the refusal what needs one."""
     found = locate_compiler(option)
     if found is None:
         near = compiler_nearby()
         if near is not None:
-            die("no Rattle compiler found, and a package in %s is not started on its own, since a "
+            die("no Rattle compiler found%s, and a package in %s is not started on its own, since a "
                 "project must not supply its own compiler: if you trust it, run again with "
-                "--compiler %s" % (near.exe.parent, _quote_argument(str(near.exe.parent))))
+                "--compiler %s" % (use, near.exe.parent, _quote_argument(str(near.exe.parent))))
         name = compiler_names()[1] + (".zip" if IS_WINDOWS else ".tar.gz")
-        die("no Rattle compiler found: download %s from %s, unpack it, and name its folder "
+        die("no Rattle compiler found%s: download %s from %s, unpack it, and name its folder "
             "with --compiler or $RATTLE_COMPILER (or leave it in ~/Downloads or ~/.rattle)%s"
-            % (name, RELEASES, "" if sys.platform in ("linux", "win32") else
+            % (use, name, RELEASES, "" if sys.platform in ("linux", "win32") else
                "; there is none for this system yet, only for Linux and Windows on x86-64"))
     return found
+
+
+def compiler_for_programs(option, use):
+    """The compiler that builds doc tests, benchmarks and fuzz targets: the one that `build` takes."""
+    compiler = compiler_or_die(option, use)
+    if compiler.windows:
+        die("doc tests, benchmarks and fuzz targets are not built on Windows yet, only on Linux")
+    return compiler
 
 
 # --- the project -----------------------------------------------------------
@@ -8767,7 +8753,7 @@ def main():
                    help="do not run the doc tests after the test targets")
     p.add_argument("--compiler", metavar="DIR",
                    help="the folder with `rattle` and `std/` that builds the doc tests "
-                        "(default: the active toolchain)")
+                        "(default: the one that `build` takes)")
     p.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1), metavar="N",
                    help="build this many doc tests at once (default: %(default)s)")
     p.set_defaults(fn=cmd_test)
@@ -8791,7 +8777,7 @@ def main():
                         "(default: %(default)s)")
     p.add_argument("--compiler", metavar="DIR",
                    help="the folder with `rattle` and `std/` that builds the benchmarks "
-                        "(default: the active toolchain)")
+                        "(default: the one that `build` takes)")
     p.set_defaults(fn=cmd_bench)
 
     p = sub.add_parser(
@@ -8816,7 +8802,7 @@ def main():
     q.add_argument("--no-coverage", action="store_true", help="do not look at which statements an "
                    "input reaches, only at the exit status and the output")
     q.add_argument("--compiler", metavar="DIR", help="the folder with `rattle` and `std/` "
-                   "(default: the active toolchain)")
+                   "(default: the one that `build` takes)")
     q.set_defaults(fn=cmd_fuzz_run)
     q = fz.add_parser("tmin", help="shrink a crashing input")
     q.add_argument("target")
@@ -8825,7 +8811,7 @@ def main():
                    help="the most attempts (default: %(default)s)")
     q.add_argument("--timeout", type=float, default=_FUZZ_TIMEOUT, metavar="SECONDS")
     q.add_argument("--compiler", metavar="DIR", help="the folder with `rattle` and `std/` "
-                   "(default: the active toolchain)")
+                   "(default: the one that `build` takes)")
     q.set_defaults(fn=cmd_fuzz_tmin)
 
     p = sub.add_parser(

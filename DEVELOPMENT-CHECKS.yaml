@@ -38,6 +38,7 @@ scripts:
   project_yaml.py: Keeps the project YAML templates, their samples and antt's copy in step.
   rattle_refs.py: Fails a link, mount, Bazel label or module in Rattle's build files that names nothing in the tree.
   redtest_checklist.py: Writes or checks REDTEST-CHECKLIST.yaml.
+  root_yaml.py: Fails a root YAML document that repeats a key or an id, or lacks a field its row_shapes names, and a folder with no lane in AUDIT.yaml.
   same_bytes.py: Compares the compilers that two bootstraps of one commit made, for the weekly build from source.
   site_assets.py: Versions stylesheet and script links by content hash.
   site_faq.py: Keeps the FAQ markup and the visible questions equal.
