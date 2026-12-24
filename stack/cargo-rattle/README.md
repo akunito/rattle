@@ -24,6 +24,7 @@ $ cargo rattle vendor [PATH]     # copy every dependency's source into the repo,
 $ cargo rattle tree -p NAME      # in a workspace: one member (also --workspace, --exclude)
 $ cargo rattle bench [FILTER]    # time the programs in benches/, as cargo bench and criterion do
 $ cargo rattle coverage [-- ARGS] # run the program and show which of its lines ran
+$ cargo rattle coverage --test [-- WORDS] # the same for the #[test] functions
 $ cargo rattle fuzz list|run|tmin   # feed the programs in fuzz/fuzz_targets/ generated inputs, as cargo fuzz does
 $ cargo rattle publish [FOLDER] # check a package against the index's rules; print its entry
 $ cargo rattle yank NAME VERSION REASON   # the entry that yanks a version (or --undo)
@@ -1025,12 +1026,14 @@ File            Lines  Missed      Run  Missed lines
 src/main.rt        10       3    70.0%  16, 20-23
 src/shapes.rt       3       2    33.3%  12-13
 Total              13       5    61.5%
+$ cargo rattle coverage --test [--bin NAME] [--lcov FILE] [build options] [-- WORDS]
 ```
 
 This builds a program, runs it with ARGS, and prints which lines ran. The exit status is the program's
-own. `--lcov FILE` also writes the report in lcov's format, which `genhtml` and most editors read.
-In a workspace it takes one member's program, picked as `run` picks it; the other members count as other
-packages. An example or a program of `tests/` cannot be chosen.
+own. With `--test` it runs the package's tests in place of a program: see below. `--lcov FILE` also writes
+the report in lcov's format, which `genhtml` and most editors read. In a workspace it takes one member's
+program, picked as `run` picks it, or with `--test` the tests of one member (`-p NAME`); the other members
+count as other packages. An example or a program of `tests/` cannot be chosen.
 
 The compiler has no coverage counters. The tool copies the package's own crates into
 `target/coverage/marked`, puts a call before each statement and match arm of the copy, on the same line,
@@ -1041,6 +1044,21 @@ mark is written to a file when it first runs, so a panic or `std::process::exit`
 value of a match arm or a closure without braces. It ran if all of those on it were reached, so
 `list.map(|x| x + 1)` on one line shows as missed when the closure is never called. A statement over
 several lines counts once, at its first line. The report says whether a line ran, not how often (lcov's counts are 1 or 0).
+
+**Tests.** `--test` runs the `#[test]` functions in the package's crates, or only in the program that
+`--bin` names, and then prints the same report. WORDS choose the tests that have one of them in their
+name. As under Bazel, each test runs in a process of its own for at most 60 seconds, `should_panic` and
+`#[ignore]` count, and a test that ends the program early fails. What a test prints is shown when it
+fails. If one fails, the report still comes and the exit status is 101. The tests run in the package's
+folder. Limits:
+
+- the tests in the folder `tests/` and the examples in doc comments do not run.
+- a test in a crate that calls foreign code (C, libc included) does not build.
+- it is not available for Windows yet.
+- `should_panic` needs a compiler whose panics end a program with `SIGILL`, as on x86-64. With one that
+  raises `SIGTRAP` on ARM64, such a test counts as failed.
+- `should_panic(expected = "...")` finds the message of a `panic!` or `assert!` only in an unconfined crate,
+  since no other crate prints it.
 
 **What is not counted:**
 
@@ -1053,8 +1071,7 @@ several lines counts once, at its first line. The report says whether a line ran
 
 A marked program is slower and larger, and a panic message names the copy's path and a later column. An
 `include_str!` or a `#[path]` of a file outside `src/` (for `src/bin/NAME.rt`, outside `src/bin/`) does not
-find it from the copy. There is no coverage of tests,
-doc tests or fuzz targets yet: only of a program that you run.
+find it from the copy. There is no coverage of doc tests, benchmarks or fuzz targets yet.
 
 ## Installing a program
 
@@ -1279,8 +1296,8 @@ and blocks nothing else; the network is blocked.
 the order of the choice, the pin and its sha256, and links. Its compilers are stand-ins, and its downloads a fake.
 
 `tests/test_coverage.py` covers `coverage`: where the marks go, the report, and the command with the
-stand-in compiler. With `RATTLE_COMPILER` set to a compiler package that builds for this machine, it
-also builds and runs a marked program.
+stand-in compiler, for a program and for tests. With `RATTLE_COMPILER` set to a compiler package that builds for
+this machine, it also builds and runs marked programs and the marked tests of three crates.
 
 `tests/test_fuzz.py` covers `fuzz`: each mutator, the shrinking and the loop as pure functions with fixed seeds, the
 running against a stand-in compiler (a crash, a signal, a hang, `--seed`, the corpus, `tmin`, each refusal); with
