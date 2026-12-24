@@ -408,3 +408,42 @@ fn the_generator_compares_times_on_48_bits() {
     assert_eq!(&second.as_bytes()[..6], &first.as_bytes()[..6]);
     assert!(second > first);
 }
+
+/// Of the 128 ASCII characters, only the hexadecimal digits are read, in
+/// both halves of a byte.
+#[test]
+fn only_hexadecimal_digits_are_read() {
+    for c in 0..128u8 {
+        let digit = (c as char).to_digit(16);
+        for at in [0, 1] {
+            let mut text = *b"00000000-0000-0000-0000-000000000000";
+            text[at] = c;
+            let read = Uuid::parse(std::str::from_utf8(&text).unwrap()).map(|uuid| u32::from(uuid.as_bytes()[0]));
+            assert_eq!(read, digit.map(|digit| if at == 0 { digit << 4 } else { digit }), "{:?} at {at}", c as char);
+        }
+    }
+}
+
+/// Time 0 is no later than the state of a new generator, whose first UUID
+/// is random all the same.
+#[test]
+fn the_first_uuid_is_random_at_time_0_too() {
+    let mut generator = GeneratorV7::new();
+    assert_eq!(generator.next_with(0, || Ok([0xFF; 10])), Ok(Uuid::new_v7(0, [0xFF; 10])));
+}
+
+/// The time of a call that failed is not kept: an earlier one is used as it
+/// is given.
+#[test]
+fn the_time_of_a_failed_call_is_forgotten() {
+    let mut generator = GeneratorV7::new();
+    generator.next_with(1_000, zeros).unwrap();
+    assert_eq!(generator.next_with(2_000, no_random::<10>), Err(Error::NoRandom));
+    assert_eq!(generator.next_with(1_500, zeros), Ok(Uuid::new_v7(1_500, [0x00; 10])));
+}
+
+#[test]
+fn each_error_says_what_went_wrong() {
+    assert_eq!(Error::NoRandom.to_string(), "could not get random bytes from the operating system");
+    assert_eq!(Error::Exhausted.to_string(), "the generator ran out of random values in one millisecond");
+}

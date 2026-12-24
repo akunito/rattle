@@ -274,6 +274,11 @@ fn the_header_row_is_kept_and_lookup_is_by_name() {
     assert_eq!(reader.get(&records[0], "note"), Some("1+1"));
     assert_eq!(reader.get(&records[1], "note"), Some(""));
     assert_eq!(reader.get(&records[0], "missing"), None);
+    // The whole name, in its case.
+    assert_eq!(reader.get(&records[0], "nam"), None);
+    assert_eq!(reader.get(&records[0], "Name"), None);
+    // A record shorter than the header.
+    assert_eq!(reader.get(&vec!["Eve".to_string()], "city"), None);
     // Without with_header there is no header to look up.
     let plain = Reader::new(b',', limits);
     assert_eq!(plain.header(), None);
@@ -448,6 +453,13 @@ fn errors_are_repeated_and_no_more_bytes_are_taken() {
     assert_eq!(err2, err);
     // finish reports the same error.
     assert_eq!(reader.finish().unwrap_err(), err);
+    // An error that finish finds is repeated too.
+    let mut reader = Reader::new(b',', limits);
+    reader.feed(b"\"open").unwrap();
+    let err = reader.finish().unwrap_err();
+    assert_eq!(err.kind, ErrorKind::UnterminatedQuote);
+    assert_eq!(reader.finish().unwrap_err(), err);
+    assert_eq!(reader.feed(b"\"").unwrap_err(), err);
 }
 
 #[test]
@@ -534,6 +546,7 @@ fn a_byte_order_mark_at_the_start_is_skipped() {
     assert_eq!(read(&[b"\xef", b"\xbb", b"\xbfname,x\n"]), name);
     assert_eq!(read(&[b"\xef\xbb\xbf\"name\",x\n"]), name);
     // Only one, and only at the start.
+    assert_eq!(read(&[b"\xef\xbb\xbf\xef\xbb\xbfa"]), vec![vec!["\u{feff}a".to_string()]]);
     assert_eq!(read(&[b"a,\xef\xbb\xbf"]), vec![vec!["a".to_string(), "\u{feff}".to_string()]]);
     // A character that only begins like the mark stays.
     assert_eq!(read(&[b"\xef\xbb", b"\x80"]), vec![vec!["\u{fec0}".to_string()]]);

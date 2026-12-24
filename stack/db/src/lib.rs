@@ -81,6 +81,8 @@ mod having_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]
+mod rule_tests;
+#[cfg(test)]
 mod stress_tests;
 #[cfg(test)]
 mod tests;

@@ -4,10 +4,11 @@
 
 #[cfg(target_os = "macos")]
 mod webview {
+    use crate::panel::{Kind, NotShown, Panel, dismiss, show};
     use crate::webview::offscreen::Offscreen;
     use crate::webview::{
-        Act, App, Error, Follow, Happened, MAX_SIDE, Program, Request, Response, hotkey, picture, quit, run,
-        wake, within,
+        Act, App, Error, Follow, Happened, MAX_SIDE, Program, Request, Response, evaluate, hotkey, picture, quit, run,
+        take, wake, within,
     };
 
     struct Owner(#[allow(dead_code)] std::sync::Arc<()>);
@@ -38,6 +39,12 @@ mod webview {
         let result = std::thread::spawn(move || {
             quit(); // with no window, nothing
             wake(); // the same
+            take(1);
+            assert!(!evaluate(1, "1"), "there is no page to run it in");
+            let kind = Kind::Open { folders: false, many: false };
+            let panel = Panel { kind, message: "", extensions: &[] };
+            assert_eq!(show(1, &panel, Box::new(|_| panic!("nobody chose"))), Err(NotShown::NoWindow));
+            dismiss(1);
             run(&app(), Box::new(Owner(kept)))
         });
         assert_eq!(result.join().unwrap(), Err(Error::NotMainThread));
@@ -47,7 +54,7 @@ mod webview {
     /// The size is looked at first, so this needs no main thread; a size that is fine gets as far as the thread.
     #[test]
     fn a_picture_with_no_pixels_or_too_many_is_refused() {
-        let take = |width, height| {
+        let refused = |width, height| {
             std::thread::spawn(move || {
                 let taken = picture(&app(), (width, height), Box::new(Owner(Default::default()))).map(|_| ());
                 let opened = Offscreen::open(&app(), (width, height), Box::new(Owner(Default::default())));
@@ -56,10 +63,11 @@ mod webview {
             }).join().unwrap()
         };
         let most = MAX_SIDE as f64;
-        for (width, height) in [(0.0, 9.0), (9.0, -1.0), (f64::NAN, 9.0), (most + 0.5, 9.0), (9.0, f64::INFINITY)] {
-            assert_eq!(take(width, height), Err(Error::NoPicture), "{width} by {height}");
+        for (width, height) in [(0.0, 9.0), (9.0, -1.0), (f64::NAN, 9.0), (most + 0.5, 9.0), (9.0, most + 0.5), (9.0, f64::INFINITY)] {
+            assert_eq!(refused(width, height), Err(Error::NoPicture), "{width} by {height}");
         }
-        assert_eq!(take(most, 0.5), Err(Error::NotMainThread));
+        assert_eq!(refused(most, 0.5), Err(Error::NotMainThread));
+        assert_eq!(refused(0.5, most), Err(Error::NotMainThread));
     }
 
     #[test]
@@ -96,6 +104,9 @@ mod platform {
     /// This test program is not in an app, so it has no `Info.plist`; `stack/ui-desktop/native.py` has one.
     #[test]
     fn without_a_reason_in_info_plist_nothing_is_asked() {
+        // macOS knows the reason by this name only, and ends a program that asks under another.
+        assert_eq!(Media::Camera.key(), "NSCameraUsageDescription");
+        assert_eq!(Media::Microphone.key(), "NSMicrophoneUsageDescription");
         for media in [Media::Camera, Media::Microphone] {
             assert!(!declared(media.key()));
             assert!(!ask_media(media));

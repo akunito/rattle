@@ -23,7 +23,7 @@ let found = db.execute("SELECT name FROM item WHERE id = ?", &[Value::Int(1)])?;
 | `store` | `Database`: opens a file, runs statements with `?` parameters (exactly as many as the statement has), commits by writing a new file, flushing it and renaming it over the old one |
 | `db FILE SQL` | A command that runs one statement and prints the rows, split by tabs |
 
-What it keeps, each tested in `src/tests.rs`, `src/aggregate_tests.rs`, `src/analysis_tests.rs`, `src/having_tests.rs`, `src/expr_tests.rs`, `src/review_tests.rs` and `src/stress_tests.rs`:
+What it keeps, each tested in `src/tests.rs`, `src/aggregate_tests.rs`, `src/analysis_tests.rs`, `src/having_tests.rs`, `src/expr_tests.rs`, `src/review_tests.rs`, `src/rule_tests.rs` and `src/stress_tests.rs`:
 
 - values from the program go in only as `?` parameters and are data however they read;
 - a value that does not fit its column, a NULL in a NOT NULL column and a repeated primary key are refused;

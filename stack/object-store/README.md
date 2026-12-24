@@ -40,4 +40,4 @@ server:
 
 ## Status
 
-`stack/object-store/controls.py` has two controls so far, not one for every guard.
+`stack/object-store/controls.py` plants a bug for the guards and the steps of the signature that its tests hold; two steps have none: the region in the signing key and the order of the signed headers.

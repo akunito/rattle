@@ -11,7 +11,7 @@
 //! The object operations are tested over loopback sockets against a
 //! scripted fake server, which also plays the servers that misbehave.
 
-use crate::store::{Config, Store, MAX_BODY, MAX_KEY};
+use crate::store::{Config, Store, MAX_BODY, MAX_ERROR_BODY, MAX_KEY};
 use crate::encode::{encode_path, encode_query, encode_segment, Param};
 use crate::error::{Error, ServerError};
 use crate::sigv4::{self, Credentials, Date, Header};
@@ -144,6 +144,12 @@ fn canonical_request_structure_matches_the_aws_docs() {
                     e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     assert_eq!(canonical, expected);
     assert_eq!(signed, "content-type;host;x-amz-date");
+}
+
+#[test]
+fn a_header_is_signed_in_lower_case_and_without_the_spaces_around_it() {
+    let header = Header::new("Content-Type", " text/plain\t");
+    assert_eq!((header.name.as_str(), header.value.as_str()), ("content-type", "text/plain"));
 }
 
 #[test]
@@ -345,6 +351,9 @@ fn query_is_sorted_by_encoded_key_then_value() {
         Param { key: "a".into(), value: "0".into() },
     ];
     assert_eq!(encode_query(&params), "a=0&a=1&b=2");
+    // Both halves are encoded, and sorted as they are sent: `%` comes before `b`.
+    let params = [Param { key: "b".into(), value: "x y".into() }, Param { key: "é=".into(), value: "&".into() }];
+    assert_eq!(encode_query(&params), "%C3%A9%3D=%26&b=x%20y");
 }
 
 // ---- Key validation ----
@@ -405,7 +414,40 @@ fn valid_keys_are_accepted() {
     }
 }
 
+/// Nothing listens at the address: a key or a body that is let through fails to connect.
+#[test]
+fn the_longest_key_and_the_largest_body_are_accepted() {
+    let store = Store::new(test_config("127.0.0.1:1".to_string()));
+    let refused = Err(Error::Client("could not connect"));
+    assert_eq!(store.put(&"a".repeat(MAX_KEY), &vec![0; MAX_BODY], &example_date()), refused);
+}
+
+#[test]
+fn a_bucket_that_could_change_the_request_is_refused() {
+    for bucket in ["", ".", "..", "a/b", "a\nb", "a\u{7f}"] {
+        let store = Store::new(Config { bucket: bucket.to_string(), ..test_config("127.0.0.1:1".to_string()) });
+        let result = store.get("key", &example_date());
+        assert!(matches!(result, Err(Error::BadKey(_))), "bucket {bucket:?} was not refused: {result:?}");
+    }
+    // A name that only looks like one of those is encoded and sent.
+    let store = Store::new(Config { bucket: "..a b".to_string(), ..test_config("127.0.0.1:1".to_string()) });
+    assert!(store.presign_get("key", &example_date(), 60).unwrap().starts_with("http://127.0.0.1:1/..a%20b/key?"));
+}
+
 // ---- Presigned URL ----
+
+#[test]
+fn presign_get_signs_a_get_of_the_object() {
+    let store = Store::new(test_config("s3.amazonaws.com".to_string()));
+    // The shortest and the longest time.
+    for expires in [1, 604800] {
+        let params = sigv4::presign(
+            &example_credentials(), "GET", "/my-bucket/a%20key", &[], &example_date(), "us-east-1", "s3", "s3.amazonaws.com", expires,
+        );
+        let expected = format!("http://s3.amazonaws.com/my-bucket/a%20key?{}", encode_query(&params));
+        assert_eq!(store.presign_get("a key", &example_date(), expires), Ok(expected));
+    }
+}
 
 #[test]
 fn presign_get_builds_a_url_with_query_parameters() {
@@ -545,6 +587,72 @@ fn connection_failure_is_a_client_error() {
     assert!(matches!(result, Err(Error::Client("could not connect"))), "expected a refused connection, got {result:?}");
 }
 
+/// What a `get` gives when the server answers `script`.
+fn answered(script: Vec<u8>, options: client::Options) -> Result<Vec<u8>, Error> {
+    let (address, _thread) = fake_server(script);
+    Store::with_options(test_config(address.to_string()), options).get("key", &example_date())
+}
+
+fn server_error(body: &[u8]) -> ServerError {
+    let head = format!("HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\n\r\n", body.len());
+    match answered([head.as_bytes(), body].concat(), client::Options::default()) {
+        Err(Error::Server(error)) => error,
+        other => panic!("expected a server error, got {other:?}"),
+    }
+}
+
+#[test]
+fn only_a_status_of_success_is_a_success() {
+    for (status, good) in [(200, true), (206, true), (299, true), (300, false), (304, false), (412, false)] {
+        let script = format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\n\r\n").into_bytes();
+        let expected = Err(Error::Server(ServerError { status, code: String::new(), message: String::new() }));
+        assert_eq!(answered(script, client::Options::default()), if good { Ok(Vec::new()) } else { expected });
+    }
+}
+
+#[test]
+fn an_element_of_an_error_has_to_be_whole_and_inside_the_limit() {
+    // The close of one element before the open of it is not its end.
+    let error = server_error(b"</Code><Code>A</Code><Message>cut");
+    assert_eq!((error.code.as_str(), error.message.as_str()), ("A", ""));
+    // The last one ends at the limit; one byte more and it is not read.
+    let end = b"<Code>A</Code>";
+    for (more, code) in [(0, "A"), (1, "")] {
+        let mut body = vec![b' '; MAX_ERROR_BODY - end.len() + more];
+        body.extend_from_slice(end);
+        assert_eq!(server_error(&body).code, code);
+    }
+}
+
+#[test]
+fn each_failure_of_the_client_has_its_own_words() {
+    let options = || client::Options { max_body: 4, ..client::Options::default() };
+    let answer = |script: &[u8]| answered(script.to_vec(), options());
+    assert_eq!(answer(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"), Err(Error::Client("the answer is too large")));
+    assert_eq!(answer(b"nonsense\r\n\r\n"), Err(Error::Client("the answer is malformed")));
+    // The system takes the connection, and nobody answers.
+    let (_listener, address) = bind();
+    let options = client::Options { timeout: std::time::Duration::from_millis(200), ..options() };
+    let store = Store::with_options(test_config(address.to_string()), options);
+    assert_eq!(store.get("key", &example_date()), Err(Error::Client("timed out")));
+}
+
+#[test]
+fn each_error_says_what_went_wrong() {
+    let server = |code: &str| Error::Server(ServerError { status: 403, code: code.to_string(), message: "why".to_string() });
+    for (error, text) in [
+        (Error::BadKey("x"), "bad object key: x"),
+        (Error::BadHeader("x"), "bad header: x"),
+        (Error::BadDate("x"), "bad date: x"),
+        (Error::TooLarge("x"), "too large: x"),
+        (Error::Client("x"), "client error: x"),
+        (server(""), "server returned status 403"),
+        (server("AccessDenied"), "server returned 403 (AccessDenied)"),
+    ] {
+        assert_eq!(error.to_string(), text);
+    }
+}
+
 #[test]
 fn error_display_never_contains_the_secret() {
     let err = Error::Server(ServerError {
@@ -639,6 +747,7 @@ fn a_date_that_does_not_exist_is_refused_before_anything_is_sent() {
         Date { day: 0, ..good },
         Date { month: 4, day: 31, ..good },
         Date { month: 2, day: 29, ..good },
+        Date { year: 2014, month: 2, day: 29, ..good },
         Date { year: 1900, month: 2, day: 29, ..good },
         Date { hour: 24, ..good },
         Date { minute: 60, ..good },
