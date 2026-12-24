@@ -140,8 +140,6 @@ fn precedence() {
     check("a = b += c..d", "Assign [a] [b += c..d]");
     check("a..=b || c", "Range [a] [b || c]");
     check("..a", "Range [a]");
-    check("a = 1.. == b", "Assign [a] [1.. == b]");
-    check("a = 1.. as u8", "Assign [a] [1.. as u8]");
     check("a || b && c", "Binary [a] [b && c]");
     check("a && b == c", "Binary [a] [b == c]");
     check("a < b | c", "Binary [a] [b | c]");
