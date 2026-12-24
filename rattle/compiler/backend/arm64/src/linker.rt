@@ -182,7 +182,6 @@ impl Linker {
         if let Some(image) = self.link_once(index, units, request, Calls::Short)? {
             return Ok(image);
         }
-        self.cache.syscalls.clear();
         self.link_once(index, units, request, Calls::Long)?.ok_or_else(
             || String::from("arm64: text image exceeds branch range"),
         )
