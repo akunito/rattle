@@ -80,6 +80,7 @@ words:
   - {"word": "rust", "meaning": "Rust"}
   - {"word": "safety", "meaning": "Safety checks"}
   - {"word": "save", "meaning": "What an app keeps for a person, such as a game's progress"}
+  - {"word": "secret", "meaning": "A password or key that only its owner may read"}
   - {"word": "server", "meaning": "The side that answers requests"}
   - {"word": "serverless", "meaning": "Functions run by a cloud on demand"}
   - {"word": "session", "meaning": "User sessions and cookies"}
