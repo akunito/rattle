@@ -43,8 +43,7 @@ impl Plural {
         }
     }
 
-    /// Every category's name.
-    pub(super) const NAMES: [&'static str; 6] = ["zero", "one", "two", "few", "many", "other"];
+    pub(super) const ALL: [Plural; 6] = [Zero, One, Two, Few, Many, Other];
 
     /// The last part of a message's key: `one` in `files.one`.
     pub fn name(self) -> &'static str {
