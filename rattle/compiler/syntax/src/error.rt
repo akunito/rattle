@@ -50,8 +50,15 @@ pub enum Feature {
 
 impl Error {
     /// Some tokens are wrong wherever they stand, which says more than what was expected.
-    /// `before` ends with the previous token, and `rest` starts with this one.
-    pub(crate) fn at_token(self, found: TokenKind, before: &[u8], rest: &[u8]) -> Error {
+    /// `before` ends with the previous token, and `rest` starts with this one. `touches` says
+    /// whether nothing lies between the two.
+    pub(crate) fn at_token(
+        self,
+        found: TokenKind,
+        before: &[u8],
+        rest: &[u8],
+        touches: bool,
+    ) -> Error {
         use TokenKind::{Dot, DotDot, Reserved, SlashStar, Unknown};
 
         Error::Unsupported(match (self, found) {
@@ -67,7 +74,7 @@ impl Error {
             }
 
             (_, DotDot) if rest.starts_with(b"...") => Feature::Ellipsis,
-            (_, Dot) if before.ends_with(b"..") => Feature::Ellipsis,
+            (_, Dot) if touches && before.ends_with(b"..") => Feature::Ellipsis,
             (_, TokenKind::Pound) if before.ends_with(b"r") => Feature::RawName,
 
             _ => return self,
