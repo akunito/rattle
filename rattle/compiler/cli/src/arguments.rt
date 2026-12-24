@@ -10,6 +10,18 @@ use runtime::RuntimeConfig;
 
 pub const USAGE: &str = "\
 usage: rattle STEP --crate-name NAME --output FILE [OPTION]... INPUT...
+       rattle --print target-list | compiler-path
+       rattle --print cfg [--crate-name NAME] [OPTION]...
+       rattle --explain [CODE]
+
+--explain tells more of the errors that are printed as `error[CODE]`, with an example of each, or
+lists their codes.
+
+--print answers a question about the compiler, and runs no step:
+  target-list      each name that --target takes, with the default first
+  compiler-path    the file that this compiler runs from
+  cfg              each condition that holds in a crate's `.rs` files, as `cfg(..)` takes it; it
+                   reads --feature, --no-debug-assertions and --tests as a step does
 
 steps:
   build NAME=ROOT[,DEPENDENCY]...
@@ -1065,7 +1077,7 @@ pub fn has_name(names: &[&str], name: &str) -> bool {
     false
 }
 
-fn parse_feature(word: &str) -> Result<(&str, &str), String> {
+pub(crate) fn parse_feature(word: &str) -> Result<(&str, &str), String> {
     match word.split_once('/') {
         Some((krate, name)) => Ok((parse_name(krate)?, name)),
         None => Err(format!("error: expected CRATE/NAME, and found `{word}`")),
@@ -1147,16 +1159,25 @@ fn parse_processor(word: &str) -> Result<bool, String> {
     }
 }
 
+/// Each target's name. The first is the default.
+pub(crate) const TARGETS: &[(&str, Target)] = &[
+    ("x86_64-linux", Target::X86_64Linux),
+    ("x86_64-windows", Target::X86_64Windows),
+    ("arm64-macos", Target::Arm64Macos),
+    ("aarch64-linux", Target::Arm64Linux),
+];
+
+/// `arm64-linux` is another name for `aarch64-linux`.
 fn parse_target(word: &str) -> Result<Target, String> {
-    match word {
-        "arm64-macos" => Ok(Target::Arm64Macos),
-        "aarch64-linux" | "arm64-linux" => Ok(Target::Arm64Linux),
-        "x86_64-linux" => Ok(Target::X86_64Linux),
-        "x86_64-windows" => Ok(Target::X86_64Windows),
-        _ => Err(format!(
-            "error: unknown target `{word}` (expected `arm64-macos`, `aarch64-linux`, `arm64-linux`, `x86_64-linux`, or `x86_64-windows`)"
-        )),
+    for &(name, target) in TARGETS {
+        if name == word {
+            return Ok(target);
+        }
     }
+    if word == "arm64-linux" {
+        return Ok(Target::Arm64Linux);
+    }
+    Err(format!("error: unknown target `{word}`"))
 }
 
 fn parse_cpu(word: &str) -> Result<Arm64Cpu, String> {
