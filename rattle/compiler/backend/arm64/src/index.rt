@@ -125,6 +125,12 @@ impl Index {
         Some(units.get(place.unit)?.declarations().get(place.position)?.item())
     }
 
+    /// How deeply the generic arguments of a function can nest. A call past this depth aborts, as it does
+    /// on the targets that make such types while the program runs.
+    pub(crate) fn max_argument_depth(&self) -> u32 {
+        self.limits.max_type_depth().saturating_mul(2)
+    }
+
     pub(crate) fn types(&self) -> &ItemMap {
         &self.types
     }

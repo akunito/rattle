@@ -428,6 +428,9 @@ pub fn encode_static(
     })
 }
 
+/// Why a table can't be made. A program without this entry would jump to nowhere.
+const NO_ENTRY: &str = "error: the table of a `dyn` value needs a type or method that can't be made";
+
 /// Encode a `Table` item for a concrete `Concrete` (either a `Witness(impl_id)` vtable or a type `[size, align]`).
 #[partial]
 pub fn encode_table(
@@ -447,31 +450,37 @@ pub fn encode_table(
             while i < rows {
                 let row_off = (i as u64).wrapping_mul(16);
                 if i < mcount {
-                    if let Ok((fn_id, fn_args)) = types.method(target, trait_id, i as u32) {
-                        let cid = interner.intern_descriptor(fn_id, fn_args);
-                        relocs.push(PtrReloc {
-                            offset: row_off,
-                            target: ItemKey {
-                                kind: KIND_DESCRIPTOR,
-                                id: cid,
-                                extra: 0,
-                            },
-                            addend: 8,
-                        });
-                    }
+                    let (fn_id, fn_args) = types
+                        .method(target, trait_id, i as u32)
+                        .map_err(|_| String::from(NO_ENTRY))?;
+                    let cid = interner.intern_descriptor(fn_id, fn_args);
+                    relocs.push(PtrReloc {
+                        offset: row_off,
+                        target: ItemKey {
+                            kind: KIND_DESCRIPTOR,
+                            id: cid,
+                            extra: 0,
+                        },
+                        addend: 8,
+                    });
                 }
                 if i < pcount {
-                    if let Ok(part_c) = types.part(target, i as u32) {
-                        let tid = interner.intern_table(part_c);
-                        relocs.push(PtrReloc {
-                            offset: row_off.wrapping_add(8),
-                            target: ItemKey {
-                                kind: KIND_TABLE,
-                                id: tid,
-                                extra: 0,
-                            },
-                            addend: 0,
-                        });
+                    match types.part(target, i as u32) {
+                        Ok(part) => {
+                            let tid = interner.intern_table(part);
+                            relocs.push(PtrReloc {
+                                offset: row_off.wrapping_add(8),
+                                target: ItemKey {
+                                    kind: KIND_TABLE,
+                                    id: tid,
+                                    extra: 0,
+                                },
+                                addend: 0,
+                            });
+                        }
+                        // The program aborts if it needs this part, which it may never do.
+                        Err(layout::Error::TooDeep | layout::Error::TooLarge) => {}
+                        Err(_) => return Err(String::from(NO_ENTRY)),
                     }
                 }
                 i = i.wrapping_add(1);
@@ -486,9 +495,14 @@ pub fn encode_table(
     }
 
     let mut bytes = vec![0u8; 16];
-    if let Ok(layout) = types.layout(target) {
-        write_le(&mut bytes, 0, 8, layout.size() as u128);
-        write_le(&mut bytes, 8, 8, layout.align() as u128);
+    match types.layout(target) {
+        Ok(layout) => {
+            write_le(&mut bytes, 0, 8, layout.size() as u128);
+            write_le(&mut bytes, 8, 8, layout.align() as u128);
+        }
+        // No layout has an alignment of zero. The program aborts if it needs this one.
+        Err(layout::Error::TooDeep | layout::Error::TooLarge) => {}
+        Err(_) => return Err(String::from(NO_ENTRY)),
     }
     Ok(EncodedData {
         bytes,

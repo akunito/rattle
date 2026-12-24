@@ -1,0 +1,22 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+//! Calls a generic function with a type that is one level deeper each time. A type can have only so many
+//! levels, so the program aborts when it gets there, and not before.
+
+struct Behind<T>(*const T);
+
+fn descend<T>(levels: u32) -> u8 {
+    if levels == 0 {
+        return std::mem::size_of::<Behind<T>>() as u8;
+    }
+    descend::<Behind<T>>(levels - 1)
+}
+
+fn main() -> u8 {
+    let without_end = std::env::args().count() > 1;
+    if descend::<u8>(100) != 8 {
+        return 1;
+    }
+    descend::<u8>(if without_end { 1000 } else { 0 }).wrapping_add(47)
+}

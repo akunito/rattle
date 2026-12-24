@@ -76,6 +76,10 @@ fn unsigned_max(ity: IntTy) -> u64 {
     }
 }
 
+/// What the refusals of integer operations name.
+const PICKED_BITS: &str = "bits that a mask picks";
+const CARRYLESS_MUL: &str = "carry-less multiplication";
+
 // ---- Scalar <= 64-bit Unary Ops (input in X0, output in X0; clobbers X1..X4, X9..X14)
 
 pub fn emit_unary_scalar(b: &mut CodeBuf, op: UnaryOp, ty: Ty) {
@@ -86,13 +90,13 @@ pub fn emit_unary_scalar(b: &mut CodeBuf, op: UnaryOp, ty: Ty) {
                 b.emit(eor_reg(X0, X0, X9));
                 b.emit(uxt(Width::B8, X0, X0));
             }
-            _ => b.refuse("this operation on a single value"),
+            _ => b.malformed("this operation on a single value"),
         },
         Ty::Float(fmt) | Ty::MaybeNan(fmt) => emit_unary_float(b, op, fmt),
         Ty::Usize => emit_unary_int(b, op, IntTy::U64),
         Ty::Isize => emit_unary_int(b, op, IntTy::I64),
         Ty::Int(ity) => emit_unary_int(b, op, ity),
-        _ => b.refuse("this operation on a single value"),
+        _ => b.malformed("this operation on a single value"),
     }
 }
 
@@ -180,7 +184,7 @@ fn emit_unary_int(b: &mut CodeBuf, op: UnaryOp, ity: IntTy) {
                 b.emit(lsr_imm(X0, X0, 64u32.wrapping_sub(bits)));
             }
         }
-        _ => b.refuse("this operation on an integer"),
+        _ => b.malformed("this operation on an integer"),
     }
 }
 
@@ -221,7 +225,7 @@ fn emit_unary_float(b: &mut CodeBuf, op: UnaryOp, fmt: Format) {
             }
             b.emit(fmov_to_gpr(d, X0, 0));
         }
-        _ => b.refuse("this operation on a float"),
+        _ => b.malformed("this operation on a float"),
     }
 }
 
@@ -242,7 +246,7 @@ pub fn emit_binary_scalar(b: &mut CodeBuf, op: BinaryOp, ty: Ty) {
         Ty::Isize => emit_binary_int(b, op, IntTy::I64),
         Ty::Int(ity) => emit_binary_int(b, op, ity),
         Ty::Float(fmt) | Ty::MaybeNan(fmt) => emit_binary_float(b, op, fmt),
-        _ => b.refuse("this operation on two values"),
+        _ => b.malformed("this operation on two values"),
     }
 }
 
@@ -544,7 +548,9 @@ fn emit_binary_int(b: &mut CodeBuf, op: BinaryOp, ity: IntTy) {
             b.emit(sub_reg(X0, X2, X3));
             b.emit(uxt(Width::B8, X0, X0));
         }
-        _ => b.refuse("this operation on two integers"),
+        BinaryOp::BitDeposit | BinaryOp::BitExtract => b.refuse(PICKED_BITS),
+        BinaryOp::CarrylessMul => b.refuse(CARRYLESS_MUL),
+        _ => b.malformed("this operation on two integers"),
     }
 }
 
@@ -711,7 +717,7 @@ fn emit_binary_float(b: &mut CodeBuf, op: BinaryOp, fmt: Format) {
             b.emit(fcmp(d, 0, 1));
             b.emit(cset(X0, Cond::Ge));
         }
-        _ => b.refuse("this operation on two floats"),
+        _ => b.malformed("this operation on two floats"),
     }
 }
 
@@ -799,7 +805,7 @@ pub fn emit_unary_128(b: &mut CodeBuf, op: UnaryOp, signed: bool) {
             b.emit(rbit(X0, X1));
             b.emit(mov_reg(X1, X2));
         }
-        _ => b.refuse("this operation on a 128-bit integer"),
+        _ => b.malformed("this operation on a 128-bit integer"),
     }
 }
 
@@ -1283,7 +1289,9 @@ pub fn emit_binary_128(b: &mut CodeBuf, op: BinaryOp, signed: bool) {
             b.emit(uxt(Width::B8, X0, X0));
             b.bind(done);
         }
-        _ => b.refuse("this operation on two 128-bit integers"),
+        BinaryOp::BitDeposit | BinaryOp::BitExtract => b.refuse(PICKED_BITS),
+        BinaryOp::CarrylessMul => b.refuse(CARRYLESS_MUL),
+        _ => b.malformed("this operation on two 128-bit integers"),
     }
 }
 
@@ -1458,10 +1466,8 @@ pub fn emit_cast_scalar(b: &mut CodeBuf, from: Ty, to: Ty, saturating: bool) {
 
     match (from_f, to_f) {
         (Some(ff), Some(tf)) => {
-            if ff == tf {
-                return;
-            }
             match (ff, tf) {
+                (Format::Binary32, Format::Binary32) | (Format::Binary64, Format::Binary64) => {}
                 (Format::Binary32, Format::Binary64) => {
                     b.emit(fmov_from_gpr(false, 0, X0));
                     b.emit(fcvt_s2d(0, 0));
@@ -1472,7 +1478,6 @@ pub fn emit_cast_scalar(b: &mut CodeBuf, from: Ty, to: Ty, saturating: bool) {
                     b.emit(fcvt_d2s(0, 0));
                     b.emit(fmov_to_gpr(false, X0, 0));
                 }
-                _ => b.refuse("a conversion between these float formats"),
             }
         }
         (Some(ff), None) => {
@@ -1846,7 +1851,8 @@ fn emit_atomic_alu(b: &mut CodeBuf, op: BinaryOp, ity: IntTy, dst: u32, old: u32
             b.emit(cmp_reg(X9, X10));
             b.emit(csel(dst, X9, X10, if ity.is_signed() { Cond::Gt } else { Cond::Hi }));
         }
-        _ => b.emit(add_reg(dst, old, rhs)),
+        BinaryOp::Add(_) => b.emit(add_reg(dst, old, rhs)),
+        _ => b.malformed("this operation in one atomic step"),
     }
 }
 

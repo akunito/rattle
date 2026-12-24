@@ -85,6 +85,14 @@ impl Canon {
         Some(self.callees.items.get(callee as usize)?.id)
     }
 
+    /// How deeply the generic arguments of a function nest.
+    pub(crate) fn depth(&self, callee: u32) -> u32 {
+        match self.callees.items.get(callee as usize) {
+            Some(key) => self.types.deepest(&key.args),
+            None => 0,
+        }
+    }
+
     pub(crate) fn syscall(&self, call: u32) -> Option<&str> {
         Some(self.syscalls.names.get(call as usize)?.as_str())
     }
@@ -198,6 +206,8 @@ enum CanonNode {
 struct CanonTypes {
     map: HashMap<CanonNode, u32>,
     nodes: Vec<CanonNode>,
+    /// How many types are around the innermost one of each node.
+    depths: Vec<u32>,
 }
 
 impl CanonTypes {
@@ -205,6 +215,7 @@ impl CanonTypes {
         CanonTypes {
             map: HashMap::new(),
             nodes: Vec::new(),
+            depths: Vec::new(),
         }
     }
 
@@ -213,9 +224,27 @@ impl CanonTypes {
             return id;
         }
         let id = self.nodes.len() as u32;
+        let depth = match &node {
+            CanonNode::Scalar(_) | CanonNode::Const(_) => 0,
+            CanonNode::Array(inner, _) | CanonNode::Simd(inner, _) | CanonNode::MaybeUninit(inner) => {
+                self.deepest(&[*inner]).wrapping_add(1)
+            }
+            CanonNode::Instance(_, arguments) | CanonNode::Witness(_, arguments) => {
+                self.deepest(arguments).wrapping_add(1)
+            }
+        };
+        self.depths.push(depth);
         self.nodes.push(node.clone());
         self.map.insert(node, id);
         id
+    }
+
+    fn deepest(&self, ids: &[u32]) -> u32 {
+        let mut deepest: u32 = 0;
+        for &id in ids {
+            deepest = deepest.max(self.depths.get(id as usize).copied().unwrap_or(0));
+        }
+        deepest
     }
 
     #[partial]

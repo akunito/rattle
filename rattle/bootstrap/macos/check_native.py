@@ -2,10 +2,14 @@
 """Run ARM64 engine regressions through the installed Rattle driver, without a network."""
 from pathlib import Path
 import argparse
+import signal
 import subprocess as sp
 import tempfile
 
 TESTS = Path(__file__).resolve().parent / 'tests'
+
+# How a program ends on a Mac when a type in it is too deep.
+OVERFLOW = -signal.SIGTRAP
 
 # Programs with the real library, and their exit codes. The comment at the top of each says what it checks.
 PROGRAMS = {
@@ -103,14 +107,14 @@ def build(compiler, folder, source, *args):
     return built, binary
 
 
-def check_program(compiler, folder, args, source, expected):
-    """A program whose exit code is `expected`, or says which of its checks failed."""
+def check_program(compiler, folder, args, source, expected, *arguments):
+    """A program whose exit code is `expected` with these arguments, or says which of its checks failed."""
     built, binary = build(compiler, folder, source, '--target', 'arm64-macos', *args)
     if built.returncode != 0:
         raise SystemExit(f'{source} {args} is not built: {built.stderr}')
-    run = sp.run([binary], cwd=folder, capture_output=True, timeout=30)
+    run = sp.run([binary, *arguments], cwd=folder, capture_output=True, timeout=30)
     if run.returncode != expected:
-        raise SystemExit(f'{source} {args}: exit={run.returncode}, not {expected}, {run.stderr!r}')
+        raise SystemExit(f'{source} {args} {arguments}: exit={run.returncode}, not {expected}, {run.stderr!r}')
     print(f'{source} {args[0]} OK', flush=True)
 
 
@@ -138,10 +142,16 @@ def check_generator(compiler, folder, args):
     """A program that needs code which the generator can't make is refused, and not built with something else there."""
     # This one has such code too, but `main` can't reach it.
     check_program(compiler, folder, args, 'generator/src/main.rt', 55)
-    refused = {'upcast.rt': 'the type that a `dyn` value hides',
-               'generic_method.rt': 'the generic methods of a `dyn` value'}
-    for source, what in refused.items():
-        error = f"error: the program needs {what}, which the compiler can't make for ARM64 yet"
+    # A type that is too deep isn't refused: the program aborts if it gets there, as on x86-64.
+    check_program(compiler, folder, args, 'generator/src/deep_types.rt', 55)
+    check_program(compiler, folder, args, 'generator/src/deep_types.rt', OVERFLOW, 'too', 'deep')
+    needs = "error: the program needs {}, which the compiler can't make for ARM64 yet"
+    refused = {'upcast.rt': needs.format('the type that a `dyn` value hides'),
+               'generic_method.rt': needs.format('the generic methods of a `dyn` value'),
+               'many_copies.rt': 'error: the program uses one generic function with more than 65536 sets of types, '
+                                 'and the compiler makes a copy for each on ARM64; a function that calls itself with '
+                                 'types made from its own type parameters can cause this'}
+    for source, error in refused.items():
         for target in ('arm64-macos', 'aarch64-linux'):
             built, binary = build(compiler, folder, f'generator/src/{source}', '--target', target, *args)
             if built.returncode == 0 or built.stderr.strip() != error or binary.exists():

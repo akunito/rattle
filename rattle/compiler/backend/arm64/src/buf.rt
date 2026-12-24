@@ -90,6 +90,28 @@ struct BranchPatch {
     kind: BranchKind,
 }
 
+/// Why a function has no code.
+#[derive(Clone, Copy)]
+pub enum Refusal {
+    /// The program is right, and the generator can't make this yet.
+    NotYet(&'static str),
+    /// No program that was checked has this.
+    Malformed(&'static str),
+}
+
+impl Refusal {
+    pub fn message(self) -> String {
+        match self {
+            Refusal::NotYet(what) => format!(
+                "error: the program needs {what}, which the compiler can't make for ARM64 yet",
+            ),
+            Refusal::Malformed(what) => format!(
+                "internal error: the ARM64 generator was given {what}, which no checked program has",
+            ),
+        }
+    }
+}
+
 /// Resizable 32-bit ARM64 instruction stream with labels and link-time relocations.
 #[derive(Drop)]
 pub struct CodeBuf {
@@ -105,8 +127,7 @@ pub struct CodeBuf {
     // Frame addresses materialized by the emitter may be used indirectly.
     escaped: Vec<u64>,
     variable_sp: bool,
-    /// The first thing that was asked for and that the generator can't make.
-    refused: Option<&'static str>,
+    refused: Option<Refusal>,
 }
 
 impl CodeBuf {
@@ -125,16 +146,39 @@ impl CodeBuf {
         }
     }
 
-    /// Notes something that the generator can't make. No program gets the code of this buffer then:
+    /// Notes something that the generator can't make yet. No program gets the code of this buffer then:
     /// `emit::compile_function` gives an error instead.
     pub fn refuse(&mut self, what: &'static str) {
+        self.note(Refusal::NotYet(what));
+    }
+
+    /// The same for something that no checked program has.
+    pub fn malformed(&mut self, what: &'static str) {
+        self.note(Refusal::Malformed(what));
+    }
+
+    /// The first refusal is the one to report.
+    fn note(&mut self, refusal: Refusal) {
         if self.refused.is_none() {
-            self.refused = Some(what);
+            self.refused = Some(refusal);
         }
     }
 
-    pub fn refused(&self) -> Option<&'static str> {
+    pub fn refused(&self) -> Option<Refusal> {
         self.refused
+    }
+
+    /// Takes back the instructions from `start` on. Nothing before them may branch to a label among them.
+    #[partial]
+    pub fn take_back(&mut self, start: usize) {
+        self.words.truncate(start);
+        while matches!(self.fixups.last(), Some(fixup) if fixup.word_idx >= start) {
+            let _ = self.fixups.pop();
+        }
+        while matches!(self.patches.last(), Some(patch) if patch.word_idx >= start) {
+            let _ = self.patches.pop();
+        }
+        self.after_label = start;
     }
 
     pub fn emit(&mut self, insn: u32) {
