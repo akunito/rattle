@@ -13,6 +13,7 @@ TESTS = Path(__file__).resolve().parent / 'tests'
 SHARED = TESTS.parents[2] / 'tests'
 DEPTH = SHARED / 'config/type_depth.rt'
 FRAMES = SHARED / 'config/large_frame.rt'
+LARGE_ARGUMENT = SHARED / 'ffi/large_argument/src/main.rt'
 # How a program ends when it panics, and when a type in it is too deep or its stack is full.
 PANIC = -signal.SIGILL
 OVERFLOW = -signal.SIGTRAP
@@ -185,6 +186,9 @@ def check_generator(compiler, folder, args):
     for case in ('8_gib', '256_tib', '4_eib', '12_eib'):
         check_program(compiler, folder, args, FRAMES, OVERFLOW, case)
     check_program(compiler, folder, args, FRAMES, 14, 'fits')
+    # And for a call to C whose arguments don't fit the stack.
+    check_program(compiler, folder, args, LARGE_ARGUMENT, OVERFLOW, 'past')
+    check_program(compiler, folder, args, LARGE_ARGUMENT, 42, 'fits')
     needs = "error: the program needs {}, which the compiler can't make for ARM64 yet"
     refused = {'upcast.rt': needs.format('the type that a `dyn` value hides'),
                'generic_method.rt': needs.format('the generic methods of a `dyn` value'),
