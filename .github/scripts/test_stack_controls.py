@@ -283,8 +283,8 @@ class TheCompilerIsOneSetting(unittest.TestCase):
             self.assertEqual(module.compiler_of(setting).command("/w", "ws"), ["/w/test.sh", "ws"])
 
     def test_a_package_builds_the_changed_crate_with_rattle_sh(self):
-        said = "ERROR: ws::tests::a_test fails and is not listed (see x)\nrattle.sh: 1 problem(s); outputs are in x\n"
-        self.assertIsNone(self.run_with_rattle_sh_saying(said))
+        said = "ERROR: ws::tests::a_test fails and is not listed: panicked (see x)\nrattle.sh: 1 problem(s); outputs are in x\n"
+        self.assertEqual(self.run_with_rattle_sh_saying(said), (True, ""))
         self.assertEqual((self.work / "asked").read_text(), f"{self.package} ws\n")
         self.assertEqual((self.work / "built").read_text(), "let a = 2;")
         self.assertEqual((self.work / "ws" / "src" / "a.rs").read_text(), "let a = 1;")
@@ -292,12 +292,14 @@ class TheCompilerIsOneSetting(unittest.TestCase):
     def test_with_rattle_a_control_fails_as_it_does_with_rustc(self):
         for said, wanted in (("rattle.sh: everything is as listed (outputs: x)\n", "undetected"),
                              ("ERROR: ws: the library does not build and is not listed: x\n", "errored: did not build"),
-                             ("ERROR: ws::tests::b_test fails and is not listed (see x)\n", "errored: wanted only a_test")):
-            self.assertTrue((self.run_with_rattle_sh_saying(said) or "caught").startswith(wanted), said)
+                             ("ERROR: ws::tests::b_test fails and is not listed: panicked (see x)\n", "errored: wanted only a_test")):
+            caught, why = self.run_with_rattle_sh_saying(said)
+            self.assertFalse(caught, said)
+            self.assertTrue(why.startswith(wanted), why)
 
     def test_the_runner_reads_the_words_that_rattle_sh_says(self):
         script = (STACK / "rattle.sh").read_text()
-        self.assertIn('problem "$test fails and is not listed (see', script)
+        self.assertIn('problem "$test fails and is not listed: ', script)
         self.assertIn('problem() { echo "ERROR: $*"', script)
         self.assertIn('echo "rattle.sh: everything is as listed (', script)
 
@@ -386,7 +388,89 @@ class StopsTestsThatRunAway(unittest.TestCase):
             source.write_text("let a = 1;")
             said = module.run(("ui", "a.rs", "a = 1", "a = 2", "a_test"), work, "/clean")
             self.assertEqual(source.read_text(), "let a = 1;")
-        self.assertEqual(said, "errored: a program of the tests took more than 3 GB of memory")
+        self.assertEqual(said, (False, "errored: a program of the tests took more than 3 GB of memory"))
+
+
+class JudgesWhatTheTestsSaid(unittest.TestCase):
+    """The crate ws has a function that can panic, engine.rs:2, and tests in every place a crate keeps them."""
+
+    FILES = {
+        "lib.rs": "mod engine;\nmod pool;\nmod signals;\n#[cfg(test)]\n#[allow(dead_code)]\nmod tests;\n#[cfg(test)]\nmod vectors;\n",
+        "engine.rs": "pub fn at(all: &[u8], n: usize) -> u8 {\n    all[n]\n}\n",
+        "pool.rs": "pub fn one() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn is_one() {\n        assert_eq!(super::one(), 1);\n    }\n}\n",
+        "signals.rs": "pub fn two() -> u8 {\n    2\n}\n\n#[test]\nfn is_two() {\n    assert_eq!(two(), 2);\n}\n",
+        "tests.rs": "mod wire;\n", "tests/wire.rs": "", "vectors.rs": "",
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.stack = Path(tmp.name)
+        for name, text in self.FILES.items():
+            path = self.stack / "ws" / "src" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    def judge(self, tests, *failed):
+        """The verdict where the tests of FAILED, pairs of (path, what it said), failed for a control that names TESTS."""
+        log = "".join("%s --- FAILED\n" % path for path, _ in failed) + "\nfailures:\n\n"
+        log += "".join("---- %s stdout ----\n%s\n\n" % (path, said) for path, said in failed if said)
+        log += "\nfailures:\n" + "".join("    %s\n" % path for path, _ in failed) + "\ntest result: FAILED.\n"
+        return load_controls().verdict(("ws", "ws/src/engine.rs", "a", "b", tests), log, str(self.stack))
+
+    @staticmethod
+    def panic(thread, place, words="left: 1, right: 2"):
+        return "\nthread '%s' (77) panicked at %s:5:\n%s" % (thread, place, words)
+
+    def test_a_crash_in_the_library_is_not_a_catch(self):
+        test = "tests::reads"
+        for place in ("ws/src/engine.rs:2", "/rustc/0/library/core/src/slice/index.rs:9"):
+            caught, said = self.judge("reads", (test, self.panic(test, place, "index out of bounds")))
+            self.assertFalse(caught, place)
+            self.assertIn("crash: " + place, said)
+            self.assertEqual(self.judge("!reads", (test, self.panic(test, place))), (True, "crash"))
+
+    def test_a_wrong_answer_is_a_catch_wherever_the_test_is_written(self):
+        for test, place in (("tests::reads", "ws/src/tests.rs:1"), ("tests::wire::reads", "ws/src/tests/wire.rs:9"),
+                            ("tests::reads", "ws/src/vectors.rs:3"), ("pool::tests::is_one", "ws/src/pool.rs:9"),
+                            ("signals::is_two", "ws/src/signals.rs:7")):
+            name = test.removeprefix("pool::").removeprefix("tests::").removeprefix("signals::")
+            self.assertEqual(self.judge(name, (test, self.panic(test, place))), (True, ""), place)
+        # The code above a test in the same file is no test.
+        self.assertFalse(self.judge("is_one", ("pool::tests::is_one", self.panic("pool::tests::is_one", "ws/src/pool.rs:2"))).caught)
+
+    def test_a_test_that_notices_a_crash_beside_it_gives_an_answer(self):
+        said = self.panic("server", "ws/src/engine.rs:2") + self.panic("tests::reads", "ws/src/tests.rs:1")
+        self.assertEqual(self.judge("reads", ("tests::reads", said)), (True, ""))
+        self.assertEqual(self.judge("reads", ("tests::reads", "Error: Closed")), (True, ""))
+        said = self.panic("tests::reads", "ws/src/engine.rs:2") + "\nnote: panic did not contain expected string"
+        self.assertEqual(self.judge("reads", ("tests::reads", said)), (True, ""))
+
+    def test_a_mark_for_a_crash_that_does_not_come_is_refused(self):
+        caught, said = self.judge("!reads", ("tests::reads", self.panic("tests::reads", "ws/src/tests.rs:1")))
+        self.assertFalse(caught)
+        self.assertIn('reads is marked "!"', said)
+
+    def test_a_test_that_fails_without_a_word_is_refused(self):
+        caught, said = self.judge("reads", ("tests::reads", ""))
+        self.assertFalse(caught)
+        self.assertIn("reads does not say why it failed", said)
+
+    def test_a_failed_control_shows_what_its_test_said(self):
+        reads = ("tests::reads", self.panic("tests::reads", "ws/src/tests.rs:1", "the named one"))
+        writes = ("tests::writes", self.panic("tests::writes", "ws/src/tests.rs:1", "the other one"))
+        caught, said = self.judge("reads", reads, writes)
+        self.assertFalse(caught)
+        self.assertIn("the named one", said)
+        self.assertIn("the other one", said)
+
+    def test_failures_in_other_modules_are_counted_and_no_failure(self):
+        reads = ("tests::reads", self.panic("tests::reads", "ws/src/tests.rs:1"))
+        beside = ("pool::tests::is_one", self.panic("pool::tests::is_one", "ws/src/pool.rs:9"))
+        self.assertEqual(self.judge("reads", reads, beside), (True, "1 in other modules failed too"))
+        caught, said = self.judge("reads", beside)
+        self.assertFalse(caught)
+        self.assertIn("is_one said:", said)
 
 
 if __name__ == "__main__":

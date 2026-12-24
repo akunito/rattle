@@ -54,11 +54,20 @@ CONTROLS = [
     # What kills the run kills the guard too, and the test programs of the run live on for hours (24 Dec 2026).
     ("../stack/controls.py", "stderr=subprocess.DEVNULL, text=True, start_new_session=True)", "stderr=subprocess.DEVNULL, text=True)",
      "test_stack_controls", "test_a_run_that_is_killed_takes_its_tests_with_it"),
+    # A bug that makes the code die counts as one that a test saw.
+    ("../stack/controls.py", "if not own or is_test_code(stack, *own[-1]):", "if True:",
+     "test_stack_controls", ("test_a_crash_in_the_library_is_not_a_catch",
+                             "test_a_wrong_answer_is_a_catch_wherever_the_test_is_written")),
+    # Nobody can tell from the log of CI why a control failed.
+    ("../stack/controls.py", "for test in counted or beside)", "for test in counted or beside if test.split()[1] not in marks)",
+     "test_stack_controls", "test_a_failed_control_shows_what_its_test_said"),
+    ("../stack/controls.py", "if not test.said.strip():", "if test.said.isspace():",
+     "test_stack_controls", "test_a_test_that_fails_without_a_word_is_refused"),
     # The controls of one crate are never run, and nothing says so.
     ("../stack/controls.py", "for crate in sorted(os.listdir(stack)):", "for crate in sorted(os.listdir(stack))[1:]:",
      "test_stack_controls", "test_every_crate_file_is_loaded"),
     # With Rattle a caught bug is read as one that no test saw.
-    ("../stack/controls.py", 'r"\\1 --- FAILED"', 'r"\\1 failed"',
+    ("../stack/controls.py", 'r"\\1 --- FAILED\\n----', 'r"\\1 failed\\n----',
      "test_stack_controls", ("test_a_package_builds_the_changed_crate_with_rattle_sh",
                              "test_with_rattle_a_control_fails_as_it_does_with_rustc")),
     # A compiler that is not there is taken for rustc, so a run with Rattle passes without it.

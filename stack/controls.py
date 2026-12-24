@@ -8,6 +8,12 @@ A control passes only when the crate still builds and the named test is
 reported FAILED by the test runner. A build error, a different failing test
 or no failure at all fails the control. The checkout is never touched.
 
+The named test must fail because it saw a wrong answer. Where the code it tests
+panics first, that is a crash and fails the control, as any broken code can die;
+a control whose bug is of that kind says so with "!" in front of the test's
+name. A "?" there marks a test that may also pass, where the broken code still
+wins a race. A test that fails without a word fails the control too.
+
     stack/controls.py            # every control
     stack/controls.py http json  # only those crates' controls
     stack/controls.py --shard 2/3  # the second of three parts, which together are all
@@ -39,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import typing
 
 STACK = os.path.dirname(os.path.abspath(__file__))
 
@@ -107,19 +114,23 @@ LIVE_CLIENT = CONSTANTS.get("tls", {}).get("LIVE_CLIENT", ())
 LIVE_SERVER = CONSTANTS.get("tls", {}).get("LIVE_SERVER", ())
 
 
-def tests_of(control):
-    """The tests that a control may make fail: one name, or a tuple of names where
-    the tests of two modules watch the same behavior."""
+def marks_of(control):
+    """{test: its marks} for the tests that a control may make fail: one name, or a tuple of names where the tests
+    of two modules watch the same behavior. A test marked "?" may pass now and then, where the broken code still
+    wins a race on a busy runner. One marked "!" dies in the code that it tests, because the bug is of that kind (a
+    bound that is gone, for example); without the mark that does not count, as any broken code can die."""
     names = (control[4],) if isinstance(control[4], str) else control[4]
-    return tuple(name.removeprefix("?") for name in names)
+    return {name.lstrip("?!"): name[:len(name) - len(name.lstrip("?!"))] for name in names}
+
+
+def tests_of(control):
+    """The tests that a control may make fail."""
+    return tuple(marks_of(control))
 
 
 def must_fail(control):
-    """The tests of a control that must fail every time. A name written "?name" may
-    pass now and then, where the broken code still wins a race on a busy runner;
-    at least one name of a control has no "?"."""
-    names = (control[4],) if isinstance(control[4], str) else control[4]
-    return [name for name in names if not name.startswith("?")]
+    """The tests of a control that must fail every time; every control has one."""
+    return [name for name, marks in marks_of(control).items() if "?" not in marks]
 
 
 def as_named(control, failed):
@@ -141,19 +152,66 @@ def openssl_is_usable():
 
 
 def without_live(control):
-    """CONTROL without the live tests, for a machine that skips them. The other names keep their "?"."""
-    names = (control[4],) if isinstance(control[4], str) else control[4]
-    return control[:4] + (tuple(name for name in names if name.removeprefix("?") not in LIVE_CLIENT + LIVE_SERVER),)
+    """CONTROL without the live tests, for a machine that skips them. The other names keep their marks."""
+    return control[:4] + (tuple(marks + name for name, marks in marks_of(control).items()
+                                if name not in LIVE_CLIENT + LIVE_SERVER),)
 
 
-def failures(log, tests):
-    """The (module, test) pairs that LOG reports as failed. The live OpenSSL tests are in modules of their own
-    and count only where TESTS names them."""
-    failed = re.findall(r"^(\w+::)?(?:\w+_)?tests::(\w+(?:::\w+)*) --- FAILED$", log, re.M)
-    live = re.findall(r"^(\w+_openssl::)(\w+) --- FAILED$", log, re.M)
-    if any(name in tests for name in LIVE_CLIENT + LIVE_SERVER):
-        return failed + [(module, name) for module, name in live if name in LIVE_CLIENT + LIVE_SERVER]
-    return failed + [(module, name) for module, name in live if name in tests]
+class Failed(typing.NamedTuple):
+    """A test that failed."""
+    path: str  # with every module, as the test program prints it
+    said: str  # what it printed, its panic among it
+
+    def split(self):
+        """(the module it tests or "", its name as a control writes it): the test module itself is in neither."""
+        *modules, name = self.path.split("::")
+        for at, module in enumerate(modules):
+            if module == "tests" or module.endswith("_tests"):
+                return "::".join(modules[:at]), "::".join(modules[at + 1:] + [name])
+        return "::".join(modules), name
+
+    def last_words(self):
+        said = self.said.strip().splitlines()[-40:]
+        return "\n%s said:\n%s" % (self.split()[1], "\n".join(said) or "(nothing)")
+
+    def died_at(self, stack):
+        """FILE:LINE where the code it tests panicked, or None where the test itself noticed something wrong."""
+        if re.search(r"^note: (test did not panic as expected|panic did not contain expected string)", self.said, re.M):
+            return None
+        panics = re.findall(r"^thread '([^']*)' (?:\(\d+\) )?panicked at (.+):(\d+):\d+:$", self.said, re.M)
+        # Only its own thread: what a thread beside it did, the test noticed. (One test at a time runs in "main".)
+        own = [(file, int(line)) for thread, file, line in panics if thread in (self.path, "main")]
+        if not own or is_test_code(stack, *own[-1]):
+            return None
+        return "%s:%d" % own[-1]
+
+
+def is_test_code(stack, file, line):
+    """Whether LINE of FILE, as a panic names it, is code that only a test build has: a module under
+    #[cfg(test)], in a file of its own or inline, or what follows a #[test]."""
+    file = os.path.relpath(os.path.join(stack, file), stack)
+    crate, *modules = file.removesuffix(".rs").split("/")
+    if crate == ".." or not os.path.isfile(os.path.join(stack, file)):
+        return False  # the standard library
+    for folder, _, names in os.walk(os.path.join(stack, crate, "src")):
+        for name in names:
+            if name.endswith(".rs"):
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    if set(TEST_MODULE.findall(f.read())) & set(modules):
+                        return True
+    with open(os.path.join(stack, file), encoding="utf-8") as f:
+        before = "".join(f.readlines()[:line])
+    return re.search(TEST_ONLY + r"mod \w+ \{|^\s*#\[test\]$", before, re.M) is not None
+
+
+TEST_ONLY = r"^\s*#\[cfg\((?:all\()?test\b.*\]\n(?:\s*(?:#|//).*\n)*\s*(?:pub(?:\(crate\))? )?"
+TEST_MODULE = re.compile(TEST_ONLY + r"mod (\w+);", re.M)
+
+
+def failures(log):
+    """Every test that LOG reports as failed."""
+    said = dict(re.findall(r"^---- (\S+) stdout ----\n(.*?)(?=^---- \S+ stdout ----$|^failures:$|\Z)", log, re.M | re.S))
+    return [Failed(path, said.get(path, "")) for path in re.findall(r"^(\S+)(?: - should panic)? --- FAILED$", log, re.M)]
 
 
 # What one program of a control's tests may hold in memory, and how long the
@@ -244,7 +302,9 @@ class Rattle:
 
     def log(self, said):
         # rattle.sh names a test with its crate in front, and says nothing of one that is listed there as failing.
-        said = re.sub(r"^ERROR: \w+::(\S+) fails and is not listed\b.*$", r"\1 --- FAILED", said, flags=re.M)
+        # It says that a test panicked, not where: with Rattle a crash cannot be told from a wrong answer yet.
+        said = re.sub(r"^ERROR: \w+::(\S+) fails and is not listed: (.*)$",
+                      r"\1 --- FAILED\n---- \1 stdout ----\n\2\nfailures:", said, flags=re.M)
         return re.sub(r"^rattle\.sh: everything is as listed\b", "test result: ok", said, flags=re.M)
 
 
@@ -258,14 +318,52 @@ def compiler_of(setting):
     return None
 
 
+class Verdict(typing.NamedTuple):
+    caught: bool
+    said: str  # how it was caught where that needs a word, or what went wrong
+
+
+def verdict(control, log, stack):
+    """What LOG, of the tests with the bug of CONTROL in the sources in STACK, says of it."""
+    failed = failures(log)
+    if not failed:
+        return Verdict(False, "undetected: every test passed" if "test result:" in log
+                       else "errored: did not build\n" + log[-2000:])
+    # The tests of the changed module, those of the crate as a whole and the named ones count. What is built on the
+    # module may fail too: that is said, and is no failure.
+    marks = marks_of(control)
+    own = os.path.splitext(os.path.basename(control[1]))[0]
+    counted, beside = [], []
+    for test in failed:
+        module, name = test.split()
+        (counted if name in marks or module.split("::")[-1] in ("", own) else beside).append(test)
+    others = "%d in other modules failed too" % len(beside) if beside else ""
+    names = [test.split()[1] for test in counted]
+    wrong, crashed = [], False
+    if not as_named(control, names):
+        wrong.append("wanted only %s to fail, got %s" % (", ".join(marks), names))
+    for test, name in zip(counted, names):
+        place = test.died_at(stack)
+        crashed = crashed or place is not None
+        if not test.said.strip():
+            wrong.append("%s does not say why it failed" % name)
+        elif place and "!" not in marks.get(name, "!"):
+            wrong.append("crash: %s, where %s died before it could see a wrong answer" % (place, name))
+        elif not place and marks.get(name) == "!":
+            wrong.append('%s is marked "!" and did not die in the code it tests' % name)
+    if wrong:
+        return Verdict(False, "errored: " + "; ".join(wrong + [others] * bool(others))
+                       + "".join(test.last_words() for test in counted or beside))
+    return Verdict(True, ", ".join(["crash"] * crashed + [others] * bool(others)))
+
+
 def run(control, work, clean, compiler=Rustc()):
     crate, path, old, new = control[:4]
-    tests = tests_of(control)
     source = os.path.join(work, path)
     with open(source) as f:
         text = f.read()
     if text.count(old) != 1:
-        return "errored: the text to change is not in %s exactly once" % path
+        return Verdict(False, "errored: the text to change is not in %s exactly once" % path)
     with open(source, "w") as f:
         f.write(text.replace(old, new))
     out = os.path.join(work, ".out")
@@ -276,35 +374,16 @@ def run(control, work, clean, compiler=Rustc()):
                 log = compiler.log(output_of(
                     compiler.command(work, crate),
                     dict(os.environ, STACK_OUT=out, STACK_REUSE=clean, STACK_DIRTY=path.split("/")[0])))
-                break
+                return verdict(control, log, work)
             except TooMuchMemory:
-                return "errored: a program of the tests took more than %d GB of memory" % (MOST_MEMORY >> 30)
+                return Verdict(False, "errored: a program of the tests took more than %d GB of memory" % (MOST_MEMORY >> 30))
             except subprocess.TimeoutExpired:
                 # One more try, for a busy runner; then it counts as a failure, and the other controls still run.
                 if last:
-                    return "errored: the tests took more than %d seconds, twice" % MOST_SECONDS
+                    return Verdict(False, "errored: the tests took more than %d seconds, twice" % MOST_SECONDS)
     finally:
         with open(source, "w") as f:
             f.write(text)
-    failed = failures(log, tests)
-    if not failed:
-        built = "test result:" in log
-        return "undetected: every test passed" if built else "errored: did not build\n" + log[-2000:]
-    # Where each module has its own tests, those of the changed module count:
-    # what is built on it may fail too. A named test counts wherever it
-    # lives (a change in lib.rs can be caught by a module's tests).
-    own = os.path.splitext(os.path.basename(path))[0] + "::"
-    failed = [name for module, name in failed if module in ("", own) or name in tests]
-    if not as_named(control, failed):
-        return "errored: wanted only %s to fail, got %s%s" % (", ".join(tests), failed, why(log, set(failed) - set(tests)))
-    return None
-
-
-def why(log, names):
-    """What each of the tests NAMES said when it failed, so that one that fails
-    only now and then can be understood from the log of the run it failed in."""
-    said = re.findall(r"^---- (?:\w+::)?(?:\w+_)?tests::(\w+(?:::\w+)*) stdout ----\n(.*?)(?=^---- |^failures:$|\Z)", log, re.M | re.S)
-    return "".join("\n%s said:\n%s" % (name, text.strip()[:2000]) for name, text in said if name in names)
 
 
 IGNORED = {
@@ -388,12 +467,12 @@ def main():
         if problem is not None:
             print("controls.py: the clean code does not build\n" + problem[-2000:], file=sys.stderr)
             return 1
-        for control, problem in zip(controls, pool.map(in_a_copy, controls)):
-            print("%s %s: %s -> %s" % ("ok  " if problem is None else "FAIL", control[1],
-                                       control[3].strip() or "(deleted)", ", ".join(tests_of(control))), flush=True)
-            if problem:
+        for control, (caught, said) in zip(controls, pool.map(in_a_copy, controls)):
+            print("%s %s: %s -> %s%s" % ("ok  " if caught else "FAIL", control[1], control[3].strip() or "(deleted)",
+                                         ", ".join(tests_of(control)), " (%s)" % said if caught and said else ""), flush=True)
+            if not caught:
                 bad += 1
-                print("     " + problem)
+                print("     " + said)
     print("controls: %d of %d caught%s" % (len(controls) - bad, len(controls),
                                            " (part %d of %d)" % (part, parts) if parts > 1 else ""))
     return 1 if bad else 0

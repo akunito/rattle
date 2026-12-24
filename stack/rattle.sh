@@ -333,7 +333,7 @@ for spec in "${CRATES[@]}"; do
     p=$(grep -c '^ok ' "$out/log/$name.results"); f=$(grep -c '^FAILED ' "$out/log/$name.results"); counts="$p/$f"
     while read -r line; do
       test=${line#FAILED }; test=${test%%: *}
-      listed "$test" "${KNOWN_TEST_FAILS[@]}" > /dev/null || problem "$test fails and is not listed (see $out/log/$name.results)"
+      listed "$test" "${KNOWN_TEST_FAILS[@]}" > /dev/null || problem "$test fails and is not listed: ${line#FAILED "$test": } (see $out/log/$name.results)"
     done < <(grep '^FAILED ' "$out/log/$name.results")
     for entry in "${KNOWN_TEST_FAILS[@]}"; do
       test=${entry%%|*}
