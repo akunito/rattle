@@ -99,6 +99,80 @@ class MergedTree(unittest.TestCase):
         self.assertNotIn("merged-tree", B.G.TRANSIENT)  # its author is told
 
 
+class ConflictNote(unittest.TestCase):
+    """note_conflict(): the author of a pull request that conflicts with main is told where and whose move it is."""
+
+    SHA = "ab" * 20
+
+    def go(self, files, comments=(), **facts):
+        """(what note_conflict returned, the comments it wrote) for a pull request that conflicts in `files`."""
+        facts = {"state": "open", "draft": False, "base_ref": "main", "mergeable": False, "head_sha": self.SHA, **facts}
+        wrote = []
+
+        def gh(path, *args, data=None):
+            wrote.append((args[1], path.rsplit("/", 1)[-1], data["body"]))
+
+        def conflicts(base, head, cwd):
+            if files is None:
+                raise subprocess.CalledProcessError(128, "git")
+            return files
+        with mock.patch.multiple(B, gh=gh, log=mock.DEFAULT, acting=lambda: True, REPO="o/r",
+                                 fetch_head=lambda number: "refs/pr/7",
+                                 git=lambda *a, **k: mock.Mock(stdout=self.SHA + "\n"),
+                                 bot_comments=lambda number: [{"id": 5, "body": c} for c in comments]), \
+                mock.patch.object(B.G, "conflicts", conflicts):
+            return B.note_conflict(7, facts), wrote
+
+    def test_a_conflict_is_said_once_with_its_files(self):
+        told, wrote = self.go(["stack/client/src/lib.rs"])
+        self.assertTrue(told)
+        self.assertEqual(wrote, [("POST", "comments", B.CONFLICT_MARK + "\n" + B.G.conflict_text(["stack/client/src/lib.rs"]))])
+        # The same files on the next run: the comment that is there stays as it is.
+        self.assertEqual(self.go(["stack/client/src/lib.rs"], comments=[wrote[0][2]]), (True, []))
+        # Other files: the one comment is rewritten, no second one is added.
+        told, again = self.go(["FORK-CHANGES.yaml"], comments=[wrote[0][2]])
+        self.assertEqual([(how, where) for how, where, _ in again], [("PATCH", "5")])
+        self.assertIn("you don't need to do anything", again[0][2])
+
+    def test_it_is_taken_back_once_the_pull_request_merges_cleanly(self):
+        before = B.CONFLICT_MARK + "\n" + B.G.conflict_text(["a"])
+        self.assertEqual(self.go([], comments=[before], mergeable=True),
+                         (False, [("PATCH", "5", B.CONFLICT_MARK + "\n" + B.CONFLICT_GONE)]))
+        self.assertEqual(self.go([], comments=[B.CONFLICT_MARK + "\n" + B.CONFLICT_GONE], mergeable=True), (False, []))
+        # The bot's other comment is not this one's to clear.
+        self.assertEqual(self.go([], comments=[B.MARK + "\nheld"], mergeable=True), (False, []))
+
+    def test_nothing_is_said_when_the_bot_does_not_know(self):
+        self.assertEqual(self.go(["a"], mergeable=None), (False, []))        # GitHub has not worked it out yet
+        self.assertEqual(self.go(["a"], draft=True), (False, []))            # its author says it is not ready
+        self.assertEqual(self.go(["a"], state="closed"), (False, []))
+        self.assertEqual(self.go(["a"], base_ref="other"), (False, []))
+        self.assertEqual(self.go(["a"], head_sha="cd" * 20), (False, []))   # a newer push: judged next run
+        self.assertEqual(self.go(None), (False, []))                          # git could not answer
+        self.assertEqual(self.go([]), (False, []))                            # GitHub says no, git finds no file
+
+    def merge(self, conflicting):
+        """What merge() says on a pull request the gate holds as `state, unreadable`."""
+        said, cleared = [], []
+        facts = {"head_sha": self.SHA, "author_id": 1}
+        with mock.patch.multiple(B, git=mock.DEFAULT, log=mock.DEFAULT, base_context=lambda: {"policy": {"merges_per_run": 5}},
+                                 main_red=lambda: False, merges_today=lambda: ({}, 0), open_prs=lambda: [{"number": 7}],
+                                 checklist_stale=lambda: (False, b""), pr_facts=lambda raw: facts,
+                                 read_files=lambda *a: None, head_checks=lambda sha: [],
+                                 note_conflict=lambda number, facts: conflicting,
+                                 say=lambda number, text: said.append(text), clear=cleared.append), \
+                mock.patch.object(B.G, "is_reconcile", lambda facts: False), \
+                mock.patch.object(B.G, "judge", lambda *a: ("hold", ["state", "unreadable"])):
+            self.assertEqual(B.merge(), 0)
+        return said, cleared
+
+    def test_a_conflict_is_not_also_called_unreadable_with_nothing_to_do(self):
+        self.assertEqual(self.merge(conflicting=True), ([], [7]))
+        said, cleared = self.merge(conflicting=False)
+        self.assertEqual(cleared, [])
+        self.assertIn("`unreadable`", said[0])
+
+
 class RefusedChecklist(unittest.TestCase):
     def go(self, refuse):
         """merge() with nothing to merge and a stale checklist, whose pull request GitHub may refuse."""

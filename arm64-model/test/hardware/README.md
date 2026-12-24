@@ -12,9 +12,49 @@ after editing just the TSV, since Lake can reuse a cached module. It reads
 the current file and exits silently on success. A failure names the case
 and the first difference. Neither command executes the C recorder.
 
+## Replay the original 35 cases in Lean and AnTT
+
+Both models read the same `cases.tsv` from the merge of #1400. These
+revisions cover the original 35 recordings and exclude the tagged addresses
+added later. Start in an empty directory on AArch64 Linux with Git, elan,
+rustup, a C compiler, Python 3 and Bash 4.4 or newer. The checkouts pin the
+Lean and Rust toolchains.
+
+```sh
+git clone --filter=blob:none --no-checkout https://github.com/openrattleorg/rattle.git open
+git -C open checkout --detach 82c072b70c3a7b26b077e7c1910bddd1f765c112
+git clone --filter=blob:none --no-checkout https://github.com/parasxos/rattle-arm64.git port
+git -C port checkout --detach d2b5618580957cf53fb0bb60079857e06c39df39
+
+(cd open/arm64-model && lake build A64)
+(cd port/antt && cargo build --release --locked -p antt)
+
+(cd open/arm64-model && lake env lean test/A64Test/Hardware.lean)
+ANTT="$PWD/port/antt/target/release/antt" \
+  port/rattle/compiler/backend/aarch64/model/tests/vectors/check.sh \
+  --vectors open/arm64-model/test/hardware --classes cases
+```
+
+Lean checks the row count and exits silently on success. The AnTT checker
+takes the file name from `--classes cases`. Passing `--vectors` skips the
+recorder. Look for `35 lemmas pass by refl`, zero skipped and zero unexplained.
+This checks the two models against the recordings for these inputs only.
+
+To see a mismatch, change the first row's expected X5 in column eight of
+`open/arm64-model/test/hardware/cases.tsv` from `bc04000000000000` to
+`bc05000000000000`. Repeat the last two commands. Both fail on `integer-00000`.
+The diagnostics include these lines, shortened here to the register comparison.
+
+```text
+Lean  x5 expected 0xbc05000000000000, got 0xbc04000000000000
+AnTT  x5: recording 0xbc05000000000000, model 0xbc04000000000000
+```
+
+Restore the original with `git -C open restore arm64-model/test/hardware/cases.tsv`.
+
 ## Record again on Linux AArch64
 
-From the same directory on a native little-endian AArch64 Linux system:
+From `arm64-model/` on a native little-endian AArch64 Linux system:
 
 ```sh
 sh ./test/hardware/record.sh
