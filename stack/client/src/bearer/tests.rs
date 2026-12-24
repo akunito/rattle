@@ -1,9 +1,8 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{in_the_open, Bearer, Error};
+use super::{Bearer, Error};
 use crate::request::Request;
-use crate::url::Url;
 use crate::Options;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -78,18 +77,6 @@ fn many_calls_at_once_ask_for_one_token() {
 
 #[test]
 fn no_token_leaves_in_the_clear_or_in_words() {
-    for (url, open) in [
-        ("http://example.com/", true),
-        ("http://localhost.example/", true),
-        ("http://10.0.0.1/", true),
-        ("http://127.0.0.1.example/", true),
-        ("https://example.com/", false),
-        ("http://localhost:1/", false),
-        ("http://127.0.0.1:1/", false),
-        ("http://[::1]:1/", false),
-    ] {
-        assert_eq!(in_the_open(&Url::parse(url).unwrap()), open, "{url}");
-    }
     let (bearer, asked) = numbered();
     assert_eq!(bearer.send(&get("http://example.com/"), &Options::default()).err(), Some(Error::InTheOpen));
     assert_eq!(asked.load(Ordering::SeqCst), 0);

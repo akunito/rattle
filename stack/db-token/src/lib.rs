@@ -18,8 +18,6 @@ mod tests;
 
 pub use object_store::sigv4::{Credentials, Date};
 
-use datetime::zone::Offset;
-use datetime::DateTime;
 use object_store::encode::{encode_query, Param};
 use object_store::sigv4::{self, EMPTY_PAYLOAD};
 use postgres::Config;
@@ -130,7 +128,5 @@ fn check(host: &str, user: &str, date: &Date) -> Result<(), &'static str> {
 /// The time of the system's clock, in UTC. AWS refuses a token whose time is more than a few minutes off.
 pub fn now() -> Result<Date, &'static str> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| "the clock is before 1970")?;
-    let now = DateTime::from_unix(now.as_secs() as i64, 0, Offset::UTC).ok_or("the clock is out of range")?;
-    let (hour, minute, second) = now.time();
-    Ok(Date { year: now.date().year(), month: now.date().month(), day: now.date().day(), hour, minute, second })
+    Ok(Date::from_unix(now.as_secs()))
 }

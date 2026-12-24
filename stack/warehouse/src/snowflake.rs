@@ -6,7 +6,7 @@
 use crate::client::{decoded, safe_address, word};
 use crate::load::{Loaded, Row, Stopped};
 use crate::redshift::{is_plain, number, refusal};
-use crate::value::{base64, is_name, object, string, utc, Column, Type, Value};
+use crate::value::{is_name, object, string, utc, Column, Type, Value};
 use crate::Error;
 use ::client::request::Request;
 use ::client::{Options, Response, Roots};
@@ -14,7 +14,6 @@ use crypto::rsa::{Hash, PublicKey};
 use crypto::rsa_sign::PrivateKey;
 use google_storage::{Token, Tokens};
 use json::Value as Json;
-use session::base64url;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -326,10 +325,10 @@ pub(crate) fn signed(key: &PrivateKey, name: &str, now: u64) -> Result<String, g
         ("iat", Json::Number(from as f64)),
         ("exp", Json::Number(from.saturating_add(LASTS) as f64)),
     ]);
-    let text = [r#"{"alg":"RS256","typ":"JWT"}"#, &json::encode(&claims)].map(|part| base64url::encode(part.as_bytes())).join(".");
+    let text = [r#"{"alg":"RS256","typ":"JWT"}"#, &json::encode(&claims)].map(|part| base64::url::encode(part.as_bytes())).join(".");
     let signature = key.sign_pkcs1_v15(Hash::Sha256, text.as_bytes());
     let signature = signature.map_err(|_| google_storage::Error::NoToken("the key could not sign".into()))?;
-    Ok(format!("{text}.{}", base64url::encode(&signature)))
+    Ok(format!("{text}.{}", base64::url::encode(&signature)))
 }
 
 /// Of the key as a `SubjectPublicKeyInfo` (RFC 5280), which is what `DESCRIBE USER` shows as `RSA_PUBLIC_KEY_FP`.
@@ -339,7 +338,7 @@ fn fingerprint(key: &PublicKey) -> String {
     let (modulus, exponent) = key.components();
     let numbers = [integer(&modulus), integer(&exponent)].concat();
     let bits = [vec![0], der(0x30, &numbers)].concat();
-    base64(&crypto::sha256(&der(0x30, &[RSA.to_vec(), der(0x03, &bits)].concat())))
+    base64::encode(&crypto::sha256(&der(0x30, &[RSA.to_vec(), der(0x03, &bits)].concat())))
 }
 
 /// A number above zero, which has a zero byte in front where its first bit would say that it is below.
