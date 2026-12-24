@@ -53,6 +53,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+    env:
+      RUSTUP_TOOLCHAIN: 1.98.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,6 +72,9 @@ jobs:
           path: rattle/build/rattle
           key: ${{ steps.sources.outputs.key }}
           restore-keys: compiler-Linux-
+      # A named version, since an older rustc drops some captures in another order.
+      - name: Install rustc
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Build the library with it
         env:
           MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}

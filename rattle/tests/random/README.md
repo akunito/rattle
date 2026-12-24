@@ -20,6 +20,10 @@ python3 -B rattle/tests/random/compare.py PACKAGE --program FOLDER/numbers-7-12.
 
 The second line gives the same programs for the same seed, and keeps the source of each case that differs. The third runs one of those again. The workflow `random-programs` does this every night with new seeds. `test_compare.py` tests it with mistakes planted in a stand-in for the compiler.
 
+The topic `foreign` runs only with `--topic foreign`. Rattle links a call of foreign code only into an image, which a C compiler makes, and `compare.py` doesn't make one yet, so each of its cases counts as a difference.
+
+rustc's version matters: an older one drops the captures of some closures in another order. The workflow names the one that it takes.
+
 ## The sample
 
 `sample/` holds one pruned program and its log. Don't regenerate the log with the compiler that it tests.
