@@ -68,7 +68,6 @@ allowances = [
   ("exports::write", calls_named [ "close", "openat", "write" ]),
   ("finish", calls_named [ "write" ]),
   ("header::Kind::impl-Clone::clone", no_more),
-  ("outputs::Place::impl-Drop::drop", fallible_allocations),
   ("outputs::begin",
       calls_named [ "close", "fstat", "getcwd", "lstat", "newfstatat", "openat", "read", "readlink",
         "statx", "unlinkat" ]),
