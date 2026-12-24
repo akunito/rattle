@@ -198,8 +198,8 @@ jobs:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The stack crates are Rattle's Rust dialect, so rustc builds and tests
-      # them today; the proved build waits for the Rattle compiler in CI.
+      # The stack crates are Rattle's Rust dialect: rustc builds and tests them
+      # here, and the Rattle compiler in the job stack-rattle.
       # The tests run once; the other parts only run their share of the controls.
       - name: Build and run every stack crate's tests
         if: strategy.job-index == 0
@@ -228,6 +228,34 @@ jobs:
           rustup target add wasm32-unknown-unknown
           # shellcheck disable=SC2086 # TESTS is split into words on purpose
           python3 -B .github/scripts/stack_browser.py $TESTS
+
+  # rustc accepts more than Rattle does, so with its tests alone the stack
+  # drifted away from the language it is written for.
+  stack-rattle:
+    name: stack library tests, built with Rattle
+    needs: [changes, repo]
+    if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read   # the compiler is an artifact of bootstrap.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The Rattle compiler and its standard library
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: stack/rattle-compiler.sh "$RUNNER_TEMP/rattle"
+      # Nothing is proved here. What cannot pass yet is listed in the script.
+      - name: Build the stack with Rattle and run its tests
+        env:
+          # Empty means every crate; crate folder names never hold a space.
+          CRATES: ${{ needs.changes.outputs.stack_crates }}
+        run: |
+          # shellcheck disable=SC2086 # CRATES is split into words on purpose
+          stack/rattle.sh "$RUNNER_TEMP/rattle/package" $CRATES
 
   repo:
     name: repo checks (workflows, Windows paths, fork changes)
@@ -335,7 +363,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, macos, stack, repo]
+    needs: [changes, macos, stack, stack-rattle, repo]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
