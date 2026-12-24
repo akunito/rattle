@@ -37,7 +37,7 @@ CONTROLS = [
      "version_and_variant_read_the_fields"),
     ("src/lib.rs",
      "} else if b & 0x40 == 0 {", "} else if b & 0x60 == 0 {",
-     ("the_vectors_of_appendix_a_have_their_version_and_variant", "version4_from_known_random_bytes", "version4_from_the_os_random_source", "version7_from_known_time_and_random_bytes", "version_and_variant_read_the_fields")),
+     ("the_vectors_of_appendix_a_have_their_version_and_variant", "version4_from_known_random_bytes", "?version4_from_the_os_random_source", "version7_from_known_time_and_random_bytes", "version_and_variant_read_the_fields", "?the_generator_uses_the_time_it_is_given")),
     ("src/lib.rs",
      "} else if b & 0x20 == 0 {", "} else if b & 0x30 == 0 {",
      "version_and_variant_read_the_fields"),
