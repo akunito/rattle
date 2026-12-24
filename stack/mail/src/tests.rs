@@ -761,3 +761,36 @@ fn malformed_reply_lines_are_protocol_errors() {
         assert!(matches!(result, Err(crate::smtp::Error::Protocol(_))), "{bad}: {:?}", result.err());
     }
 }
+
+#[test]
+fn only_a_2xx_completes_a_step() {
+    // RFC 5321 section 4.2.1: a 3xx waits for more, and SMTP has no 1xx.
+    let steps: [(&str, &[&'static str]); 6] = [
+        ("greeting", &[]),
+        ("EHLO", &["220 ready"]),
+        ("AUTH PLAIN", &["220 ready", "250 hello"]),
+        ("MAIL FROM", &["220 ready", "250 hello", "235 signed in"]),
+        ("RCPT TO", &["220 ready", "250 hello", "235 signed in", "250 sender ok"]),
+        ("message", &["220 ready", "250 hello", "235 signed in", "250 sender ok", "250 recipient ok", "354 go"]),
+    ];
+    for (step, before) in steps {
+        for reply in ["199 wait", "300 more", "334 more", "354 more"] {
+            let mut replies = before.to_vec();
+            replies.push(reply);
+            let greeting = replies.remove(0);
+            let (addr, _handle) = fake_server(greeting, replies);
+            let options = Options { auth: Some(("user".into(), "secret".into())), ..Options::default() };
+            let connected = Client::connect("127.0.0.1", addr.port(), options);
+            assert_eq!(connected.is_err(), matches!(step, "greeting" | "EHLO" | "AUTH PLAIN"), "{step}: {reply}");
+            let result = connected.and_then(|mut client| client.send("a@b.c", &["d@e.f".to_string()], b"x"));
+            assert!(matches!(result, Err(crate::smtp::Error::Protocol(_))), "{step}: {reply}: {result:?}");
+        }
+    }
+}
+
+#[test]
+fn a_251_for_a_recipient_is_accepted() {
+    let (addr, _handle) = fake_server("220 ready", vec!["250 hello", "250 sender ok", "251 will forward"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    client.send("a@b.c", &["d@e.f".to_string()], b"x").unwrap();
+}
