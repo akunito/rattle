@@ -48,6 +48,7 @@ REASONS = {
     "path": "a file name is unusual (non-ASCII, a leading dash, a .git part, or a case clash)",
     "link": "it links to a web host the tree does not already link to",
     "axiom": "it adds an axiom, an unproved escape or a `sorry`",
+    "unsafe": "it adds or removes a line of Rust with `unsafe` in it, a symbol's name, or a file taken in as code",
     "ci": "its checks have not all finished and passed yet",
     "untested": "it changes antt code, and ci-ok does not run its tests: the full landing gate must pass first",
     "too-new": "its latest commit is newer than the waiting period",
@@ -89,6 +90,11 @@ GENERATED = {RECONCILE_FILE}
 LINK = re.compile(r"https?://([A-Za-z0-9.-]+)")
 OPAQUE = re.compile(r"[A-Za-z0-9+/=_-]{120,}")
 AXIOM = re.compile(r"^\s*(pub\s+)?axiom\b|\"axioms\"|--unproved|\bsorry\b")
+# A crate that forbids unsafe code still takes the unsafe code that a macro of
+# another crate expands to, so a person reads every such line of Rust, also in
+# a comment, and also a removed one (a crate that no longer forbids it). A file
+# taken in by `include!` or `#[path]` is Rust whatever its name says.
+UNSAFE = re.compile(r"\bunsafe(_code)?\b|\b(no_mangle|export_name|link_section)\b|\binclude\s*!|\bpath\s*=")
 MAX_LINE = 500
 
 
@@ -269,6 +275,48 @@ def merge_result(base, head, cwd=ROOT):
     return _git(["merge-tree", "--write-tree", "--no-messages", base, head], cwd).split()[0].decode("ascii")
 
 
+# The lists tools/maintainer/land-pr.sh merges by itself when they conflict
+# (test_land_pr.py holds the two in step).
+SELF_MERGING = ("FORK-CHANGES.yaml", "MISTAKES.yaml", "REDTEST-CHECKLIST.yaml")
+PLAIN_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+-]*\Z")
+CONFLICTS_SHOWN = 10
+
+
+def conflicts(base, head, cwd=ROOT):
+    """The files in which merging head into base conflicts, sorted; [] when it
+    merges cleanly. Raises when git cannot answer."""
+    done = subprocess.run(["git", "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only",
+                           "--no-messages", "-z", base, head], cwd=cwd, capture_output=True)
+    if done.returncode == 0:
+        return []
+    # On a conflict git exits 1 and prints the tree's name, then each file that
+    # conflicts. It also exits 1, printing nothing, for a commit it cannot find.
+    fields = done.stdout.split(b"\0")
+    if done.returncode != 1 or not re.fullmatch(rb"[0-9a-f]{40,64}", fields[0]):
+        raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    return sorted({f.decode("utf-8", "surrogateescape") for f in fields[1:] if f})
+
+
+def conflict_text(files):
+    """What the bot tells the author of a pull request that conflicts with
+    main: in which files, and whose move it is. Pure.
+
+    A file name is the author's own text and would be read as Markdown, so
+    only a plain name is shown; the others are counted.
+    """
+    shown = [f for f in files if PLAIN_PATH.match(f)][:CONFLICTS_SHOWN]
+    rest = len(files) - len(shown)
+    lines = [f"- `{f}`" for f in shown] + ([f"- and {rest} more"] if rest else [])
+    text = ("This pull request conflicts with `main` in:\n\n" + "\n".join(lines)
+            + "\n\nGitHub runs no checks on a pull request that conflicts, so nothing here moves until the conflict is gone.\n\n")
+    if all(f in SELF_MERGING for f in files):
+        return text + ("Each of these is a list that the maintainers' landing script merges by itself, so a maintainer "
+                       "can land this as it is, and you don't need to do anything. To start the checks sooner, merge "
+                       "`main` into your branch yourself and push.")
+    return text + ("This one is your move: merge `main` into your branch, resolve the files above, and push. "
+                   "The checks start again on that push.")
+
+
 def collect(base, head, cwd=ROOT, max_files=None):
     """What merging head into base changes, file by file, read as data.
 
@@ -341,11 +389,14 @@ def added_lines(f):
     return list(gained.elements())
 
 
-def changed_line_count(f):
-    new = f.get("text") or ""
+def removed_lines(f):
+    """The lines a file loses, as text: all of them when it is deleted."""
     old = f["old"].decode("utf-8", "replace") if f.get("old") is not None else ""
-    a, b = collections.Counter(_lines(new)), collections.Counter(_lines(old))
-    return sum((a - b).values()) + sum((b - a).values())
+    return list((collections.Counter(_lines(old)) - collections.Counter(_lines(f.get("text") or ""))).elements())
+
+
+def changed_line_count(f):
+    return len(added_lines(f)) + len(removed_lines(f))
 
 
 def _is_build_file(path):
@@ -461,6 +512,8 @@ def file_reasons(f, ctx):
                 out.add("link")
         if not is_md and AXIOM.search(line):
             out.add("axiom")
+    if path.endswith(".rs") and any(UNSAFE.search(line) for line in added_lines(f) + removed_lines(f)):
+        out.add("unsafe")
     return out
 
 
