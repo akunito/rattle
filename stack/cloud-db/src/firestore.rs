@@ -138,7 +138,7 @@ impl Database {
         if path.is_empty() || path.len() % 2 != 0 {
             return Err(Error::BadName("the path of a document has a name for each collection and each document"));
         }
-        Ok(format!("{}{}", self.root, joined(path, str::to_string)?))
+        Ok(format!("{}{}", self.root, joined(path, |name| name.to_string())?))
     }
 
     /// The document at `path`, as the last write left it. The path is a collection and a name in it, and so on for a
@@ -181,7 +181,7 @@ impl Database {
         let (Some((id, parent)), 1) = (collection.split_last(), collection.len() % 2) else {
             return Err(Error::BadName("the path of a collection has one name more than that of a document"));
         };
-        let start = format!("{}{}/", self.root, joined(collection, str::to_string)?);
+        let start = format!("{}{}/", self.root, joined(collection, |name| name.to_string())?);
         let asked = object(vec![("structuredQuery", structured(id, query, &start)?)]);
         let mut documents = Vec::new();
         for part in parts(self.call(&joined(parent, encode_segment)?, "runQuery", &asked)?)? {

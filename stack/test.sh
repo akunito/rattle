@@ -85,6 +85,7 @@ CRATES=(
   "auth:auth:http,json,crypto,session,no_panic"
   "openid:openid:json,http,crypto,x509,server,https,client,session,auth,tls"
   "notes:notes:ui,http,json,server,crypto,session,db,auth,middleware,https,no_panic"
+  "cloud-save:cloud_save:http,json,crypto,server,client,session"
   "rpc:rpc:http,json,ws,server,client,session"
   "ai-models:ai_models:json,client,rpc"
   "ui-server:ui_server:ui,ui_state,http,server,client,no_panic"
@@ -122,6 +123,8 @@ fi
 # Only in a whole run: the controls, which name crates, never change it.
 if [ $# -eq 0 ] && [ -z "${STACK_BUILD_ONLY:-}" ] && [ -f app/release_test.py ] && command -v python3 > /dev/null; then
   python3 -B app/release_test.py
+  # And those that deploy do what cloud/README.md says.
+  python3 -B cloud/deploy_test.py
 fi
 
 out=${STACK_OUT:-$(mktemp -d)}
