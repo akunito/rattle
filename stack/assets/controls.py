@@ -48,7 +48,7 @@ CONTROLS = [
      'a_name_needing_escape_or_overlapping_folders_are_refused'),
     ("src/lib.rs",
      'if !files.contains_key(&path) {', 'if !files.contains_key(&path) && false {',
-     'a_reference_to_a_file_that_is_not_there_or_above_the_folder_is_an_error'),
+     '!a_reference_to_a_file_that_is_not_there_or_above_the_folder_is_an_error'),
     ("src/css.rs",
      'starts_with(b"/*!")).flat_map', 'starts_with(b"/*!!")).flat_map',
      'license_comments_a_byte_order_mark_and_charset_are_kept'),

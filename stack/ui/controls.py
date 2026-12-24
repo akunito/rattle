@@ -147,7 +147,7 @@ CONTROLS = [
      'lint::a_report_has_one_editor_line_per_finding'),
     ("src/format.rs",
      '                    at += source[at..].chars().next().map_or(1, char::len_utf8);\n                }\n            }\n            kind = Kind::Comment;', '                    at += 1;\n                }\n            }\n            kind = Kind::Comment;',
-     'format::text_beyond_ascii_is_read_whole_in_comments_strings_and_names'),
+     '!format::text_beyond_ascii_is_read_whole_in_comments_strings_and_names'),
     ("src/a11y.rs",
      '        Role::Option | Role::Tab => Some(aria_bool(node, "aria-selected")', '        Role::Option => Some(aria_bool(node, "aria-selected")',
      'a11y::widget_roles_are_named_and_tabs_say_which_is_selected'),

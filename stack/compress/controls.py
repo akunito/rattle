@@ -35,7 +35,7 @@ CONTROLS = [
       "the_distance_code_is_complete_with_one_distance_and_with_none", "every_dynamic_block_has_a_valid_header")),
     ("src/inflate.rs",
      "if distance > out.len() {", "if distance > out.len() + 1 {",
-     "broken_streams_are_refused"),
+     "!broken_streams_are_refused"),
     ("src/inflate.rs",
      "if len > max - out.len() {", "if len > max - out.len() + 1 {",
      "the_limit_on_the_output_is_kept"),

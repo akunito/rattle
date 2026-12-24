@@ -163,10 +163,10 @@ class Failed(typing.NamedTuple):
     said: str  # what it printed, its panic among it
 
     def split(self):
-        """(the module it tests or "", its name as a control writes it): the test module itself is in neither."""
+        """(the module it is in, its name as a control writes it): the name starts after the last test module."""
         *modules, name = self.path.split("::")
-        for at, module in enumerate(modules):
-            if module == "tests" or module.endswith("_tests"):
+        for at in reversed(range(len(modules))):
+            if modules[at] == "tests" or modules[at].endswith("_tests"):
                 return "::".join(modules[:at]), "::".join(modules[at + 1:] + [name])
         return "::".join(modules), name
 

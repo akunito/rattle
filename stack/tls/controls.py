@@ -34,7 +34,7 @@ CONTROLS = [
      "the_level_is_ignored_and_closure_alerts_are_told_apart"),
     ("src/reader.rs",
      "if n > self.remaining() {", "if n > self.remaining() + 1 {",
-     "a_read_never_goes_past_the_end"),
+     "!a_read_never_goes_past_the_end"),
     ("src/reader.rs",
      "        if n < min {", "        if n < min && false {",
      "a_vector_outside_its_range_is_not_written"),

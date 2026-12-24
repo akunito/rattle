@@ -40,7 +40,7 @@ CONTROLS = [
     ("src/engine.rs",
      "        for position in self.key_index.values_mut() {\n            *position = new_position[*position];\n        }",
      "        for position in self.key_index.values_mut() {\n            let _ = new_position[*position];\n        }",
-     ("index_is_rebuilt_after_commit_and_reopen", "index_survives_failed_statements_and_multi_row_deletes", "random_operations_match_a_plain_model")),
+     ("!index_is_rebuilt_after_commit_and_reopen", "index_survives_failed_statements_and_multi_row_deletes", "!random_operations_match_a_plain_model")),
     ("src/engine.rs",
      "        if let Some(error) = conflict {\n            for (i, key) in old_keys.into_iter().enumerate() {\n                self.key_index.insert(key, updates[i].0);\n            }\n            return Err(error);\n        }",
      "        if let Some(error) = conflict {\n            return Err(error);\n        }",

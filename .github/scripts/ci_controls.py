@@ -86,6 +86,9 @@ CONTROLS = [
     ("../stack/controls.py", "if not own or is_test_code(stack, *own[-1]):", "if True:",
      "test_stack_controls", ("test_a_crash_in_the_library_is_not_a_catch",
                              "test_a_wrong_answer_is_a_catch_wherever_the_test_is_written")),
+    # The tests of a module inside a test module have a name that no control writes.
+    ("../stack/controls.py", "for at in reversed(range(len(modules))):", "for at in range(len(modules)):",
+     "test_stack_controls", "test_a_name_starts_after_the_last_test_module"),
     # Nobody can tell from the log of CI why a control failed.
     ("../stack/controls.py", "for test in counted or beside)", "for test in counted or beside if test.split()[1] not in marks)",
      "test_stack_controls", "test_a_failed_control_shows_what_its_test_said"),

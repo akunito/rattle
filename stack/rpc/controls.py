@@ -117,7 +117,7 @@ CONTROLS = [
      "a_dropped_stream_resumes_after_the_last_event_and_gives_each_once"),
     ("src/stream.rs",
      "Some(\"end\") => {", "Some(\"finish\") => {",
-     "a_dropped_stream_resumes_after_the_last_event_and_gives_each_once"),
+     "!a_dropped_stream_resumes_after_the_last_event_and_gives_each_once"),
     ("src/stream.rs",
      "if self.failures >= MAX_FAILURES {", "if self.failures > MAX_FAILURES {",
      "a_server_that_cannot_be_reached_is_given_up_after_a_bound"),
