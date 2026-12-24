@@ -102,7 +102,7 @@ enforcement:
   executable-edit-read-as-mode-change:
   - test:.github/scripts/test_automerge_gate.py::test_editing_an_executable_that_stays_executable_merges
   finished-work-waits-for-one-machine:
-  - workflow:.github/workflows/check-branch.yml::The whole check
+  - workflow:.github/workflows/check-branch.yml::The check
   - test:.github/scripts/test_check_branch.py::test_a_branch_gets_the_whole_check_on_a_runner
   - test:.github/scripts/test_check_branch.py::test_a_stall_is_told_within_two_hours
   - test:.github/scripts/test_check_branch.py::test_the_rules_for_maintainers_say_where_to_check
@@ -334,6 +334,9 @@ enforcement:
   - test:.github/scripts/test_ci_slots.py::test_the_alarm_is_one_issue_that_opens_and_closes
   - test:.github/scripts/test_ci_slots.py::test_the_sweep_pumps_and_watches_from_main
   - test:.github/scripts/test_ci_slots.py::test_the_report_is_written_daily_from_main
+  sweep-cancelled-runs-that-held-machines:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_that_holds_a_machine_ends_only_for_a_contributor_who_waits
+  - test:.github/scripts/test_ci_slots.py::test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits
   sweep-waits-in-the-queue-it-sweeps:
   - test:.github/scripts/test_ci_queue.py::test_every_rule_names_a_test_that_exists
   - test:.github/scripts/test_ci_queue.py::test_every_limit_is_read_by_the_collector
@@ -353,6 +356,10 @@ enforcement:
   - test:.github/scripts/test_free_ports.py::test_a_port_from_a_dropped_listener_is_refused
   - test:.github/scripts/test_free_ports.py::test_the_tree_has_none
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
+  test-writes-down-what-the-code-did:
+  - test:stack/db/src/tests.rs::select_orders_limits_offsets_and_counts
+  - test:stack/db/src/having_tests.rs::count_star_picked_alone_makes_having_legal_without_group_by
+  - gate:stack/controls.py
   tests-that-no-job-runs:
   - test:.github/scripts/test_check.py::test_every_folder_of_python_tests_in_stack_has_a_step
   - test:.github/scripts/test_check.py::test_ci_runs_what_check_runs
@@ -724,6 +731,10 @@ lessons:
     cause: The merge bot stopped merging for hours while green pull requests waited, and nothing said so; the only sign was contributors asking
     prevention: The sweep opens one issue titled Merging has stalled when a pull request the gate would merge has waited stall_hours with no merge, updates it instead of opening more and closes it at the next merge; ci-report.yml keeps one issue that shows daily who and what used the machines
     guards: [.github/scripts/test_ci_slots.py alarm and report tests and their planted bugs in ci_controls.py, ci_slots.py watch in .github/workflows/ci-sweep.yml, .github/workflows/ci-report.yml daily]
+  sweep-cancelled-runs-that-held-machines:
+    cause: 'The sweep cancelled every run beyond a pusher''s share, also when nobody waited for a machine, so one pull request''s test run was cancelled twice after 12 and 5 minutes of work (24 Dec 2026); it also counted a run that only waits for a Mac, which the admit step leaves out, so the sweep could cancel what admit had just let in'
+    prevention: 'A run beyond the share that holds a machine is cancelled only while a person who is not a maintainer waits for one; admit and the sweep count the same runs'
+    guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
   sweep-waits-in-the-queue-it-sweeps:
     cause: The only sweep ran as an Actions job, so when 110 runs piled up it waited in the same queue it was meant to clear, and core maintainers could not merge for hours while the owner cleared runs by hand (21 Dec 2026); code scanning's default-setup runs needed a force-cancel the sweep never gave them
     prevention: 'GC.yaml is the policy, one rule per thing collected, each with a test; ci_queue.py is the one collector and reads its limits from GC.yaml; any core maintainer''s desktop runs the same collector every five minutes (tools/gc/gc.py install: launchd, systemd or Task Scheduler) with a fine-grained token limited to the repository''s Actions, so the sweep never needs a free runner and never rests on one machine'
@@ -740,6 +751,10 @@ lessons:
     cause: stack/tls's two OpenSSL tests each bound port 0, read the number, dropped the listener and handed it to openssl s_server; run at once, both could end on one port, one server took both clients and reset one (Connection reset by peer), so main's antt run failed and the automerge bot held every PR as main-red
     prevention: Never pass a port from a dropped listener; keep the listener, or let the server bind port 0 itself and read back the port it prints (s_server prints ACCEPT host:port without -quiet); a test that wants a closed port holds one (closed-port-by-dropping-a-listener)
     guards: [.github/scripts/free_ports.py in the repo checks job, test_free_ports.py]
+  test-writes-down-what-the-code-did:
+    cause: stack/db applied LIMIT and OFFSET to the rows count(*) counted, so SELECT count(*) ... LIMIT 2 over three rows gave 2; two tests asserted that 2, taken from what the code returned, and so held the fault in place (24 Dec 2026)
+    prevention: Take the value a test expects from the rule (here SQL, where LIMIT applies to the rows a query returns), never from a run of the code under test; write the rule beside the assertion and add the edge that tells the two readings apart (LIMIT 0 returns no row)
+    guards: [stack/db/src/tests.rs select_orders_limits_offsets_and_counts, two planted bugs for LIMIT and OFFSET in stack/controls.py]
   tests-that-no-job-runs:
     cause: stack/cargo-rattle grew to over 500 Python tests while the stack job of the pull request ran only the Rust crates, so a green pull request said nothing about them and only tools/check.py ran them (found 22 Dec 2026)
     prevention: A folder of tests lands with the CI step that runs it; tools/check.py names for each step the CI job that runs the same command, and a test compares the two, so --before-ci can leave out only what CI runs

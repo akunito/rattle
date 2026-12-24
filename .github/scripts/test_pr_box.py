@@ -39,6 +39,13 @@ class Box(unittest.TestCase):
                       line.replace(SHA[:12], "f" * 12), line.replace("[x]", "[ ]"), line.replace("passed", "failed")):
             self.assertIsNotNone(self.held(wrong + NO_LLM), wrong)
 
+    def test_the_line_of_a_branch_merged_with_main_names_the_branch(self):
+        for before_ci in (False, True):
+            line = B.receipt(SHA[:12], before_ci, main="d" * 12)
+            self.assertIn("(merged with main at " + chr(96) + "d" * 12, line)
+            self.assertEqual(("CI runs the tests" in line, B.named(line)), (before_ci, [SHA[:12]]))
+            self.assertIsNone(self.held(line + NO_LLM))
+
     def test_a_run_of_only_a_part_does_not_count(self):
         for option in ("--quick", "--list", "--before-ci --list", "--before-cinema"):
             line = B.receipt(SHA[:12]).replace("check.py", f"check.py {option}")

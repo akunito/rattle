@@ -2,6 +2,8 @@
 import importlib.util
 import re
 import shlex
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -239,6 +241,86 @@ class Report(unittest.TestCase):
         self.assertEqual((code, pr_box.named(said)), (1, []))
         self.assertEqual(pr_box.named(self.run_main(1, "--before-ci")[1]), [])
         self.assertEqual(pr_box.named(self.run_main(0, "--quick")[1]), [])
+
+    def test_a_merge_with_main_names_the_branch_and_not_the_merge(self):
+        branch, ours = "a" * 40, "d" * 40
+        for codes, argv, wanted in ((0, [], [branch[:12]]), (0, ["--before-ci"], [branch[:12]]), (1, [], []), (0, ["--quick"], [])):
+            with mock.patch.object(C, "merge_of", lambda commit, main_ref: ours if commit == branch else None):
+                code, said = self.run_main(codes, *argv, "--merge-of", branch)
+            self.assertEqual((code, pr_box.named(said)), (codes, wanted), argv)
+            self.assertIn(f" at {branch[:12]}, merged with main at {ours[:12]}", said)
+            self.assertNotIn("0123456789ab", said)
+
+    def test_a_commit_that_was_not_merged_with_main_gets_no_line(self):
+        for commit in ("a" * 40, ""):
+            with mock.patch.object(C, "merge_of", lambda *_: None):
+                code, said = self.run_main(0, "--merge-of", commit)
+            self.assertEqual((code, self.ran, pr_box.named(said)), (2, [], []))
+            self.assertIn("is not the clean merge of", said)
+
+
+class MergeOf(unittest.TestCase):
+    """--merge-of believes nothing it is told: it reads the merge itself."""
+
+    def setUp(self):
+        made = tempfile.TemporaryDirectory()
+        self.addCleanup(made.cleanup)
+        at = mock.patch.object(C, "ROOT", Path(made.name))
+        at.start()
+        self.addCleanup(at.stop)
+        self.git("init", "--quiet", "--initial-branch=main")
+        first = self.commit("first")
+        self.topic = self.commit("topic", first)
+        self.other = self.commit("other", first)
+        self.main = self.commit("main", first)
+
+    def git(self, *args):
+        who = ["-c", "user.name=test", "-c", "user.email=test@localhost"]
+        return subprocess.run(["git", *who, *args], cwd=C.ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, on=None):
+        if on:
+            self.git("switch", "--quiet", "--detach", on)
+        (C.ROOT / name).write_text(name)
+        self.git("add", name)
+        self.git("commit", "--quiet", "-m", name)
+        return self.git("rev-parse", "HEAD")
+
+    def merge(self, one, two):
+        self.git("switch", "--quiet", "--detach", one)
+        self.git("merge", "--quiet", "--no-ff", "-m", "merge", two)
+
+    def test_a_clean_merge_names_the_commit_of_main(self):
+        for pair in ((self.main, self.topic), (self.topic, self.main)):
+            self.merge(*pair)
+            self.assertEqual(C.merge_of(self.topic, self.main), self.main)
+        # main may have moved on while the run was set up.
+        later = self.git("commit-tree", "-p", self.main, "-m", "later", f"{self.main}^{{tree}}")
+        self.assertEqual(C.merge_of(self.topic, later), self.main)
+
+    def test_a_commit_that_is_no_parent_is_refused(self):
+        self.merge(self.main, self.topic)
+        for commit in (self.other, self.topic[:12], "", "HEAD^2"):
+            self.assertIsNone(C.merge_of(commit, self.main), commit)
+        self.git("switch", "--quiet", "--detach", self.topic)
+        self.assertIsNone(C.merge_of(self.topic, self.main))
+
+    def test_a_merge_with_something_else_than_main_is_refused(self):
+        self.merge(self.other, self.topic)
+        self.assertIsNone(C.merge_of(self.topic, self.main))
+        # Landed on main through a merge of its own: in main's history, but never main itself.
+        self.git("switch", "--quiet", "--detach", self.main)
+        self.git("merge", "--quiet", "--no-ff", "-m", "land", self.other)
+        landed = self.git("rev-parse", "HEAD")
+        self.merge(self.other, self.topic)
+        self.assertIsNone(C.merge_of(self.topic, landed))
+
+    def test_a_merge_that_changes_something_by_itself_is_refused(self):
+        self.merge(self.main, self.topic)
+        (C.ROOT / "slipped-in").write_text("x")
+        self.git("add", "slipped-in")
+        self.git("commit", "--quiet", "--amend", "-m", "merge")
+        self.assertIsNone(C.merge_of(self.topic, self.main))
 
 
 if __name__ == "__main__":
