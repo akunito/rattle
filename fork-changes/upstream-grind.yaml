@@ -1,0 +1,13 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-elab/src/elab/forms/grind/told.rs", "change": "edited", "why": "fix(antt): keep every failing value of a grind refusal in the report (anthropics/rattle#189)"}
+  - {"path": "antt/crates/antt-elab/src/elab/shows/told/tactics/grind_cc.rs", "change": "edited", "why": "fix(antt): keep every failing value of a grind refusal in the report (anthropics/rattle#189)"}
+  - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "fix(antt): keep every failing value of a grind refusal in the report (anthropics/rattle#189)"}
+  - {"path": "antt/crates/antt-tactics/src/grind/witness.rs", "change": "edited", "why": "fix(antt): grind finds a record that a later field names by its fields (anthropics/rattle#200)"}
+  - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "fix(antt): grind finds a record that a later field names by its fields (anthropics/rattle#200)"}
+  - {"path": "antt/docs/primer-tactics.md", "change": "edited", "why": "fix(antt): grind finds a record that a later field names by its fields (anthropics/rattle#200)"}
+  - {"path": "antt/crates/antt-tactics/src/grind/witness.rs", "change": "edited", "why": "fix(antt): grind tries the literals that later fields name for a text (anthropics/rattle#217)"}
+  - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "fix(antt): grind tries the literals that later fields name for a text (anthropics/rattle#217)"}
+  - {"path": "antt/docs/primer-tactics.md", "change": "edited", "why": "fix(antt): grind tries the literals that later fields name for a text (anthropics/rattle#217)"}
