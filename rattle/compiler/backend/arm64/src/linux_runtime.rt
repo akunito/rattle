@@ -108,6 +108,7 @@ const SYS_CLOCK_NANOSLEEP: u32 = 115;
 const SYS_SCHED_GETAFFINITY: u32 = 123;
 const SYS_SCHED_YIELD: u32 = 124;
 const SYS_KILL: u32 = 129;
+const SYS_RT_SIGACTION: u32 = 134;
 const SYS_RT_SIGPROCMASK: u32 = 135;
 const SYS_UNAME: u32 = 160;
 const SYS_UMASK: u32 = 166;
@@ -1152,6 +1153,20 @@ fn emit_init_bounds_and_limit(b: &mut CodeBuf) {
     b.bind(limit_ok);
 }
 
+/// Ignores `SIGPIPE`, so that writing to a pipe with no reader is an error, as on x86-64.
+fn emit_ignore_sigpipe(b: &mut CodeBuf) {
+    // The kernel's `sigaction`: the handler `SIG_IGN`, and no flags, restorer or mask.
+    b.emit(movz(X9, 1, 0));
+    b.emit(stp_pre(X9, XZR, SP, -4));
+    b.emit(stp_off(XZR, XZR, SP, 2));
+    b.emit(movz(X0, runtime::SIGPIPE, 0));
+    b.emit(mov_sp(X1, SP));
+    b.emit(movz(X2, 0, 0));
+    b.emit(movz(X3, 8, 0));
+    emit_svc(b, SYS_RT_SIGACTION);
+    b.emit(add_imm(SP, SP, 32));
+}
+
 pub fn emit_start(main_key: ItemKey) -> CodeBuf {
     let mut b = CodeBuf::new();
 
@@ -1170,6 +1185,7 @@ pub fn emit_start(main_key: ItemKey) -> CodeBuf {
 
     // 2-3. Copy argv/envp bounds and set stack limit
     emit_init_bounds_and_limit(&mut b);
+    emit_ignore_sigpipe(&mut b);
 
     // 4. Zero TLS_REG / FP, call `main`, and exit via SYS_exit_group(94)
     b.emit(movz(TLS_REG, 0, 0));
@@ -1241,6 +1257,7 @@ pub fn emit_start_dynamic(main_key: ItemKey, is_bionic: bool) -> CodeBuf {
     b.emit(sub_reg(BASE_REG, BASE_REG, X9));
 
     emit_init_bounds_and_limit(&mut b);
+    emit_ignore_sigpipe(&mut b);
 
     b.emit(movz(TLS_REG, 0, 0));
     b.call_item(main_key);

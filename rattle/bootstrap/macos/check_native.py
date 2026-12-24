@@ -29,6 +29,8 @@ PROGRAMS = {
     # Recurses deeply in a thread, on a stack of the usual size and on one that it asks for.
     SHARED / 'config/in_thread.rt': 0,
     SHARED / 'config/own_sizes.rt': 0,
+    # Prints to a pipe with no reader, which is an error and not the end of the program.
+    SHARED / 'library/formatting/failed_print.rt': PANIC,
 }
 
 # An unproved build's `as` keeps the low bits, as in Rust, through these items of `core` (#943). The minimal

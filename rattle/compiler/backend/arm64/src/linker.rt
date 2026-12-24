@@ -24,7 +24,7 @@ use mir::{Declaration, Generics, ThreadLocal};
 use std::collections::{HashMap, HashSet};
 
 /// The items that are in every image.
-const ALWAYS: [u64; 12] = [
+const ALWAYS: [u64; 11] = [
     RT_START,
     RT_PANIC,
     RT_OVERFLOW,
@@ -35,7 +35,6 @@ const ALWAYS: [u64; 12] = [
     RT_WAKE,
     RT_SPAWN,
     RT_SETTINGS,
-    RT_IGNORE_ACTION,
     RT_BOUNDS,
 ];
 

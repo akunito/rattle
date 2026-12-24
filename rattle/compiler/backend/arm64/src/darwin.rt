@@ -3,7 +3,7 @@
 
 //! Apple Silicon Darwin / libSystem.B.dylib imports, foreign dylib imports, and syscall table.
 
-pub const LIBSYSTEM_IMPORTS: [&str; 80] = [
+pub const LIBSYSTEM_IMPORTS: [&str; 81] = [
     "__exit",                                //  0
     "___error",                              //  1
     "_read",                                 //  2
@@ -84,6 +84,7 @@ pub const LIBSYSTEM_IMPORTS: [&str; 80] = [
     "_rmdir",                                // 77
     "_flock",                                // 78
     "_readlink",                             // 79
+    "_signal",                               // 80
 ];
 
 pub const IMP_EXIT: u32 = 0;
@@ -163,6 +164,7 @@ pub const IMP_MKDIR: u32 = 76;
 pub const IMP_RMDIR: u32 = 77;
 pub const IMP_FLOCK: u32 = 78;
 pub const IMP_READLINK: u32 = 79;
+pub const IMP_SIGNAL: u32 = 80;
 
 #[derive(Clone, Copy)]
 pub enum CallKind {

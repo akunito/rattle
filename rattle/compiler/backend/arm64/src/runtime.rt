@@ -10,11 +10,13 @@ use crate::buf::*;
 /// The program's `main`, which only the routine that starts the program refers to.
 pub(crate) const MAIN: ItemKey = ItemKey { kind: KIND_FUNCTION, id: 0, extra: 0 };
 
+/// The number of the signal that writing to a pipe with no reader raises, on Linux and macOS.
+pub(crate) const SIGPIPE: u32 = 13;
+
 /// The size and alignment of a runtime item that is memory, not code.
 pub(crate) fn cell(id: u64) -> Option<(u64, u64)> {
     match id {
         RT_SETTINGS => Some((4208, 16)),
-        RT_IGNORE_ACTION => Some((32, 8)),
         RT_BOUNDS => Some((48, 8)),
         _ => None,
     }

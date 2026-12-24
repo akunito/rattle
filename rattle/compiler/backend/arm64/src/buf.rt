@@ -45,7 +45,6 @@ pub const RT_WAIT: u64 = 7;
 pub const RT_WAKE: u64 = 8;
 pub const RT_SPAWN: u64 = 9;
 pub const RT_SETTINGS: u64 = 10;
-pub const RT_IGNORE_ACTION: u64 = 11;
 pub const RT_BOUNDS: u64 = 12; // static_item 2001 (argv/envp bounds, 48 bytes)
 
 /// Markers resolved directly from Mach-O section directory offsets.

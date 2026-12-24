@@ -1094,13 +1094,18 @@ pub fn emit_start(main_key: ItemKey) -> CodeBuf {
 
     runtime::emit_copy_arguments(&mut b);
 
-    // 3. Init Rattle registers and call `main`
+    // 3. Ignore SIGPIPE, so that writing to a pipe with no reader is an error, as on x86-64
+    b.emit(movz(X0, runtime::SIGPIPE, 0));
+    b.emit(movz(X1, 1, 0)); // SIG_IGN
+    b.call_import(IMP_SIGNAL);
+
+    // 4. Init Rattle registers and call `main`
     b.emit(movz(TLS_REG, 0, 0));
     b.emit(movz(FP, 0, 0));
     b.sub_const(LIMIT_REG, SP, 0x1E0_0000); // 30 MiB stack budget on main thread (32 MiB LC_MAIN stack)
     b.call_item(main_key);
 
-    // 4. Exit with main's return status in X0
+    // 5. Exit with main's return status in X0
     b.call_import(IMP_EXIT);
     b.emit(brk(0));
     b.resolve_labels();
