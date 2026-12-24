@@ -1,6 +1,6 @@
 # pe
 
-Writes a PE32+ executable (a Windows `.exe`) for x86-64: the counterpart of the ELF writer in `../link`, for step 3 of `rfcs/0190-windows-target.md`. Nothing calls it yet, so no build changes.
+Writes a PE32+ executable (a Windows `.exe`) for x86-64: the counterpart of the ELF writer in `../link`, for step 3 of `rfcs/0190-windows-target.md`. `../windows` links with it.
 
 | Part | What it does |
 |---|---|
@@ -9,7 +9,7 @@ Writes a PE32+ executable (a Windows `.exe`) for x86-64: the counterpart of the 
 | `src/build_id.rt` | the build id: `seal` hashes the finished file and puts the hash in the debug directory |
 | `src/imports.rt` | the `.idata` section: DLL names, function names, and the import address table (IAT) that code calls through |
 | `src/relocations.rt` | the `.reloc` section: one block of `IMAGE_REL_BASED_DIR64` entries for each page that holds an address |
-| `src/mapped.rt` | the headers and import tables of an image whose sections lie at the same offsets in the file as in memory, on pages: the form in which the linker can write its one layout as a PE. Nothing calls it yet |
+| `src/mapped.rt` | the headers and import tables of an image whose sections lie at the same offsets in the file as in memory, on pages: the form in which `../windows` writes the linker's one layout as a PE |
 | `src/tests.rt` | `#[test]`s that read the output back at the offsets of the specification |
 | `specs/Lib.antt` | the headers and the relocation table as bytes, in AnTT |
 | `check/` | `check.sh`, `planted.sh` and the reader |

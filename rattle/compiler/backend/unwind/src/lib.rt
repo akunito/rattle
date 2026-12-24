@@ -6,7 +6,7 @@
 //! wants one reads it.
 
 #![targets("x86_64-linux", "x86_64-windows")]
-#![total(derives)]
+#![total]
 #![never_panics]
 
 /// What one instruction does to the stack. Registers have their numbers in the instruction set.
