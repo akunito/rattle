@@ -1,0 +1,145 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- GCTR of SP 800-38D, section 6.5, four blocks at a time as the code computes it.
+
+from Rattle.aes.specs use encrypt, nk, round_key, rounds, schedule, shift_rows, sub_bytes
+from Rattle.gcm.specs use counter, gctr, gctr_blocks, xor
+from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from native.List use drop, drop-drop, drop-take, drop_of_length-le, length, take, take-take, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- Two more bytes at the end of two strings of one length: their sum is at the end of the sum.
+pub xor-snoc : (a b : List ℕ) (x y : ℕ) → length a ≡ length b → xor (a ++ [ x ]) (b ++ [ y ]) ≡ xor a b ++ [ bit_xor x y ]
+xor-snoc [] [] x y _ = refl
+xor-snoc (p ∷ a) (q ∷ b) x y same = ap (λ l. bit_xor p q ∷ l) (xor-snoc a b x y (omega same))
+xor-snoc [] (q ∷ b) x y same = absurd (omega same)
+xor-snoc (p ∷ a) [] x y same = absurd (omega same)
+
+-- What the second string has past the end of the first is not used.
+pub xor-append : (a b c : List ℕ) → length a ≡ length b → xor a (b ++ c) ≡ xor a b
+xor-append [] [] c _ = refl
+xor-append [] (q ∷ b) c same = absurd (omega same)
+xor-append (p ∷ a) [] c same = absurd (omega same)
+xor-append (p ∷ a) (q ∷ b) c same = ap (λ l. bit_xor p q ∷ l) (xor-append a b c (omega same))
+
+-- The length of a sum depends on the lengths alone.
+pub xor-length : (a b k : List ℕ) → length a ≡ length b → length (xor a k) ≡ length (xor b k)
+xor-length [] [] k _ = refl
+xor-length [] (q ∷ b) k same = absurd (omega same)
+xor-length (p ∷ a) [] k same = absurd (omega same)
+xor-length (p ∷ a) (q ∷ b) [] same = refl
+xor-length (p ∷ a) (q ∷ b) (r ∷ k) same = ap suc (xor-length a b k (omega same))
+
+-- A sum with a string in two parts. The first string may end before either does.
+xor-split : (a b x : List ℕ) → xor x (a ++ b) ≡ xor (take (length a) x) a ++ xor (drop (length a) x) b
+xor-split [] b x = refl
+xor-split (p ∷ a) b [] = refl
+xor-split (p ∷ a) b (q ∷ x) = ap (λ l. bit_xor q p ∷ l) (xor-split a b x)
+
+-- The next 16 bytes of y after its first n.
+split-at : (y e r : List ℕ) (n : ℕ) → length e ≡ 16
+    → xor (drop n y) (e ++ r) ≡ xor (take 16 (drop n y)) e ++ xor (drop (n + 16) y) r
+split-at y e r n len =
+    xor-split e r (drop n y)
+    ∙ ap (λ k. xor (take k (drop n y)) e ++ xor (drop k (drop n y)) r) len
+    ∙ ap (λ l. xor (take 16 (drop n y)) e ++ xor l r) (drop-drop 16 n y)
+
+-- 16 of the first 64 bytes of z.
+within : (z : List ℕ) (n : ℕ) → n + 16 ≤ 64 → take 16 (drop n (take 64 z)) ≡ take 16 (drop n z)
+within z n fits =
+    let less : min 16 (64 - n) ≡ 16 = omega fits in
+    ap (take 16) (drop-take n 64 z) ∙ take-take 16 (64 - n) (drop n z) ∙ ap (λ k. take k (drop n z)) less
+
+-- The sum of 64 bytes, or of those that are left, with 4 blocks.
+four-blocks : (z a b c d : List ℕ) → length a ≡ 16 → length b ≡ 16 → length c ≡ 16
+    → xor (take 64 z) (a ++ (b ++ (c ++ d)))
+      ≡ xor (take 16 (drop 0 z)) a ++ (xor (take 16 (drop 16 z)) b ++ (xor (take 16 (drop 32 z)) c ++ xor (take 16 (drop 48 z)) d))
+four-blocks z a b c d la lb lc =
+    let y = take 64 z in
+    let last : drop 48 y ≡ take 16 (drop 48 z) = drop-take 48 64 z in
+    let r2 : xor (drop 32 y) (c ++ d) ≡ xor (take 16 (drop 32 z)) c ++ xor (take 16 (drop 48 z)) d =
+      split-at y c d 32 lc ∙ ap₂ (λ u v. xor u c ++ xor v d) (within z 32 omega) last in
+    let r1 : xor (drop 16 y) (b ++ (c ++ d))
+        ≡ xor (take 16 (drop 16 z)) b ++ (xor (take 16 (drop 32 z)) c ++ xor (take 16 (drop 48 z)) d) =
+      split-at y b (c ++ d) 16 lb ∙ ap₂ (λ u v. xor u b ++ v) (within z 16 omega) r2 in
+    split-at y a (b ++ (c ++ d)) 0 la ∙ ap₂ (λ u v. xor u a ++ v) (within z 0 omega) r1
+
+-- Four more blocks of GCTR, from block n on.
+four-more : (key icb x : List ℕ) (n : ℕ) (a b c d : List ℕ)
+    → a ≡ encrypt key (counter icb n)
+    → b ≡ encrypt key (counter icb (suc n))
+    → c ≡ encrypt key (counter icb (suc (suc n)))
+    → d ≡ encrypt key (counter icb (suc (suc (suc n))))
+    → gctr_blocks key icb x (suc (suc (suc (suc n))))
+      ≡ (((gctr_blocks key icb x n ++ xor (take 16 (drop (16 * n) x)) a) ++ xor (take 16 (drop (16 * suc n) x)) b)
+          ++ xor (take 16 (drop (16 * suc (suc n)) x)) c)
+        ++ xor (take 16 (drop (16 * suc (suc (suc n))) x)) d
+four-more key icb x n a b c d ia ib ic id = rw (ia, ib, ic, id) refl
+
+-- The same for the next 64 bytes, or those that are left, and 4 blocks of key stream.
+pub gctr-four : (key icb x : List ℕ) (c : ℕ) (a b d e : List ℕ)
+    → a ≡ encrypt key (counter icb (4 * c))
+    → b ≡ encrypt key (counter icb (suc (4 * c)))
+    → d ≡ encrypt key (counter icb (suc (suc (4 * c))))
+    → e ≡ encrypt key (counter icb (suc (suc (suc (4 * c)))))
+    → length a ≡ 16 → length b ≡ 16 → length d ≡ 16
+    → gctr_blocks key icb x (4 * suc c) ≡ gctr_blocks key icb x (4 * c) ++ xor (take 64 (drop (64 * c) x)) (a ++ (b ++ (d ++ e)))
+gctr-four key icb x c a b d e ia ib id ie la lb ld =
+    let n = 4 * c in
+    let z = drop (64 * c) x in
+    let G = gctr_blocks key icb x n in
+    let part : (m i : ℕ) → 16 * i ≡ 64 * c + m → take 16 (drop (16 * i) x) ≡ take 16 (drop m z) =
+      λ m i same. ap (take 16) (ap (λ k. drop k x) same ∙ sym (drop-drop m (64 * c) x)) in
+    let p0 : take 16 (drop (16 * n) x) ≡ take 16 (drop 0 z) = part 0 n omega in
+    let p1 : take 16 (drop (16 * suc n) x) ≡ take 16 (drop 16 z) = part 16 (suc n) omega in
+    let p2 : take 16 (drop (16 * suc (suc n)) x) ≡ take 16 (drop 32 z) = part 32 (suc (suc n)) omega in
+    let p3 : take 16 (drop (16 * suc (suc (suc n))) x) ≡ take 16 (drop 48 z) = part 48 (suc (suc (suc n))) omega in
+    let X0 = xor (take 16 (drop 0 z)) a in
+    let X1 = xor (take 16 (drop 16 z)) b in
+    let X2 = xor (take 16 (drop 32 z)) d in
+    let X3 = xor (take 16 (drop 48 z)) e in
+    let four : 4 * suc c ≡ suc (suc (suc (suc n))) = omega in
+    let steps : (((G ++ xor (take 16 (drop (16 * n) x)) a) ++ xor (take 16 (drop (16 * suc n) x)) b)
+          ++ xor (take 16 (drop (16 * suc (suc n)) x)) d) ++ xor (take 16 (drop (16 * suc (suc (suc n))) x)) e
+        ≡ ((G ++ X0) ++ X1) ++ X2 ++ X3 = rw (p0, p1, p2, p3) refl in
+    ap (gctr_blocks key icb x) four
+    ∙ four-more key icb x n a b d e ia ib id ie
+    ∙ steps
+    ∙ append_assoc ((G ++ X0) ++ X1) X2 X3
+    ∙ append_assoc (G ++ X0) X1 (X2 ++ X3)
+    ∙ append_assoc G X0 (X1 ++ (X2 ++ X3))
+    ∙ ap (λ l. G ++ l) (sym (four-blocks z a b d e la lb ld))
+
+-- Past the end of the string there is nothing more.
+past : (key icb x : List ℕ) (n k : ℕ) → length x ≤ 16 * n → gctr_blocks key icb x (n + k) ≡ gctr_blocks key icb x n
+past key icb x n zero over =
+    let same : n + 0 ≡ n = omega in
+    ap (gctr_blocks key icb x) same
+past key icb x n (suc k) over =
+    let none : drop (16 * (n + k)) x ≡ [] = drop_of_length-le x {i = 16 * (n + k)} (omega over) in
+    let next : n + suc k ≡ suc (n + k) = omega in
+    ap (gctr_blocks key icb x) next
+    ∙ ap (λ l. gctr_blocks key icb x (n + k) ++ xor (take 16 l) (encrypt key (counter icb (n + k)))) none
+    ∙ append-nil (gctr_blocks key icb x (n + k))
+    ∙ past key icb x n k over
+
+pub gctr-all : (key icb x : List ℕ) (m : ℕ) → length x ≤ 16 * m → gctr_blocks key icb x m ≡ gctr key icb x
+gctr-all key icb x m over =
+    let n = (length x + 15) / 16 in
+    let more : m ≡ n + (m - n) = omega over in
+    ap (gctr_blocks key icb x) more ∙ past key icb x n (m - n) omega
+
+-- A string of one block.
+pub gctr-one : (key icb x : List ℕ) → length x ≡ 16 → gctr key icb x ≡ xor x (encrypt key icb)
+gctr-one key icb x len =
+    sym (gctr-all key icb x 1 (omega len))
+    ∙ ap (λ l. xor l (encrypt key icb)) (take_of_length-le x {i = 16} (omega len))
+
+-- Every block that a key encrypts has as many bytes as any other: the last step of the cipher adds a round key to 16 bytes.
+pub encrypt-lengths : (key x y : List ℕ) → length (encrypt key x) ≡ length (encrypt key y)
+encrypt-lengths key x y =
+    let w = schedule key in
+    let last : List ℕ → List ℕ = λ b. shift_rows (sub_bytes (rounds w b (nk key + 6 - 1))) in
+    xor-length (last x) (last y) (round_key w (nk key + 6)) refl

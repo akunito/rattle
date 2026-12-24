@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# AES-GCM (SP 800-38D) with contracts, over the proved AES, GHASH and constant-time compare of //:aes, //:ghash and //:aead.
+# `bazel build //:gcm` in stack/crypto checks them against specs/Lib.antt here. A crate's proofs are its package's proofs/,
+# so it has this folder of its own.
+rattle_library(
+    name = "gcm",
+    srcs = ["src/gcm.rt"],
+    root = "src/gcm.rt",
+    deps = [
+        "//aead",
+        "//aes",
+        "//ghash",
+        "@rattle//library/std",
+    ],
+)

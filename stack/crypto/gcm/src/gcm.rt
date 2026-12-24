@@ -1,0 +1,323 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+// AES-GCM of gcm.rs, with the contracts that Rattle proves: `bazel build //:gcm` in stack/crypto checks them against
+// specs/Lib.antt here, which is NIST SP 800-38D for a nonce of 96 bits and a tag of 128. Below this header, the file is the
+// text that gcm.rs has between its marks `BEGIN gcm/src/gcm.rt` and `END gcm/src/gcm.rt`, once the clauses are taken out;
+// gcm.rs's test `proved::text_is_that_of_gcm_rt` checks that. Change both together.
+//
+// The cipher and the hash are proved in the crates `aes` and `ghash`, and the compare of the tag in `aead`.
+
+use aead::aead::Error;
+use aead::ct;
+use aes::Aes;
+use ghash::GHash;
+
+ghost { from std.Logic use ◌⊎◌ };
+
+/// Bytes in the nonce.
+pub const NONCE_LEN: usize = 12;
+/// Bytes in the tag that `seal` appends.
+pub const TAG_LEN: usize = 16;
+/// The longest message in bytes: 2^36 - 32 (SP 800-38D section 5.2.1.1).
+pub const MAX_PLAINTEXT: u64 = (1 << 36) - 32;
+/// The longest additional data in bytes: below 2^64 bits.
+pub const MAX_AAD: u64 = (1 << 61) - 1;
+
+/// Whether additional data of `aad` bytes and a message of `text` bytes are within the limits.
+fn fits(aad: u64, text: u64) -> bool
+    ensures within { aad ≤ specs.max_aad → text ≤ specs.max_plaintext → result ≡ true }
+    ensures beyond { (specs.max_aad < aad) ⊎ (specs.max_plaintext < text) → result ≡ false }
+{
+    aad <= MAX_AAD && text <= MAX_PLAINTEXT
+}
+
+/// XORs `stream`, which is at least as long, into `data`.
+fn xor_into(data: &mut [u8], stream: &[u8])
+    ensures { length data.old ≤ length stream.now → data.new ≡ specs.xor data.old stream.now }
+{
+    for (byte, k) in data.iter_mut().zip(stream.iter()) {
+        *byte ^= k;
+    }
+}
+
+/// `nonce || counter`, the counter as 4 bytes, the most significant first.
+fn counter_block(nonce: &[u8; NONCE_LEN], counter: u32) -> [u8; 16]
+    ensures { result ≡ specs.numbered nonce.now counter }
+{
+    let mut block = [0u8; 16];
+    block[..NONCE_LEN].copy_from_slice(nonce);
+    block[NONCE_LEN..].copy_from_slice(&counter.to_be_bytes());
+    block
+}
+
+/// The 4 counter blocks from `first` on.
+fn counter_blocks(nonce: &[u8; NONCE_LEN], first: u32) -> [u8; 64]
+    ensures { result ≡ specs.numbered_blocks nonce.now first 4 }
+{
+    let mut blocks = [0u8; 64];
+    for i in 0..4 {
+        blocks[16 * i..16 * i + 16].copy_from_slice(&counter_block(nonce, first.wrapping_add(i as u32)));
+    }
+    blocks
+}
+
+/// The cipher key and `H`, the encryption of the zero block.
+#[derive(Clone)]
+struct Gcm {
+    aes: Aes,
+    h: [u8; 16],
+}
+
+impl Gcm {
+    fn new(aes: Aes) -> Gcm
+        ensures {
+            (key : List ℕ) → specs.keyed aes.rounds aes.round_keys key
+                → specs.ready result.aes.rounds result.aes.round_keys result.h key
+        }
+    {
+        let h = aes.encrypt_block(&[0u8; 16]);
+        Gcm { aes, h }
+    }
+
+    /// XORs the keystream `E(nonce || 2), E(nonce || 3), ...` into `data`, 4 blocks at a time.
+    fn apply_keystream(&self, nonce: &[u8; NONCE_LEN], data: &mut [u8])
+        ensures {
+            (key : List ℕ) → specs.ready self.now.aes.rounds self.now.aes.round_keys self.now.h key
+                → data.new ≡ specs.crypt key nonce.now data.old
+        }
+    {
+        for (i, chunk) in data.chunks_mut(64).enumerate() {
+            let first = (i as u32).wrapping_mul(4).wrapping_add(2);
+            let stream = self.aes.encrypt_blocks(&counter_blocks(nonce, first));
+            xor_into(chunk, &stream);
+        }
+    }
+
+    /// The tag over the additional data and the ciphertext (section 7.1).
+    fn tag(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], ciphertext: &[u8]) -> [u8; TAG_LEN]
+        ensures {
+            (key : List ℕ) → specs.ready self.now.aes.rounds self.now.aes.round_keys self.now.h key
+                → result ≡ specs.mac key nonce.now aad.now ciphertext.now
+        }
+    {
+        let mut hash = GHash::new(&self.h);
+        hash.update_padded(aad);
+        hash.update_padded(ciphertext);
+        let mut tag = hash.finish(aad.len() as u64, ciphertext.len() as u64);
+        let mask = self.aes.encrypt_block(&counter_block(nonce, 1));
+        xor_into(&mut tag, &mask);
+        tag
+    }
+
+    fn seal_in_place(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], buf: &mut Vec<u8>) -> Result<(), Error>
+        ensures refused {
+            (specs.max_aad < length aad.now) ⊎ (specs.max_plaintext < length buf.old) → (specs.is_ok result ≡ false) × (buf.new ≡ buf.old)
+        }
+        ensures sealed {
+            (key : List ℕ) → specs.ready self.now.aes.rounds self.now.aes.round_keys self.now.h key →
+            length aad.now ≤ specs.max_aad → length buf.old ≤ specs.max_plaintext →
+                (specs.is_ok result ≡ true) × (buf.new ≡ specs.sealed key nonce.now aad.now buf.old)
+        }
+    {
+        if !fits(aad.len() as u64, buf.len() as u64) {
+            return Err(Error::TooLong);
+        }
+        self.apply_keystream(nonce, buf.as_mut_slice());
+        let t = self.tag(nonce, aad, buf.as_slice());
+        buf.extend_from_slice(&t);
+        Ok(())
+    }
+
+    fn seal(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error>
+        ensures refused {
+            (specs.max_aad < length aad.now) ⊎ (specs.max_plaintext < length plaintext.now) → specs.is_ok result ≡ false
+        }
+        ensures sealed {
+            (key : List ℕ) → specs.ready self.now.aes.rounds self.now.aes.round_keys self.now.h key →
+            length aad.now ≤ specs.max_aad → length plaintext.now ≤ specs.max_plaintext →
+                (specs.is_ok result ≡ true) × (specs.payload result ≡ specs.sealed key nonce.now aad.now plaintext.now)
+        }
+    {
+        let mut buf = Vec::with_capacity(plaintext.len() + TAG_LEN);
+        buf.extend_from_slice(plaintext);
+        match self.seal_in_place(nonce, aad, &mut buf) {
+            Ok(()) => Ok(buf),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn open_in_place(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], buf: &mut Vec<u8>) -> Result<(), Error>
+        ensures short { length buf.old < 16 → (specs.is_ok result ≡ false) × (buf.new ≡ buf.old) }
+        ensures refused {
+            16 ≤ length buf.old → (specs.max_aad < length aad.now) ⊎ (specs.max_plaintext < length buf.old - 16) →
+                (specs.is_ok result ≡ false) × (buf.new ≡ buf.old)
+        }
+        ensures forged {
+            (key : List ℕ) → specs.ready self.now.aes.rounds self.now.aes.round_keys self.now.h key →
+            16 ≤ length buf.old → length aad.now ≤ specs.max_aad → length buf.old - 16 ≤ specs.max_plaintext →
+            (specs.mac key nonce.now aad.now (take (length buf.old - 16) buf.old) ≢ drop (length buf.old - 16) buf.old) →
+                (specs.is_ok result ≡ false) × (buf.new ≡ buf.old)
+        }
+        ensures opened {
+            (key : List ℕ) → specs.ready self.now.aes.rounds self.now.aes.round_keys self.now.h key →
+            16 ≤ length buf.old → length aad.now ≤ specs.max_aad → length buf.old - 16 ≤ specs.max_plaintext →
+            (specs.mac key nonce.now aad.now (take (length buf.old - 16) buf.old) ≡ drop (length buf.old - 16) buf.old) →
+                (specs.is_ok result ≡ true) × (buf.new ≡ specs.crypt key nonce.now (take (length buf.old - 16) buf.old))
+        }
+    {
+        let text_len = match buf.len().checked_sub(TAG_LEN) {
+            Some(n) => n,
+            None => return Err(Error::TooShort),
+        };
+        if !fits(aad.len() as u64, text_len as u64) {
+            return Err(Error::TooLong);
+        }
+        let (ciphertext, given) = buf.as_slice().split_at(text_len);
+        let expected = self.tag(nonce, aad, ciphertext);
+        if !ct::eq(&expected, given) {
+            return Err(Error::Forged);
+        }
+        buf.truncate(text_len);
+        self.apply_keystream(nonce, buf.as_mut_slice());
+        Ok(())
+    }
+
+    fn open(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error>
+        ensures short { length sealed.now < 16 → specs.is_ok result ≡ false }
+        ensures refused {
+            16 ≤ length sealed.now → (specs.max_aad < length aad.now) ⊎ (specs.max_plaintext < length sealed.now - 16) →
+                specs.is_ok result ≡ false
+        }
+        ensures forged {
+            (key : List ℕ) → specs.ready self.now.aes.rounds self.now.aes.round_keys self.now.h key →
+            16 ≤ length sealed.now → length aad.now ≤ specs.max_aad → length sealed.now - 16 ≤ specs.max_plaintext →
+            (specs.mac key nonce.now aad.now (take (length sealed.now - 16) sealed.now) ≢ drop (length sealed.now - 16) sealed.now) →
+                specs.is_ok result ≡ false
+        }
+        ensures opened {
+            (key : List ℕ) → specs.ready self.now.aes.rounds self.now.aes.round_keys self.now.h key →
+            16 ≤ length sealed.now → length aad.now ≤ specs.max_aad → length sealed.now - 16 ≤ specs.max_plaintext →
+            (specs.mac key nonce.now aad.now (take (length sealed.now - 16) sealed.now) ≡ drop (length sealed.now - 16) sealed.now) →
+                (specs.is_ok result ≡ true) × (specs.payload result ≡ specs.crypt key nonce.now (take (length sealed.now - 16) sealed.now))
+        }
+    {
+        let mut buf = sealed.to_vec();
+        match self.open_in_place(nonce, aad, &mut buf) {
+            Ok(()) => Ok(buf),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+macro_rules! gcm_type {
+    ($(#[$doc:meta])* $name:ident, $key_len:expr, $new:ident) => {
+        $(#[$doc])*
+        #[derive(Clone)]
+        pub struct $name {
+            gcm: Gcm,
+        }
+
+        impl $name {
+            /// Bytes in the key.
+            pub const KEY_LEN: usize = $key_len;
+
+            /// Expands the key and derives the hash key.
+            pub fn new(key: &[u8; $key_len]) -> $name
+                ensures { specs.ready result.gcm.aes.rounds result.gcm.aes.round_keys result.gcm.h key.now }
+            {
+                $name { gcm: Gcm::new(Aes::$new(key)) }
+            }
+
+            /// Encrypts the message in `buf` and appends the tag: `buf` becomes `ciphertext || tag`,
+            /// 16 bytes longer. On an error `buf` is not changed.
+            pub fn seal_in_place(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], buf: &mut Vec<u8>) -> Result<(), Error>
+                ensures refused {
+                    (specs.max_aad < length aad.now) ⊎ (specs.max_plaintext < length buf.old) → (specs.is_ok result ≡ false) × (buf.new ≡ buf.old)
+                }
+                ensures sealed {
+                    (key : List ℕ) → specs.ready self.now.gcm.aes.rounds self.now.gcm.aes.round_keys self.now.gcm.h key →
+                    length aad.now ≤ specs.max_aad → length buf.old ≤ specs.max_plaintext →
+                        (specs.is_ok result ≡ true) × (buf.new ≡ specs.sealed key nonce.now aad.now buf.old)
+                }
+            {
+                self.gcm.seal_in_place(nonce, aad, buf)
+            }
+
+            /// Encrypts `plaintext` and returns `ciphertext || tag`.
+            pub fn seal(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error>
+                ensures refused {
+                    (specs.max_aad < length aad.now) ⊎ (specs.max_plaintext < length plaintext.now) → specs.is_ok result ≡ false
+                }
+                ensures sealed {
+                    (key : List ℕ) → specs.ready self.now.gcm.aes.rounds self.now.gcm.aes.round_keys self.now.gcm.h key →
+                    length aad.now ≤ specs.max_aad → length plaintext.now ≤ specs.max_plaintext →
+                        (specs.is_ok result ≡ true) × (specs.payload result ≡ specs.sealed key nonce.now aad.now plaintext.now)
+                }
+            {
+                self.gcm.seal(nonce, aad, plaintext)
+            }
+
+            /// Checks the tag of the `ciphertext || tag` in `buf`; only if it is right, decrypts,
+            /// removes the tag and leaves the plaintext in `buf`. On any error `buf` is exactly as it
+            /// was: the ciphertext is never decrypted.
+            pub fn open_in_place(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], buf: &mut Vec<u8>) -> Result<(), Error>
+                ensures short { length buf.old < 16 → (specs.is_ok result ≡ false) × (buf.new ≡ buf.old) }
+                ensures refused {
+                    16 ≤ length buf.old → (specs.max_aad < length aad.now) ⊎ (specs.max_plaintext < length buf.old - 16) →
+                        (specs.is_ok result ≡ false) × (buf.new ≡ buf.old)
+                }
+                ensures forged {
+                    (key : List ℕ) → specs.ready self.now.gcm.aes.rounds self.now.gcm.aes.round_keys self.now.gcm.h key →
+                    16 ≤ length buf.old → length aad.now ≤ specs.max_aad → length buf.old - 16 ≤ specs.max_plaintext →
+                    (specs.mac key nonce.now aad.now (take (length buf.old - 16) buf.old) ≢ drop (length buf.old - 16) buf.old) →
+                        (specs.is_ok result ≡ false) × (buf.new ≡ buf.old)
+                }
+                ensures opened {
+                    (key : List ℕ) → specs.ready self.now.gcm.aes.rounds self.now.gcm.aes.round_keys self.now.gcm.h key →
+                    16 ≤ length buf.old → length aad.now ≤ specs.max_aad → length buf.old - 16 ≤ specs.max_plaintext →
+                    (specs.mac key nonce.now aad.now (take (length buf.old - 16) buf.old) ≡ drop (length buf.old - 16) buf.old) →
+                        (specs.is_ok result ≡ true) × (buf.new ≡ specs.crypt key nonce.now (take (length buf.old - 16) buf.old))
+                }
+            {
+                self.gcm.open_in_place(nonce, aad, buf)
+            }
+
+            /// Checks the tag of `sealed` (`ciphertext || tag`) and returns the plaintext.
+            pub fn open(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error>
+                ensures short { length sealed.now < 16 → specs.is_ok result ≡ false }
+                ensures refused {
+                    16 ≤ length sealed.now → (specs.max_aad < length aad.now) ⊎ (specs.max_plaintext < length sealed.now - 16) →
+                        specs.is_ok result ≡ false
+                }
+                ensures forged {
+                    (key : List ℕ) → specs.ready self.now.gcm.aes.rounds self.now.gcm.aes.round_keys self.now.gcm.h key →
+                    16 ≤ length sealed.now → length aad.now ≤ specs.max_aad → length sealed.now - 16 ≤ specs.max_plaintext →
+                    (specs.mac key nonce.now aad.now (take (length sealed.now - 16) sealed.now) ≢ drop (length sealed.now - 16) sealed.now) →
+                        specs.is_ok result ≡ false
+                }
+                ensures opened {
+                    (key : List ℕ) → specs.ready self.now.gcm.aes.rounds self.now.gcm.aes.round_keys self.now.gcm.h key →
+                    16 ≤ length sealed.now → length aad.now ≤ specs.max_aad → length sealed.now - 16 ≤ specs.max_plaintext →
+                    (specs.mac key nonce.now aad.now (take (length sealed.now - 16) sealed.now) ≡ drop (length sealed.now - 16) sealed.now) →
+                        (specs.is_ok result ≡ true) × (specs.payload result ≡ specs.crypt key nonce.now (take (length sealed.now - 16) sealed.now))
+                }
+            {
+                self.gcm.open(nonce, aad, sealed)
+            }
+        }
+    };
+}
+
+gcm_type!(
+    /// AES-128-GCM: a 16-byte key (`TLS_AES_128_GCM_SHA256`).
+    Aes128Gcm,
+    16,
+    new_128
+);
+gcm_type!(
+    /// AES-256-GCM: a 32-byte key (`TLS_AES_256_GCM_SHA384`).
+    Aes256Gcm,
+    32,
+    new_256
+);

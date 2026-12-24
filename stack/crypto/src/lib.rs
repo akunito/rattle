@@ -4,7 +4,7 @@
 //! Plain Rust, tested: each module is checked against the published test
 //! vectors and, for the larger sets, against Python's `hashlib` and `hmac`.
 //! Only SHA-256, SHA-384, SHA-512, HMAC-SHA-256, HKDF-SHA-256,
-//! PBKDF2-HMAC-SHA-256, ChaCha20, Poly1305, the AEAD built from them, the AES block cipher and GHASH are proved,
+//! PBKDF2-HMAC-SHA-256, ChaCha20, Poly1305, the AEAD built from them, the AES block cipher, GHASH and AES-GCM are proved,
 //! equal to FIPS 180-4, FIPS 198-1, RFC 5869, RFC 8018, RFC 8439, FIPS 197 and SP 800-38D (the README says what
 //! that covers); no theorem covers the rest. It has had no outside review, and
 //! nothing checks by machine that the running time is independent of secrets.

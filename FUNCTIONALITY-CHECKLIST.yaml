@@ -491,7 +491,7 @@ rows:
     test_file: stack/crypto/src/hmac.rs
     test_name: hmac_known_answers
     issue: 243
-    reason: "stack/crypto has SHA-256/512 (FIPS 180-4 vectors), HMAC-SHA-256 (RFC 4231), HKDF, PBKDF2 and ct::eq, all tested (PR #385 by Zdgsd). SHA-256, SHA-384, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, ChaCha20 and Poly1305 are proved equal to FIPS 180-4, FIPS 198-1, RFC 5869, RFC 8018 and RFC 8439 (#1037), and the AES block cipher and GHASH to FIPS 197 and SP 800-38D (#1591); the rest is not proved."
+    reason: "stack/crypto has SHA-256/512 (FIPS 180-4 vectors), HMAC-SHA-256 (RFC 4231), HKDF, PBKDF2 and ct::eq, all tested (PR #385 by Zdgsd). SHA-256, SHA-384, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, ChaCha20 and Poly1305 are proved equal to FIPS 180-4, FIPS 198-1, RFC 5869, RFC 8018 and RFC 8439 (#1037), and AES-128-GCM and AES-256-GCM, with their block cipher and hash, to FIPS 197 and SP 800-38D (#1591); the rest is not proved."
     achieved_at: 2026-12-20
 
   # ------------------------------------------------------------------

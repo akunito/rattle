@@ -23,8 +23,11 @@
 //!   so the time does not say how many bytes were right. After any error, the buffer of `open_in_place`
 //!   holds what it held before.
 //! * **Timing.** The cipher ([`crate::aes`]) and the hash ([`crate::ghash`]) have no table and no branch
-//!   that depends on a key, a message or a tag: constant-time by construction, not measured. Nothing
-//!   checks it on the compiled code. The keys are not wiped from memory. No outside review yet.
+//!   that depends on a key, a message or a tag. The README says what was measured on the compiled code;
+//!   nothing checks it on every build. The keys are not wiped from memory. No outside review yet.
+//!
+//! The code between the marks below is proved equal to SP 800-38D: `gcm/src/gcm.rt` is the same text with
+//! its contracts, and the README says what they cover.
 
 use crate::aes::Aes;
 use crate::ct;
@@ -32,6 +35,7 @@ use crate::ghash::GHash;
 
 pub use crate::aead::Error;
 
+// BEGIN gcm/src/gcm.rt, without its clauses. The test `proved::text_is_that_of_gcm_rt` checks it.
 /// Bytes in the nonce.
 pub const NONCE_LEN: usize = 12;
 /// Bytes in the tag that `seal` appends.
@@ -40,6 +44,35 @@ pub const TAG_LEN: usize = 16;
 pub const MAX_PLAINTEXT: u64 = (1 << 36) - 32;
 /// The longest additional data in bytes: below 2^64 bits.
 pub const MAX_AAD: u64 = (1 << 61) - 1;
+
+/// Whether additional data of `aad` bytes and a message of `text` bytes are within the limits.
+fn fits(aad: u64, text: u64) -> bool {
+    aad <= MAX_AAD && text <= MAX_PLAINTEXT
+}
+
+/// XORs `stream`, which is at least as long, into `data`.
+fn xor_into(data: &mut [u8], stream: &[u8]) {
+    for (byte, k) in data.iter_mut().zip(stream.iter()) {
+        *byte ^= k;
+    }
+}
+
+/// `nonce || counter`, the counter as 4 bytes, the most significant first.
+fn counter_block(nonce: &[u8; NONCE_LEN], counter: u32) -> [u8; 16] {
+    let mut block = [0u8; 16];
+    block[..NONCE_LEN].copy_from_slice(nonce);
+    block[NONCE_LEN..].copy_from_slice(&counter.to_be_bytes());
+    block
+}
+
+/// The 4 counter blocks from `first` on.
+fn counter_blocks(nonce: &[u8; NONCE_LEN], first: u32) -> [u8; 64] {
+    let mut blocks = [0u8; 64];
+    for i in 0..4 {
+        blocks[16 * i..16 * i + 16].copy_from_slice(&counter_block(nonce, first.wrapping_add(i as u32)));
+    }
+    blocks
+}
 
 /// The cipher key and `H`, the encryption of the zero block.
 #[derive(Clone)]
@@ -54,28 +87,12 @@ impl Gcm {
         Gcm { aes, h }
     }
 
-    fn check_lengths(aad: &[u8], text: u64) -> Result<(), Error> {
-        if text > MAX_PLAINTEXT || aad.len() as u64 > MAX_AAD {
-            return Err(Error::TooLong);
-        }
-        Ok(())
-    }
-
     /// XORs the keystream `E(nonce || 2), E(nonce || 3), ...` into `data`, 4 blocks at a time.
     fn apply_keystream(&self, nonce: &[u8; NONCE_LEN], data: &mut [u8]) {
-        let mut counter = 2u32;
-        for chunk in data.chunks_mut(64) {
-            let mut blocks = [0u8; 64];
-            for slot in 0..4 {
-                let block = &mut blocks[16 * slot..16 * slot + 16];
-                block[..NONCE_LEN].copy_from_slice(nonce);
-                block[NONCE_LEN..].copy_from_slice(&counter.to_be_bytes());
-                counter = counter.wrapping_add(1);
-            }
-            let stream = self.aes.encrypt_blocks(&blocks);
-            for (d, s) in chunk.iter_mut().zip(stream.iter()) {
-                *d ^= s;
-            }
+        for (i, chunk) in data.chunks_mut(64).enumerate() {
+            let first = (i as u32).wrapping_mul(4).wrapping_add(2);
+            let stream = self.aes.encrypt_blocks(&counter_blocks(nonce, first));
+            xor_into(chunk, &stream);
         }
     }
 
@@ -85,37 +102,54 @@ impl Gcm {
         hash.update_padded(aad);
         hash.update_padded(ciphertext);
         let mut tag = hash.finish(aad.len() as u64, ciphertext.len() as u64);
-        let mut j0 = [0u8; 16];
-        j0[..NONCE_LEN].copy_from_slice(nonce);
-        j0[15] = 1;
-        let mask = self.aes.encrypt_block(&j0);
-        for (t, m) in tag.iter_mut().zip(mask.iter()) {
-            *t ^= m;
-        }
+        let mask = self.aes.encrypt_block(&counter_block(nonce, 1));
+        xor_into(&mut tag, &mask);
         tag
     }
 
     fn seal_in_place(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], buf: &mut Vec<u8>) -> Result<(), Error> {
-        Gcm::check_lengths(aad, buf.len() as u64)?;
-        self.apply_keystream(nonce, buf);
-        let t = self.tag(nonce, aad, buf);
+        if !fits(aad.len() as u64, buf.len() as u64) {
+            return Err(Error::TooLong);
+        }
+        self.apply_keystream(nonce, buf.as_mut_slice());
+        let t = self.tag(nonce, aad, buf.as_slice());
         buf.extend_from_slice(&t);
         Ok(())
     }
 
+    fn seal(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+        let mut buf = Vec::with_capacity(plaintext.len() + TAG_LEN);
+        buf.extend_from_slice(plaintext);
+        match self.seal_in_place(nonce, aad, &mut buf) {
+            Ok(()) => Ok(buf),
+            Err(e) => Err(e),
+        }
+    }
+
     fn open_in_place(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], buf: &mut Vec<u8>) -> Result<(), Error> {
-        let Some(text_len) = buf.len().checked_sub(TAG_LEN) else {
-            return Err(Error::TooShort);
+        let text_len = match buf.len().checked_sub(TAG_LEN) {
+            Some(n) => n,
+            None => return Err(Error::TooShort),
         };
-        Gcm::check_lengths(aad, text_len as u64)?;
-        let (ciphertext, given) = buf.split_at(text_len);
+        if !fits(aad.len() as u64, text_len as u64) {
+            return Err(Error::TooLong);
+        }
+        let (ciphertext, given) = buf.as_slice().split_at(text_len);
         let expected = self.tag(nonce, aad, ciphertext);
         if !ct::eq(&expected, given) {
             return Err(Error::Forged);
         }
         buf.truncate(text_len);
-        self.apply_keystream(nonce, buf);
+        self.apply_keystream(nonce, buf.as_mut_slice());
         Ok(())
+    }
+
+    fn open(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error> {
+        let mut buf = sealed.to_vec();
+        match self.open_in_place(nonce, aad, &mut buf) {
+            Ok(()) => Ok(buf),
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -144,10 +178,7 @@ macro_rules! gcm_type {
 
             /// Encrypts `plaintext` and returns `ciphertext || tag`.
             pub fn seal(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
-                let mut buf = Vec::with_capacity(plaintext.len() + TAG_LEN);
-                buf.extend_from_slice(plaintext);
-                self.seal_in_place(nonce, aad, &mut buf)?;
-                Ok(buf)
+                self.gcm.seal(nonce, aad, plaintext)
             }
 
             /// Checks the tag of the `ciphertext || tag` in `buf`; only if it is right, decrypts,
@@ -159,9 +190,7 @@ macro_rules! gcm_type {
 
             /// Checks the tag of `sealed` (`ciphertext || tag`) and returns the plaintext.
             pub fn open(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error> {
-                let mut buf = sealed.to_vec();
-                self.open_in_place(nonce, aad, &mut buf)?;
-                Ok(buf)
+                self.gcm.open(nonce, aad, sealed)
             }
         }
     };
@@ -179,6 +208,7 @@ gcm_type!(
     32,
     new_256
 );
+// END gcm/src/gcm.rt
 
 #[cfg(test)]
 mod tests {
@@ -476,8 +506,8 @@ mod tests {
     fn the_length_limits_are_the_standards() {
         assert_eq!(MAX_PLAINTEXT, 68_719_476_704);
         assert_eq!(MAX_PLAINTEXT / 16, (1 << 32) - 2);
-        assert_eq!(Gcm::check_lengths(b"", MAX_PLAINTEXT), Ok(()));
-        assert_eq!(Gcm::check_lengths(b"", MAX_PLAINTEXT + 1), Err(Error::TooLong));
+        assert!(fits(0, MAX_PLAINTEXT) && fits(MAX_AAD, 0));
+        assert!(!fits(0, MAX_PLAINTEXT + 1) && !fits(MAX_AAD + 1, 0));
         // Counter blocks 2 to 2^32 - 1 are the data blocks; the last one just fits.
         assert_eq!(2 + MAX_PLAINTEXT / 16 - 1, (1 << 32) - 1);
     }
@@ -525,5 +555,15 @@ mod tests {
             }
         }
         println!("outside cases: {valid} valid, {invalid} invalid");
+    }
+}
+
+#[cfg(test)]
+mod proved {
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn text_is_that_of_gcm_rt() {
+        crate::proved::same_text(include_str!("gcm.rs"), include_str!("../gcm/src/gcm.rt"), "gcm/src/gcm.rt");
     }
 }

@@ -5,14 +5,14 @@ random bytes from the operating system and constant-time compare for Rattle.
 
 ## Read this first
 
-This is plain Rust, **tested**, and only eleven of its parts are **proved**: SHA-256, SHA-384, SHA-512, then
+This is plain Rust, **tested**, and only twelve of its parts are **proved**: SHA-256, SHA-384, SHA-512, then
 HMAC-SHA-256 on top of SHA-256, HKDF-SHA-256 and PBKDF2-HMAC-SHA-256 on top of that HMAC, the ChaCha20 cipher, Poly1305, the
-ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two, the AES block cipher and GHASH (see [SHA-256 is proved](#sha-256-is-proved),
+ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two, the AES block cipher, GHASH and the AES-GCM that joins them (see [SHA-256 is proved](#sha-256-is-proved),
 [SHA-512 and SHA-384 are proved](#sha-512-and-sha-384-are-proved), [HMAC-SHA-256 is proved](#hmac-sha-256-is-proved),
 [HKDF-SHA-256 is proved](#hkdf-sha-256-is-proved), [PBKDF2-HMAC-SHA-256 is proved](#pbkdf2-hmac-sha-256-is-proved),
 [ChaCha20 is proved](#chacha20-is-proved), [Poly1305 is proved](#poly1305-is-proved),
-[ChaCha20-Poly1305 is proved](#chacha20-poly1305-is-proved), [AES is proved](#aes-is-proved) and
-[GHASH is proved](#ghash-is-proved)).
+[ChaCha20-Poly1305 is proved](#chacha20-poly1305-is-proved), [AES is proved](#aes-is-proved),
+[GHASH is proved](#ghash-is-proved) and [AES-GCM is proved](#aes-gcm-is-proved)).
 No theorem covers anything else, and no
 AnTT specification of the rest exists yet (the plan is `rfcs/0398-https.md`). It has had
 **no outside review**. **Nothing about timing is checked by a machine**: the
@@ -88,7 +88,7 @@ What the proof does not say:
   means the same thing to rustc and to Rattle is assumed, and neither compiler is verified.
 - **`Clone`** has no contract.
 - **The rest is not proved** by this proof. SHA-384, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256,
-  ChaCha20, Poly1305, the AEAD, AES and GHASH have proofs of their own below; SHA-1 and every other module are not proved.
+  ChaCha20, Poly1305, the AEAD, AES, GHASH and AES-GCM have proofs of their own below; SHA-1 and every other module are not proved.
 
 ## SHA-512 and SHA-384 are proved
 
@@ -146,7 +146,7 @@ What the proof does not say, as for SHA-256:
   `src/sha2.rs`, built by rustc, and the test above only says the two texts are the same.
 - **`Clone`** has no contract.
 - **The rest is not proved**, but for HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, ChaCha20, Poly1305, the AEAD,
-  AES and GHASH (below): HMAC-SHA-384, HMAC-SHA-512, SHA-1 and every other module.
+  AES, GHASH and AES-GCM (below): HMAC-SHA-384, HMAC-SHA-512, SHA-1 and every other module.
 
 ## HMAC-SHA-256 is proved
 
@@ -444,8 +444,7 @@ What the proof does not say, beyond what the SHA-256, ChaCha20 and Poly1305 proo
 - **Block counter 0 is the key's.** `seal` starts the data at block 1, as 2.8 says, and the limit of 2^38 − 64
   bytes is what keeps the last block within `u32`; both are in the contracts.
 - **`Error`'s `Display` and `Error`** have no contract and are after the END mark: tested, not proved.
-- **AES-GCM, TLS and the rest** of `crypto` are not part of this proof. Of AES-GCM, the block cipher and GHASH have
-  proofs of their own, below; the mode is not proved.
+- **AES-GCM, TLS and the rest** of `crypto` are not part of this proof. AES-GCM has [its own](#aes-gcm-is-proved).
 
 ## AES is proved
 
@@ -487,8 +486,7 @@ trusts both compilers):
 
 - **Constant time.** That no table is read at a secret index and no branch depends on a secret can be seen in the
   code. It is not proved and not measured.
-- **AES-GCM.** GHASH (`src/ghash.rs`) has [its own proof](#ghash-is-proved). The mode (`src/gcm.rs`) is tested and
-  not proved.
+- **AES-GCM.** GHASH (`src/ghash.rs`) and the mode (`src/gcm.rs`) have proofs of their own, below.
 - **AES-192 and decryption** do not exist here.
 - **`Clone`** has no contract.
 - **The key is not wiped**, nor its round keys.
@@ -533,12 +531,55 @@ trusts both compilers):
   memory addresses was the same for eight keys, and for eight texts of the same length. That says nothing about
   another compiler, nor about the time of a 64-bit multiplication, which today's processors do in constant time.
 - **The right lengths.** `finish` hashes the lengths it is given. That they are those of the data is up to the
-  caller, `src/gcm.rs`, and so is the order: additional data first, then the ciphertext.
+  caller, and so is the order: additional data first, then the ciphertext. For `src/gcm.rs`, both are
+  [proved](#aes-gcm-is-proved).
 - **No overflow is proved away.** From 2^61 bytes on, a length in bits no longer fits in 64. With overflow checks the
   program stops there; `src/gcm.rs` refuses such lengths before.
-- **AES-GCM.** The mode (`src/gcm.rs`) is tested and not proved.
 - **`Clone`** has no contract.
 - **The key is not wiped.**
+
+## AES-GCM is proved
+
+Rattle proves that `Aes128Gcm` and `Aes256Gcm` are the AES-GCM of SP 800-38D (#1591), for a nonce of 96 bits and a
+tag of 128. It is a crate of its own, `gcm/`, over the contracts of `aes/`, `ghash/` and the compare in `aead/`:
+
+- `gcm/specs/Lib.antt`: SP 800-38D in AnTT, over the specifications of AES and GHASH. Each definition names its
+  section: `inc_32` (6.2), `GCTR` (6.5), and the hash key, `J_0`, the ciphertext and the tag (7.1). The standard has no
+  test vectors, so the specification computes test cases 4 (AES-128) and 16 (AES-256) of the proposal that GCM comes
+  from and must give the published ciphertext and tag, or it does not check.
+- `gcm/src/gcm.rt`: the code of `src/gcm.rs`, with contracts. `src/gcm.rs` has the same text without them between its
+  marks `BEGIN gcm/src/gcm.rt` and `END gcm/src/gcm.rt`, and its test `gcm::proved::text_is_that_of_gcm_rt` fails if
+  the two differ by anything but the contracts and the header. Change both together.
+- `gcm/proofs/`: the proofs of the contracts.
+
+For a value that `new` made from `key`, in both sizes:
+
+| Function | What Rattle proves |
+|---|---|
+| `seal`, `seal_in_place` | Within the limits of 5.2.1.1 (2^36 − 32 bytes of message, 2^61 − 1 of additional data): `Ok`, and the bytes are `specs.sealed key nonce aad plaintext`, the ciphertext and then the tag. Beyond them: an error, and `buf` is as it was |
+| `open`, `open_in_place` | If the last 16 bytes are the tag of the bytes before them: `Ok` and the decryption of those. If they are not, or fewer than 16 bytes came, or a limit is passed: an error, and `buf` is as it was. So nothing that was not authenticated is ever decrypted into `buf` |
+| `apply_keystream` (private) | `GCTR` from the block `nonce ‖ 2` on, also when the last block is not whole |
+| `tag` (private) | The tag of 7.1, over the right lengths in the right order |
+| `counter_block`, `counter_blocks`, `xor_into`, `fits` (private) | The nonce and a number of 32 bits, four of them in a row, the sum of two strings, and the two limits |
+
+Check the proof with:
+
+    cd stack/crypto && bazel build //:gcm
+
+`//:gcm` stands for `//gcm`. `bazel run //gcm:gcm.dev` lists each goal and the facts it was given.
+
+What the proof does not say, beyond what the SHA-256 proof leaves out (it is partial, says nothing about time, and
+trusts both compilers):
+
+- **Which error comes back.** The contracts say that it is one. That it is `TooShort`, `TooLong` or `Forged` is tested.
+- **That a forgery is hard.** The proof says that the code computes the standard's function, not that this function is
+  secure. That rests on AES and on the analysis of GCM.
+- **The nonce rule.** A nonce must not repeat under one key, and nothing here can see that it does.
+- **Constant time.** Not proved. It was measured once, for `rustc -O` on x86-64: the list of executed instructions and
+  of memory addresses was the same for eight keys, for eight messages of the same length, and for forged tags with
+  one wrong byte in different places. That says nothing about another compiler, nor about the time of a 64-bit
+  multiplication, which today's processors do in constant time.
+- **`Clone`** has no contract, and **the keys are not wiped**.
 
 ## What is here
 
@@ -727,8 +768,8 @@ neither. AES-192 is not offered.
 - **The cipher.** `aes` is bitsliced in the way of BearSSL's `aes_ct64`: the state of 4 blocks is 8
   words of 64 bits, and every step is AND, XOR and shifts on whole words. SubBytes is the inverse in
   GF(2^8) as `x^254` plus the affine map, straight from FIPS 197, not the shortest circuit known.
-  The key schedule uses the same code. This part is proved (see [AES is proved](#aes-is-proved)), and so is the
-  hash; the mode is not.
+  The key schedule uses the same code. This part is proved (see [AES is proved](#aes-is-proved)), and so are the
+  hash and the mode (see [AES-GCM is proved](#aes-gcm-is-proved)).
 - **The hash.** `ghash` has the carry-less multiply of BearSSL's `ghash_ctmul64`: a 64-bit integer
   product of values that keep every 4th bit cannot carry into a bit that is used. Karatsuba makes a
   128-bit product of 3 of those, and the high half of each comes from the product of the bit-reversed
@@ -739,9 +780,10 @@ neither. AES-192 is not offered.
   additional data is below 2^61 bytes. More is `Error::TooLong`.
 - **Nonce.** It must be different for every message under one key; nothing here can check it. A repeat
   gives away the hash key. TLS 1.3 builds it from the record counter.
-- **Timing.** Constant-time **by construction, not measured**: no table is read at an index that
-  depends on a key or data, and no branch depends on them (the only branches are on lengths and
-  public round counts). **Nothing checks this by machine**: the compiler could turn a mask into a
+- **Timing.** Constant-time **by construction**: no table is read at an index that
+  depends on a key or data, and no branch depends on them (the only branches are on lengths,
+  public round counts and whether the tag was right). It was measured once (see
+  [AES-GCM is proved](#aes-gcm-is-proved)). **Nothing checks this on every build**: the compiler could turn a mask into a
   branch, and constant-time 64-bit multiplication is a property of today's processors. **No outside
   review yet.** The keys are not wiped from memory.
 

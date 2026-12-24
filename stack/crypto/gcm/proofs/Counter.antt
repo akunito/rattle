@@ -1,0 +1,126 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The counter blocks: the nonce and a number of 32 bits, as the code writes them, are those that inc_32 counts.
+
+use Rattle.core.specs.Numbers.Bits as core
+from Rattle.aes.specs.Sliced use each_block
+from Rattle.gcm.specs use counter, inc32, j0, numbered, numbered_blocks
+from Rattle.ghash.specs use big_endian, of_big_endian
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.List use
+    drop, drop-drop, drop-replicate, drop_left, length, length-append, replicate, take, take-take, take_left, take_of_length-le
+from std.List use List, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- `u32::to_be_bytes` as core states it.
+pub big_endian-is : (count n : ℕ) → core.big_endian count n ≡ big_endian count n
+big_endian-is zero n = refl
+big_endian-is (suc count) n = ap (λ l. n / 2 ^ (8 * count) % 256 ∷ l) (big_endian-is count n)
+
+-- Four bytes hold a number modulo 2^32.
+pub four-wrap : (n : ℕ) → big_endian 4 (n % 2 ^ 32) ≡ big_endian 4 n
+four-wrap n =
+    let e0 : n % 2 ^ 32 / 2 ^ 24 % 256 ≡ n / 2 ^ 24 % 256 = omega in
+    let e1 : n % 2 ^ 32 / 2 ^ 16 % 256 ≡ n / 2 ^ 16 % 256 = omega in
+    let e2 : n % 2 ^ 32 / 2 ^ 8 % 256 ≡ n / 2 ^ 8 % 256 = omega in
+    let e3 : n % 2 ^ 32 / 2 ^ 0 % 256 ≡ n / 2 ^ 0 % 256 = omega in
+    rw (e0, e1, e2, e3) refl
+
+four-back : (n : ℕ) → of_big_endian (big_endian 4 n) ≡ n % 2 ^ 32
+four-back n =
+    let sum : n / 2 ^ 24 % 256 * 256 ^ 3 + (n / 2 ^ 16 % 256 * 256 ^ 2 + (n / 2 ^ 8 % 256 * 256 ^ 1 + (n / 2 ^ 0 % 256 * 256 ^ 0 + 0)))
+        ≡ n % 2 ^ 32 = omega in
+    sum
+
+pub take-front : (n : ℕ) (a r : List ℕ) → length a ≡ n → take n (a ++ r) ≡ a
+take-front n a r len = ap (λ k. take k (a ++ r)) (sym len) ∙ take_left a r
+
+drop-front : (n : ℕ) (a r : List ℕ) → length a ≡ n → drop n (a ++ r) ≡ r
+drop-front n a r len = ap (λ k. drop k (a ++ r)) (sym len) ∙ drop_left a r
+
+-- inc_32 counts the number, modulo 2^32.
+inc-numbered : (nonce : List ℕ) (n : ℕ) → length nonce ≡ 12 → inc32 (numbered nonce n) ≡ numbered nonce (n + 1)
+inc-numbered nonce n len =
+    let after : of_big_endian (drop 12 (numbered nonce n)) ≡ n % 2 ^ 32 =
+      ap of_big_endian (drop-front 12 nonce (big_endian 4 n) len) ∙ four-back n in
+    let sum : (n % 2 ^ 32 + 1) % 2 ^ 32 ≡ (n + 1) % 2 ^ 32 = omega in
+    ap₂ (λ u v. u ++ big_endian 4 ((v + 1) % 2 ^ 32)) (take-front 12 nonce (big_endian 4 n) len) after
+    ∙ ap (λ v. nonce ++ big_endian 4 v) sum
+    ∙ ap (λ l. nonce ++ l) (four-wrap (n + 1))
+
+pub j0-is : (nonce : List ℕ) → j0 nonce ≡ numbered nonce 1
+j0-is nonce = refl
+
+-- The counter blocks of the message: nonce || 2, nonce || 3, and so on.
+pub counter-is : (nonce : List ℕ) (i : ℕ) → length nonce ≡ 12 → counter (inc32 (j0 nonce)) i ≡ numbered nonce (2 + i)
+counter-is nonce zero len = inc-numbered nonce 1 len
+counter-is nonce (suc i) len =
+    ap inc32 (counter-is nonce i len) ∙ inc-numbered nonce (2 + i) len ∙ ap (numbered nonce) omega
+
+pub numbered-length : (nonce : List ℕ) (n : ℕ) → length nonce ≡ 12 → length (numbered nonce n) ≡ 16
+numbered-length nonce n len =
+    let four : length (big_endian 4 n) ≡ 4 = refl in
+    omega (length-append nonce (big_endian 4 n), len, four)
+
+pub numbered-wrap : (nonce : List ℕ) (n : ℕ) → numbered nonce (n % 2 ^ 32) ≡ numbered nonce n
+numbered-wrap nonce n = ap (λ l. nonce ++ l) (four-wrap n)
+
+-- A number of 32 bits that is that of a counter block modulo 2^32 makes the same block.
+pub block-is : (nonce : List ℕ) (f i : ℕ) → length nonce ≡ 12 → f % 2 ^ 32 ≡ (2 + i) % 2 ^ 32
+    → numbered nonce f ≡ counter (inc32 (j0 nonce)) i
+block-is nonce f i len same =
+    sym (numbered-wrap nonce f) ∙ ap (numbered nonce) same ∙ numbered-wrap nonce (2 + i) ∙ sym (counter-is nonce i len)
+
+pub blocks-length : (nonce : List ℕ) (c n : ℕ) → length nonce ≡ 12 → length (numbered_blocks nonce c n) ≡ 16 * n
+blocks-length nonce c zero len = refl
+blocks-length nonce c (suc n) len =
+    omega (length-append (numbered_blocks nonce c n) (numbered nonce (c + n)), blocks-length nonce c n len, numbered-length nonce (c + n) len)
+
+-- One more block in its place, among i blocks and zeros after them.
+pub one-more : (nonce : List ℕ) (c i a b : ℕ) (old part new : List ℕ) → length nonce ≡ 12 → i < 4 → a ≡ 16 * i → b ≡ 16 * i + 16
+    → old ≡ numbered_blocks nonce c i ++ replicate (64 - 16 * i) 0
+    → part ≡ numbered nonce (c + i)
+    → new ≡ (take a (take b old) ++ part) ++ drop b old
+    → new ≡ numbered_blocks nonce c (suc i) ++ replicate (64 - 16 * suc i) 0
+one-more nonce c i a b old part new len inside a-is b-is old-is part-is new-is =
+    let P = numbered_blocks nonce c i in
+    let Z = replicate (64 - 16 * i) 0 in
+    let lp : length P ≡ 16 * i = blocks-length nonce c i len in
+    let less : min a b ≡ 16 * i = omega (a-is, b-is) in
+    let front : take a (take b old) ≡ P =
+      take-take a b old ∙ ap₂ take less old-is ∙ take-front (16 * i) P Z lp in
+    let gone : 64 - 16 * i - 16 ≡ 64 - 16 * suc i = omega in
+    let back : drop b old ≡ replicate (64 - 16 * suc i) 0 =
+      ap₂ drop b-is old-is ∙ sym (drop-drop 16 (16 * i) (P ++ Z)) ∙ ap (drop 16) (drop-front (16 * i) P Z lp)
+      ∙ drop-replicate 16 (64 - 16 * i) 0 ∙ ap (λ k. replicate k 0) gone in
+    new-is ∙ ap₂ (◌++◌) (ap₂ (◌++◌) front part-is) back
+
+-- A function on each of the 4 blocks of 64 bytes, for 4 blocks that stand one after the other.
+each-of : (f : List ℕ → List ℕ) (a b c d : List ℕ)
+    → length a ≡ 16 → length b ≡ 16 → length c ≡ 16 → length d ≡ 16
+    → each_block f (a ++ (b ++ (c ++ d))) ≡ f a ++ (f b ++ (f c ++ f d))
+unfolding each_block
+each-of f a b c d la lb lc ld =
+    let s = a ++ (b ++ (c ++ d)) in
+    let s1 : drop 16 s ≡ b ++ (c ++ d) = drop-front 16 a (b ++ (c ++ d)) la in
+    let s2 : drop 32 s ≡ c ++ d = sym (drop-drop 16 16 s) ∙ ap (drop 16) s1 ∙ drop-front 16 b (c ++ d) lb in
+    let s3 : drop 48 s ≡ d = sym (drop-drop 16 32 s) ∙ ap (drop 16) s2 ∙ drop-front 16 c d lc in
+    let p0 : take 16 s ≡ a = take-front 16 a (b ++ (c ++ d)) la in
+    let p1 : take 16 (drop 16 s) ≡ b = ap (take 16) s1 ∙ take-front 16 b (c ++ d) lb in
+    let p2 : take 16 (drop 32 s) ≡ c = ap (take 16) s2 ∙ take-front 16 c d lc in
+    let p3 : take 16 (drop 48 s) ≡ d = ap (take 16) s3 ∙ take_of_length-le d {i = 16} (omega ld) in
+    ap₂ (λ u v. f u ++ v) p0 (ap₂ (λ u v. f u ++ v) p1 (ap₂ (λ u v. f u ++ f v) p2 p3))
+
+-- The key stream of 4 counter blocks.
+pub stream-of : (f : List ℕ → List ℕ) (nonce : List ℕ) (n : ℕ) → length nonce ≡ 12
+    → each_block f (numbered_blocks nonce n 4)
+      ≡ f (numbered nonce (n + 0)) ++ (f (numbered nonce (n + 1)) ++ (f (numbered nonce (n + 2)) ++ f (numbered nonce (n + 3))))
+stream-of f nonce n len =
+    let a = numbered nonce (n + 0) in
+    let b = numbered nonce (n + 1) in
+    let c = numbered nonce (n + 2) in
+    let d = numbered nonce (n + 3) in
+    ap (each_block f) (append_assoc (a ++ b) c d ∙ append_assoc a b (c ++ d))
+    ∙ each-of f a b c d (numbered-length nonce (n + 0) len) (numbered-length nonce (n + 1) len)
+        (numbered-length nonce (n + 2) len) (numbered-length nonce (n + 3) len)

@@ -1,0 +1,49 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.gcm.crate.given use counter_blocks-given, impl-Gcm-apply_keystream-given, xor_into-given
+from Rattle.gcm.specs use gctr_blocks, inc32, j0, numbered_blocks, ready, xor
+from native.List use drop, length, replicate
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- The bytes so far, added to those of the key stream.
+abbrev pub xor_into {𝓁} : xor_into-given {𝓁, _}
+xor_into = record {
+  loop-byte = λ now.
+      let it = now.byte-iterator in
+      let start = now.byte-iterator-initial in
+      (done_d : List ℕ) × (done_k : List ℕ)
+      × (start.left.rest.old ≡ done_d ++ it.left.rest.old)
+      × (start.right ≡ done_k ++ it.right)
+      × (length done_d ≡ length done_k)
+      × (start.left.rest.new ≡ xor done_d done_k ++ it.left.rest.new);
+}
+
+-- The first i counter blocks, and zeros.
+abbrev pub counter_blocks {𝓁} : counter_blocks-given {𝓁, _}
+counter_blocks = record {
+  loop-i = λ now. now.blocks ≡ numbered_blocks now.args.nonce.now now.args.first now.i ++ replicate (64 - 16 * now.i) 0;
+}
+
+-- After c times 64 bytes: the rest of the data is what follows them, and the slice lent to the chunks ends as the first 4c
+-- blocks of GCTR, then what the rest ends as.
+abbrev pub impl-Gcm-apply_keystream {𝓁} : impl-Gcm-apply_keystream-given {𝓁, _}
+impl-Gcm-apply_keystream = record {
+  loop-i = λ now.
+      let c = now.i-iterator.count in
+      let R = now.i-iterator.source.rest in
+      let D = now.args.data.old in
+      let S = now.args.self.now in
+      let N = now.args.nonce.now in
+      (now.i-iterator.source.size ≡ 64)
+      × (length R.old ≡ length D - 64 * c)
+      × (64 * c < length D + 64)
+      × (R.old ≡ drop (64 * c) D)
+      × ((key : List ℕ) → ready S.aes.rounds S.aes.round_keys S.h key
+          → now.i-iterator-initial.source.rest.new ≡ gctr_blocks key (inc32 (j0 N)) D (4 * c) ++ R.new);
+}

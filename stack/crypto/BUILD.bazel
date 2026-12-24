@@ -61,3 +61,9 @@ alias(
     name = "ghash",
     actual = "//ghash",
 )
+
+# AES-GCM (SP 800-38D). Its crate is in gcm/, for the same reason.
+alias(
+    name = "gcm",
+    actual = "//gcm",
+)
