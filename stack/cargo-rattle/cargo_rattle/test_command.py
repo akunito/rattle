@@ -56,8 +56,8 @@ def _test_packages(args):
         folders = [package] if package else []
     kept = []
     for folder in folders:
-        manifest = safe_files.read_json(folder / safe_files.MANIFEST)
-        if type(manifest) is dict and "crates" in manifest and (folder / "tests").is_dir():
+        manifest = safe_files._json_object(folder / safe_files.MANIFEST)
+        if "crates" in manifest and (folder / "tests").is_dir():
             kept.append(folder)
     return kept
 

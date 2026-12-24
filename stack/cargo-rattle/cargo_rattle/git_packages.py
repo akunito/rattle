@@ -253,6 +253,10 @@ def add_from_git(args):
         safe_files.die("the manifest in %s names %s %s, and %s" % (args.git, index_records.q(name), index_records.q(version), problem))
     if len(data) > safe_files.MOST_BYTES:
         safe_files.die("the package is %d bytes; a package can have %d" % (len(data), safe_files.MOST_BYTES))
+    # The archive's manifest is a stranger's file, and the entry below is written before
+    # the note is printed: refuse a `requires` that the note cannot read, as `_package_info`
+    # does, so that nothing is written for a package that this command cannot describe.
+    requires = manifests._manifest_requires(manifest, args.git)
     entry = {"version": version, "git": args.git, "commit": commit}
     if folder:
         entry["folder"] = folder
@@ -260,7 +264,7 @@ def add_from_git(args):
     manifests.write_program_entry(name, entry)
     print("cargo rattle: added %s %s (%s)" % (name, version, entries._git_label(entry)))
     print("  sha256: %s" % entry["sha256"])
-    if manifest.get("requires"):
-        print("  note: it requires %s" % ", ".join("%s %s" % kv for kv in sorted(manifest["requires"].items())))
+    if requires:
+        print("  note: it requires %s" % ", ".join("%s %s" % kv for kv in sorted(requires.items())))
     print("  wrote the entry into %s; `cargo rattle build` fetches it. Bazel fetches nothing from "
           "git: for a build with Bazel, `cargo rattle vendor` copies it into the project" % safe_files.PROGRAM_MANIFEST)

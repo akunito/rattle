@@ -13,8 +13,7 @@ _DOC_BUILD_SECONDS = 600
 
 def doc_crates(package):
     """(name, root file, direct dependencies) of each library crate of a package, by name."""
-    manifest = safe_files.read_json(package / safe_files.MANIFEST)
-    crates = manifest.get("crates") if type(manifest) is dict else None
+    crates = safe_files._json_object(package / safe_files.MANIFEST).get("crates")
     if type(crates) is not dict:
         return []
     found = []

@@ -95,12 +95,13 @@ _IN_SOURCES = "a build reads only the files of the project: put what it leads to
 
 
 def read_json(path):
+    """What a JSON file holds, for a caller that says itself what is wrong with it."""
     with open(path, "rb") as f:
         return json.load(f)
 
 
-def _manifest_json(path):
-    """The JSON object at PATH, or die with the file and what is wrong."""
+def _json_object(path):
+    """The JSON object at PATH, as every manifest is, or die with the file and what is wrong."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:

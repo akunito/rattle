@@ -52,16 +52,6 @@ class Workspace:
         self.default, self.excluded = default, excluded
 
 
-def _json_object(path):
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        safe_files.die("%s is not valid JSON: %s" % (path, e))
-    if type(data) is not dict:
-        safe_files.die("%s is not a JSON object" % path)
-    return data
-
-
 def _member_pattern(text, key, where):
     """A path or glob of `workspace.KEY` in the form that Cargo's members have: relative,
     with slashes, and not leaving the root."""
@@ -109,7 +99,7 @@ def load_workspace(root):
     """The workspace whose root folder is ROOT, with its members found and checked, or die."""
     root = Path(root).resolve()
     where = str(root / safe_files.MANIFEST)
-    data = _json_object(root / safe_files.MANIFEST)
+    data = safe_files._json_object(root / safe_files.MANIFEST)
     extra = sorted(set(data) - {"workspace"})
     if extra:
         safe_files.die("%s has %s next to `workspace`; the root of a workspace holds nothing else, "
@@ -156,7 +146,7 @@ def load_workspace(root):
     members, names = [], {}
     for folder in sorted(folders):
         path = folder.relative_to(root).as_posix()
-        data = _json_object(folder / safe_files.MANIFEST)
+        data = safe_files._json_object(folder / safe_files.MANIFEST)
         if "workspace" in data:
             safe_files.die("the member %s has a `workspace` of its own; a workspace has one root"
                            % index_records.q(path))
@@ -222,28 +212,35 @@ def _describe(entry):
     return "%s from %s" % (entry.get("version", "?"), entries._entry_where(entry))
 
 
+def _member_packages(ws, member):
+    """The `packages` of one member, with each `path` made relative to the root, or die."""
+    listed = member.data.get("packages", {})
+    if type(listed) is not dict:
+        safe_files.die("`packages` of %s has to be an object" % member.manifest_path)
+    found = {}
+    for name in sorted(listed):
+        entry = listed[name]
+        if type(entry) is not dict or type(entry.get("version")) is not str:
+            safe_files.die("the entry for %r in `packages` of %s needs a `version` text"
+                           % (name, member.manifest_path))
+        entry = found[name] = dict(entry)
+        if "path" in entry:
+            try:
+                entry["path"] = Path(os.path.relpath(
+                    (member.folder / str(entry["path"])).resolve(), ws.root)).as_posix()
+            except ValueError:
+                safe_files.die("the `path` of %s in %s is on another drive than the workspace"
+                               % (name, member.manifest_path))
+    return found
+
+
 def workspace_packages(ws):
     """The `packages` of all members as one object, with each `path` made relative to the
     root. A package that two members list differently is an error, with every such package
     named."""
     merged, first, clashes = {}, {}, []
     for member in ws.members:
-        listed = member.data.get("packages", {})
-        if type(listed) is not dict:
-            safe_files.die("`packages` of %s has to be an object" % member.manifest_path)
-        for name in sorted(listed):
-            entry = listed[name]
-            if type(entry) is not dict or type(entry.get("version")) is not str:
-                safe_files.die("the entry for %r in `packages` of %s needs a `version` text"
-                               % (name, member.manifest_path))
-            entry = dict(entry)
-            if "path" in entry:
-                try:
-                    entry["path"] = Path(os.path.relpath(
-                        (member.folder / str(entry["path"])).resolve(), ws.root)).as_posix()
-                except ValueError:
-                    safe_files.die("the `path` of %s in %s is on another drive than the workspace"
-                                   % (name, member.manifest_path))
+        for name, entry in _member_packages(ws, member).items():
             if name not in merged:
                 merged[name], first[name] = entry, member
             elif merged[name] != entry:
@@ -300,7 +297,7 @@ def check_standalone_selection(folder, args):
         path = Path(folder) / safe_files.MANIFEST
         if not path.is_file():
             safe_files.die("-p needs a %s in %s" % (safe_files.MANIFEST, Path(folder).resolve()))
-        name = _json_object(path).get("name")
+        name = safe_files._json_object(path).get("name")
         for spec in args.package:
             if spec != name:
                 safe_files.die("no package %s here: %s is not in a workspace, and its package is %s"

@@ -169,7 +169,7 @@ def _fresh_lock(folder, archives, offline, fetch, known, comparing=False):
                  ).write_bytes(body)
                 staged = True
             if staged:
-                graph = dependency_graph.read_graph(folder, Path(tmp))
+                graph = dependency_graph.read_graph(folder, archives, Path(tmp))
     problems += ["%s: %s" % (p["package"], p["message"]) for p in graph["problems"]]
     lock, unknown = _lock_from_graph(graph, known, comparing)
     for name in unknown:

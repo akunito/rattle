@@ -132,6 +132,15 @@ class Build:
     def own_deps(self, crate):
         return [d for d in crate.deps if d in self.project.crates]
 
+    def listed(self, name, root):
+        """A crate as `rattle build` reads it: its name, its root and the crates that it may name."""
+        crate = self.project.crates[name]
+        return "%s=%s" % (name, ",".join([root] + self.visible(crate) + self.own_deps(crate)))
+
+    def threads(self):
+        jobs = getattr(self.args, "jobs", None)
+        return ["--threads", str(jobs)] if jobs else []
+
     def show(self, command):
         if self.verbose:
             print("     Running `%s`" % " ".join(command), file=sys.stderr)
@@ -156,6 +165,12 @@ class Build:
 
     def path(self, path):
         return _rel(path, self.project.folder)
+
+    def place(self, path):
+        """`path` as text for a key: from the root of the workspace, if there is one, so that a crate
+        has one key whichever member it is built for."""
+        workspace = self.project.workspace
+        return _rel(path, workspace.root if workspace is not None else self.project.folder)
 
     def made(self, *names):
         """The path of a file that a build writes below `out`: never through a link."""
@@ -189,10 +204,14 @@ class Build:
         if made is not None:
             safe_files.write_own(self.key_file(name), self.root, made)
 
-    def key(self, order, extra):
+    def key(self, order, commands, text=""):
+        """What a step is made from: the compiler, the sources of the crates `order` and which of them
+        may name which, the step's own commands, their paths named by `place`, and the `text` of a
+        source that this command wrote. Not `--threads`, which changes no output of the compiler."""
         h = hashlib.sha256()
+        crates = [self.listed(name, self.place(self.project.crates[name].root)) for name in order]
         for part in (self.compiler.identity(), self.profile, projects.source_digest(self.project, order),
-                     json.dumps(extra)):
+                     json.dumps([crates, commands, text])):
             h.update(part.encode("utf-8") + b"\0")
         return h.hexdigest()
 
@@ -205,28 +224,15 @@ class Build:
         suffix = ".exe" if self.compiler.windows else ""
         final = self.made(*crate.output[:-1], crate.output[-1] + suffix)
         part = self.made(".%s.part%s" % (crate.name, suffix))
-        key = self.key(order, ["program", crate.name, self.path(crate.root)])
+        key = self.key(order, self.program_command(crate, order, part, self.place))
         if self.is_fresh(crate.name, key, [final]):
             return final
         final.parent.mkdir(parents=True, exist_ok=True)
-        libraries = self.libraries()
-        command = [str(self.compiler.exe), "build", "--unproved"]
-        if self.compiler.windows:
-            command += ["--baseline"] + self.target_flags()
-        elif self.release:
-            command += ["-O3"]
-        if getattr(self.args, "jobs", None):
-            command += ["--threads", str(self.args.jobs)]
-        command += ["--crate-name", crate.name, "--output", self.path(part),
-                    "--library-crates", ",".join(libraries)]
-        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libraries]
         for name in order:
-            member = self.project.crates[name]
-            root = self.path(member.root)
+            root = self.path(self.project.crates[name].root)
             if "," in root:
                 safe_files.die("the path %s has a comma, which the compiler reads as the end of a name" % root)
-            command.append("%s=%s" % (name, ",".join([root] + self.visible(member)
-                                                     + self.own_deps(member))))
+        command = self.program_command(crate, order, part, self.path) + self.threads()
         self.announce(order)
         foreign = self.known_foreign(crate, key)
         try:
@@ -255,6 +261,19 @@ class Build:
                 part.unlink()  # a stopped or failed build leaves no half of a program
         self.remember(crate.name, key, [final])
         return final
+
+    def program_command(self, crate, order, part, path):
+        """The command that builds a program, with each path of the project as `path` names it."""
+        command = [str(self.compiler.exe), "build", "--unproved"]
+        if self.compiler.windows:
+            command += ["--baseline"] + self.target_flags()
+        elif self.release:
+            command += ["-O3"]
+        libraries = self.libraries()
+        command += ["--crate-name", crate.name, "--output", path(part),
+                    "--library-crates", ",".join(libraries)]
+        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libraries]
+        return command + [self.listed(name, path(self.project.crates[name].root)) for name in order]
 
     # a program that calls the C library
     def foreign_marker(self, crate):
@@ -304,9 +323,7 @@ class Build:
             print("error: %s is missing from the compiler package" % missing[0], file=sys.stderr)
             return False
         exe = str(self.compiler.exe)
-        common = ["--library-crates", ",".join(libs), "--crate-name", name]
-        if getattr(self.args, "jobs", None):
-            common += ["--threads", str(self.args.jobs)]
+        common = ["--library-crates", ",".join(libs), "--crate-name", name] + self.threads()
         imports = self.made(".%s.imports.o" % name)
         image = self.made(".%s.image" % name)
         try:
@@ -337,55 +354,63 @@ class Build:
             crate = self.project.crates[name]
             below = [n for n in projects.crate_order(self.project, [name]) if n != name]
             if not self.library(crate, name, crate.root, {n: n for n in below}, self.own_deps(crate),
-                                [] if upto == "bodies" else [".rto"], self.key(below + [name], [upto, "steps"])):
+                                [] if upto == "bodies" else [".rto"]):
                 self.fail(crate)
                 return False
         return True
 
-    def interfaces(self, stems):
+    def interfaces(self, stems, path):
         """The options that name the interfaces of the standard library and of the files `stems`."""
         found = [str(self.compiler.std / lib) for lib in compilers._STD_NEEDED if lib in self.libraries()]
-        found += [self.path(self.out / stem) for stem in stems]
+        found += [path(self.out / stem) for stem in stems]
         return [part for file in found
                 for part in ("--interface", file + ".rti", "--codegen-interface", file + ".rtc")]
 
-    def library(self, crate, stem, root, below, direct, objects, key, tests=()):
+    def library(self, crate, stem, root, below, direct, objects, tests=(), text=""):
         """The steps for one crate, into files named `stem`. "below": {crate: its files' stem} of
         the crates below it, "direct": those that it names, "objects": the extension of its machine
-        code, if that is wanted, "tests": `--tests` to keep its tests."""
+        code, if that is wanted, "tests": `--tests` to keep its tests, "text": see `key`."""
         self.out.mkdir(parents=True, exist_ok=True)
-        libs = self.libraries()
-        std = self.compiler.std
         outs = {ext: self.made(stem + ext) for ext in [".rti", ".rtc", ".rtb", ".rtg"] + objects}
+
+        def commands(path):
+            return self.library_commands(crate, root, below, direct, objects, tests, outs, path)
+        own = [crate.name] if crate.name in self.project.crates else []
+        key = self.key(list(below) + own, commands(self.place), text)
         if self.is_fresh(stem, key, list(outs.values())):
             return True
-        if crate.name in self.project.crates:
-            self.announce([crate.name])
-        common = ["--library-crates", ",".join(libs), "--crate-name", crate.name] + self.target_flags()
-        interfaces = self.interfaces([below[dep] for dep in direct])
-        root = self.path(root)
-        exe = str(self.compiler.exe)
-        commands = [
-            [exe, "interface"] + common + list(tests) + ["--output", self.path(outs[".rti"]),
-                                                         "--codegen-output", self.path(outs[".rtc"])]
-            + interfaces + [root],
-            [exe, "bodies"] + common + list(tests) + ["--output", self.path(outs[".rtb"]),
-                                                      "--export-output", self.path(outs[".rtg"])]
-            + interfaces + [root]]
-        if objects and self.compiler.windows:
-            # the baseline generator, the only one for Windows, takes the crate's source
-            commands.append([exe, "object", "--baseline"] + common
-                            + ["--output", self.path(outs[objects[0]])] + interfaces + [root])
-        elif objects:
-            exports = [str(std / (lib + ".rtg")) for lib in libs]
-            exports += [self.path(self.out / (n + ".rtg")) for n in below.values()]
-            commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
-                            + ["--output", self.path(outs[objects[0]]), self.path(outs[".rtb"])] + exports)
-        for command in commands:
+        if own:
+            self.announce(own)
+        for command in commands(self.path):
             if not self.compile(command):
                 return False
         self.remember(stem, key, list(outs.values()))
         return True
+
+    def library_commands(self, crate, root, below, direct, objects, tests, outs, path):
+        """The commands of `library`, with each path of the project as `path` names it."""
+        libs = self.libraries()
+        common = ["--library-crates", ",".join(libs), "--crate-name", crate.name] + self.target_flags()
+        interfaces = self.interfaces([below[dep] for dep in direct], path)
+        root = path(root)
+        exe = str(self.compiler.exe)
+        commands = [
+            [exe, "interface"] + common + list(tests) + ["--output", path(outs[".rti"]),
+                                                         "--codegen-output", path(outs[".rtc"])]
+            + interfaces + [root],
+            [exe, "bodies"] + common + list(tests) + ["--output", path(outs[".rtb"]),
+                                                      "--export-output", path(outs[".rtg"])]
+            + interfaces + [root]]
+        if objects and self.compiler.windows:
+            # the baseline generator, the only one for Windows, takes the crate's source
+            commands.append([exe, "object", "--baseline"] + common
+                            + ["--output", path(outs[objects[0]])] + interfaces + [root])
+        elif objects:
+            exports = [str(self.compiler.std / (lib + ".rtg")) for lib in libs]
+            exports += [path(self.out / (n + ".rtg")) for n in below.values()]
+            commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
+                            + ["--output", path(outs[objects[0]]), path(outs[".rtb"])] + exports)
+        return commands
 
     # the tests of one crate, without Bazel: no verdict covers them
     def list_tests(self, crate):
@@ -399,7 +424,8 @@ class Build:
         libs = self.libraries()
         command = [str(self.compiler.exe), "test-list", "--library-crates", ",".join(libs),
                    "--crate-name", crate.name, "--output", self.path(out)]
-        status, shown, err = self.run(command + self.interfaces(self.own_deps(crate)) + [self.path(crate.root)])
+        status, shown, err = self.run(command + self.interfaces(self.own_deps(crate), self.path)
+                                       + [self.path(crate.root)])
         if status != 0 and err.strip() == "error: `%s` has no tests" % crate.name:
             return []
         self.show_output(shown, err)
@@ -414,8 +440,7 @@ class Build:
         for name in [n for n in projects.crate_order(self.project, [crate.name]) if n != crate.name]:
             dep = self.project.crates[name]
             under = {n: n for n in projects.crate_order(self.project, [name]) if n != name}
-            if not self.library(dep, name, dep.root, under, self.own_deps(dep), [".rts"],
-                                self.key(list(under) + [name], ["below tests"])):
+            if not self.library(dep, name, dep.root, under, self.own_deps(dep), [".rts"]):
                 self.fail(dep)
                 return False
         return True
@@ -427,7 +452,7 @@ class Build:
         order = projects.crate_order(self.project, [crate.name])
         stems = {n: n for n in order if n != crate.name}
         if not self.library(crate, crate.name + ".tests", crate.root, stems, self.own_deps(crate), [".rts"],
-                            self.key(order, ["tests"]), ["--tests"]):
+                            ["--tests"]):
             self.fail(crate)
             return None
         stems[crate.name] = crate.name + ".tests"
@@ -438,30 +463,28 @@ class Build:
                                            "\n    let _end = ::%s::%s::End;" % (crate.name, marked_copy._COVER_MODULE)
                                            if crate.name in self.marked else "")
         safe_files.write_own(source, self.root, text)
-        key = self.key(order, ["run", kind, text])
         runner = projects.Crate(unit_tests._TEST_CRATE, source, self.out, "bin", [], crate.package)
         program = self.made(stem)
-        if not self.library(runner, stem, source, stems, [crate.name], [".rts"], key):
+        if not self.library(runner, stem, source, stems, [crate.name], [".rts"], text=text):
             return None
+        key = self.key(order, self.tests_command(crate, stems, stem, program, self.place), text)
         if self.is_fresh(stem + ".program", key, [program]):
             return program
-        libs = self.libraries()
-        command = [str(self.compiler.exe), "build", "--unproved"] + (["-O3"] if self.release else [])
-        if getattr(self.args, "jobs", None):
-            command += ["--threads", str(self.args.jobs)]
-        command += ["--crate-name", unit_tests._TEST_CRATE, "--output", self.path(program), "--library-crates", ",".join(libs)]
-        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libs]
-        for name in order:
-            member = self.project.crates[name]
-            command.append("%s=%s" % (name, ",".join([self.path(self.out / (stems[name] + ".rti"))]
-                                                     + self.visible(member) + self.own_deps(member))))
-        command.append("%s=%s" % (unit_tests._TEST_CRATE, ",".join([self.path(self.out / (stem + ".rti"))]
-                                                                   + [l for l in compilers._STD_NEEDED if l in libs] + [crate.name])))
-        if not self.compile(command):
+        if not self.compile(self.tests_command(crate, stems, stem, program, self.path) + self.threads()):
             self.fail(crate)
             return None
         self.remember(stem + ".program", key, [program])
         return program
+
+    def tests_command(self, crate, stems, stem, program, path):
+        """The command that links the program of `build_tests`, with each path as `path` names it."""
+        libs = self.libraries()
+        command = [str(self.compiler.exe), "build", "--unproved"] + (["-O3"] if self.release else [])
+        command += ["--crate-name", unit_tests._TEST_CRATE, "--output", path(program), "--library-crates", ",".join(libs)]
+        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libs]
+        command += [self.listed(name, path(self.out / (made + ".rti"))) for name, made in stems.items()]
+        return command + ["%s=%s" % (unit_tests._TEST_CRATE, ",".join(
+            [path(self.out / (stem + ".rti"))] + [lib for lib in compilers._STD_NEEDED if lib in libs] + [crate.name]))]
 
     def announce(self, names):
         """`Compiling` for each package that has a crate in `names`, once."""

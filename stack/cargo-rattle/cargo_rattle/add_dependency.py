@@ -22,6 +22,7 @@ from . import (
     package_index,
     safe_files,
     version_numbers,
+    workspace,
 )
 
 
@@ -66,17 +67,12 @@ def add_from_index(args):
           "the build checks the archive against this sha256" % safe_files.PROGRAM_MANIFEST)
 
 
-def refuse_add_at_workspace_root():
+def refuse_add_here():
     """`add` writes `packages` into the manifest here, and a workspace root holds only
-    `workspace`: refuse before the package is resolved or the manifest is changed."""
-    prog = Path.cwd() / safe_files.PROGRAM_MANIFEST
-    if not prog.is_file():
-        return
-    try:
-        data = safe_files.read_json(prog)
-    except (OSError, ValueError):
-        return  # the command that reads it reports what is wrong with it
-    if type(data) is dict and "workspace" in data:
+    `workspace`: refuse that, and a manifest that cannot take an entry, before the package is
+    fetched or the manifest is changed."""
+    prog, program = manifests.read_program()
+    if "workspace" in program:
         safe_files.die("%s is a workspace root: run `cargo rattle add` in a member folder" % prog)
 
 
@@ -88,7 +84,7 @@ def cmd_add_any(args):
         safe_files.die("add takes --git URL or --path DIR, and one of the two")
     if args.git is None and (args.url is None) == (args.path is None):
         safe_files.die("add takes the archive's URL, or --path DIR for a folder, and one of the two")
-    refuse_add_at_workspace_root()
+    refuse_add_here()
     if args.git is not None:
         return git_packages.add_from_git(args)
     if args.path is not None:
@@ -109,10 +105,7 @@ def add_folder(given):
         safe_files.die("%s is the folder of the program itself" % folder)
     if not file.is_file():
         safe_files.die("%s has no %s, which a build reads from a package's folder" % (folder, safe_files.MANIFEST))
-    try:
-        manifest = safe_files.read_json(file)
-    except (OSError, ValueError) as e:
-        safe_files.die("%s is not valid JSON: %s" % (file, e))
+    manifest = safe_files._json_object(file)
     name = manifests._text_field(manifest, "name", file)
     version = manifests._text_field(manifest, "version", file)
     if not safe_files._NAME_OK.match(name):
@@ -127,20 +120,15 @@ def add_folder(given):
         safe_files.die("%s is on another drive than %s, and an entry holds a relative path"
                        % (folder, here))
 
-    prog = here / safe_files.PROGRAM_MANIFEST
-    try:
-        program = safe_files.read_json(prog) if prog.exists() else {}
-    except (OSError, ValueError) as e:
-        safe_files.die("%s is not valid JSON: %s" % (prog, e))
-    if type(program) is not dict or type(program.setdefault("packages", {})) is not dict:
-        safe_files.die("%s has to be a JSON object, and its `packages` too" % prog)
+    prog, program = manifests.read_program()
     old = program["packages"].get(name)
     new = {"version": version, "path": path}
     if old == new:
         print("cargo rattle: %s %s is %s already" % (name, version, path))
         return
+    behind = _others_in_workspace(here, folder, name, new, old is not None)
     program["packages"][name] = new
-    safe_files.write_own(prog, here, json.dumps(program, indent=2) + "\n")
+    safe_files.write_own(prog, prog.parent, json.dumps(program, indent=2) + "\n")
     print("cargo rattle: added %s %s (%s)" % (name, version, path))
     if type(old) is dict:
         print("  it replaces %s %s (%s) for every package that uses it"
@@ -150,7 +138,30 @@ def add_folder(given):
         elif "git" in old:
             print("  to go back: cargo rattle add --git %s --rev %s %s"
                   % (old["git"], old.get("commit"), name))
+    for member, listed in behind:
+        print("  the member %s still has %s %s: add this folder there too, since a workspace has "
+              "one version of each package" % (index_records.q(member.path), name, workspace._describe(listed)))
     print("  a build reads the folder as it is: there is no sha256 to check")
+
+
+def _others_in_workspace(here, folder, name, new, replaces):
+    """[(member, its entry)] of the other members of the workspace whose entry for the package
+    `name` is not the same as `new`, the one for `folder`. Die if one takes it from another place,
+    unless `new` replaces an entry: members that share a package can only change it in turn."""
+    found = workspace.locate(here)
+    if found is None:
+        return []
+    ws, current = found
+    entries = [(m, workspace._member_packages(ws, m).get(name)) for m in ws.members if m is not current]
+    new = dict(new, path=Path(os.path.relpath(folder, ws.root)).as_posix())
+    behind = [(m, listed) for m, listed in entries if listed not in (None, new)]
+    clashes = [(m, listed) for m, listed in behind if listed.get("path") != new["path"]]
+    if clashes and not replaces:
+        safe_files.die("%s, and a workspace has one version of each package, so %s %s cannot be added here: "
+                       "change theirs first. Nothing was changed" % (", and ".join(
+                "the member %s has %s %s" % (index_records.q(m.path), name, workspace._describe(listed))
+                for m, listed in clashes), name, workspace._describe(new)))
+    return behind
 
 
 def cmd_add(args):
@@ -188,11 +199,7 @@ def cmd_add(args):
     if problem:
         safe_files.die("the manifest inside names %s %s, and %s" % (index_records.q(name), index_records.q(version), problem))
 
-    prog = Path.cwd() / safe_files.PROGRAM_MANIFEST
-    prog_manifest = safe_files.read_json(prog) if prog.exists() else {"packages": {}}
-    prog_manifest.setdefault("packages", {})[name] = {
-        "version": version, "url": url, "sha256": digest}
-    safe_files.write_own(prog, prog.parent, json.dumps(prog_manifest, indent=2) + "\n")
+    manifests.write_program_entry(name, {"version": version, "url": url, "sha256": digest})
     print("cargo rattle: added %s %s" % (name, version))
     print("  sha256: %s" % digest)
     print("  wrote the entry into %s; Bazel fetches the archive and checks the"

@@ -293,12 +293,7 @@ def target_root(project, args):
 
 def load_project(args):
     file = find_manifest(getattr(args, "manifest_path", None))
-    try:
-        manifest = json.loads(file.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        safe_files.die("%s is not readable: %s" % (file, e))
-    if type(manifest) is not dict:
-        safe_files.die("%s is not a JSON object" % file)
+    manifest = safe_files._json_object(file)
     name, version = manifest.get("name"), manifest.get("version")
     if "crates" not in manifest:
         safe_files.die("%s has no `crates`: it is a program's list of packages, which Bazel builds, and "

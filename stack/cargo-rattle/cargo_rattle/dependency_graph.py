@@ -82,10 +82,12 @@ def _direct_edges(data, package, names, loaded, where):
     safe_files.die("`requires` of %s has to be an object of version texts" % where)
 
 
-def read_graph(folder, archives=None):
+def read_graph(folder, *archives):
     """The package in FOLDER, and every package of its `packages`, as a dictionary
-    that `metadata` prints. Reads only local files. In a workspace, the graph of all of
-    its members (see `_workspace_graph`)."""
+    that `metadata` prints. Reads only local files, archives also from the folders
+    `archives` (None is none). In a workspace, the graph of all of its members (see
+    `_workspace_graph`)."""
+    archives = [a for a in archives if a is not None]
     found = workspace.locate(folder or ".")
     if found is not None:
         return _workspace_graph(found[0], found[1], archives)

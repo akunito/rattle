@@ -38,7 +38,7 @@ def package_manifest(folder):
     folder = Path(folder)
     bt = folder / safe_files.MANIFEST
     if bt.exists():
-        return safe_files._manifest_json(bt), False
+        return safe_files._json_object(bt), False
     rt = folder / "rattle.toml"
     if not rt.exists():
         safe_files.die("no %s and no rattle.toml in %s — write a %s (a package: its name, version and "
@@ -73,12 +73,21 @@ def package_manifest(folder):
     return {"name": name, "version": version, "crates": crates}, True
 
 
+def read_program():
+    """(./Rattle.json, what it holds, with an object `packages`) for `add`, or die. A file that
+    is not there yet holds nothing."""
+    prog = Path.cwd() / safe_files.PROGRAM_MANIFEST
+    program = safe_files._json_object(prog) if prog.exists() else {}
+    if type(program.setdefault("packages", {})) is not dict:
+        safe_files.die("`packages` of %s has to be an object" % prog)
+    return prog, program
+
+
 def write_program_entry(name, entry):
     """Put `entry` into the `packages` of ./Rattle.json under `name`, as `add` does."""
-    prog = Path.cwd() / safe_files.PROGRAM_MANIFEST
-    prog_manifest = safe_files.read_json(prog) if prog.exists() else {"packages": {}}
-    prog_manifest.setdefault("packages", {})[name] = entry
-    safe_files.write_own(prog, prog.parent, json.dumps(prog_manifest, indent=2) + "\n")
+    prog, program = read_program()
+    program["packages"][name] = entry
+    safe_files.write_own(prog, prog.parent, json.dumps(program, indent=2) + "\n")
 
 
 def _text_field(manifest, key, where):
@@ -86,3 +95,13 @@ def _text_field(manifest, key, where):
     if type(value) is not str or not value:
         safe_files.die("%s has no `%s`, or it is not a text" % (where, key))
     return value
+
+
+def _manifest_requires(manifest, where):
+    """`requires` of a manifest, as an object of version texts, or die."""
+    requires = manifest.get("requires")
+    if requires is not None and (
+            type(requires) is not dict
+            or any(type(v) is not str for v in requires.values())):
+        safe_files.die("`requires` of %s has to be an object of version texts" % where)
+    return requires

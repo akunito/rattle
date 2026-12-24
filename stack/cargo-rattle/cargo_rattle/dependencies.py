@@ -44,7 +44,7 @@ def _read_root_manifest(folder):
         safe_files.die("%s is not a folder" % folder)
     path = folder / safe_files.MANIFEST
     if path.exists():
-        return safe_files._manifest_json(path), path
+        return safe_files._json_object(path), path
     if (folder / "rattle.toml").exists():
         return manifests.package_manifest(folder)[0], folder / "rattle.toml"
     safe_files.die("no %s and no rattle.toml in %s" % (safe_files.MANIFEST, folder))
@@ -56,11 +56,7 @@ def _package_info(manifest, where):
     if type(name) is not str or type(version) is not str:
         safe_files.die("%s needs a name and a version, both text" % where)
     crates = manifest.get("crates", {})
-    requires = manifest.get("requires")
-    if requires is not None and (
-            type(requires) is not dict
-            or any(type(v) is not str for v in requires.values())):
-        safe_files.die("`requires` of %s has to be an object of version texts" % where)
+    requires = manifests._manifest_requires(manifest, where)
     return {"name": name, "version": version,
             "crates": sorted(crates) if type(crates) is dict else [],
             "rattle": manifest.get("rattle"), "requires": requires}
@@ -81,7 +77,8 @@ def _archive_manifest(path, sha256):
 
 
 def _load_dependency(name, entry, base, archives, problems):
-    """One entry of the program's `packages`, with its own manifest if it is here."""
+    """One entry of the program's `packages`, with its own manifest if it is here. `archives`:
+    folders that may hold NAME-VERSION.zip, the first one that does counts."""
     if type(entry) is not dict or type(entry.get("version")) is not str:
         safe_files.die("the entry for %r in `packages` needs a `version` text" % name)
     info = {"name": name, "version": entry["version"], "source": None,
@@ -108,10 +105,9 @@ def _load_dependency(name, entry, base, archives, problems):
             candidate = None
         elif url.startswith("file:///"):
             candidate = Path(urllib.request.url2pathname(urllib.parse.urlparse(url).path))
-        elif archives is not None:
-            candidate = archives / ("%s-%s.zip" % (name, entry["version"]))
         else:
-            candidate = None
+            file = "%s-%s.zip" % (name, entry["version"])
+            candidate = next((a / file for a in archives if (a / file).is_file()), None)
         if candidate is not None and candidate.is_file():
             manifest, status, note = _archive_manifest(candidate, entry["sha256"])
             info.update(status=status, local_path=candidate.resolve().as_posix()
