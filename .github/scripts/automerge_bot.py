@@ -77,8 +77,8 @@ def now():
     return dt.datetime.now(dt.timezone.utc)
 
 
-def since(hours):
-    return (now() - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def since(hours, moment=None):
+    return ((moment or now()) - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parse_time(s):
@@ -207,17 +207,44 @@ def main_red():
                       lambda run_id: (gh(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100") or {}).get("jobs", []))
 
 
+class SearchIncomplete(Exception):
+    """GitHub's search timed out and its answer is partial: its counts are not final."""
+
+
 def merges_today():
-    """(per-author counts, total) of the bot's merges in the last 24 hours."""
-    found = gh(f"search/issues?q=repo:{REPO}+is:pr+is:merged+merged:>={since(24)}&per_page=100")
+    """(per-author counts, total) of the bot's merges in the last 24 hours.
+
+    One clock reading for the whole search: reading the pages and their
+    comments takes time, and every page must ask for the same interval, or a
+    merge near its edge would count on one page and not on the next. The
+    interval is closed at that reading as well: a merge made while the pages
+    are read would otherwise join the answer and push an item onto a later
+    page, where it would be counted twice. The order is fixed too, so only the
+    page number changes from one request to the next. The bot's own merges
+    later in this run are added to the counts by hand (merge()).
+    """
+    start = now()
+    cutoff = since(24, start)
+    until = start.strftime("%Y-%m-%dT%H:%M:%SZ")
     per, total = {}, 0
-    for item in (found or {}).get("items", []):
-        # Only the bot's own marker counts: anyone can paste the text, and
-        # pasted copies would use up the caps and stall the bot.
-        if any(MERGED_MARK in (c.get("body") or "") for c in bot_comments(item["number"])):
-            total += 1
-            per[item["user"]["id"]] = per.get(item["user"]["id"], 0) + 1
-    return per, total
+    page = 1
+    while True:
+        found = gh(f"search/issues?q=repo:{REPO}+is:pr+is:merged+merged:{cutoff}..{until}"
+                   f"&sort=created&order=asc&per_page=100&page={page}") or {}
+        if found.get("incomplete_results"):
+            # A timed-out search drops results, so the counts would be too low
+            # and the caps would let too many merges through.
+            raise SearchIncomplete(f"page {page} of the search answer is incomplete")
+        items = found.get("items", [])
+        for item in items:
+            # Only the bot's own marker counts: anyone can paste the text, and
+            # pasted copies would use up the caps and stall the bot.
+            if any(MERGED_MARK in (c.get("body") or "") for c in bot_comments(item["number"])):
+                total += 1
+                per[item["user"]["id"]] = per.get(item["user"]["id"], 0) + 1
+        if len(items) < 100:
+            return per, total
+        page += 1
 
 
 def bot_comments(number):
@@ -546,7 +573,11 @@ def merge():
     ctx = base_context()
     policy = ctx["policy"]
     ctx["main_red"] = main_red()
-    per_author, total = merges_today()
+    try:
+        per_author, total = merges_today()
+    except SearchIncomplete as e:
+        log(f"merge: holding off this run, no merges: GitHub's search answer is incomplete ({e})")
+        return 0
     stale, fresh = checklist_stale()
     ctx["regenerated"] = fresh
     merged = 0
@@ -611,8 +642,7 @@ def merge():
         ctx["regenerated"] = fresh
         if stale:
             refused = not try_reconcile()
-        else:
-            dispatch_main_gates([f["path"] for f in files or []])
+        dispatch_main_gates([f["path"] for f in files or []])
     log("| PR | verdict | reasons |\n|---|---|---|")
     for number, verdict, reasons in rows:
         log(f"| #{number} | {verdict} | {', '.join(reasons)} |")
