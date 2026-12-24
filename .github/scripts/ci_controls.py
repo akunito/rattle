@@ -772,6 +772,20 @@ CONTROLS = [
     # Only the result is kept, and the errors that it doesn't show are lost.
     ("workflows/prove-crates.yml", "path: ${{ runner.temp }}/proved\n", "path: ${{ runner.temp }}/proved/proved.json\n",
      "test_prove_crates.Workflow", "test_the_whole_output_is_uploaded_with_the_result"),
+    # Nobody proves the library, though the other machines leave its proofs to its own.
+    ("scripts/prove_crates.py", "    return [library, *groups] if library else groups\n", "    return groups\n",
+     "test_prove_crates", ("test_a_comma_starts_another_machine", "test_every_run_proves_the_library_once",
+                           "test_each_machine_has_a_name_and_its_crates", "test_a_forks_commit_never_runs_on_main",
+                           "test_without_the_librarys_proof_nothing_has_passed")),
+    # The library's machine leaves out the proofs below the library too.
+    ("scripts/prove_crates.py", "    if crate not in LIBRARY:\n", "    if True:\n",
+     "test_prove_crates.Prove", "test_only_the_librarys_machine_proves_the_library"),
+    # A wrong crate between the library and the one that is asked for goes unnoticed.
+    ("scripts/prove_crates.py", "theorems([label, *below])", "theorems([label])",
+     "test_prove_crates.Prove", "test_a_wrong_crate_below_that_the_library_does_not_prove_is_red"),
+    # A commit that is still to be checked writes the cache that the proofs read.
+    ("workflows/antt-cache.yml", "    if: github.ref == 'refs/heads/main'\n", "",
+     "test_prove_crates.Workflow", "test_only_main_writes_the_cache_that_the_proofs_read"),
     # A fork's commit writes the cache that every branch reads.
     ("scripts/prove_crates.py", "if ref == MAIN and not git(", "if False and not git(",
      "test_prove_crates.Plan", "test_a_forks_commit_never_runs_on_main"),
