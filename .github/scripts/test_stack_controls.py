@@ -105,8 +105,9 @@ class WhatTestShBuilds(unittest.TestCase):
     def test_only_the_named_crates_and_what_they_use_are_built(self):
         result, built = self.run_test_sh("ui-state", "http")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(built, [("rlib", "ui"), ("rlib", "ui_state"), ("test", "ui_state"),
-                                 ("rlib", "http"), ("test", "http")])
+        # http uses base64, and base64 uses no_panic; ui-state uses ui. A library comes before all tests that need it.
+        self.assertEqual(built, [("rlib", "no_panic"), ("rlib", "base64"), ("rlib", "ui"), ("rlib", "ui_state"),
+                                 ("test", "ui_state"), ("rlib", "http"), ("test", "http")])
 
     def test_all_crates_are_built_and_tested_without_names(self):
         result, built = self.run_test_sh()
