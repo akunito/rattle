@@ -193,9 +193,8 @@ fn an_answer_without_good_keys_is_refused_and_never_printed() {
     for secret in [SECRET, SESSION, SHOWN] {
         assert!(!printed.contains(secret), "{printed}");
     }
-    let (closed, address) = bind();
-    drop(closed);
-    let nobody = Keeper { address: format!("http://{address}/keys"), heads: Arc::default() };
+    // The system gives port 1 to nobody.
+    let nobody = Keeper { address: "http://127.0.0.1:1/keys".into(), heads: Arc::default() };
     assert!(matches!(nobody.credentials(&[], PAUSE), Err(NoKeys::Client(client::Error::Connect(_)))));
 }
 
