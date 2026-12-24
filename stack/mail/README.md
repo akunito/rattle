@@ -5,7 +5,7 @@ Sending e-mail in plain Rust: a message builder (RFC 5322, with MIME per RFC 204
 | Module | What it does |
 |---|---|
 | `message` | `Message`, `Attachment`, `build()`: writes the bytes of a message — `From`, `To`, `Cc`, `Subject`, `Date`, `Message-ID`, plain text and HTML as `multipart/alternative`, attachments as base64 in `multipart/mixed` |
-| `encoding` | `base64` (RFC 4648), `quoted_printable` (RFC 2045 §6.7), `encoded_word` (RFC 2047) |
+| `encoding` | `base64_wrapped` (RFC 2045 §6.8, over the crate `base64`), `quoted_printable` (RFC 2045 §6.7), `encoded_word` (RFC 2047) |
 | `smtp` | `Client`, `Options`: a blocking SMTP conversation — `EHLO`, `MAIL FROM`, `RCPT TO`, `DATA` with dot-stuffing, `QUIT`, multiline replies, deadlines |
 
 ## Security: there is no TLS
@@ -69,4 +69,4 @@ client.quit()?;
 
 ## Tests
 
-`stack/test.sh mail`. They check the RFC 4648 base64 test vectors, base64 and quoted-printable wrapping, encoded-word limits and escaping, the message builder (required headers, MIME structure, injection refusal including attachment fields, line limits, boundary collisions), and the SMTP client against a fake server thread (full conversation, dot-stuffing, the DATA terminator, server error codes, address refusal, multiline replies, the AUTH PLAIN loopback rule).
+`stack/test.sh mail`. They check base64 and quoted-printable wrapping, encoded-word limits and escaping, the message builder (required headers, MIME structure, injection refusal including attachment fields, line limits, boundary collisions), and the SMTP client against a fake server thread (full conversation, dot-stuffing, the DATA terminator, server error codes, address refusal, multiline replies, the AUTH PLAIN loopback rule).

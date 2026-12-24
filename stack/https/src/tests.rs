@@ -963,7 +963,7 @@ fn the_chain_and_the_key_are_checked_together_and_every_fault_in_them_is_named()
     assert_eq!(Tls::from_pem(&chain, "").err(), Some(ConfigError::Pem(PemError::NoBlock("PRIVATE KEY"))));
     assert_eq!(Tls::from_pem("", &key).err(), Some(ConfigError::Pem(PemError::NoBlock("CERTIFICATE"))));
     // the key of the CA is not the key of the leaf: the order of the chain matters
-    let reversed: String = pem::certificates(&chain).unwrap().iter().rev().map(|der| format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", base64(der))).collect();
+    let reversed: String = pem::certificates(&chain).unwrap().iter().rev().map(|der| format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", pem_body(der))).collect();
     assert_eq!(Tls::from_pem(&reversed, &key).err(), Some(ConfigError::KeyDoesNotMatch));
     // too long a chain
     let leaf = pem::certificates(&chain).unwrap().remove(0);
@@ -988,16 +988,8 @@ fn the_chain_and_the_key_are_checked_together_and_every_fault_in_them_is_named()
 }
 
 /// Standard base64 with padding, in lines of 64, for building a PEM block in a test.
-fn base64(bytes: &[u8]) -> String {
-    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for group in bytes.chunks(3) {
-        let n = group.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
-        for i in 0..4 {
-            out.push(if i <= group.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    out.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>().join("\n")
+fn pem_body(bytes: &[u8]) -> String {
+    base64::encode(bytes).as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>().join("\n")
 }
 
 /// A relay that holds what the client sends under the keys until it has `enough` bytes, and then passes them in one
