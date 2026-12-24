@@ -46,7 +46,9 @@ pub fn format(source: &str) -> Formatted {
             continue;
         }
         let open = i + 2;
+        let line = source[..tokens[i].start].matches('\n').count() + 1;
         let Some(close) = matching(&tokens, source, open) else {
+            skipped.push(line);
             break;
         };
         let line_start = source[..tokens[i].start].rfind('\n').map_or(0, |n| n + 1);
@@ -62,7 +64,7 @@ pub fn format(source: &str) -> Formatted {
                 text.push_str(&out);
                 copied = tokens[close].start;
             }
-            None => skipped.push(source[..tokens[i].start].matches('\n').count() + 1),
+            None => skipped.push(line),
         }
         i = close + 1;
     }
@@ -139,7 +141,7 @@ pub(crate) fn tokenize(source: &str) -> Vec<Token> {
             let quote = if c == '\'' { at } else { at + 1 };
             let rest = &source[quote + 1..];
             let close = if rest.starts_with('\\') {
-                rest[2..].find('\'').map(|n| n + 2)
+                rest.char_indices().skip(2).find(|(_, c)| *c == '\'').map(|(n, _)| n)
             } else {
                 rest.char_indices().nth(1).filter(|(_, c)| *c == '\'').map(|(n, _)| n)
             };
@@ -269,6 +271,12 @@ impl Markup<'_> {
         Span { start: self.tokens[from].start, end: self.tokens[to - 1].end }
     }
 
+    /// The span of code that the printer writes something after. A line comment
+    /// at its end would swallow that, so such markup is left as written.
+    fn code(&self, from: usize, to: usize) -> Option<Span> {
+        (!self.text(to - 1).starts_with("//")).then(|| self.span(from, to))
+    }
+
     /// The whole invocation: one element, nothing after it.
     fn root(&mut self) -> Option<Item> {
         let (item, next) = self.element(0)?;
@@ -330,7 +338,7 @@ impl Markup<'_> {
                 if brace == i + 1 {
                     return None;
                 }
-                let head = self.span(i + 1, brace);
+                let head = self.code(i + 1, brace)?;
                 let close = self.close_of(brace)?;
                 match word {
                     "if" => {
@@ -366,7 +374,7 @@ impl Markup<'_> {
                 if close == i + 1 {
                     return None;
                 }
-                items.push(Item::Expr(self.span(i + 1, close)));
+                items.push(Item::Expr(self.code(i + 1, close)?));
                 i = close + 1;
             } else {
                 let (item, next) = self.element(i)?;
@@ -432,7 +440,7 @@ impl Markup<'_> {
             }
             let close = self.close_of(arrow + 1)?;
             let (_, body) = self.body(arrow + 2, close, false)?;
-            arms.push((self.span(i, arrow), body));
+            arms.push((self.code(i, arrow)?, body));
             i = close + 1;
         }
         Some(arms)

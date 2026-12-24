@@ -203,8 +203,8 @@ fn hidden(node: &Node) -> bool {
 
 /// The role an element has, or `None` for one with no meaning of its own.
 pub fn role(node: &Node) -> Option<Role> {
-    if let Some(explicit) = attr(node, "role") {
-        let first = explicit.split_whitespace().next().unwrap_or("");
+    // (an empty `role` names none: the tag decides)
+    if let Some(first) = attr(node, "role").and_then(|explicit| explicit.split_whitespace().next()) {
         return Role::from_attribute(first);
     }
     Some(match node.tag() {
@@ -474,7 +474,7 @@ fn tab_stop(node: &Node) -> Option<i32> {
     let native = match node.tag() {
         "a" => flag(node, "href"),
         "input" | "button" | "select" | "textarea" => true,
-        _ => flag(node, "contenteditable"),
+        _ => attr(node, "contenteditable").is_some_and(|value| !value.eq_ignore_ascii_case("false")),
     };
     native.then_some(0)
 }
