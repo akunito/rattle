@@ -511,6 +511,10 @@ fn a_frame_or_scan_the_standard_does_not_allow_is_refused_and_named() {
     let frame = three((1, 0x22), (2, 0x22), (3, 0x22));
     assert_eq!(read(&frame, of_three), Err(Error::Invalid("too many blocks in an MCU")));
     assert_eq!(read(&frame, &[2, 1, 0, 1, 0, 0, 63, 0]), Err(Error::Invalid("component twice in one scan")));
+    // Tables 0 to 3 exist. The code of table 4 would be that of table 0 if only two bits were read.
+    for table in [0x40, 0x04, 0xF0, 0x0F] {
+        assert_eq!(read(GREY_FRAME, &[1, 1, table, 0, 63, 0]), Err(Error::Invalid("bad Huffman table number")), "{table:#x}");
+    }
     let odd = Err(Error::Unsupported("sampling factors that do not divide the largest"));
     assert_eq!(read(&three((1, 0x31), (2, 0x21), (3, 0x11)), of_three), odd);
     assert_eq!(read(&three((1, 0x13), (2, 0x12), (3, 0x11)), of_three), odd);

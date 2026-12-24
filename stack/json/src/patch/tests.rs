@@ -822,6 +822,7 @@ fn an_index_one_past_the_end_is_refused_or_appends() {
     assert_eq!(why(r#"[{"op":"remove","path":"/2"}]"#), "array index out of bounds");
     assert_eq!(why(r#"[{"op":"remove","path":"/-"}]"#), "'-' does not name an array element");
     assert_eq!(patched("[1,2]", r#"[{"op":"add","path":"/2","value":9}]"#), Ok(decoded("[1,2,9]")));
+    assert_eq!(patched("[1,2]", r#"[{"op":"add","path":"/-","value":9}]"#), Ok(decoded("[1,2,9]")));
 }
 
 #[test]
