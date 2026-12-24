@@ -112,6 +112,21 @@ CONTROLS = [
     # A pull request that moves the pin does not try the new compiler on the stack.
     (ANTT, "|\\.github/rattle-compiler\\.json$)')", ")')",
      "test_stack_scope", "test_a_stack_change_must_build_and_pass_with_rattle_before_it_merges"),
+    # A project that comes less far with the new compiler passes for the same.
+    ("scripts/outside_projects.py", 'return "better" if new["passed"] > last["passed"] else "worse"', 'return "better" if new["passed"] > last["passed"] else "same"',
+     "test_outside_projects", ("test_worse_holds_the_release", "test_somebody_who_looked_lets_this_compiler_go_on_and_no_other")),
+    # A release goes on when no outside project ran at all.
+    ("scripts/outside_projects.py", 'ran and not held', 'not held',
+     "test_outside_projects", "test_when_nothing_ran_the_release_waits"),
+    # A look at one compiler lets every later one pass.
+    ("scripts/outside_projects.py", 'for line in data["looked_at"] if line["new"] == new}', 'for line in data["looked_at"]}',
+     "test_outside_projects", "test_somebody_who_looked_lets_this_compiler_go_on_and_no_other"),
+    # The code of outside projects sees the job's environment.
+    ("scripts/outside_projects.py", 'USER, "env", "-i", ', 'USER, "env", ',
+     "test_outside_projects", "test_their_code_gets_another_user_and_an_empty_environment"),
+    # The code of outside projects runs beside a token that can read the repository's runs.
+    ("workflows/outside-projects.yml", "    permissions: {}\n", "    permissions:\n      actions: read\n",
+     "test_outside_projects", "test_the_job_that_runs_their_code_has_no_right_and_no_secret"),
     # Of two equal ids in a list the second goes unseen, or only the lists at the top are read.
     ("scripts/root_yaml.py", "            seen.add(one)", "            seen = {one}",
      "test_root_yaml", "test_an_id_used_twice_with_another_between_is_refused"),

@@ -33,6 +33,7 @@ scripts:
   model_declaration.py: Fails an AI disclosure that does not name the harness and the exact model.
   model_checks.py: Builds the Lean models of ARM64, PTX and Windows and needs a wrong rule planted in each to fail (models.yml).
   naming.py: Enforces NAMING.yaml (Rust or plain names only).
+  outside_projects.py: Builds public projects with the last compiler and the new one before a release, and holds it when one is worse (outside-projects.yml).
   plan.py: Fails a second order of work, and an open row, goal or chore left on a closed issue.
   no_secrets.py: Refuses a change that adds a key, token or key file.
   platform_lanes.py: Decides whether a pull request builds the Linux arm64 and Windows lanes (main always does).

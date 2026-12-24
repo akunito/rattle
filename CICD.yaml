@@ -110,6 +110,11 @@ enforcement:
   - test:.github/scripts/test_rustc_uses.py::test_rustc_leaves_the_stack_only_when_nothing_is_listed_as_failing_under_rattle
   - test:.github/scripts/test_rustc_uses.py::test_rustc_leaves_the_stack_only_after_ten_green_commits_of_the_rattle_job
   - test:.github/scripts/test_rattle_compiler.py::test_a_failure_ends_the_row_and_a_run_without_the_job_does_not
+  outside-projects-are-built-before-a-release:
+  - gate:.github/scripts/outside_projects.py
+  - test:.github/scripts/test_outside_projects.py::test_worse_holds_the_release
+  - test:.github/scripts/test_outside_projects.py::test_the_job_that_runs_their_code_has_no_right_and_no_secret
+  - workflow:.github/workflows/outside-projects.yml::no project is worse
 body:
   every-job-has-a-time-limit: Every job sets timeout-minutes, so a hung run never holds a free runner for six hours.
   every-workflow-has-a-concurrency-group: Every workflow has a concurrency group, so a new push replaces the run it makes stale.
@@ -135,3 +140,4 @@ body:
   the-pinned-compiler-moves-by-its-own-pull-request: After each build from source on main whose two compilers are the same bytes, bootstrap.yml opens the pull request that moves the pin and starts its tests, so a new compiler can break only that pull request and no pin outlives its artifact.
   every-use-of-rustc-on-a-runner-is-listed: Every file outside antt/ that starts rustc or cargo has a row in .github/rustc-places.json saying where it runs, what blocks the Rattle build there and what removes it; the list is exact and only gets shorter.
   rustc-leaves-the-stack-with-proof: The rustc build of stack/ goes only when stack/rattle.sh lists no known failure and the Rattle job has passed on ten commits of main in a row; until then both run.
+  outside-projects-are-built-before-a-release: Before a release, outside-projects.yml builds the public projects of .github/outside-projects.json with the last compiler and the new one, without a secret. One that is worse holds the release until its looked_at line says why it may go on.
