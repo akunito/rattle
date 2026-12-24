@@ -183,12 +183,16 @@ pub struct OwnedRead {
 pub fn encode_reads(reads: &[OwnedRead]) -> Vec<u8> {
     use crate::bytes::{put_str, put_uint};
     let mut reads: Vec<&OwnedRead> = reads.iter().collect();
-    reads.sort_by(|a, b| {
-        let key = |r: &OwnedRead| {
-            (&*r.read.name, r.read.kind.tag(), r.read.hash.0, r.owner.as_deref())
-        };
-        key(a).cmp(&key(b))
-    });
+    fn key(r: &OwnedRead) -> (&str, u8, &[u8; 32], Option<&str>) {
+        let read = &r.read;
+        (
+            &read.name,
+            read.kind.tag(),
+            &read.hash.0,
+            r.owner.as_deref(),
+        )
+    }
+    reads.sort_by(|a, b| key(a).cmp(&key(b)));
     // (the reads' names are in order by now, and the owners are few)
     let owners: BTreeSet<&str> = reads.iter().filter_map(|r| r.owner.as_deref()).collect();
     let mut table: Vec<&str> = reads.iter().map(|r| &*r.read.name).collect();
