@@ -420,8 +420,8 @@ fn requests_are_counted_and_timed_by_method_route_pattern_and_status() {
     }) as Handler);
     let router = instrument.route(router, "GET", "/boom", Box::new(|_: &Call| -> Response { panic!("handler bug") }) as Handler);
     let address = start(router);
-    for path in ["/users/1", "/users/2", "/users/0", "/boom", "/nope"] {
-        get(address, path);
+    for (path, status) in [("/users/1", 200), ("/users/2", 200), ("/users/0", 404), ("/boom", 500), ("/nope", 404)] {
+        assert_eq!(get(address, path).0, status, "{path}");
     }
     let text = r.render();
     for line in [
@@ -477,4 +477,84 @@ fn no_part_of_the_metrics_code_can_panic_by_construction() {
         let found = no_panic::sites(source);
         assert!(found.is_empty(), "{file} can panic here: {found:?}");
     }
+}
+
+#[test]
+fn every_refusal_says_which_name_and_why() {
+    let said = [
+        (Error::BadName("a b\n".into()), "\"a b\\n\" is not a metric name"),
+        (Error::BadLabel("a\nb".into()), "\"a\\nb\" is not allowed as a label name"),
+        (Error::EmptyHelp("a".into()), "a has no help text"),
+        (Error::Taken("a".into()), "a is already a metric"),
+        (Error::BadBuckets("a".into()), "a has buckets that are not finite and increasing"),
+        (Error::LabelCount { want: 2, got: 3 }, "3 label values for 2 labels"),
+        (Error::ValueTooLong("a".into()), "a value for a is over 128 bytes"),
+        (Error::TooManySeries("a".into()), "a has as many series as its registry allows"),
+    ];
+    for (error, text) in said {
+        assert_eq!(error.to_string(), text);
+    }
+}
+
+#[test]
+fn a_registry_has_room_for_a_thousand_series_of_one_metric() {
+    let r = Registry::new();
+    let v = r.counter_vec("c_total", HELP, &["k"]).unwrap();
+    for i in 0..1000 {
+        v.with(&[&i.to_string()]).unwrap();
+    }
+    assert_eq!(v.with(&["1000"]).unwrap_err(), Error::TooManySeries("c_total".into()));
+    v.with(&["999"]).unwrap().inc();
+    assert_eq!(r.refused_series(), 1);
+}
+
+#[test]
+fn the_length_of_every_label_value_is_counted_in_bytes() {
+    let r = Registry::new();
+    let v = r.counter_vec("c_total", HELP, &["a", "b"]).unwrap();
+    v.with(&["x", &"é".repeat(64)]).unwrap();
+    for long in ["é".repeat(65), "y".repeat(129)] {
+        assert_eq!(v.with(&["x", &long]).unwrap_err(), Error::ValueTooLong("c_total".into()));
+        assert_eq!(v.with(&[&long, "x"]).unwrap_err(), Error::ValueTooLong("c_total".into()));
+    }
+    assert_eq!(r.refused_series(), 4);
+}
+
+#[test]
+fn a_gauge_set_twice_has_the_second_value_and_large_ones_keep_their_size() {
+    let r = Registry::new();
+    let g = r.gauge("g", "Says \"now\".").unwrap();
+    for (x, text) in [(7.0, "7"), (2.0, "2"), (-3.0, "-3"), (999_999_999_999_999.0, "999999999999999"), (1e300, "1e300"), (-1e300, "-1e300")] {
+        g.set(x);
+        assert!(r.render().contains(&format!("\ng {text}\n")), "{x}: {}", r.render());
+    }
+    assert!(r.render().contains("# HELP g Says \"now\".\n"), "a quote in a help text stays as it is");
+}
+
+#[test]
+fn a_health_answer_has_one_short_line_for_each_check() {
+    let health = Health::new()
+        .live_check("a\nok b", || Ok(()))
+        .live_check("c\r\u{1b}d", || Err(format!("\u{1b}[2J\t{}", "é".repeat(300))));
+    let body = String::from_utf8(health.alive().response().body.clone()).unwrap();
+    assert_eq!(body, format!("failing\nok a ok b\nfail c  d:  [2J {}\n", "é".repeat(195)));
+    assert_eq!(crate::health::TIMEOUT, Duration::from_secs(2));
+}
+
+#[test]
+fn a_request_is_recorded_with_its_own_method_and_its_time_in_seconds() {
+    let r = Registry::new();
+    let slow = Instrument::new(&r).unwrap().wrap("/slow", Box::new(|_: &Call| {
+        std::thread::sleep(Duration::from_millis(30));
+        Response::text(200, "x")
+    }) as Handler);
+    let Ok(Parsed::Done(request, _)) = parse(b"DELETE /slow HTTP/1.1\r\nHost: a\r\n\r\n") else { panic!("parses") };
+    slow(&Call { request: &request, params: Vec::new(), body: &[], peer: None });
+    let text = r.render();
+    let labels = "method=\"DELETE\",route=\"/slow\",status=\"200\"";
+    assert!(text.contains(&format!("http_requests_total{{{labels}}} 1\n")), "{text}");
+    let sum = text.lines().find_map(|l| l.strip_prefix(&format!("http_request_duration_seconds_sum{{{labels}}} "))).unwrap();
+    assert!((0.03..20.0).contains(&sum.parse::<f64>().unwrap()), "{sum}");
+    let bounds: Vec<&str> = text.lines().filter_map(|l| l.split_once(",le=\"")?.1.split('"').next()).collect();
+    assert_eq!(bounds, ["0.005", "0.01", "0.025", "0.05", "0.1", "0.25", "0.5", "1", "2.5", "5", "10", "+Inf"]);
 }

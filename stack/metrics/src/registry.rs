@@ -58,7 +58,7 @@ impl fmt::Display for Error {
             Error::BadBuckets(n) => write!(f, "{n} has buckets that are not finite and increasing"),
             Error::LabelCount { want, got } => write!(f, "{got} label values for {want} labels"),
             Error::ValueTooLong(n) => write!(f, "a value for {n} is over {MAX_LABEL_VALUE} bytes"),
-            Error::TooManySeries(n) => write!(f, "{n} already has {MAX_SERIES} series"),
+            Error::TooManySeries(n) => write!(f, "{n} has as many series as its registry allows"),
         }
     }
 }
