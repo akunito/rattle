@@ -1,4 +1,4 @@
-# AArch64 (A64) integer model
+# AArch64 (A64) model
 
 A Lean 4 model of 64-bit A64 user mode, in the style of `x86-model/x86/lean`. It
 has no dependencies beyond Lean core. Tracking issue:
@@ -41,11 +41,27 @@ has no dependencies beyond Lean core. Tracking issue:
   sign-extended from a byte, halfword, word or doubleword, then shifted
   left by 0 to 4 (so `add x0, x1, w2, sxtw #3` and `add sp, sp, x1`)
 
-State: NZCV, 31 general-purpose registers, SP, PC, and two partial maps:
+- In double and single precision: `FADD`, `FSUB`, `FMUL`, `FDIV`, `FMADD`,
+  `FMAX`/`FMIN`, `FMAXNM`/`FMINNM`, `FABS`, `FNEG`, `FSQRT`,
+  `FRINTN`/`FRINTP`/`FRINTM`/`FRINTZ`/`FRINTA`, `FCMP` of two registers,
+  `FCVT` between the two, `FMOV` to and from a general register, and
+  `FCVTZS`/`FCVTZU`/`SCVTF`/`UCVTF` with W and X registers
+- `CNT Vd.8B`, `ADDV Bd, Vn.8B` and `UMOV Wd, Vn.B[0]`, which together count
+  the bits of a register
+
+State: NZCV, 31 general-purpose registers, 32 vector registers of 128 bits, SP,
+PC, and two partial maps:
 `code`, keyed by 4-aligned instruction addresses, and `mem`, whose 64-bit words
 are keyed by 8-aligned addresses. An access of any width and alignment reads or
 writes its bytes in the words that hold them. `step` yields `none` on a fetch
 miss or an undecodable word; no faults are modelled. An LDR from an unmapped address reads as zero.
+
+Floating point (`A64/Float.lean`) is exact arithmetic on integers, rounded once,
+as FPCR = 0 asks for: to nearest with ties to even, with subnormal numbers, and
+with the NaN of an operand handed on (a signaling one first, and made quiet). A
+result clears the bits of its register above the number. FPSR, which collects
+the inexact, underflow and other flags, isn't part of the state, and no other
+FPCR is modelled.
 
 `RET` and the effective addresses of loads and stores follow Linux user mode,
 where the top byte of a user address is a tag that the processor drops: with
@@ -68,7 +84,9 @@ forms beyond LSL, the inverted logical forms `BIC`, `EON` and `BICS`,
 other loads and stores (`LDNP`/`STNP`, sign-extending loads, register
 offsets, pre- and post-index `LDR`/`STR`), exclusive loads and stores and
 `CLREX` (the state has no monitor), other orderings of the atomic forms, the
-rest of the system instructions, floating point and SIMD, and faults, including
+rest of the system instructions, floating point in half precision and on
+vectors, `FMSUB`, `FNMADD`, `FCSEL`, `FCMPE` and the other floating-point and
+SIMD forms not listed above, and faults, including
 the SP alignment fault and that of an atomic form at an unaligned address.
 
 ## Encodings
@@ -102,6 +120,7 @@ them on the ARM64 Linux machine it is on and compares every state after them:
 It fails if an instruction of the model has no case, and it plants a wrong
 rule in the model, which the comparison has to find. CI runs it on a hosted
 ARM64 runner when the model changes (`.github/workflows/model-hardware.yml`).
+FPSR is recorded and not compared.
 The cases stay inside the model's scope: no faults, except the one of a branch
 to where nothing is mapped. Plain loads and stores also go to unaligned
 addresses, and the atomic ones only to aligned ones. An instruction that this

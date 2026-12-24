@@ -38,6 +38,19 @@ N = "scripts/nightly.py"
 CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
 CONTROLS = [
+    # The first crate that fails ends the run, and nobody hears of the others.
+    ("../stack/test.sh", '  failures+=("$1")\n', "  exit 1\n",
+     "test_stack_driver", ("test_a_failing_crate_does_not_hide_the_next",
+                           "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why",
+                           "test_a_clean_build_that_fails_is_told_too")),
+    # What uses a library that is not there is tried, and fails with an error of its own.
+    ("../stack/test.sh", '      missing+="$name "\n      continue 2\n', "      continue 2\n",
+     "test_stack_driver", "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why"),
+    # The failures are listed, and the run is green all the same.
+    ("../stack/test.sh", "\"${failures[@]}\" >&2\n  exit 1\n", "\"${failures[@]}\" >&2\n",
+     "test_stack_driver", ("test_a_failing_crate_does_not_hide_the_next",
+                           "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why",
+                           "test_a_clean_build_that_fails_is_told_too")),
     # A test program that was killed looks like one whose bug broke the module. (The text is in two parts,
     # because it stands in this file.)
     ("scripts/ci_controls.py", "out.returncode" " < 0", "out.returncode > 128",
@@ -422,12 +435,18 @@ CONTROLS = [
     # A pull request's red runs count as a broken workflow.
     (S, 'if run.get("event") in ("pull_request", "pull_request_target", "dynamic"):', 'if run.get("event") in ("dynamic",):',
      "test_ci_slots", "test_a_workflow_that_failed_every_time_is_named"),
+    # A trial that fails on its branch counts as a broken workflow, so the alarm cries wolf.
+    (S, 'if run.get("head_branch") != "main":', 'if run.get("head_branch") is None:',
+     "test_ci_slots", "test_a_trial_on_a_branch_says_nothing_about_the_workflow"),
+    # The first pages of failed runs fill up with the trials of branches.
+    (S, "runs?status=failure&branch=main&created=", "runs?status=failure&created=",
+     "test_ci_slots", "test_the_report_opens_and_closes_the_issue"),
     # All new issues share one line again, so the second cancels the first one's greeting.
     ("workflows/welcome.yml", "  group: welcome-${{ github.event_name }}-${{ github.event.issue.number }}\n",
      "  group: welcome-${{ github.event_name }}\n",
      "test_ci_slots", "test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours"),
     # A matrix takes a machine for every part at once again.
-    (ANTT, "      max-parallel: 9\n", "",
+    (ANTT, "      max-parallel: 6\n", "",
      "test_ci_slots", "test_the_tree_keeps_to_its_budget"),
     # The repo checks start beside the slot step, on a run that is sent back.
     (ANTT, "    needs: changes\n    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}\n", "",

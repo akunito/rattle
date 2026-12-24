@@ -26,6 +26,7 @@ class Case:
     def __init__(self, r):
         self.r = r
         self.x = {}
+        self.v = {}
         self.sp = None
         self.memory = None
 
@@ -46,6 +47,44 @@ class Case:
             self.x.setdefault(n, self.value())
         elif stack and self.sp is None:
             self.sp = self.value()
+        return n
+
+    def number(self, double, near=None):
+        """The bits of a floating-point number: of any size, on an edge, or close to the number `near`."""
+        fraction, exponent = (52, 11) if double else (23, 8)
+        width = fraction + exponent + 1
+        top = (1 << exponent) - 1
+        sign = self.r.randrange(2) << width - 1
+        low = self.r.choice([0, 1, (1 << fraction) - 1, 1 << fraction - 1, self.r.getrandbits(fraction)])
+        kind = self.r.randrange(8)
+        if near is not None and kind < 4:  # the same, or a few steps or a few powers of two away
+            step = self.r.choice([0, 0, 1, -1, self.r.randrange(-8, 9)])
+            power = self.r.choice([0, 0, 1, -1, fraction, -fraction, -fraction - 1, -fraction - 2])
+            return near + step + (power << fraction) & (1 << width) - 1 ^ sign
+        if kind == 4:  # zero and the numbers with no leading one
+            return sign | self.r.choice([0, low])
+        if kind == 5:  # infinity and what is no number, of both kinds
+            return sign | top << fraction | self.r.choice([0, low])
+        if kind == 6:  # near one and up to where the integers end, with halves among them
+            power = self.r.randrange(-3, 67)
+            kept = max(power, 0) + self.r.randrange(3)
+            low = self.r.getrandbits(fraction) >> max(fraction - kept, 0) << max(fraction - kept, 0)
+            return sign | (top // 2 + power) << fraction | low
+        return sign | self.r.randrange(top) << fraction | low
+
+    def float(self, double, near=None):
+        """A vector register whose low bits hold a number, below bits that the instruction ignores."""
+        n = self.r.randrange(32)
+        if n not in self.v:
+            width = 64 if double else 32
+            other = self.v[near] & (1 << width) - 1 if near is not None else None
+            self.v[n] = self.r.getrandbits(128 - width) << width | self.number(double, other)
+        return n
+
+    def target_register(self):
+        """A vector register to write, with bits in it that have to go."""
+        n = self.r.randrange(32)
+        self.v.setdefault(n, self.r.getrandbits(128))
         return n
 
     def same(self, a, b):
@@ -237,6 +276,96 @@ def select(base):
     return lambda c: base | c.reg() << 16 | c.r.randrange(16) << 12 | c.reg() << 5 | c.reg()
 
 
+def float_three(base):
+    def make(c):
+        double = c.r.randrange(2)
+        rn = c.float(double)
+        rm = c.float(double, near=rn)
+        return base | double << 22 | rm << 16 | rn << 5 | c.target_register()
+    return make
+
+
+def float_multiply_add(base):
+    def make(c):
+        double = c.r.randrange(2)
+        fraction, bias, width = (52, 1023, 64) if double else (23, 127, 32)
+        rn = c.float(double)
+        rm = c.float(double, near=rn if c.r.randrange(2) else None)
+        ra = c.r.randrange(32)
+        if ra not in c.v:
+            low = (1 << width) - 1
+            # Close to the product, or to its negative, so that most of it cancels.
+            product = (c.v[rn] & low) + (c.v[rm] & low) - (bias << fraction) & low
+            c.v[ra] = c.r.getrandbits(128 - width) << width | (
+                product ^ c.r.randrange(2) << width - 1 if c.r.randrange(2) else c.number(double, product))
+        return base | double << 22 | rm << 16 | ra << 10 | rn << 5 | c.target_register()
+    return make
+
+
+def float_two(base):
+    """One operand; `base` holds the bits of the form, and bit 22 says which numbers it reads."""
+    def make(c):
+        double = c.r.randrange(2)
+        return base | double << 22 | c.float(double) << 5 | c.target_register()
+    return make
+
+
+def float_compare(base):
+    def make(c):
+        double = c.r.randrange(2)
+        rn = c.float(double)
+        return base | double << 22 | c.float(double, near=rn) << 16 | rn << 5
+    return make
+
+
+def float_convert(c):
+    double = c.r.randrange(2)  # what it reads
+    rn = c.float(double)
+    if double and c.r.randrange(2):  # one that a float can hold, or almost
+        bits = c.number(False)
+        exponent = bits >> 23 & 0xFF
+        spread = c.r.choice([0, 1, 1 << 28, (1 << 28) - 1, (1 << 28) + 1, c.r.getrandbits(29)])
+        c.v[rn] = (bits >> 31) << 63 | (exponent + 896 - c.r.choice([0, 0, 24])) << 52 | (bits & 0x7FFFFF) << 29 | spread
+    return (0x1E624000 if double else 0x1E22C000) | rn << 5 | c.target_register()
+
+
+def bits_to_float(base):
+    def make(c):
+        double = c.r.randrange(2)
+        return base | double << 31 | double << 22 | c.reg() << 5 | c.target_register()
+    return make
+
+
+def bits_from_float(base):
+    def make(c):
+        double = c.r.randrange(2)
+        return base | double << 31 | double << 22 | c.float(double) << 5 | c.reg()
+    return make
+
+
+def to_integer(base):
+    def make(c):
+        double = c.r.randrange(2)
+        return base | c.r.randrange(2) << 31 | double << 22 | c.float(double) << 5 | c.reg()
+    return make
+
+
+def from_integer(base):
+    return lambda c: (base | c.r.randrange(2) << 31 | c.r.randrange(2) << 22 | c.reg() << 5 |
+                      c.target_register())
+
+
+def vector_two(base):
+    def make(c):
+        rn = c.target_register()
+        return base | rn << 5 | c.target_register()
+    return make
+
+
+def first_byte(c):
+    return 0x0E013C00 | c.target_register() << 5 | c.reg()
+
+
 # By the names of the model's constructors; A64Compare.lean refuses a recording that lacks one.
 FORMS = {
     "addImm": arithmetic_immediate(0x91000000, False),
@@ -323,6 +452,34 @@ FORMS = {
     "nop": lambda c: 0xD503201F,
     "yield": lambda c: 0xD503203F,
     "dmbIsh": lambda c: 0xD5033BBF,
+    "fadd": float_three(0x1E202800),
+    "fsub": float_three(0x1E203800),
+    "fmul": float_three(0x1E200800),
+    "fdiv": float_three(0x1E201800),
+    "fmax": float_three(0x1E204800),
+    "fmin": float_three(0x1E205800),
+    "fmaxnm": float_three(0x1E206800),
+    "fminnm": float_three(0x1E207800),
+    "fmadd": float_multiply_add(0x1F000000),
+    "fabs": float_two(0x1E20C000),
+    "fneg": float_two(0x1E214000),
+    "fsqrt": float_two(0x1E21C000),
+    "frintn": float_two(0x1E244000),
+    "frintp": float_two(0x1E24C000),
+    "frintm": float_two(0x1E254000),
+    "frintz": float_two(0x1E25C000),
+    "frinta": float_two(0x1E264000),
+    "fcmp": float_compare(0x1E202000),
+    "fcvt": float_convert,
+    "fmovTo": bits_to_float(0x1E270000),
+    "fmovFrom": bits_from_float(0x1E260000),
+    "fcvtzs": to_integer(0x1E380000),
+    "fcvtzu": to_integer(0x1E390000),
+    "scvtf": from_integer(0x1E220000),
+    "ucvtf": from_integer(0x1E230000),
+    "cnt": vector_two(0x0E205800),
+    "addv": vector_two(0x0E31B800),
+    "umov": first_byte,
 }
 BRANCHES = {"b", "bl", "ret", "br", "blr", "bCond", "cbz", "cbnz", "tbz", "tbnz"}
 
@@ -332,10 +489,11 @@ def case(name, number):
     word = FORMS[name](c)
     c.x.setdefault(c.r.randrange(31), c.value())  # one that the instruction may well not name
     state = [f"x{n}={v:016x}" for n, v in sorted(c.x.items())]
+    state += [f"v{n}={v:032x}" for n, v in sorted(c.v.items())]
     if c.sp is not None:
         state.append(f"sp={c.sp:016x}")
     state += [f"nzcv={c.r.randrange(16):x}", f"pc={SLOT:016x}"]
-    kind = "memory" if c.memory else "control" if name in BRANCHES else "integer"
+    kind = "memory" if c.memory else "control" if name in BRANCHES else "float" if c.v else "integer"
     memory = "-"
     if c.memory:
         memory = f"{WINDOW:x}:" + b"".join(w.to_bytes(8, "little") for w in c.memory).hex()

@@ -70,7 +70,46 @@ def twoRegisters : List (Nat × (Fin 32 → Fin 32 → Instr)) := [
   (0xDAC00C00, .rev),
   (0xDAC01000, .clz),
   (0x5AC00400, .rev16W),
-  (0x5AC00800, .revW)]
+  (0x5AC00800, .revW),
+  (0x1E22C000, .fcvt true),
+  (0x1E624000, .fcvt false),
+  (0x9E670000, .fmovTo true),
+  (0x1E270000, .fmovTo false),
+  (0x9E660000, .fmovFrom true),
+  (0x1E260000, .fmovFrom false),
+  (0x0E205800, .cnt),
+  (0x0E31B800, .addv),
+  (0x0E013C00, .umov)]
+
+/-- The floating-point forms with `Rd`, `Rn` and `Rm`, by their bits but for the precision in [22]. -/
+def threeFloats : List (Nat × (Bool → Fin 32 → Fin 32 → Fin 32 → Instr)) := [
+  (0x1E202800, .fadd),
+  (0x1E203800, .fsub),
+  (0x1E200800, .fmul),
+  (0x1E201800, .fdiv),
+  (0x1E204800, .fmax),
+  (0x1E205800, .fmin),
+  (0x1E206800, .fmaxnm),
+  (0x1E207800, .fminnm)]
+
+/-- The floating-point forms with `Rd` and `Rn`, by their bits but for the precision in [22]. -/
+def twoFloats : List (Nat × (Bool → Fin 32 → Fin 32 → Instr)) := [
+  (0x1E20C000, .fabs),
+  (0x1E214000, .fneg),
+  (0x1E21C000, .fsqrt),
+  (0x1E244000, .frintn),
+  (0x1E24C000, .frintp),
+  (0x1E254000, .frintm),
+  (0x1E25C000, .frintz),
+  (0x1E264000, .frinta)]
+
+/-- The conversions between floating point and integers, by their bits but for the width of the integer
+in [31] and the precision in [22]. -/
+def conversions : List (Nat × (Bool → Bool → Fin 32 → Fin 32 → Instr)) := [
+  (0x1E380000, .fcvtzs),
+  (0x1E390000, .fcvtzu),
+  (0x1E220000, .scvtf),
+  (0x1E230000, .ucvtf)]
 
 /-- The atomic forms with `Rs`, `Rt` and `Rn`, by their bits but for the width in [31:30]. -/
 def atomics : List (Nat × (Fin 4 → Fin 32 → Fin 32 → Fin 32 → Instr)) := [
@@ -106,6 +145,20 @@ def decodeRegisters (x : Nat) : Option Instr :=
   else if x &&& 0xFFE08000 == 0x9B008000 then some (.msub rd rn rm (register x 10))
   else if x &&& 0xFFE00C00 == 0x9A800000 then some (.csel rd rn rm (Fin.ofNat 16 (f 15 12)))
   else if x &&& 0xFFE00C00 == 0x9A800400 then some (.csinc rd rn rm (Fin.ofNat 16 (f 15 12)))
+  else none
+
+/-- Floating point in single and double precision. -/
+def decodeFloat (x : Nat) : Option Instr :=
+  let wide := x.testBit 31
+  let double := x.testBit 22
+  let rd := register x 0
+  let rn := register x 5
+  let rm := register x 16
+  if let some make := threeFloats.lookup (x &&& 0xFFA0FC00) then some (make double rd rn rm)
+  else if let some make := twoFloats.lookup (x &&& 0xFFBFFC00) then some (make double rd rn)
+  else if let some make := conversions.lookup (x &&& 0x7FBFFC00) then some (make wide double rd rn)
+  else if x &&& 0xFFA08000 == 0x1F000000 then some (.fmadd double rd rn rm (register x 10))
+  else if x &&& 0xFFA0FC1F == 0x1E202000 then some (.fcmp double rn rm)
   else none
 
 /-- Loads and stores of one register with their width in [31:30]. The 64-bit forms with an unsigned
@@ -274,7 +327,7 @@ def decode (w : BitVec 32) : Option Instr :=
     match mkFin (f 9 5) 32 with
     | some rn => some (.ret rn)
     | none => none
-  else decodeRegisters x <|> decodeSized x <|> decodeSystem x
+  else decodeRegisters x <|> decodeFloat x <|> decodeSized x <|> decodeSystem x
 
 end A64
 

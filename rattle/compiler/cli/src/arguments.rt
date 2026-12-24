@@ -5,7 +5,7 @@
 
 use crate::{host, paths};
 use arm64_macos::{Arm64Cpu, Arm64Os};
-use driver::Tests;
+use driver::{Platform, Tests};
 use limits::{CompilationConfig, EffortConfig};
 use runtime::RuntimeConfig;
 
@@ -178,13 +178,15 @@ mir, bodies, expand, test-list, and object with --baseline or -O3), and of link:
   --target NAME     x86_64-linux (default), or x86_64-windows, for which a file NAME.windows.rt
                     takes the place of NAME.rt where both are there. A step that makes or checks
                     a proof refuses it, since nothing models Windows yet. build takes it only in a
-                    rattle that runs on Windows, with --unproved and --baseline, and says that no proof
-                    covers the program. `link` takes it only through the program `link_windows`
-                    (compiler/cli/link_windows), which writes a PE executable with no theorem. With
-                    an `--image` it is a DLL, whose functions the program calls in C's convention.
-                    The other programs refuse the target. For object -O3 it only makes
+                    rattle that runs on Windows, with --unproved and either --baseline or -O3, and says
+                    that no proof covers the program. `link` takes it only through the program
+                    `link_windows` (compiler/cli/link_windows), which writes a PE executable with no
+                    theorem. With an `--image` it is a DLL, whose functions the program calls in C's
+                    convention. The other programs refuse the target. For object -O3 it only makes
                     the optimizing generator keep nothing below the stack pointer, since Windows
                     has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`.
+                    For wasm32-unknown-unknown, a file NAME.wasm.rt takes the place of NAME.rt, and no
+                    step makes machine code: compiler/backend/wasm writes a module from what bodies wrote.
                     arm64-macos and aarch64-linux are for build, arm64-link, verdict and the steps
                     above, but not for object and link, which write x86-64 code alone
 
@@ -224,17 +226,24 @@ pub enum Step {
     TestList,
 }
 
+/// What `--target` names: the machine that code is made for, and its system.
 #[derive(Clone, Copy)]
 pub enum Target {
     Arm64Macos,
     Arm64Linux,
+    Wasm32,
     X86_64Linux,
     X86_64Windows,
 }
 
 impl Target {
-    pub(crate) fn is_windows(self) -> bool {
-        matches!(self, Target::X86_64Windows)
+    /// What the sources are read for. The ARM64 targets still take the files and the conditions of Linux.
+    pub(crate) fn platform(self) -> Platform {
+        match self {
+            Target::X86_64Linux | Target::Arm64Macos | Target::Arm64Linux => Platform::Linux,
+            Target::X86_64Windows => Platform::Windows,
+            Target::Wasm32 => Platform::Web,
+        }
     }
 }
 
@@ -301,8 +310,7 @@ pub struct Arguments<'a> {
     table_space: u64,
     pub uses_avx512: bool,
     pub foreign_stack: u64,
-    /// Whether a `.windows.rt` file stands in for its `.rt` file.
-    pub is_windows: bool,
+    pub platform: Platform,
     search_depth: u32,
     effort: EffortConfig,
     pub tests: Tests,
@@ -373,7 +381,7 @@ impl<'a> Arguments<'a> {
             table_space: limits::DEFAULT_TABLE_SPACE_BYTES,
             uses_avx512: false,
             foreign_stack: limits::DEFAULT_FOREIGN_STACK_BYTES,
-            is_windows: false,
+            platform: Platform::Linux,
             search_depth: limits::DEFAULT_SEARCH_DEPTH,
             effort: EffortConfig::default(),
             tests: Tests::Erased,
@@ -580,7 +588,7 @@ impl<'a> Arguments<'a> {
                 "error: `-g` doesn't go with `--target arm64-macos` or `--target aarch64-linux` yet, since the ARM64 backend writes no line tables",
             ));
         }
-        if self.is_incremental || self.is_windows || self.image.is_some() {
+        if self.is_incremental || self.platform.is_windows() || self.image.is_some() {
             return Err(String::from(
                 "error: `-g` doesn't go with `--incremental`, `--watch`, `--image` or Windows yet",
             ));
@@ -652,15 +660,34 @@ impl<'a> Arguments<'a> {
         }
     }
 
-    /// A step that makes or checks a proof refuses Windows, so that no Windows source stands behind a verdict. A
-    /// step that reads no source has nothing for the target to change, so it refuses it too, except `link`, which
-    /// is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or without an
-    /// `--image`, which for Windows is a DLL.
-    ///
-    /// Of the steps that write machine code or link it, `object`, `link` and those between them do so for x86-64
-    /// alone, so they refuse an ARM64 target and don't ignore it.
+    /// A step that makes or checks a proof takes only Linux, so that no other source stands behind a verdict. A
+    /// step that reads no source has nothing for the target to change, so it refuses the others too, except `link`,
+    /// which is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or
+    /// without an `--image`, which for Windows is a DLL. For WebAssembly there are only the steps before machine code:
+    /// the program that writes a module (`compiler/backend/wasm`) reads what `bodies` wrote.
     fn check_target(&self, links_windows: bool) -> Result<(), String> {
-        let reads_source = match self.step {
+        let name = match self.target {
+            Target::X86_64Linux => return Ok(()),
+            Target::Arm64Macos | Target::Arm64Linux => return self.check_arm64_step(),
+            Target::X86_64Windows => {
+                if matches!(self.step, Step::Build) {
+                    self.check_windows_build(links_windows)?;
+                }
+                if matches!(self.step, Step::Link) {
+                    return Ok(());
+                }
+                "x86_64-windows"
+            }
+            Target::Wasm32 => {
+                if matches!(self.step, Step::Build | Step::Object | Step::Link | Step::Archive) {
+                    return Err(String::from(
+                        "error: this step writes x86-64 code, so it takes no `--target wasm32-unknown-unknown`; the program in `compiler/backend/wasm/dev` writes a module from what `bodies` wrote",
+                    ));
+                }
+                "wasm32-unknown-unknown"
+            }
+        };
+        match self.step {
             Step::Build
             | Step::Interface
             | Step::CodegenInterface
@@ -669,70 +696,69 @@ impl<'a> Arguments<'a> {
             | Step::Bodies
             | Step::Expand
             | Step::Lint
-            | Step::TestList => true,
-            Step::Object => matches!(self.level(), Level::Baseline | Level::O3),
+            | Step::TestList => Ok(()),
+            Step::Object if matches!(self.level(), Level::Baseline | Level::O3) => Ok(()),
+            Step::Object => Err(format!(
+                "error: `object` takes `--target {name}` only with `--baseline` or `-O3`"
+            )),
+            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict => Err(
+                format!(
+                    "error: this step makes or checks a proof, and nothing proves yet how Rattle relates to this target, so it refuses `--target {name}`"
+                ),
+            ),
             Step::Export
             | Step::Imports
             | Step::Link
             | Step::Archive
             | Step::Arm64Link
+            | Step::Interpret => Err(format!(
+                "error: this step reads no source, so it takes no `--target {name}`"
+            )),
+        }
+    }
+
+    /// Of the steps that write machine code or link it, `object`, `link` and those between them do so for x86-64
+    /// alone, so they refuse an ARM64 target and don't ignore it.
+    fn check_arm64_step(&self) -> Result<(), String> {
+        match self.step {
+            Step::Build
+            | Step::Arm64Link
+            | Step::Verdict
+            | Step::Interface
+            | Step::CodegenInterface
+            | Step::Shims
+            | Step::Mir
+            | Step::Bodies
+            | Step::Expand
+            | Step::Lint
+            | Step::TestList => Ok(()),
+            Step::Object
+            | Step::Export
+            | Step::Imports
+            | Step::Link
+            | Step::Archive
             | Step::Interpret
             | Step::Logic
             | Step::Contracts
             | Step::Theorem
-            | Step::Typing
-            | Step::Verdict => false,
-        };
-        if self.arm64().is_some() {
-            let takes_arm64 = match self.step {
-                Step::Object => false,
-                Step::Arm64Link | Step::Verdict => true,
-                _ => reads_source,
-            };
-            return if takes_arm64 {
-                Ok(())
-            } else {
-                Err(String::from(
-                    "error: only `build`, `arm64-link`, `verdict` and the steps that read source and write neither machine code nor a proof take an ARM64 target",
-                ))
-            };
+            | Step::Typing => Err(String::from(
+                "error: only `build`, `arm64-link`, `verdict` and the steps that read source and write neither machine code nor a proof take an ARM64 target",
+            )),
         }
-        if self.is_windows && matches!(self.step, Step::Build) {
-            self.check_windows_build(links_windows)?;
-        }
-        if !self.is_windows || reads_source || matches!(self.step, Step::Link) {
-            return Ok(());
-        }
-        if matches!(
-            self.step,
-            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
-        ) {
-            return Err(String::from(
-                "error: this step makes or checks a proof, and no model of Windows or proof of how it relates to Rattle exists yet, so it refuses `--target x86_64-windows`",
-            ));
-        }
-        if matches!(self.step, Step::Object) {
-            return Err(String::from(
-                "error: `object` takes `--target x86_64-windows` only with `--baseline` or `-O3`",
-            ));
-        }
-        Err(String::from(
-            "error: this step reads no source, so it takes no `--target x86_64-windows`",
-        ))
     }
 
     /// `build` makes a Windows program only with `--unproved` (which `check_unproved` has seen), in a `rattle` that
-    /// runs on Windows, and with the one generator that makes code for Windows. A program with a verdict never
-    /// links for Windows, and the others write ELF files.
+    /// runs on Windows, and with `--baseline` or `-O3`, the two levels that make code for Windows. A program with a
+    /// verdict never links for Windows, and the others write ELF files.
     fn check_windows_build(&self, links_windows: bool) -> Result<(), String> {
         if !links_windows {
             return Err(String::from(
                 "error: `build --target x86_64-windows` is done only by a `rattle` that runs on Windows. Here `object --baseline --target x86_64-windows` compiles a crate, and the program `link_windows` (compiler/cli/link_windows) links them",
             ));
         }
-        if !matches!(self.level(), Level::Baseline) {
+        if !matches!(self.level(), Level::Baseline | Level::O3) {
             return Err(String::from(
-                "error: `build --target x86_64-windows` takes `--baseline`, the one generator that makes code for Windows yet",
+                "error: `build --target x86_64-windows` takes `--baseline` or `-O3`, since a dev build makes no code for Windows yet",
             ));
         }
         if self.is_incremental {
@@ -766,7 +792,7 @@ impl<'a> Arguments<'a> {
         let (os, usual_cpu) = match self.target {
             Target::Arm64Macos => (Arm64Os::Macos, Arm64Cpu::Armv81Lse),
             Target::Arm64Linux => (Arm64Os::Linux, Arm64Cpu::Armv80A),
-            Target::X86_64Linux | Target::X86_64Windows => return None,
+            Target::X86_64Linux | Target::X86_64Windows | Target::Wasm32 => return None,
         };
         Some((os, self.cpu.unwrap_or(usual_cpu)))
     }
@@ -824,7 +850,7 @@ impl<'a> Arguments<'a> {
         // foreign calls name (`rattle` itself calls the host's functions); an ARM64 `build` (macOS or Linux)
         // links in process too and takes the shared library its foreign calls name.
         let builds_with_image = matches!(self.step, Step::Build)
-            && (self.is_windows || self.arm64().is_some());
+            && (self.platform.is_windows() || self.arm64().is_some());
         let takes_image = matches!(self.step, Step::Link | Step::Verdict | Step::Arm64Link) || builds_with_image;
         if self.image.is_some() && !takes_image {
             return Err(String::from("error: only `link`, `arm64-link` and `verdict` take an `--image`, and `build` for Windows or ARM64"));
@@ -882,7 +908,12 @@ impl<'a> Arguments<'a> {
     /// Whether to tell of each function that a pass gave up on. A default build doesn't, and nor
     /// does the library's, which every user's first build runs.
     pub fn wants_notes(&self) -> bool {
-        let is_library = has_name(&self.library_crates, self.crate_name);
+        self.wants_notes_of(self.crate_name)
+    }
+
+    /// The same for one crate of a `build`.
+    pub fn wants_notes_of(&self, crate_name: &str) -> bool {
+        let is_library = has_name(&self.library_crates, crate_name);
         self.asks_for_notes || matches!(self.level(), Level::O3) && !is_library
     }
 
@@ -984,7 +1015,7 @@ impl<'a> Arguments<'a> {
             "--seed" => self.seed = Some(parse_amount(value)?),
             "--target" => {
                 self.target = parse_target(value)?;
-                self.is_windows = self.target.is_windows();
+                self.platform = self.target.platform();
             }
             "--cpu" => self.cpu = Some(parse_cpu(value)?),
             "--dynamic-linker" => self.dynamic_linker = Some(value),
@@ -1211,6 +1242,7 @@ fn parse_processor(word: &str) -> Result<bool, String> {
 pub(crate) const TARGETS: &[(&str, Target)] = &[
     ("x86_64-linux", Target::X86_64Linux),
     ("x86_64-windows", Target::X86_64Windows),
+    ("wasm32-unknown-unknown", Target::Wasm32),
     ("arm64-macos", Target::Arm64Macos),
     ("aarch64-linux", Target::Arm64Linux),
 ];

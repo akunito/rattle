@@ -3,6 +3,7 @@
 module
 
 public import A64.Decode
+public import A64.Float
 public import A64.Insn
 public import A64.State
 
@@ -150,6 +151,31 @@ def atomic (s : State) (size : Fin 4) (rs rt rn : Fin 32) (f : Word → Word →
   let addr := dataAddress s rn 0
   let old := load s size addr
   writeReg (store (nextPc s) size addr (f old (cut size (readReg s rs)))) rt old
+
+/-- The bits of an `X` or `D` register, or else of a `W` or `S` register. -/
+def widthOf (large : Bool) : Nat := if large then 64 else 32
+
+/-- A floating-point form with one operand. -/
+def float1 (s : State) (double : Bool) (rd rn : Fin 32) (f : Format → Nat → Nat) : State :=
+  writeFloat (nextPc s) rd (f (format double) (readFloat s (widthOf double) rn))
+
+/-- A floating-point form with two operands. -/
+def float2 (s : State) (double : Bool) (rd rn rm : Fin 32) (f : Format → Nat → Nat → Nat) : State :=
+  float1 s double rd rn fun t x => f t x (readFloat s (widthOf double) rm)
+
+/-- NZCV of a comparison, where an operand that is a NaN has no order. -/
+def compareFlags (t : Format) (x y : Nat) : Flags :=
+  if t.isNan x || t.isNan y then { c := true, v := true }
+  else { n := t.rank x < t.rank y, z := t.rank x == t.rank y, c := t.rank y ≤ t.rank x }
+
+/-- From floating point to an integer register. -/
+def toRegister (s : State) (isSigned wide double : Bool) (rd rn : Fin 32) : State :=
+  let bits := widthOf wide
+  let value := (format double).toInteger isSigned bits (readFloat s (widthOf double) rn)
+  writeReg (nextPc s) rd ((BitVec.ofInt bits value).setWidth 64)
+
+/-- The number of ones. -/
+def ones (n : Nat) : Nat := (List.range 8).foldl (fun sum i => sum + (n.testBit i).toNat) 0
 
 /-- Run one instruction. Every instruction moves PC on, except the branch
 forms, which set it to their target when taken. -/
@@ -318,6 +344,43 @@ def exec (s : State) (i : Instr) : State :=
   | .br rn => { s with pc := registerTarget (readReg s rn) }
   | .blr rn => writeReg { s with pc := registerTarget (readReg s rn) } 30 (s.pc + 4)
   | .nop | .yield | .dmbIsh => nextPc s
+  | .fadd double rd rn rm => float2 s double rd rn rm Format.add
+  | .fsub double rd rn rm => float2 s double rd rn rm Format.sub
+  | .fmul double rd rn rm => float2 s double rd rn rm Format.mul
+  | .fdiv double rd rn rm => float2 s double rd rn rm Format.div
+  | .fmax double rd rn rm => float2 s double rd rn rm Format.max
+  | .fmin double rd rn rm => float2 s double rd rn rm Format.min
+  | .fmaxnm double rd rn rm => float2 s double rd rn rm fun t => t.preferNumber t.max
+  | .fminnm double rd rn rm => float2 s double rd rn rm fun t => t.preferNumber t.min
+  | .fmadd double rd rn rm ra =>
+    float2 s double rd rn rm fun t => t.mulAdd (readFloat s (widthOf double) ra)
+  | .fabs double rd rn => float1 s double rd rn Format.magnitude
+  | .fneg double rd rn => float1 s double rd rn Format.negate
+  | .fsqrt double rd rn => float1 s double rd rn Format.sqrt
+  | .frintn double rd rn => float1 s double rd rn (·.roundToWhole .nearest)
+  | .frintp double rd rn => float1 s double rd rn (·.roundToWhole .up)
+  | .frintm double rd rn => float1 s double rd rn (·.roundToWhole .down)
+  | .frintz double rd rn => float1 s double rd rn (·.roundToWhole .zero)
+  | .frinta double rd rn => float1 s double rd rn (·.roundToWhole .away)
+  | .fcmp double rn rm =>
+    let read := readFloat s (widthOf double)
+    { nextPc s with flags := compareFlags (format double) (read rn) (read rm) }
+  | .fcvt double rd rn => float1 s (!double) rd rn (·.convert (format double))
+  | .fmovTo double rd rn => writeFloat (nextPc s) rd ((readReg s rn).toNat % (1 <<< widthOf double))
+  | .fmovFrom double rd rn => writeReg (nextPc s) rd (BitVec.ofNat 64 (readFloat s (widthOf double) rn))
+  | .fcvtzs wide double rd rn => toRegister s true wide double rd rn
+  | .fcvtzu wide double rd rn => toRegister s false wide double rd rn
+  | .scvtf wide double rd rn =>
+    writeFloat (nextPc s) rd ((format double).ofInteger ((readReg s rn).setWidth (widthOf wide)).toInt)
+  | .ucvtf wide double rd rn =>
+    writeFloat (nextPc s) rd ((format double).ofInteger ((readReg s rn).setWidth (widthOf wide)).toNat)
+  | .cnt rd rn =>
+    writeFloat (nextPc s) rd ((List.range 8).foldr
+      (fun i n => 256 * n + ones (readFloat s 64 rn >>> (8 * i) % 256)) 0)
+  | .addv rd rn =>
+    writeFloat (nextPc s) rd ((List.range 8).foldl
+      (fun sum i => sum + readFloat s 64 rn >>> (8 * i)) 0 % 256)
+  | .umov rd rn => writeReg (nextPc s) rd (BitVec.ofNat 64 (readFloat s 8 rn))
 
 /-- Fetch, decode and run the instruction at the PC. `none` means the fetch
 missed or the word does not decode in this cut. -/

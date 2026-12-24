@@ -37,6 +37,10 @@ def logImmForm (base : Nat) (rd rn : Fin 32) (n : Fin 2) (immr imms : Fin 64) : 
 def sizedForm (base size : Nat) (rt rn : Fin 32) (rest : Nat) : BitVec 32 :=
   BitVec.ofNat 32 (base ||| (size <<< 30) ||| rest ||| (rn.val <<< 5) ||| rt.val)
 
+/-- A floating-point form: base word, then the two widths, Rm, Rn and Rd. -/
+def floatForm (base : Nat) (wide double : Bool) (rd rn rm : Fin 32) : BitVec 32 :=
+  regForm (base ||| (wide.toNat <<< 31) ||| (double.toNat <<< 22)) rd rn rm 0
+
 /-- A load/store pair form, 64-bit: base word, then idx, L, imm7, Rt2, Rn
 and Rt. -/
 def pairForm (load : Bool) (rt rt2 rn : Fin 32) (idx : Fin 4) (imm7 : Nat) : BitVec 32 :=
@@ -148,6 +152,35 @@ def encode (i : Instr) : BitVec 32 :=
   | .nop => 0xD503201F
   | .yield => 0xD503203F
   | .dmbIsh => 0xD5033BBF
+  | .fadd double rd rn rm => floatForm 0x1E202800 false double rd rn rm
+  | .fsub double rd rn rm => floatForm 0x1E203800 false double rd rn rm
+  | .fmul double rd rn rm => floatForm 0x1E200800 false double rd rn rm
+  | .fdiv double rd rn rm => floatForm 0x1E201800 false double rd rn rm
+  | .fmax double rd rn rm => floatForm 0x1E204800 false double rd rn rm
+  | .fmin double rd rn rm => floatForm 0x1E205800 false double rd rn rm
+  | .fmaxnm double rd rn rm => floatForm 0x1E206800 false double rd rn rm
+  | .fminnm double rd rn rm => floatForm 0x1E207800 false double rd rn rm
+  | .fmadd double rd rn rm ra => floatForm (0x1F000000 ||| (ra.val <<< 10)) false double rd rn rm
+  | .fabs double rd rn => floatForm 0x1E20C000 false double rd rn 0
+  | .fneg double rd rn => floatForm 0x1E214000 false double rd rn 0
+  | .fsqrt double rd rn => floatForm 0x1E21C000 false double rd rn 0
+  | .frintn double rd rn => floatForm 0x1E244000 false double rd rn 0
+  | .frintp double rd rn => floatForm 0x1E24C000 false double rd rn 0
+  | .frintm double rd rn => floatForm 0x1E254000 false double rd rn 0
+  | .frintz double rd rn => floatForm 0x1E25C000 false double rd rn 0
+  | .frinta double rd rn => floatForm 0x1E264000 false double rd rn 0
+  | .fcmp double rn rm => floatForm 0x1E202000 false double 0 rn rm
+  | .fcvt true rd rn => regForm 0x1E22C000 rd rn 0 0
+  | .fcvt false rd rn => regForm 0x1E624000 rd rn 0 0
+  | .fmovTo double rd rn => floatForm 0x1E270000 double double rd rn 0
+  | .fmovFrom double rd rn => floatForm 0x1E260000 double double rd rn 0
+  | .fcvtzs wide double rd rn => floatForm 0x1E380000 wide double rd rn 0
+  | .fcvtzu wide double rd rn => floatForm 0x1E390000 wide double rd rn 0
+  | .scvtf wide double rd rn => floatForm 0x1E220000 wide double rd rn 0
+  | .ucvtf wide double rd rn => floatForm 0x1E230000 wide double rd rn 0
+  | .cnt rd rn => regForm 0x0E205800 rd rn 0 0
+  | .addv rd rn => regForm 0x0E31B800 rd rn 0 0
+  | .umov rd rn => regForm 0x0E013C00 rd rn 0 0
 
 end A64
 

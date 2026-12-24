@@ -12,7 +12,9 @@ constructors are built by `decode`, or by tests with in-range values;
 `encode` masks whatever it places. -/
 
 /-- One A64 instruction. A `size` is the logarithm of a width in bytes: 0 is a byte, 1 a halfword, 2 a
-word, 3 a doubleword. -/
+word, 3 a doubleword. Floating-point registers are numbered as the others, and there 31 is an ordinary
+one. With `double` an operand is a `D` register and otherwise an `S` register, and with `wide` it is an
+`X` register and otherwise a `W` register. -/
 inductive Instr
   /-- `ADD Xd|SP, Xn|SP, #imm12` (no shift): 31 is SP in both fields. `MOV`
   to or from SP is this form with `imm12 = 0`. -/
@@ -210,6 +212,62 @@ inductive Instr
   | yield
   /-- `DMB ISH`: orders memory accesses for other threads, without effect on the state. -/
   | dmbIsh
+  /-- `FADD Fd, Fn, Fm`: the sum. -/
+  | fadd (double : Bool) (rd rn rm : Fin 32)
+  /-- `FSUB Fd, Fn, Fm`: the difference. -/
+  | fsub (double : Bool) (rd rn rm : Fin 32)
+  /-- `FMUL Fd, Fn, Fm`: the product. -/
+  | fmul (double : Bool) (rd rn rm : Fin 32)
+  /-- `FDIV Fd, Fn, Fm`: the quotient. -/
+  | fdiv (double : Bool) (rd rn rm : Fin 32)
+  /-- `FMAX Fd, Fn, Fm`: the larger; a NaN wins over every number. -/
+  | fmax (double : Bool) (rd rn rm : Fin 32)
+  /-- `FMIN Fd, Fn, Fm`: the smaller; a NaN wins over every number. -/
+  | fmin (double : Bool) (rd rn rm : Fin 32)
+  /-- `FMAXNM Fd, Fn, Fm`: as `fmax`, but a number wins over a quiet NaN. -/
+  | fmaxnm (double : Bool) (rd rn rm : Fin 32)
+  /-- `FMINNM Fd, Fn, Fm`: as `fmin`, but a number wins over a quiet NaN. -/
+  | fminnm (double : Bool) (rd rn rm : Fin 32)
+  /-- `FMADD Fd, Fn, Fm, Fa`: `Fa + Fn * Fm`, rounded once. -/
+  | fmadd (double : Bool) (rd rn rm ra : Fin 32)
+  /-- `FABS Fd, Fn`: the sign cleared, also that of a NaN. -/
+  | fabs (double : Bool) (rd rn : Fin 32)
+  /-- `FNEG Fd, Fn`: the sign flipped, also that of a NaN. -/
+  | fneg (double : Bool) (rd rn : Fin 32)
+  /-- `FSQRT Fd, Fn`: the square root. -/
+  | fsqrt (double : Bool) (rd rn : Fin 32)
+  /-- `FRINTN Fd, Fn`: to the nearest whole number, ties to the even one. -/
+  | frintn (double : Bool) (rd rn : Fin 32)
+  /-- `FRINTP Fd, Fn`: to a whole number, up. -/
+  | frintp (double : Bool) (rd rn : Fin 32)
+  /-- `FRINTM Fd, Fn`: to a whole number, down. -/
+  | frintm (double : Bool) (rd rn : Fin 32)
+  /-- `FRINTZ Fd, Fn`: to a whole number, toward zero. -/
+  | frintz (double : Bool) (rd rn : Fin 32)
+  /-- `FRINTA Fd, Fn`: to the nearest whole number, ties away from zero. -/
+  | frinta (double : Bool) (rd rn : Fin 32)
+  /-- `FCMP Fn, Fm`: sets NZCV. -/
+  | fcmp (double : Bool) (rn rm : Fin 32)
+  /-- `FCVT Dd, Sn`, or without `double` `FCVT Sd, Dn`: to the other precision. -/
+  | fcvt (double : Bool) (rd rn : Fin 32)
+  /-- `FMOV Dd, Xn` and `FMOV Sd, Wn`: the bits as they are. -/
+  | fmovTo (double : Bool) (rd rn : Fin 32)
+  /-- `FMOV Xd, Dn` and `FMOV Wd, Sn`: the bits as they are. -/
+  | fmovFrom (double : Bool) (rd rn : Fin 32)
+  /-- `FCVTZS Rd, Fn`: to a signed integer, toward zero. -/
+  | fcvtzs (wide double : Bool) (rd rn : Fin 32)
+  /-- `FCVTZU Rd, Fn`: to an unsigned integer, toward zero. -/
+  | fcvtzu (wide double : Bool) (rd rn : Fin 32)
+  /-- `SCVTF Fd, Rn`: from a signed integer. -/
+  | scvtf (wide double : Bool) (rd rn : Fin 32)
+  /-- `UCVTF Fd, Rn`: from an unsigned integer. -/
+  | ucvtf (wide double : Bool) (rd rn : Fin 32)
+  /-- `CNT Vd.8B, Vn.8B`: the number of ones in each of the low eight bytes. -/
+  | cnt (rd rn : Fin 32)
+  /-- `ADDV Bd, Vn.8B`: the sum of the low eight bytes, in one byte. -/
+  | addv (rd rn : Fin 32)
+  /-- `UMOV Wd, Vn.B[0]`: the lowest byte. -/
+  | umov (rd rn : Fin 32)
   deriving DecidableEq
 
 end A64

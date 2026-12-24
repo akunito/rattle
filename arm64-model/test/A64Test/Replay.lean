@@ -23,16 +23,19 @@ def hex (width : Nat) (s : String) : Check Nat := do
   return n
 
 -- Only registers touched by the test or changed by the hardware are printed.
--- Unlisted GPRs start at zero. SP starts at DEFAULT_SP in record.c.
+-- Unlisted x and v registers start at zero. SP starts at DEFAULT_SP in record.c.
+-- `fpsr` holds the flags that say how a floating-point result came about. The
+-- model has none, so its value isn't compared.
 def registers (s : String) : Check (List (String × Nat)) := do
   let mut fields : List (String × Nat) := []
   for field in s.splitOn " " do
     let [name, value] := field.splitOn "=" | throw s!"bad register field '{field}'"
     if fields.any (fun p => p.1 == name) then throw s!"duplicate {name}"
-    unless ["nzcv", "sp", "pc"].contains name do
+    unless ["nzcv", "sp", "pc", "fpsr"].contains name do
       let some i := (name.drop 1).toString.toNat? | throw s!"unknown register {name}"
-      unless name == s!"x{i}" && i < 31 do throw s!"unknown register {name}"
-    let n ← hex (if name == "nzcv" then 1 else 16) value
+      unless name == s!"x{i}" && i < 31 || name == s!"v{i}" && i < 32 do throw s!"unknown register {name}"
+    let width := if name == "nzcv" then 1 else if name == "fpsr" then 8 else if name.startsWith "v" then 32 else 16
+    let n ← hex width value
     fields := (name, n) :: fields
   for name in ["nzcv", "pc"] do
     unless fields.any (fun p => p.1 == name) do throw s!"missing {name}"
@@ -74,7 +77,7 @@ def replay (line : String) : Check Unit := do
     | "memory", _, _ => do
       let ["300000001000", bytes] := memIn.splitOn ":" | throw "bad memory window"
       pure (← memory bytes, ← memory memOut)
-    | "integer", "-", "-" | "control", "-", "-" => pure (#[], #[])
+    | "integer", "-", "-" | "float", "-", "-" | "control", "-", "-" => pure (#[], #[])
     | _, _, _ => throw "unexpected class or memory fields"
   -- A branch may also go to an address where nothing is mapped: the fault comes from the fetch there.
   unless ended == "ok" || kind == "control" && ended.startsWith "SIGSEGV:" &&
@@ -85,6 +88,7 @@ def replay (line : String) : Check Unit := do
   let f := get before "nzcv"
   let state : State := {
     regs := fun i => BitVec.ofNat 64 (get before s!"x{i.val}")
+    vregs := fun i => BitVec.ofNat 128 (get before s!"v{i.val}")
     sp := BitVec.ofNat 64 (get before "sp")
     pc := BitVec.ofNat 64 pc
     code := fun a => if a == pc then some (BitVec.ofNat 32 insn) else none
@@ -93,6 +97,8 @@ def replay (line : String) : Check Unit := do
   let some result := step state | throw s!"fetch or decode failed for {word}"
   for i in [:31] do
     compareValue s!"x{i}" (get after s!"x{i}") (result.regs (Fin.ofNat 32 i)).toNat
+  for i in [:32] do
+    compareValue s!"v{i}" (get after s!"v{i}") (result.vregs (Fin.ofNat 32 i)).toNat
   compareValue "sp" (get after "sp") result.sp.toNat
   compareValue "pc" (get after "pc") result.pc.toNat
   let ⟨n, z, c, v⟩ := result.flags
