@@ -187,8 +187,11 @@ fn after_name(message: &[u8], mut position: usize) -> Option<usize> {
         if first == 0 {
             return Some(position + 1);
         }
-        if first > MAX_LABEL_BYTES {
+        if first >= 0xc0 {
             return position.checked_add(2);
+        }
+        if first > MAX_LABEL_BYTES {
+            return None;
         }
         position = position.checked_add(first + 1)?;
     }

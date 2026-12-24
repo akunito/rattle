@@ -25,7 +25,11 @@ Fields:
 
 Lines in .github/CODEOWNERS with no owner are the open paths: a PR touching
 only those merges through the merge bot (.github/workflows/automerge.yml)
-once CI is green and the static gate finds nothing. For example, stack/ is
+once CI is green and the static gate finds nothing. A PR that touches an owned
+path merges the same way once a core maintainer has approved its newest commit;
+the owner's paths need the owner's approval as well, and proved Rattle code
+(.rt and .antt files of rattle/compiler/ and rattle/library/) is landed by a
+person after its proof run. For example, stack/ is
 maintained by @noler-projects but stays open except for its explicit owned subpaths.
 
 Which paths are trusted base is in .github/CODEOWNERS alone, not here:
@@ -89,6 +93,8 @@ L:	A-ui
 F:	stack/
 F:	/stack/crypto/
 F:	/stack/tls/
+F:	/stack/foreign/
+F:	/stack/runtime/
 F:	/stack/controls.py
 F:	/stack/rattle.sh
 F:	/stack/rattle-std.sh

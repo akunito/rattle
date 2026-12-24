@@ -10,7 +10,12 @@ bootstrap.yml saves the compiler under this key, and every workflow that needs a
 compiler asks for it. The key starts with PREFIX, so one that has no compiler of
 its own sources gets the newest there is, and has to say so.
 
-Usage: compiler_key.py    prints key=KEY, a line for GITHUB_OUTPUT
+A compiler of a commit that is not on main, built to check that commit's proofs, is
+kept under another name, the second line. No other workflow asks for that one, and
+the prefix of the first never finds it: main's next compiler is built by main's last.
+
+Usage: compiler_key.py [FOLDER]    prints key=KEY and trial=KEY, two lines for
+GITHUB_OUTPUT. FOLDER is a checkout of the sources, by default this one.
 """
 import hashlib
 import subprocess
@@ -18,7 +23,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PREFIX = "compiler-Linux-"
+PREFIX, TRIAL = "compiler-Linux-", "trial-compiler-"
 FOLDERS = ("antt", "rattle", "x86-model")
 # Folders that the bootstrap doesn't read if it is given a compiler. rattle/reference makes only a first compiler, and
 # stages 4 and 5 are compiled from the compiler's own sources whoever compiled stage 1.
@@ -63,6 +68,7 @@ def key(found):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:]:
-        sys.exit(__doc__.strip().splitlines()[-1])
-    print(f"key={key(files())}")
+    if len(sys.argv) > 2:
+        sys.exit(__doc__.strip())
+    KEY = key(files(*sys.argv[1:]))
+    print(f"key={KEY}\ntrial={KEY.replace(PREFIX, TRIAL)}")

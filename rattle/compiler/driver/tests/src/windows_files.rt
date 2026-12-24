@@ -125,6 +125,24 @@ fn the_root_and_a_path_are_not_replaced() {
 }
 
 #[test]
+fn the_conditions_of_an_rs_file_follow_the_target() {
+    let files = [
+        ("src/lib.rs", "#[cfg(windows)] mod a; #[cfg(unix)] mod b; #[cfg(target_os = \"windows\")] mod c;"),
+        ("src/a.rs", ""),
+        ("src/b.rs", ""),
+        ("src/c.rs", ""),
+    ];
+    let for_linux = vec!["src/lib.rs", "src/b.rs"];
+    let for_windows = vec!["src/lib.rs", "src/a.rs", "src/c.rs"];
+    for (is_windows, expected) in [(false, for_linux), (true, for_windows)] {
+        let mut session = open(is_windows);
+        assert!(session.load(&memory(&files), "src/lib.rs", &Pool::new(1)).is_ok());
+        let found: Vec<&str> = session.modules().iter().map(|it| it.path()).collect();
+        assert_eq!(found, expected);
+    }
+}
+
+#[test]
 fn a_module_may_be_named_windows() {
     let files = [
         (ROOT, "mod windows; mod a;"),
