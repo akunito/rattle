@@ -25,9 +25,9 @@ HERE = Path(__file__).resolve().parent
 CRATES = [("foreign", "foreign"), ("ui", "ui"), ("ui-state", "ui_state"), ("json", "json"), ("ui-web", "ui_web"),
           ("compress", "compress"), ("ui-desktop", "ui_desktop")]
 # What examples/server.rs needs besides, for `rpc`.
-SERVER_CRATES = [("no-panic", "no_panic"), ("http", "http"), ("http2", "http2"), ("crypto", "crypto"), ("ws", "ws"),
-                 ("runtime", "runtime"), ("server", "server"), ("tls", "tls"), ("x509", "x509"), ("client", "client"),
-                 ("session", "session"), ("rpc", "rpc")]
+SERVER_CRATES = [("no-panic", "no_panic"), ("base64", "base64"), ("http", "http"), ("http2", "http2"), ("crypto", "crypto"),
+                 ("ws", "ws"), ("runtime", "runtime"), ("server", "server"), ("tls", "tls"), ("x509", "x509"),
+                 ("client", "client"), ("session", "session"), ("rpc", "rpc")]
 
 
 def build(directory):

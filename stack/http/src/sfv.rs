@@ -348,7 +348,7 @@ impl<'a> Parser<'a> {
         self.expect(b':')?;
         let text = self.take(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte));
         self.expect(b':')?;
-        decode_base64(text).map(BareItem::Bytes).ok_or(Error::Malformed)
+        base64::decode_lenient(text).map(BareItem::Bytes).map_err(|_| Error::Malformed)
     }
 
     fn boolean(&mut self) -> Result<BareItem, Error> {
@@ -403,45 +403,6 @@ fn hex_digit(byte: u8) -> Result<u8, Error> {
         b'0'..=b'9' => Ok(byte - b'0'),
         b'a'..=b'f' => Ok(byte - b'a' + 10),
         _ => Err(Error::Malformed),
-    }
-}
-
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// Base64 (RFC 4648 section 4). Missing padding is accepted, as section
-/// 4.2.7 asks.
-fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
-    let padding = text.iter().rev().take_while(|&&byte| byte == b'=').count();
-    let data = &text[..text.len() - padding];
-    if padding > 2 || (padding > 0 && text.len() % 4 != 0) || data.len() % 4 == 1 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(data.len() / 4 * 3 + 2);
-    let (mut buffer, mut bits) = (0u32, 0);
-    for &byte in data {
-        let value = ALPHABET.iter().position(|&a| a == byte)?;
-        buffer = (buffer << 6 | value as u32) & 0xffff;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buffer >> bits) as u8);
-        }
-    }
-    Some(out)
-}
-
-fn encode_base64(data: &[u8], out: &mut String) {
-    for chunk in data.chunks(3) {
-        let mut group = [0u8; 4];
-        group[1..1 + chunk.len()].copy_from_slice(chunk);
-        let group = u32::from_be_bytes(group);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(ALPHABET[(group >> (18 - 6 * i) & 0x3f) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
     }
 }
 
@@ -573,7 +534,7 @@ fn write_bare_item(value: &BareItem, out: &mut String) -> Result<(), Error> {
         }
         BareItem::Bytes(bytes) => {
             out.push(':');
-            encode_base64(bytes, out);
+            out.push_str(&base64::encode(bytes));
             out.push(':');
         }
         BareItem::Boolean(value) => out.push_str(if *value { "?1" } else { "?0" }),

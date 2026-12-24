@@ -5,9 +5,10 @@
 //! session value that carries its time of issue and a keyed signature, and
 //! the list of live session ids on the server (`store`).
 //! Never absorbs: the clock, the storage of keys. The time (`now`, in
-//! seconds since 1970) and the keys come in as arguments, so `cookie`,
-//! `signed` and `base64url` are pure and can be proved. Keys must come from
-//! a random source (the OS). In `store`, `create` reads `crypto::random`
+//! seconds since 1970) and the keys come in as arguments, so `cookie` and
+//! `signed` are pure and can be proved. `base64url` is `base64::url` under
+//! the name that sessions and tokens use. Keys must come from a random
+//! source (the OS). In `store`, `create` reads `crypto::random`
 //! for a session id, and `create_with` takes the bytes from the caller.
 //!
 //! Cookies follow RFC 6265 and the server profile of its successor, the
@@ -16,10 +17,6 @@
 //!
 //! The properties it keeps, tested in `tests.rs` and `store_tests.rs`:
 //!
-//! - `base64url`: the unpadded alphabet of RFC 4648 section 5, read
-//!   strictly. Every byte string has one spelling and every accepted text
-//!   decodes to bytes that encode back to it: no padding, no other
-//!   characters, no leftover bits that are not zero.
 //! - `cookie`, reading: a `Cookie` field is read as pairs, with any number
 //!   of fields. A pair that is not a well formed pair (no `=`, no name, a
 //!   name that is not a token, a value outside the cookie octets, more than
@@ -56,10 +53,11 @@
 //! the browser's owner can read it. And a signed value can be played back
 //! until it expires; `store` is what makes a logout real.
 
-pub mod base64url;
 pub mod cookie;
 pub mod signed;
 pub mod store;
+
+pub use base64::url as base64url;
 
 #[cfg(test)]
 mod tests;

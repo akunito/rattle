@@ -24,7 +24,6 @@
 //! - A reply is judged by its code, whatever its text: there may be none,
 //!   or bytes that are not UTF-8.
 
-use crate::encoding::base64;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -222,7 +221,7 @@ impl Client {
             return Err(Error::BadRequest("a user name or password with a NUL byte"));
         }
         // AUTH PLAIN: base64 of \0username\0password.
-        let token = base64(format!("\0{username}\0{password}").as_bytes());
+        let token = base64::encode(format!("\0{username}\0{password}").as_bytes());
         self.command(&format!("AUTH PLAIN {token}")).map(drop)
     }
 
