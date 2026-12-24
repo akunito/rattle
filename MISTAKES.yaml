@@ -2,6 +2,9 @@ schema: mistakes
 document: MISTAKES
 # key -> the checks that fail if the mistake returns (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH::STEP, RT-/OPT- id)
 enforcement:
+  a-run-on-a-mac-kept-a-test-slot:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_with_only_mac_jobs_left_takes_no_slot
+  - test:.github/scripts/test_ci_slots.py::test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left
   a-workflow-failed-every-run-unseen:
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_failed_every_time_is_named
   - test:.github/scripts/test_ci_slots.py::test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours
@@ -150,6 +153,12 @@ enforcement:
   - workflow:.github/workflows/antt.yml::Every job has a time limit, every workflow a concurrency group
   land-pr-ran-pr-scripts-before-sha-check:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
+  landed-over-a-request-for-changes:
+  - gate:.github/scripts/review_hold.py
+  - test:.github/scripts/test_land_pr.py::test_standing_request_stops_the_merge_call
+  - test:.github/scripts/test_land_pr.py::test_reviews_are_read_after_the_checks_and_before_the_merge
+  - test:.github/scripts/test_trusted_base.py::test_standing_request_fails_the_required_check
+  - gate:.github/scripts/ci_controls.py
   ledger-only-its-own-reader-could-read:
   - test:.github/scripts/test_mistakes.py::test_the_real_file_is_plain_yaml
   - test:.github/scripts/test_mistakes.py::test_text_another_yaml_reader_refuses_is_named
@@ -217,6 +226,9 @@ enforcement:
   - test:.github/scripts/test_trusted_base.py::test_what_could_take_the_repo_over_stays_the_owners
   - gate:.github/scripts/trusted_base.py
   - workflow:.github/workflows/trusted-base.yml::A change to the trusted base says why it is sound
+  page-shown-before-it-hears-a-click:
+  - test:stack/app/src/tests.rs::the_starter_button_can_be_pressed_only_once_its_script_listens
+  - gate:stack/app/test.py
   pair-of-changes-merged-untested:
   - test:.github/scripts/test_automerge_bot.py::test_two_changes_that_only_break_together_are_held
   - gate:tools/maintainer/land-pr.sh
@@ -255,6 +267,8 @@ enforcement:
   - test:.github/scripts/test_ci_slots.py::test_a_pull_request_with_conflicts_takes_no_slot
   refused-step-left-the-run-green:
   - test:.github/scripts/test_automerge_bot.py::test_a_refused_checklist_fails_the_run_after_the_merging
+  required-check-on-a-scarce-machine:
+  - test:.github/scripts/test_ci_queue.py::test_no_merge_waits_for_a_mac
   required-job-fetches-once:
   - test:.github/scripts/test_ci_queue.py::test_the_required_checks_try_a_download_again
   run-status-queued-read-as-not-started:
@@ -310,6 +324,9 @@ enforcement:
   - test:.github/scripts/test_ci_slots.py::test_the_alarm_is_one_issue_that_opens_and_closes
   - test:.github/scripts/test_ci_slots.py::test_the_sweep_pumps_and_watches_from_main
   - test:.github/scripts/test_ci_slots.py::test_the_report_is_written_daily_from_main
+  sweep-cancelled-runs-that-held-machines:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_that_holds_a_machine_ends_only_for_a_contributor_who_waits
+  - test:.github/scripts/test_ci_slots.py::test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits
   sweep-waits-in-the-queue-it-sweeps:
   - test:.github/scripts/test_ci_queue.py::test_every_rule_names_a_test_that_exists
   - test:.github/scripts/test_ci_queue.py::test_every_limit_is_read_by_the_collector
@@ -329,6 +346,10 @@ enforcement:
   - test:.github/scripts/test_free_ports.py::test_a_port_from_a_dropped_listener_is_refused
   - test:.github/scripts/test_free_ports.py::test_the_tree_has_none
   - workflow:.github/workflows/antt.yml::No test picks a port by dropping its listener (MISTAKES.yaml test-port-picked-then-dropped)
+  test-writes-down-what-the-code-did:
+  - test:stack/db/src/tests.rs::select_orders_limits_offsets_and_counts
+  - test:stack/db/src/having_tests.rs::count_star_picked_alone_makes_having_legal_without_group_by
+  - gate:stack/controls.py
   three-dot-diff-hides-merge-result:
   - test:.github/scripts/test_automerge_gate.py::test_a_revert_hidden_by_two_merge_bases_is_seen
   - test:.github/scripts/test_trusted_base.py::test_a_revert_hidden_by_two_merge_bases_is_seen
@@ -359,6 +380,10 @@ enforcement:
   - gate:tools/hooks/pre-commit
 # key -> cause, prevention, guards; a fix commit adds or cites one with a Mistake: KEY trailer
 lessons:
+  a-run-on-a-mac-kept-a-test-slot:
+    cause: 'A run gave its test slot back while its last job waited for a Mac and took it again when the Mac started, and it kept the slot while only ci-ok was left; so on 24 Dec 2026 three runs that held no Linux machine took three of the four slots, and 15 runs waited'
+    prevention: 'A run takes a slot only while a job other than ci-ok that runs on no Mac is unfinished; the admit step, the pump and the cancelling of the sweep all count with in_the_way of ci_slots.py, which reads the labels of the jobs'
+    guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
   a-workflow-failed-every-run-unseen:
     cause: The greeting for a first issue failed on every run for days (52 failed and 48 cancelled of the last 100, none passed, read 23 Dec 2026). The action it used wanted a second message the workflow never gave, and all issues shared one waiting line so a newer issue cancelled the older one's run. Nobody saw it, because a run started by an issue or a schedule shows on no pull request and nothing counted them
     prevention: A run that no pull request shows needs its own alarm; the daily usage report now opens one issue naming each workflow that failed three or more times in a day outside pull requests without passing once, and closes it when that stops. The greeting is a plain step of ours with one line per issue
@@ -527,6 +552,10 @@ lessons:
     cause: land-pr.sh merged main into the PR and ran the repo checks, which are the PR's own copies of .github/scripts, before it checked that the head was the reviewed commit, so a push after the review ran unread code on the maintainer's machine
     prevention: Check the reviewed head right after fetching the PR, before any step runs a file from it
     guards: [.github/scripts/test_land_pr.py in the repo checks job]
+  landed-over-a-request-for-changes:
+    cause: The landing script waited for the checks and never read the reviews, no required check read them either, and the merge bot forgot a request once it was dismissed, whoever dismissed it. So a request for changes by a maintainer did not stop a merge (23 Dec 2026)
+    prevention: review_hold.py says which requests still hold; trusted-base, a required check, fails on one, the merge bot waits for it, and land-pr.sh reads the reviews right before the merge call, with the roles from main. Only the reviewer's approval ends a request, or a dismissal or a substitute's approval by a core maintainer outside the author's side that answers each point at the exact head
+    guards: [.github/scripts/test_review_hold.py, .github/scripts/test_land_pr.py Landing tests, .github/scripts/ci_controls.py]
   ledger-only-its-own-reader-could-read:
     cause: 'MISTAKES.yaml is read by a small reader of its own, which took any text after the first colon. Ten values held a colon or a # that ends a value in YAML, so every other YAML reader refused the file or lost the end of a lesson, and no check said so.'
     prevention: mistakes.py refuses a value that plain YAML would not read as written, and says to put it in quotes.
@@ -575,6 +604,10 @@ lessons:
     cause: The ruleset lets the core team merge any PR past code-owner review, but trusted_base.py held a PR to the owner's paths only when its author was a core maintainer, so a core maintainer could merge a second account's PR, or push to the owner's own PR, that rewrote .github/workflows, CODEOWNERS or MAINTAINERS (21 Dec 2026)
     prevention: Judge the files, never the author; a PR touching a path whose CODEOWNERS line lacks the core team fails for everyone, the owner included, and only the owner's admin merge (land-pr) lands it; widen the core team's paths in CODEOWNERS instead of trusting who wrote the PR
     guards: [.github/scripts/test_trusted_base.py test_the_owners_paths_fail_whoever_wrote_the_pr in the repo checks job, trusted-base workflow]
+  page-shown-before-it-hears-a-click:
+    cause: 'The page of app new showed an enabled button while the scripts that listen to it were still loading, so a click then was lost, for people too; stack/app/test.py clicked as soon as the text showed and lost three clicks on a slow runner (24 Dec 2026)'
+    prevention: A control that needs a script is disabled in the markup and enabled by that script after it listens; a browser test waits for that state, not for the text, and holds a script back once to prove it
+    guards: [first_click in stack/app/test.py, the control on app/src/template.rs in stack/controls.py]
   pair-of-changes-merged-untested:
     cause: A pull request was green on its own base and merged after main had moved a file it linked to, so main failed on a broken link that neither change had alone
     prevention: The merge bot runs the quick checks of the whole tree on what the merge would make, with main's own scripts, and holds the pull request when one fails; land-pr.sh does the same for a maintainer
@@ -619,6 +652,10 @@ lessons:
     cause: GitHub refused the merge bot's checklist pull request (HTTP 403, a repository setting) and the bot only logged it so that merging went on; the run stayed green and nobody heard of it
     prevention: A step that may fail without stopping the rest still ends the run red once the rest is done
     guards: [test_automerge_bot.py and its planted bug in ci_controls.py]
+  required-check-on-a-scarce-machine:
+    cause: A required check ran on a free GitHub-hosted Mac, and GitHub had none for hours at a time; of 148 runs that asked for one 125 got none, no run ever failed on the Mac alone, and nothing merged meanwhile (22 to 24 Dec 2026)
+    prevention: A required check runs only on machines that are always there; a check that needs a scarce machine runs on a timer and before a release
+    guards: [.github/scripts/test_ci_queue.py test_no_merge_waits_for_a_mac and its planted bugs in ci_controls.py, .github/workflows/macos-build.yml]
   required-job-fetches-once:
     cause: The required repo checks download a tool and fetch the original repository with one try each, so one failed download turns every open pull request red
     prevention: A download in a required job is tried again, with a wait between the tries
@@ -675,6 +712,10 @@ lessons:
     cause: The merge bot stopped merging for hours while green pull requests waited, and nothing said so; the only sign was contributors asking
     prevention: The sweep opens one issue titled Merging has stalled when a pull request the gate would merge has waited stall_hours with no merge, updates it instead of opening more and closes it at the next merge; ci-report.yml keeps one issue that shows daily who and what used the machines
     guards: [.github/scripts/test_ci_slots.py alarm and report tests and their planted bugs in ci_controls.py, ci_slots.py watch in .github/workflows/ci-sweep.yml, .github/workflows/ci-report.yml daily]
+  sweep-cancelled-runs-that-held-machines:
+    cause: 'The sweep cancelled every run beyond a pusher''s share, also when nobody waited for a machine, so one pull request''s test run was cancelled twice after 12 and 5 minutes of work (24 Dec 2026); it also counted a run that only waits for a Mac, which the admit step leaves out, so the sweep could cancel what admit had just let in'
+    prevention: 'A run beyond the share that holds a machine is cancelled only while a person who is not a maintainer waits for one; admit and the sweep count the same runs'
+    guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
   sweep-waits-in-the-queue-it-sweeps:
     cause: The only sweep ran as an Actions job, so when 110 runs piled up it waited in the same queue it was meant to clear, and core maintainers could not merge for hours while the owner cleared runs by hand (21 Dec 2026); code scanning's default-setup runs needed a force-cancel the sweep never gave them
     prevention: 'GC.yaml is the policy, one rule per thing collected, each with a test; ci_queue.py is the one collector and reads its limits from GC.yaml; any core maintainer''s desktop runs the same collector every five minutes (tools/gc/gc.py install: launchd, systemd or Task Scheduler) with a fine-grained token limited to the repository''s Actions, so the sweep never needs a free runner and never rests on one machine'
@@ -691,6 +732,10 @@ lessons:
     cause: stack/tls's two OpenSSL tests each bound port 0, read the number, dropped the listener and handed it to openssl s_server; run at once, both could end on one port, one server took both clients and reset one (Connection reset by peer), so main's antt run failed and the automerge bot held every PR as main-red
     prevention: Never pass a port from a dropped listener; keep the listener, or let the server bind port 0 itself and read back the port it prints (s_server prints ACCEPT host:port without -quiet); a test that wants a closed port holds one (closed-port-by-dropping-a-listener)
     guards: [.github/scripts/free_ports.py in the repo checks job, test_free_ports.py]
+  test-writes-down-what-the-code-did:
+    cause: stack/db applied LIMIT and OFFSET to the rows count(*) counted, so SELECT count(*) ... LIMIT 2 over three rows gave 2; two tests asserted that 2, taken from what the code returned, and so held the fault in place (24 Dec 2026)
+    prevention: Take the value a test expects from the rule (here SQL, where LIMIT applies to the rows a query returns), never from a run of the code under test; write the rule beside the assertion and add the edge that tells the two readings apart (LIMIT 0 returns no row)
+    guards: [stack/db/src/tests.rs select_orders_limits_offsets_and_counts, two planted bugs for LIMIT and OFFSET in stack/controls.py]
   three-dot-diff-hides-merge-result:
     cause: The auto-merge gate, trusted-base and the antt path filter judged a PR by a three-dot diff, which reads from one merge base; with two (a criss-cross history) a merge commit could revert a trusted file that the real merge changes yet the diff never shows
     prevention: Judge what the merge itself makes (git merge-tree --write-tree, then a two-dot diff from the base to that tree) and treat a conflict as unreadable, never a three-dot diff
