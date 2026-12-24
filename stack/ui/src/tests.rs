@@ -625,3 +625,165 @@ fn svg_integration_points_and_prefixed_names_follow_the_parser() {
         assert_eq!(attr_namespace(name, HTML_NS), None, "{name}");
     }
 }
+
+#[test]
+fn a_head_holds_each_entry_once_in_order_with_the_title_first() {
+    use crate::head::{self, render_document};
+    let entry = |name: &str, src: &str| {
+        let script = Node::new("script").unwrap().attr("name", name).unwrap().attr("src", src).unwrap();
+        Element::node(Node::new(head::MARKER).unwrap().child(Element::node(script)).unwrap())
+    };
+    let parts = page(vec![
+        head::meta("description", "layout"),
+        head::link("canonical", "/a"),
+        head::property("description", "shared"),
+        head::meta("robots", "none"),
+        head::stylesheet("/a.css"),
+        head::style("p > b { }"),
+        page(vec![
+            head::meta("description", "page"),
+            head::property("description", "last"),
+            head::link("canonical", "/a"),
+        ]),
+        entry("one", "/1.js"),
+        entry("one", "/2.js"),
+        head::script("/a.js"),
+        head::title("T"),
+    ]);
+    assert_eq!(
+        render_document("en", &parts),
+        concat!(
+            r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>T</title>"#,
+            r#"<meta name="description" content="page"><link rel="canonical" href="/a">"#,
+            r#"<meta property="description" content="last"><meta name="robots" content="none">"#,
+            r#"<link rel="stylesheet" href="/a.css"><style>p > b { }</style>"#,
+            r#"<script name="one" src="/1.js"></script><script name="one" src="/2.js"></script>"#,
+            r#"<script src="/a.js" defer=""></script></head><body><div><div></div></div></body></html>"#,
+        )
+    );
+}
+
+#[test]
+fn a_page_may_be_only_text_or_only_a_head_entry() {
+    use crate::head::{self, render_document};
+    let head = r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">"#;
+    assert_eq!(render_document("en", &Element::text("a<b")), format!("{head}</head><body>a&lt;b</body></html>"));
+    assert_eq!(render_document("en", &head::title("T")), format!("{head}<title>T</title></head><body></body></html>"));
+}
+
+#[test]
+fn a_patch_that_names_no_place_is_refused_with_its_path() {
+    let p = Element::node(Node::new("p").unwrap().child(Element::text("a")).unwrap());
+    let start = page(vec![p, Element::text("b")]);
+    let child = Element::text("new");
+    let bad = [
+        (Patch::Replace { path: vec![0, 0, 0], with: child.clone() }, vec![0, 0, 0]),
+        (Patch::Replace { path: vec![0, 4], with: child.clone() }, vec![0, 4]),
+        (Patch::SetText { path: vec![2], text: String::new() }, vec![2]),
+        (Patch::SetText { path: vec![0], text: String::new() }, vec![0]),
+        (Patch::SetAttrs { path: vec![1], attrs: vec![] }, vec![1]),
+        (Patch::Insert { path: vec![0], index: 2, child: child.clone() }, vec![0]),
+        (Patch::Insert { path: vec![0, 0], index: 0, child: child.clone() }, vec![0, 0]),
+        (Patch::Remove { path: vec![0], index: 1 }, vec![0]),
+        (Patch::Move { path: vec![0], from: 1, to: 0 }, vec![0]),
+        (Patch::Move { path: vec![0], from: 0, to: 1 }, vec![0]),
+    ];
+    for (patch, path) in bad {
+        // The patch before it stays, the one after it is not reached.
+        let text = |text: &str| Patch::SetText { path: vec![1], text: text.into() };
+        let mut live = start.clone();
+        let result = apply(&mut live, &[text("before"), patch.clone(), text("after")]);
+        assert_eq!(result, Err(crate::diff::BadPath(path)), "{patch:?}");
+        let mut expected = start.clone();
+        apply(&mut expected, &[text("before")]).unwrap();
+        assert_eq!(live, expected, "{patch:?}");
+    }
+}
+
+#[test]
+fn each_patch_changes_its_one_place() {
+    let mut live = list(&["a", "b", "c", "d"]);
+    apply(&mut live, &[Patch::Move { path: vec![], from: 0, to: 2 }]).unwrap();
+    assert_eq!(live, list(&["b", "c", "a", "d"]));
+    apply(&mut live, &[Patch::Remove { path: vec![], index: 3 }]).unwrap();
+    assert_eq!(live, list(&["b", "c", "a"]));
+    let Element::Node(e) = list(&["e"]) else { panic!("a list is a node") };
+    apply(&mut live, &[Patch::Insert { path: vec![], index: 3, child: e.children()[0].clone() }]).unwrap();
+    assert_eq!(live, list(&["b", "c", "a", "e"]));
+}
+
+#[test]
+fn a_change_is_one_patch_at_its_own_place() {
+    let texts = |last: &str| page(["0", "1", "2", "3", "4", last].map(Element::text).to_vec());
+    assert_eq!(diff(&texts("5"), &texts("5 ")), [Patch::SetText { path: vec![5], text: "5 ".into() }]);
+    let p = |tag: &str, key: &str| Element::node(Node::new(tag).unwrap().key(key));
+    for other in [p("p", "b"), p("b", "a")] {
+        assert_eq!(diff(&p("p", "a"), &other), [Patch::Replace { path: vec![], with: other.clone() }]);
+    }
+    let with = |value: &str| Element::node(Node::new("p").unwrap().attr("title", value).unwrap());
+    let attrs = vec![("title".to_string(), "b".to_string())];
+    assert_eq!(diff(&with("a"), &with("b")), [Patch::SetAttrs { path: vec![], attrs }]);
+}
+
+#[test]
+fn siblings_a_patch_gave_one_key_are_matched_by_place() {
+    let Element::Node(two) = list(&["a", "b"]) else { panic!("a list is a node") };
+    let mut twice = list(&["a"]);
+    apply(&mut twice, &[Patch::Insert { path: vec![], index: 1, child: two.children()[0].clone() }]).unwrap();
+    let patches = diff(&twice, &list(&["a", "b"]));
+    assert_eq!(patches, [Patch::Replace { path: vec![1], with: two.children()[1].clone() }]);
+}
+
+#[test]
+fn every_svg_name_with_a_capital_keeps_it_in_whatever_case_it_is_written() {
+    // The two tables an HTML parser uses to correct SVG names (HTML
+    // 13.2.6.1 and 13.2.6.5), written out again apart from `svg.rs`.
+    let tags = "altGlyph altGlyphDef altGlyphItem animateColor animateMotion animateTransform clipPath feBlend \
+         feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap \
+         feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge \
+         feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence \
+         foreignObject glyphRef linearGradient radialGradient textPath";
+    for name in tags.split(' ') {
+        for written in [name.to_ascii_lowercase(), name.to_ascii_uppercase()] {
+            assert_eq!(Node::new(&written).unwrap().tag(), name);
+        }
+    }
+    let attrs = "attributeName attributeType baseFrequency baseProfile calcMode clipPathUnits diffuseConstant edgeMode \
+         filterUnits glyphRef gradientTransform gradientUnits kernelMatrix kernelUnitLength keyPoints keySplines \
+         keyTimes lengthAdjust limitingConeAngle markerHeight markerUnits markerWidth maskContentUnits maskUnits \
+         numOctaves pathLength patternContentUnits patternTransform patternUnits pointsAtX pointsAtY pointsAtZ \
+         preserveAlpha preserveAspectRatio primitiveUnits refX refY repeatCount repeatDur requiredExtensions \
+         requiredFeatures specularConstant specularExponent spreadMethod startOffset stdDeviation stitchTiles \
+         surfaceScale systemLanguage tableValues targetX targetY textLength viewBox viewTarget xChannelSelector \
+         yChannelSelector zoomAndPan";
+    for name in attrs.split(' ') {
+        for written in [name.to_ascii_lowercase(), name.to_ascii_uppercase()] {
+            assert_eq!(Node::new("g").unwrap().attr(&written, "x").unwrap().attrs()[0].0, name);
+        }
+    }
+}
+
+#[test]
+fn each_prefixed_name_is_in_the_namespace_of_its_prefix() {
+    use crate::svg::{HTML_NS, SVG_NS, attr_namespace, namespaces};
+    assert_eq!((HTML_NS, SVG_NS), ("http://www.w3.org/1999/xhtml", "http://www.w3.org/2000/svg"));
+    for (names, space) in [
+        (
+            &[
+                "xlink:actuate", "xlink:arcrole", "xlink:href", "xlink:role", "xlink:show", "xlink:title", "xlink:type",
+            ][..],
+            "http://www.w3.org/1999/xlink",
+        ),
+        (&["xml:lang", "xml:space"][..], "http://www.w3.org/XML/1998/namespace"),
+        (&["xmlns", "xmlns:xlink"][..], "http://www.w3.org/2000/xmlns/"),
+    ] {
+        for name in names {
+            let node = Node::new("use").unwrap().attr(&name.to_ascii_uppercase(), "x").unwrap();
+            assert_eq!(node.attrs()[0].0, *name);
+            assert_eq!(attr_namespace(name, SVG_NS), Some(space), "{name}");
+        }
+    }
+    // Only an SVG tag starts the SVG namespace.
+    let math = Element::node(Node::new("math").unwrap());
+    assert_eq!(namespaces(&math), [("math".to_string(), HTML_NS)]);
+}

@@ -83,3 +83,54 @@ fn style_text_that_could_close_it_stays_escaped() {
     let p = Element::node(Node::new("p").unwrap().child(Element::text("a > b")).unwrap());
     assert_eq!(render_to_string(&p), "<p>a &gt; b</p>");
 }
+
+#[test]
+fn a_class_name_with_any_white_space_is_refused_also_when_it_is_off() {
+    for bad in ["a b", "a\tb", "a\n", "\u{a0}a"] {
+        for on in [true, false] {
+            assert_eq!(classes(&[("ok", true), (bad, on)]), Err(StyleError::BadClass(bad.to_string())), "{bad:?}");
+        }
+    }
+}
+
+#[test]
+fn a_custom_property_holds_letters_digits_and_both_dashes() {
+    assert_eq!(inline(&[("--a-b_C9", "1"), ("---", "2")]), Ok("--a-b_C9: 1; ---: 2;".to_string()));
+    for bad in ["--a b", "--a:b", "--a;b", "--a/b", "--é", "-x", "a_b"] {
+        assert_eq!(inline(&[(bad, "red")]), Err(StyleError::BadProperty(bad.to_string())), "{bad:?}");
+    }
+}
+
+#[test]
+fn each_character_that_ends_a_declaration_is_refused_alone() {
+    for bad in ["a;", "a{", "a}", "a<", "a\\", "a\tb", "a\u{7f}", "\"a;b\"", "/*x", "a/**/"] {
+        assert_eq!(inline(&[("color", bad)]), Err(StyleError::BadValue(bad.to_string())), "{bad:?}");
+    }
+}
+
+#[test]
+fn a_string_ends_only_at_its_own_quote_and_a_url_only_at_its_own_bracket() {
+    for bad in ["\"it's", "'a\"", "\"a' 'b\"'", "url(a[b]'c')", "url(\"a)", "url(  a'b')"] {
+        assert_eq!(inline(&[("content", bad)]), Err(StyleError::BadValue(bad.to_string())), "{bad:?}");
+    }
+    for good in ["\"it's\"", "'say \"a\"'", "url(\"a(b\")", "url(  'a(b')", "url(a[b])", "a / b", "[a] (b)"] {
+        assert_eq!(inline(&[("content", good)]), Ok(format!("content: {good};")), "{good:?}");
+    }
+}
+
+#[test]
+fn a_selector_is_scoped_at_every_mark_and_parted_only_between_selectors() {
+    let css = |selectors: &str| {
+        let sheet = Sheet::new("c").unwrap().rule(selectors, &[("color", "red")]);
+        sheet.map(|sheet| sheet.css().to_string())
+    };
+    assert_eq!(css("& + &").unwrap(), "[data-scope=\"c\"] + [data-scope=\"c\"] { color: red; }");
+    assert_eq!(css("a[x,y], b").unwrap(), "[data-scope=\"c\"] a[x,y], [data-scope=\"c\"] b { color: red; }");
+    assert_eq!(css(" p ").unwrap(), "[data-scope=\"c\"] p { color: red; }");
+    for bad in ["", ",p", "p,,b", "a[x='y']"] {
+        assert_eq!(css(bad), Err(StyleError::BadValue(bad.to_string())), "{bad:?}");
+    }
+    for bad in ["", "a\"b", "1a", "a]"] {
+        assert_eq!(scope(bad), Err(StyleError::BadScope(bad.to_string())), "{bad:?}");
+    }
+}

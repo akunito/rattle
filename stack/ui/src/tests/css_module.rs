@@ -61,3 +61,13 @@ fn a_module_value_that_could_break_out_is_refused() {
     assert_eq!(sheet("m", &[("t", &[("co lor", "red")])]), Err(StyleError::BadProperty("co lor".to_string())));
     assert_eq!(sheet("m", &[]), Ok(String::new()));
 }
+
+#[test]
+fn a_class_name_holds_the_module_the_class_and_the_hash_of_the_whole_path() {
+    // FNV-1a over the whole path, always eight digits: names in stored pages
+    // and sheets must not change from one build to the next.
+    assert_eq!(class_name("app::my_card", "sub_title"), "my-card-sub-title-af5871d1");
+    assert_eq!(class_name("card", "title"), "card-title-8827595f");
+    assert_eq!(class_name("app::m100", "t"), "m100-t-0f1b3b5a");
+    assert_eq!(class_name("app::r#type", "r#match"), "type-match-02ed55cf");
+}

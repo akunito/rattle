@@ -182,4 +182,18 @@ mod tests {
         let void = Node::new("br").unwrap().child(Element::text("x"));
         assert_eq!(void, Err(BuildError::ChildOfVoid("br".into())));
     }
+
+    #[test]
+    fn a_node_keeps_what_it_was_given_as_it_was_given() {
+        let node = Node::new("h1").unwrap().key("a").key("b");
+        assert_eq!((node.tag(), node.key_of()), ("h1", Some("b")));
+        let node = node.attr("title", " a ").unwrap().attr("data-2", "").unwrap().attr("alt", "é").unwrap();
+        let attrs = [("title", " a "), ("data-2", ""), ("alt", "é")].map(|(n, v)| (n.to_string(), v.to_string()));
+        assert_eq!(node.attrs(), attrs);
+        let node = node.child(Element::text("1")).unwrap().child(Element::text("2")).unwrap();
+        assert_eq!(node.children(), [Element::text("1"), Element::text("2")]);
+        // The same name again is refused, also with the same value.
+        assert_eq!(node.attr("TITLE", " a "), Err(BuildError::DuplicateAttribute("title".into())));
+        assert_eq!(Node::new("p").unwrap().attr("a b", "x"), Err(BuildError::BadAttribute("a b".into())));
+    }
 }
