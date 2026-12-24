@@ -1,6 +1,6 @@
 //! Reading an `http://` or `https://` URL into the pieces a request needs.
 //!
-//! Owns: `Url` and `Url::parse`.
+//! Owns: `Url`, `Url::parse`, and whether a secret can go to an address (`is_private`).
 //! Never absorbs: resolving the host or opening a socket, which is `lib.rs`.
 //! The properties it keeps, tested in `tests.rs`: only `http://` and `https://`
 //! are read, and `secure` says which (the port is 80 or 443 when absent);
