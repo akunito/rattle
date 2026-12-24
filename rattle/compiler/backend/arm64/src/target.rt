@@ -86,9 +86,17 @@ impl Arm64Os {
         })
     }
 
-    /// The code that makes a system call, by its Linux name.
+    /// The name for messages.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Arm64Os::Macos => "macOS",
+            Arm64Os::Linux => "Linux on ARM64",
+        }
+    }
+
+    /// The code that makes a system call, by its Linux name, or the reason why a program must not have it.
     #[partial]
-    pub(crate) fn syscall(self, name: &str) -> CodeBuf {
+    pub(crate) fn syscall(self, name: &str) -> Result<CodeBuf, &'static str> {
         match self {
             Arm64Os::Macos => darwin_runtime::emit_syscall(name),
             Arm64Os::Linux => linux_runtime::emit_syscall(name),

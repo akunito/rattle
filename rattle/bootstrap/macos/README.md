@@ -91,7 +91,7 @@ mkdir -p build/ray_tracer
 |---|---|---|
 | **Self-Hosted Compiler (`build/rattle`)** | Native `arm64` | Full 210-crate Rattle CLI (`build`, `interface`, `codegen-interface`, `mir`, `shims`, `interpret`, `logic`, `contracts`, `theorem`, `typing`, `verdict`, `arm64-link`). Defaults to `--target arm64-macos` while preserving upstream `--target x86_64-linux` ELF cross-compilation. |
 | **ARM64 Linux Target (`--target aarch64-linux`)** | Cross-compiled | Static-PIE ELF with no libc, ARMv8.0-A baseline (Raspberry Pi, AWS Graviton), contributed by [Daniel Morris](https://github.com/danieljohnmorris). Foreign functions are not supported yet, and the compiler itself does not run on Linux. |
-| **Pure-Rattle ARM64 Mach-O Backend ([`compiler/backend/arm64/`](../../compiler/backend/arm64/))** | Native `arm64` | 10 `#![never_panics]` modules (`arm64.rt`, `buf.rt`, `data.rt`, `darwin.rt`, `emit.rt`, `lib.rt`, `macho.rt`, `ops.rt`, `runtime.rt`, `sha256.rt`): direct AArch64 ISA encoding, 8–128-bit & wide/carrying/saturating/atomic/SIMD/float ops, 79 `libSystem.B.dylib` imports, Darwin AAPCS64 FFI adapters, deterministic 16 KiB Mach-O + `LC_DYLD_CHAINED_FIXUPS` + `LC_UUID` + embedded SHA-256 ad-hoc `LC_CODE_SIGNATURE` (`CS_ADHOC \| CS_LINKER_SIGNED`). |
+| **Pure-Rattle ARM64 Mach-O Backend ([`compiler/backend/arm64/`](../../compiler/backend/arm64/))** | Native `arm64` | A `#![never_panics]` crate, in which only `target.rt` knows the differences between macOS and Linux: direct AArch64 ISA encoding, 8–128-bit & wide/carrying/saturating/atomic/SIMD/float ops, 80 `libSystem.B.dylib` imports, Darwin AAPCS64 FFI adapters, deterministic 16 KiB Mach-O + `LC_DYLD_CHAINED_FIXUPS` + `LC_UUID` + embedded SHA-256 ad-hoc `LC_CODE_SIGNATURE` (`CS_ADHOC \| CS_LINKER_SIGNED`). |
 | **Embedded AnTT Formal Prover (`build/libantt_facade.dylib`)** | Native `arm64` | Native `aarch64-apple-darwin` dynamic library exporting all 141 `_rattle_shim_*` symbols (`@loader_path/libantt_facade.dylib`). Checks all 42 formal AnTT logic libraries in ~5s, proves contracts/theorems in <1s, rejects false contracts with counterexamples, and writes signed Mach-O or ELF programs via `verdict`. An ARM64 verdict covers the program at the MIR level; no theorem covers the ARM64 code made from it, and `verdict` prints a note that says so. |
 | **Standalone AnTT & its `proved` Kernel (`antt/`)** | Native `arm64` | Builds and runs on macOS with no change from this port. [`raw.rs`](../../../antt/kernels/proved/store/src/raw.rs) already translates Linux's `mmap` flags and `madvise` advice for macOS, and pages it gives back read as zero. |
 | **Stage 0 Formal Backend (`RattleMacOS`, [`src/`](src/))** | Not verified as a whole | 19 pure-AnTT modules. The 19 theorems in [`src/Proofs.antt`](src/Proofs.antt) are small facts: the sizes of some code sequences, the encodings of seven instructions, that inverting a condition twice gives it back, and the page layout of the Mach-O file, some of it for one sample. None says that the code made from a program is right. `antt check` checks them in the self-test, and `rattle-macos verify` rechecks one with `antt-core --kernel proved` (no axioms are used). |
@@ -100,11 +100,19 @@ mkdir -p build/ray_tracer
 
 ### System calls and `std`
 
-Rattle's runtime names 309 Linux system calls ([`calls.rt`](../../compiler/backend/runtime/src/calls.rt)). On a Mac, 72 of them reach `libSystem` through [`darwin.rt`](../../compiler/backend/arm64/src/darwin.rt). The others are listed in [`unmapped_calls.txt`](unmapped_calls.txt), and each of them returns "Function not implemented" (`ENOSYS`). A program that uses one still builds. These parts of `std` don't work on a Mac yet:
+Rattle's runtime names 309 Linux system calls ([`calls.rt`](../../compiler/backend/runtime/src/calls.rt)). `lookup_syscall` in [`darwin.rt`](../../compiler/backend/arm64/src/darwin.rt) says what becomes of each of them on a Mac:
+
+* **Mapped**: 73 of them reach `libSystem`.
+* **Absent**: 2 of them (`copy_file_range` and `statx`) return "Function not implemented" (`ENOSYS`), and `std` goes on without them.
+* **Refused**: a program that can reach one of the other 234 isn't built. The error names each such call and says why. Code that the program can't reach doesn't count.
+
+So a program that uses one of these parts of `std` isn't built for a Mac yet:
 
 * **Sockets**: accepting a connection, socket pairs, receiving without the sender's address, non-blocking mode, read and write timeouts, time to live, multicast, reading an option such as `nodelay`, and the pending error.
-* **Files**: duplicating a descriptor (`try_clone`), `symlink` and `read_link`, extended metadata, changing the owner, setting times, and asking whether a descriptor is a terminal.
+* **Files**: duplicating a descriptor (`try_clone`), `symlink`, extended metadata, changing the owner, setting times, and asking whether a descriptor is a terminal.
 * **`std::os::linux` and signals**: signal descriptors, `io_uring`, `fork`, `execve`, `wait4`, and mapping a file into memory.
+
+`std::env::current_exe` is built, but fails when it runs: it reads `/proc/self/exe`, which a Mac doesn't have.
 
 ## Quick Usage
 

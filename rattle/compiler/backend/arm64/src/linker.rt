@@ -190,6 +190,7 @@ impl Linker {
             work: Worklist::new(),
             reached: Reached::new(),
             imports: Imports::new(self.os, request),
+            refused: Vec::new(),
             routines: HashMap::new(),
         };
         round.walk()?;
@@ -271,6 +272,8 @@ struct Round<'a, 'c> {
     work: Worklist,
     reached: Reached,
     imports: Imports,
+    /// A line for each reached system call that the program must not have.
+    refused: Vec<String>,
     /// The code of the reached runtime items.
     routines: HashMap<u64, Code>,
 }
@@ -287,6 +290,13 @@ impl<'a, 'c> Round<'a, 'c> {
         while let Some(&target) = self.work.items.get(next) {
             self.visit(target)?;
             next = next.wrapping_add(1);
+        }
+        if !self.refused.is_empty() {
+            return Err(format!(
+                "error: the program can reach system calls that it can't make on {}:{}",
+                self.os.name(),
+                self.refused.concat(),
+            ));
         }
         self.add_routines();
         Ok(())
@@ -335,8 +345,10 @@ impl<'a, 'c> Round<'a, 'c> {
             }
             CanonTarget::Syscall(call) => {
                 if slot(&self.cache.syscalls, call).is_none() {
-                    let code = self.compile_syscall(call)?;
-                    fill(&mut self.cache.syscalls, call, code);
+                    match self.compile_syscall(call)? {
+                        Some(code) => fill(&mut self.cache.syscalls, call, code),
+                        None => return Ok(()),
+                    }
                 }
                 self.reached.code.push(target);
             }
@@ -425,12 +437,19 @@ impl<'a, 'c> Round<'a, 'c> {
         Ok((layout.size().max(1), layout.align().max(1)))
     }
 
+    /// Gives `None` for a call that the program must not have, and notes it.
     #[partial]
-    fn compile_syscall(&self, call: u32) -> Result<Code, String> {
+    fn compile_syscall(&mut self, call: u32) -> Result<Option<Code>, String> {
         let Some(name) = self.cache.canon.syscall(call) else {
             return Err(String::from("arm64: internal missing syscall"));
         };
-        Ok(Code::of_routine(&self.os.syscall(name), self.main))
+        match self.os.syscall(name) {
+            Ok(buf) => Ok(Some(Code::of_routine(&buf, self.main))),
+            Err(reason) => {
+                self.refused.push(format!("\n  `{name}`: {reason}"));
+                Ok(None)
+            }
+        }
     }
 
     #[partial]

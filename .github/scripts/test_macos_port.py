@@ -48,20 +48,23 @@ class Port(unittest.TestCase):
         script = (ROOT / "rattle/bootstrap/macos/rattle-macos").read_text(encoding="utf-8")
         self.assertIn(f'ARM64_NOTE = "{note[1]}"', script)
 
-
-    def test_the_unmapped_system_calls_are_those_listed(self):
-        """A call that isn't mapped returns ENOSYS on a Mac. When you map one, take its line out of the list."""
+    def test_every_system_call_has_one_fate_on_a_mac(self):
+        """`lookup_syscall` maps a call, lets it return ENOSYS, or refuses the program that reaches it."""
         read = lambda path: (ROOT / "rattle" / path).read_text(encoding="utf-8")  # noqa: E731
         calls = re.findall(r'^    \("([a-z0-9_]+)", *\d+, *\d+\),', read("compiler/backend/runtime/src/calls.rt"), re.M)
         lookup = read("compiler/backend/arm64/src/darwin.rt").split("pub fn lookup_syscall", 1)[1]
-        mapped = re.findall(r'"([a-z0-9_]+)"', lookup.split("_ => CallKind::Enosys", 1)[0])
-        listed = read("bootstrap/macos/unmapped_calls.txt").split()
-        self.assertEqual(len(mapped), len(set(mapped)))
-        self.assertEqual([call for call in calls if call not in mapped], listed)
-        # Without this, dropping a mapping and listing the call would pass.
-        self.assertLessEqual(len(listed), 237, "a call that worked on a Mac no longer does")
-        self.assertIn(f"names {len(calls)} Linux system calls", read("bootstrap/macos/README.md"))
-        self.assertIn(f"On a Mac, {len(calls) - len(listed)} of them", read("bootstrap/macos/README.md"))
+        fates = {"mapped": [], "Absent": [], "Refused": []}
+        for names, kind in re.findall(r'((?:"[a-z0-9_]+"[\s|]*)+)=>[\s{]*CallKind::(\w+)', lookup):
+            fates[kind if kind in fates else "mapped"] += re.findall(r"\w+", names)
+        named = sum(fates.values(), [])
+        # `report` is the runtime's own call.
+        self.assertEqual(sorted(named), sorted([*calls, "report"]))
+        mapped, absent, refused = len(fates["mapped"]) - 1, len(fates["Absent"]), len(fates["Refused"])
+        self.assertGreaterEqual(mapped, 73, "a call that worked on a Mac no longer does")
+        readme = read("bootstrap/macos/README.md")
+        for text in (f"names {len(calls)} Linux system calls", f"**Mapped**: {mapped} of them",
+                     f"**Absent**: {absent} of them", f"one of the other {refused} isn't built"):
+            self.assertIn(text, readme)
 
 
 if __name__ == "__main__":

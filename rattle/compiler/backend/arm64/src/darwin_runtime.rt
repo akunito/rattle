@@ -470,7 +470,8 @@ fn emit_translate_stat_buf(b: &mut CodeBuf) {
     b.emit(str_uoff(Width::B64, X9, X20, 14)); // st_ctime_nsec
 }
 
-pub fn emit_syscall(name: &str) -> CodeBuf {
+/// Gives the reason if a program must not have the call.
+pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
     let mut b = CodeBuf::new();
     match lookup_syscall(name) {
         CallKind::Direct(slot) => {
@@ -1054,13 +1055,14 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
-        CallKind::Enosys => {
+        CallKind::Absent => {
             b.emit(movn(X0, 37, 0)); // -38 (-ENOSYS)
             b.emit(RET);
         }
+        CallKind::Refused(reason) => return Err(reason),
     }
     b.resolve_labels();
-    b
+    Ok(b)
 }
 
 // ---- LC_MAIN Entrypoint (`Start`)

@@ -7,6 +7,15 @@ import tempfile
 
 TESTS = Path(__file__).resolve().parent / 'tests'
 
+# Programs with the real library, and their exit codes. The comment at the top of each says what it checks.
+PROGRAMS = {
+    'remainder/src/main.rt': 55,
+    'sockets/src/main.rt': 42,
+    'thread_stack/src/main.rt': 42,
+    'casts/src/main.rt': 55,
+    'casts/src/rust.rs': 55,
+}
+
 # An unproved build's `as` keeps the low bits, as in Rust, through these items of `core` (#943). The minimal
 # fixture cores predate that, so each gets them here.
 CASTS = '''
@@ -79,73 +88,50 @@ def check(compiler, folder, suite, args, expected, stdout):
     print(f'{suite} {args[0]} OK', flush=True)
 
 
-def check_remainder(compiler, folder, args):
-    """The remainder of floats, with the real library."""
+def build(compiler, folder, source, *args):
+    """Builds a program with the real library, and gives the compiler's run and the program's path."""
     lib = TESTS.parents[2] / 'library'
     crates = {'core': '', 'os': ',core', 'global': ',core', 'access': ',core,os',
               'alloc': ',core,global', 'heap': ',core,os,access,alloc',
               'std': ',core,os,access,heap,global,alloc'}
-    binary = folder / 'remainder'
-    sp.run([compiler, 'build', '--unproved', '--target', 'arm64-macos', *args,
-            '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
-            *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
-            f'app={TESTS}/remainder/src/main.rt,core,os,std'], cwd=folder, check=True, timeout=90)
+    binary = folder / 'app'
+    binary.unlink(missing_ok=True)
+    built = sp.run([compiler, 'build', '--unproved', *args,
+                    '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
+                    *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
+                    f'app={TESTS}/{source},core,os,std'], cwd=folder, capture_output=True, text=True, timeout=90)
+    return built, binary
+
+
+def check_program(compiler, folder, args, source, expected):
+    """A program whose exit code is `expected`, or says which of its checks failed."""
+    built, binary = build(compiler, folder, source, '--target', 'arm64-macos', *args)
+    if built.returncode != 0:
+        raise SystemExit(f'{source} {args} is not built: {built.stderr}')
     run = sp.run([binary], cwd=folder, capture_output=True, timeout=30)
-    if run.returncode != 55:
-        raise SystemExit(f'remainder {args}: exit={run.returncode}, {run.stderr!r}')
-    print(f'remainder {args[0]} OK', flush=True)
+    if run.returncode != expected:
+        raise SystemExit(f'{source} {args}: exit={run.returncode}, not {expected}, {run.stderr!r}')
+    print(f'{source} {args[0]} OK', flush=True)
 
 
-def check_sockets(compiler, folder, args):
-    """Socket addresses, which have Linux's bytes in a program, with the real library."""
-    lib = TESTS.parents[2] / 'library'
-    crates = {'core': '', 'os': ',core', 'global': ',core', 'access': ',core,os',
-              'alloc': ',core,global', 'heap': ',core,os,access,alloc',
-              'std': ',core,os,access,heap,global,alloc'}
-    binary = folder / 'sockets'
-    sp.run([compiler, 'build', '--unproved', '--target', 'arm64-macos', *args,
-            '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
-            *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
-            f'app={TESTS}/sockets/src/main.rt,core,os,std'], cwd=folder, check=True, timeout=90)
-    run = sp.run([binary], cwd=folder, capture_output=True, timeout=30)
-    if run.returncode != 42:
-        raise SystemExit(f'sockets {args}: check {run.returncode} failed, {run.stderr!r}')
-    print(f'sockets {args[0]} OK', flush=True)
+def check_system_calls(compiler, folder, args):
+    """What becomes of a system call: it is made, or `std` goes on without it, or the program is refused."""
+    (folder / 'original').write_text('twelve bytes')
+    link = folder / 'link'
+    link.unlink(missing_ok=True)
+    link.symlink_to('original')
+    # It also has a function that makes a refused call, but that `main` can't reach.
+    check_program(compiler, folder, args, 'system_calls/src/main.rt', 55)
 
-
-def check_thread_stack(compiler, folder, args):
-    """Stack sizes that a thread asks for, with the real library."""
-    lib = TESTS.parents[2] / 'library'
-    crates = {'core': '', 'os': ',core', 'global': ',core', 'access': ',core,os',
-              'alloc': ',core,global', 'heap': ',core,os,access,alloc',
-              'std': ',core,os,access,heap,global,alloc'}
-    binary = folder / 'thread_stack'
-    sp.run([compiler, 'build', '--unproved', '--target', 'arm64-macos', *args,
-            '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
-            *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
-            f'app={TESTS}/thread_stack/src/main.rt,core,os,std'], cwd=folder, check=True, timeout=90)
-    run = sp.run([binary], cwd=folder, capture_output=True, timeout=30)
-    if run.returncode != 42:
-        raise SystemExit(f'thread_stack {args}: check {run.returncode} failed, {run.stderr!r}')
-    print(f'thread_stack {args[0]} OK', flush=True)
-
-
-def check_casts(compiler, folder, args):
-    """Casts to and from 128 bits, in both dialects, with the real library."""
-    lib = TESTS.parents[2] / 'library'
-    crates = {'core': '', 'os': ',core', 'global': ',core', 'access': ',core,os',
-              'alloc': ',core,global', 'heap': ',core,os,access,alloc',
-              'std': ',core,os,access,heap,global,alloc'}
-    for source in ('main.rt', 'rust.rs'):
-        binary = folder / 'casts'
-        sp.run([compiler, 'build', '--unproved', '--target', 'arm64-macos', *args,
-                '--crate-name', 'app', '--output', binary, '--library-crates', ','.join(crates),
-                *(f'{name}={lib}/{name}/src/lib.rt{uses}' for name, uses in crates.items()),
-                f'app={TESTS}/casts/src/{source},core,os,std'], cwd=folder, check=True, timeout=90)
-        run = sp.run([binary], cwd=folder, capture_output=True, timeout=30)
-        if run.returncode != 55:
-            raise SystemExit(f'casts {source} {args}: section {run.returncode - 1} differs from rustc, {run.stderr!r}')
-        print(f'casts {source} {args[0]} OK', flush=True)
+    mac = {'epoll_create1': 'macOS has nothing like it', 'getrusage': "the compiler can't translate it for macOS yet"}
+    linux = {'getrusage': "the compiler can't translate it for Linux on ARM64 yet"}
+    for target, system, calls in (('arm64-macos', 'macOS', mac), ('aarch64-linux', 'Linux on ARM64', linux)):
+        built, binary = build(compiler, folder, 'system_calls/src/refused.rt', '--target', target, *args)
+        lines = [f"error: the program can reach system calls that it can't make on {system}:",
+                 *(f'  `{call}`: {reason}' for call, reason in calls.items())]
+        if built.returncode == 0 or sorted(built.stderr.splitlines()) != sorted(lines) or binary.exists():
+            raise SystemExit(f'refused calls {target} {args}: exit={built.returncode}, {built.stderr!r}')
+        print(f'refused calls {target} {args[0]} OK', flush=True)
 
 
 def check_debug_info(compiler, folder):
@@ -173,10 +159,9 @@ def main():
             check(compiler, Path(temp), 'smoke', args, 55, b'Hello from native Rattle ARM64 on macOS!\n')
             check(compiler, Path(temp), 'features', args, 0, b'ALL 7 SUITES PASSED OK!\n')
             check(compiler, Path(temp), 'registers', args, 0, b'')
-            check_remainder(compiler, Path(temp), args)
-            check_sockets(compiler, Path(temp), args)
-            check_thread_stack(compiler, Path(temp), args)
-            check_casts(compiler, Path(temp), args)
+            for source, expected in PROGRAMS.items():
+                check_program(compiler, Path(temp), args, source, expected)
+            check_system_calls(compiler, Path(temp), args)
 
 
 if __name__ == '__main__':

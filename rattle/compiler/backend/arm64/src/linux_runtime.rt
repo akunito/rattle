@@ -746,13 +746,14 @@ fn lookup_direct_syscall(name: &str) -> Option<u32> {
     }
 }
 
-pub fn emit_syscall(name: &str) -> CodeBuf {
+/// Gives the reason if a program must not have the call.
+pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
     let mut b = CodeBuf::new();
 
     if let Some(nr) = lookup_direct_syscall(name) {
         emit_svc(&mut b, nr);
         b.emit(RET);
-        return b;
+        return Ok(b);
     }
 
     match name {
@@ -1076,14 +1077,11 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             emit_svc(&mut b, SYS_WAIT4);
             b.emit(RET);
         }
-        _ => {
-            b.emit(movn(X0, 37, 0)); // -38 (-ENOSYS)
-            b.emit(RET);
-        }
+        _ => return Err("the compiler can't translate it for Linux on ARM64 yet"),
     }
 
     b.resolve_labels();
-    b
+    Ok(b)
 }
 
 // ---- Linux ELF static-PIE `_start` entrypoint

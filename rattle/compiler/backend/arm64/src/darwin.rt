@@ -3,7 +3,7 @@
 
 //! Apple Silicon Darwin / libSystem.B.dylib imports, foreign dylib imports, and syscall table.
 
-pub const LIBSYSTEM_IMPORTS: [&str; 79] = [
+pub const LIBSYSTEM_IMPORTS: [&str; 80] = [
     "__exit",                                //  0
     "___error",                              //  1
     "_read",                                 //  2
@@ -83,6 +83,7 @@ pub const LIBSYSTEM_IMPORTS: [&str; 79] = [
     "_mkdir",                                // 76
     "_rmdir",                                // 77
     "_flock",                                // 78
+    "_readlink",                             // 79
 ];
 
 pub const IMP_EXIT: u32 = 0;
@@ -161,6 +162,7 @@ pub const IMP_PWRITEV: u32 = 75;
 pub const IMP_MKDIR: u32 = 76;
 pub const IMP_RMDIR: u32 = 77;
 pub const IMP_FLOCK: u32 = 78;
+pub const IMP_READLINK: u32 = 79;
 
 #[derive(Clone, Copy)]
 pub enum CallKind {
@@ -190,9 +192,16 @@ pub enum CallKind {
     /// The import, and the registers that point to the address it writes and to its length.
     SockaddrResult(u32, u32, u32),
     Setsockopt(u32, u32),
-    Enosys,
+    /// macOS has nothing like the call, and `std` goes on without it. It returns `ENOSYS`.
+    Absent,
+    /// A program that reaches the call is refused, for this reason.
+    Refused(&'static str),
 }
 
+const NO_COUNTERPART: &str = "macOS has nothing like it";
+const NOT_YET: &str = "the compiler can't translate it for macOS yet";
+
+/// What becomes of each call of `runtime`'s `CALLS`. A call is `Absent` only if `std` checks for `ENOSYS`.
 pub fn lookup_syscall(name: &str) -> CallKind {
     match name {
         "read" => CallKind::Direct(IMP_READ),
@@ -234,10 +243,10 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         "chmod" => CallKind::Direct(IMP_CHMOD),
         "fchmod" => CallKind::Direct(IMP_FCHMOD),
         "fchmodat" => CallKind::Dirfd(IMP_FCHMODAT),
+        "readlink" => CallKind::Direct(IMP_READLINK),
         "readlinkat" => CallKind::Dirfd(IMP_READLINKAT),
         "symlinkat" => CallKind::Symlinkat,
         "linkat" => CallKind::Dirfd2(IMP_LINKAT),
-        "kill" => CallKind::Direct(IMP_KILL),
         "socket" => CallKind::Socket,
         "bind" => CallKind::SockaddrCall(IMP_BIND, 1, 2),
         "listen" => CallKind::Direct(IMP_LISTEN),
@@ -246,7 +255,6 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         "shutdown" => CallKind::Direct(IMP_SHUTDOWN),
         "sendto" => CallKind::SockaddrCall(IMP_SENDTO, 4, 5),
         "recvfrom" => CallKind::SockaddrResult(IMP_RECVFROM, 4, 5),
-        "setsockopt" => CallKind::Direct(IMP_SETSOCKOPT),
         "setsockopt_reuseaddr" => CallKind::Setsockopt(0xffff, 0x0004),
         "setsockopt_reuseport" => CallKind::Setsockopt(0xffff, 0x0200),
         "setsockopt_keepalive" => CallKind::Setsockopt(0xffff, 0x0008),
@@ -255,13 +263,10 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         "setsockopt_rcvbuf" => CallKind::Setsockopt(0xffff, 0x1002),
         "setsockopt_nodelay" => CallKind::Setsockopt(6, 1),
         "setsockopt_ipv6_v6only" => CallKind::Setsockopt(41, 27),
-        "getsockopt" => CallKind::Direct(IMP_GETSOCKOPT),
         "getsockname" => CallKind::SockaddrResult(IMP_GETSOCKNAME, 1, 2),
         "getpeername" => CallKind::SockaddrResult(IMP_GETPEERNAME, 1, 2),
         "poll" => CallKind::Direct(IMP_POLL),
         "nanosleep" => CallKind::Direct(IMP_NANOSLEEP),
-        "fcntl" => CallKind::Direct(IMP_FCNTL),
-        "ioctl" => CallKind::Direct(IMP_IOCTL),
         "exit_group" => CallKind::Exit,
         "open" => CallKind::Open,
         "openat" => CallKind::Openat,
@@ -271,6 +276,67 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         "getcwd" => CallKind::Getcwd,
         "sched_getaffinity" => CallKind::SchedAffinity,
         "report" => CallKind::Report,
-        _ => CallKind::Enosys,
+        // `fs::copy` then copies through a buffer, and `fs::metadata` uses `stat`.
+        "copy_file_range" | "statx" => CallKind::Absent,
+        "openat2" | "splice" | "tee" | "close_range_cloexec" | "cachestat" | "name_to_handle_at"
+            | "file_getattr" | "listxattrat" | "fallocate" | "removexattrat" | "futimesat"
+            | "file_setattr" | "syncfs" | "sync_file_range" | "fadvise64" | "readahead" | "eventfd"
+            | "eventfd2" | "landlock_create_ruleset" | "memfd_create" | "pidfd_open"
+            | "epoll_create" | "epoll_create1" | "inotify_init" | "inotify_init1"
+            | "inotify_add_watch" | "inotify_rm_watch" | "timerfd_create" | "timerfd_gettime"
+            | "epoll_wait" | "timerfd_settime" | "epoll_ctl_add" | "epoll_ctl_del" | "epoll_ctl_mod"
+            | "signalfd4" | "getcpu" | "getresuid" | "getresgid" | "capget" | "lsm_list_modules"
+            | "lsm_get_self_attr" | "statmount" | "listmount" | "ioprio_get" | "sched_getparam"
+            | "sched_getscheduler" | "sched_getattr" | "sched_rr_get_interval" | "kcmp_file"
+            | "syslog_read_all" | "syslog_size_buffer" | "quotactl_fd_get_user"
+            | "landlock_restrict_self" | "capset" | "landlock_add_rule_path_beneath"
+            | "landlock_add_rule_net_port" | "adjtimex" | "clock_adjtime" | "semtimedop"
+            | "mq_unlink" | "mq_timedsend" | "mq_timedreceive" | "mq_getsetattr" | "mq_open"
+            | "keyctl_get_keyring_id" | "keyctl_read" | "fcntl_setpipe_sz" | "fcntl_getpipe_sz"
+            | "fcntl_add_seals" | "fcntl_get_seals" | "ioctl_ficlone" | "setsockopt_quickack"
+            | "setsockopt_user_timeout" | "setsockopt_rto_max_ms" | "setsockopt_rto_min_us"
+            | "getsockopt_tcp_info" | "getsockopt_quickack" | "getsockopt_user_timeout"
+            | "getsockopt_rto_max_ms" | "getsockopt_rto_min_us" | "epoll_pwait" | "epoll_pwait2"
+            | "prctl_get_dumpable" | "prctl_set_dumpable" | "prctl_get_name" | "prctl_set_name"
+            | "prctl_set_no_new_privs" | "prctl_get_no_new_privs" | "getxattrat" | "setxattrat"
+            | "io_uring_setup" | "io_uring_enter" | "io_uring_register" => {
+            CallKind::Refused(NO_COUNTERPART)
+        }
+        "sendfile" | "dup3" | "statfs" | "fstatfs" | "faccessat2" | "getxattr"
+            | "lgetxattr" | "fgetxattr" | "listxattr" | "llistxattr" | "flistxattr" | "getdents"
+            | "link" | "symlink" | "mknod" | "mknodat" | "truncate" | "fchmodat2" | "chown"
+            | "fchown" | "lchown" | "fchownat" | "removexattr" | "lremovexattr" | "fremovexattr"
+            | "utime" | "utimes" | "setxattr" | "lsetxattr" | "fsetxattr" | "utimensat" | "sync"
+            | "chroot" | "umask" | "pipe" | "rt_sigprocmask_block" | "socketpair"
+            | "accept4_no_address" | "accept4" | "recvfrom_no_address" | "time" | "uname"
+            | "clock_getres" | "gettimeofday" | "getrusage" | "times" | "getgroups" | "gettid"
+            | "getppid" | "getpgrp" | "getpgid" | "getsid" | "getpriority"
+            | "sched_get_priority_max" | "sched_get_priority_min" | "quotactl_get_user" | "setsid"
+            | "setpriority" | "clock_settime" | "settimeofday" | "sethostname" | "setdomainname"
+            | "semop" | "msgget" | "msgsnd" | "msgrcv" | "semctl_rmid" | "semctl_stat"
+            | "semctl_getval" | "semctl_setval" | "msgctl_rmid" | "msgctl_stat" | "fcntl_dupfd"
+            | "fcntl_getfd" | "fcntl_setfd" | "fcntl_getfl" | "fcntl_getlk" | "fcntl_setlk"
+            | "fcntl_setlkw" | "fcntl_ofd_getlk" | "fcntl_ofd_setlk" | "fcntl_ofd_setlkw"
+            | "fcntl_dupfd_cloexec" | "ioctl_tcgets" | "ioctl_tiocgwinsz" | "ioctl_fionread"
+            | "ioctl_tiocoutq" | "ioctl_fionbio" | "setsockopt_rcvtimeo" | "setsockopt_sndtimeo"
+            | "setsockopt_keepidle" | "setsockopt_keepintvl" | "setsockopt_keepcnt"
+            | "setsockopt_ip_ttl" | "setsockopt_ip_multicast_ttl" | "setsockopt_ip_multicast_loop"
+            | "setsockopt_ip_add_membership" | "setsockopt_ip_drop_membership"
+            | "setsockopt_ipv6_unicast_hops" | "setsockopt_ipv6_multicast_hops"
+            | "setsockopt_ipv6_multicast_loop" | "setsockopt_ipv6_add_membership"
+            | "setsockopt_ipv6_drop_membership" | "setsockopt_linger" | "getsockopt_reuseaddr"
+            | "getsockopt_type" | "getsockopt_error" | "getsockopt_broadcast"
+            | "getsockopt_keepalive" | "getsockopt_peercred" | "getsockopt_rcvtimeo"
+            | "getsockopt_sndtimeo" | "getsockopt_nodelay" | "getsockopt_sndbuf"
+            | "getsockopt_rcvbuf" | "getsockopt_linger" | "getsockopt_reuseport"
+            | "getsockopt_keepidle" | "getsockopt_keepintvl" | "getsockopt_keepcnt"
+            | "getsockopt_ip_ttl" | "getsockopt_ip_multicast_ttl" | "getsockopt_ip_multicast_loop"
+            | "getsockopt_ipv6_unicast_hops" | "getsockopt_ipv6_multicast_hops"
+            | "getsockopt_ipv6_multicast_loop" | "getsockopt_ipv6_v6only" | "clock_nanosleep"
+            | "ppoll" | "select" | "pselect6" | "prlimit64" | "preadv2" | "pwritev2" | "recvmsg"
+            | "sendmsg" | "fork" | "execve" | "wait4" | "mmap_fd" | "munmap_raw" => {
+            CallKind::Refused(NOT_YET)
+        }
+        _ => CallKind::Refused("the compiler doesn't know it"),
     }
 }
