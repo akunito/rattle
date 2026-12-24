@@ -19,7 +19,9 @@ are built once, and each control takes them from there (test.sh explains how).
 STACK_COMPILER is the compiler: "rustc" (as when it is not set), which test.sh
 runs, or the folder of a package of the Rattle compiler, which rattle.sh runs.
 rattle.sh has no clean build to start from yet, so it builds every crate again
-for each control.
+for each control. A control whose test does not pass with Rattle even without
+the bug (rattle.sh lists those tests, each with its reason) cannot be judged
+there: it is reported as "skip" and counted apart, and it fails nothing.
 
 The controls of a crate are in a file of its own, stack/CRATE/controls.py, and
 this file only runs them.
@@ -30,6 +32,7 @@ order of the list.
 """
 import ast
 import concurrent.futures
+import glob
 import os
 import posixpath
 import queue
@@ -147,11 +150,17 @@ def without_live(control):
     return control[:4] + (tuple(name for name in names if name.removeprefix("?") not in LIVE_CLIENT + LIVE_SERVER),)
 
 
+# How a test is named in its crate: (its module, where each module has its own tests; the name that a control gives it).
+TEST = r"(\w+::)?(?:\w+_)?tests::(\w+(?:::\w+)*)"
+# The same for a live OpenSSL test, which is in a module of its own.
+LIVE = r"(\w+_openssl::)(\w+)"
+
+
 def failures(log, tests):
     """The (module, test) pairs that LOG reports as failed. The live OpenSSL tests are in modules of their own
     and count only where TESTS names them."""
-    failed = re.findall(r"^(\w+::)?(?:\w+_)?tests::(\w+(?:::\w+)*) --- FAILED$", log, re.M)
-    live = re.findall(r"^(\w+_openssl::)(\w+) --- FAILED$", log, re.M)
+    failed = re.findall(r"^%s --- FAILED$" % TEST, log, re.M)
+    live = re.findall(r"^%s --- FAILED$" % LIVE, log, re.M)
     if any(name in tests for name in LIVE_CLIENT + LIVE_SERVER):
         return failed + [(module, name) for module, name in live if name in LIVE_CLIENT + LIVE_SERVER]
     return failed + [(module, name) for module, name in live if name in tests]
@@ -220,6 +229,11 @@ class Rustc:
         """What the script said, in the words of test.sh."""
         return said
 
+    def left_out(self, out, names):
+        """Those of the tests NAMES that do not pass with this compiler without a bug either: none, since
+        test.sh fails for every test that does not pass."""
+        return []
+
 
 class Rattle:
     """Builds and tests with the Rattle compiler of a package, by rattle.sh."""
@@ -242,6 +256,17 @@ class Rattle:
         said = re.sub(r"^ERROR: \w+::(\S+) fails and is not listed\b.*$", r"\1 --- FAILED", said, flags=re.M)
         return re.sub(r"^rattle\.sh: everything is as listed\b", "test result: ok", said, flags=re.M)
 
+    def left_out(self, out, names):
+        """Those of the tests NAMES that rattle.sh did not write down as passed in its folder OUT: a test that
+        is listed there as failing, one that is not in the build with Rattle, or one of a crate whose tests are
+        listed as not building. rattle.sh fails for every other test that does not pass."""
+        passed = set()
+        for results in glob.glob(os.path.join(out, "log", "*.results")):
+            with open(results, encoding="utf-8") as f:
+                for found in re.findall(r"^ok \w+::(?:%s|%s)$" % (TEST, LIVE), f.read(), re.M):
+                    passed.add(found[1] or found[3])
+        return [name for name in names if name not in passed]
+
 
 def compiler_of(setting):
     """The compiler that STACK_COMPILER names, or None when it is neither rustc nor a package."""
@@ -251,6 +276,10 @@ def compiler_of(setting):
     if os.access(os.path.join(package, "rattle"), os.X_OK) and os.path.isfile(os.path.join(package, "std", "std.rti")):
         return Rattle(package)
     return None
+
+
+class NotJudged(str):
+    """Why a control could not be judged with this compiler. It is neither caught nor a failure."""
 
 
 def run(control, work, clean, compiler=Rustc()):
@@ -281,15 +310,21 @@ def run(control, work, clean, compiler=Rustc()):
     finally:
         with open(source, "w") as f:
             f.write(text)
-    failed = failures(log, tests)
-    if not failed:
-        built = "test result:" in log
-        return "undetected: every test passed" if built else "errored: did not build\n" + log[-2000:]
+    reported = failures(log, tests)
+    if not reported and "test result:" not in log:
+        return "errored: did not build\n" + log[-2000:]
     # Where each module has its own tests, those of the changed module count:
     # what is built on it may fail too. A named test counts wherever it
     # lives (a change in lib.rs can be caught by a module's tests).
     own = os.path.splitext(os.path.basename(path))[0] + "::"
-    failed = [name for module, name in failed if module in ("", own) or name in tests]
+    failed = [name for module, name in reported if module in ("", own) or name in tests]
+    if set(failed) <= set(tests):
+        # A test that fails with this compiler whatever the code is cannot show the bug.
+        left = compiler.left_out(out, [name for name in must_fail(control) if name not in failed])
+        if left:
+            return NotJudged("not judged: %s does not pass with this compiler without the bug either" % ", ".join(left))
+    if not reported:
+        return "undetected: every test passed"
     if not as_named(control, failed):
         return "errored: wanted only %s to fail, got %s%s" % (", ".join(tests), failed, why(log, set(failed) - set(tests)))
     return None
@@ -312,6 +347,24 @@ IGNORED = {
               "webview::a_window_has_a_finite_size_and_place",
               "platform::without_a_reason_in_info_plist_nothing_is_asked", "zsh_is_asked_for_the_right_words"},
 }
+
+
+def report(verdicts, part=1, parts=1):
+    """Prints each (control, what run() said of it) as it comes, and the sum. How many were not caught: a
+    control that could not be judged is none of them, and is not counted as caught either."""
+    caught = bad = skipped = 0
+    for control, problem in verdicts:
+        mark = "ok  " if problem is None else "skip" if isinstance(problem, NotJudged) else "FAIL"
+        print("%s %s: %s -> %s" % (mark, control[1],
+                                   control[3].strip() or "(deleted)", ", ".join(tests_of(control))), flush=True)
+        caught += mark == "ok  "
+        bad += mark == "FAIL"
+        skipped += mark == "skip"
+        if problem is not None:
+            print("     " + problem)
+    print("controls: %d of %d caught%s%s" % (caught, caught + bad, ", %d not judged" % skipped if skipped else "",
+                                             " (part %d of %d)" % (part, parts) if parts > 1 else ""))
+    return bad
 
 
 def shard(controls, part, parts):
@@ -370,7 +423,6 @@ def main():
         finally:
             copies.put(work)
 
-    bad = 0
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for job in range(jobs):
             work = os.path.join(tmp, str(job), "stack")
@@ -383,14 +435,7 @@ def main():
         if problem is not None:
             print("controls.py: the clean code does not build\n" + problem[-2000:], file=sys.stderr)
             return 1
-        for control, problem in zip(controls, pool.map(in_a_copy, controls)):
-            print("%s %s: %s -> %s" % ("ok  " if problem is None else "FAIL", control[1],
-                                       control[3].strip() or "(deleted)", ", ".join(tests_of(control))), flush=True)
-            if problem:
-                bad += 1
-                print("     " + problem)
-    print("controls: %d of %d caught%s" % (len(controls) - bad, len(controls),
-                                           " (part %d of %d)" % (part, parts) if parts > 1 else ""))
+        bad = report(zip(controls, pool.map(in_a_copy, controls)), part, parts)
     return 1 if bad else 0
 
 

@@ -117,8 +117,27 @@ CONTROLS = [
     # With Rattle a caught bug is read as one that no test saw.
     ("../stack/controls.py", 'r"\\1 --- FAILED"', 'r"\\1 failed"',
      "test_stack_controls", ("test_a_package_builds_the_changed_crate_with_rattle_sh",
-                             "test_with_rattle_a_control_fails_as_it_does_with_rustc")),
+                             "test_with_rattle_a_control_fails_as_it_does_with_rustc",
+                             "test_with_rattle_a_control_is_judged_only_when_each_of_its_tests_can_show_the_bug")),
     # A compiler that is not there is taken for rustc, so a run with Rattle passes without it.
+    # A test that fails with Rattle whatever the code is cannot show a bug: such a control is not judged, and says so.
+    ("../stack/controls.py", "        return [name for name in names if name not in passed]", "        return []",
+     "test_stack_controls", ("test_with_rattle_a_test_that_does_not_pass_without_the_bug_cannot_judge_it",
+                             "test_with_rattle_a_control_is_judged_only_when_each_of_its_tests_can_show_the_bug")),
+    ("../stack/controls.py", "passed.add(found[1] or found[3])", "passed.add(found[1])",
+     "test_stack_controls", "test_with_rattle_a_test_that_does_not_pass_without_the_bug_cannot_judge_it"),
+    ("../stack/controls.py", "    if set(failed) <= set(tests):\n", "    if True:\n",
+     "test_stack_controls", "test_with_rattle_a_control_is_judged_only_when_each_of_its_tests_can_show_the_bug"),
+    ("../stack/controls.py", "[name for name in must_fail(control) if name not in failed])", "[name for name in tests if name not in failed])",
+     "test_stack_controls", "test_with_rattle_a_control_is_judged_only_when_each_of_its_tests_can_show_the_bug"),
+    ("../stack/controls.py", "        return []\n\n\nclass Rattle:", "        return names\n\n\nclass Rattle:",
+     "test_stack_controls", "test_with_rustc_every_control_is_judged"),
+    ("../stack/controls.py", 'caught += mark == "ok  "', 'caught += mark != "FAIL"',
+     "test_stack_controls", "test_a_control_that_is_not_judged_is_named_and_counted_apart_and_fails_nothing"),
+    ("../stack/controls.py", 'bad += mark == "FAIL"', 'bad += mark != "ok  "',
+     "test_stack_controls", "test_a_control_that_is_not_judged_is_named_and_counted_apart_and_fails_nothing"),
+    ("workflows/stack-planted-rattle.yml", "          STACK_COMPILER: ${{ runner.temp }}/rattle/package\n", "",
+     "test_stack_controls", "test_every_night_each_part_is_built_with_the_rattle_compiler"),
     ("../stack/controls.py", "        return Rattle(package)\n    return None", "        return Rattle(package)\n    return Rustc()",
      "test_stack_controls", "test_a_compiler_that_is_not_there_is_an_error_not_a_run_with_rustc"),
     # Code in a crate's file is passed over, so a list that it makes is not the list that runs.
@@ -617,7 +636,7 @@ def run(control):
                         ignore=shutil.ignore_patterns("__pycache__"))  # root_yaml.py reads with its reader
         shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
         (base / "stack").mkdir()
-        for name in ("test.sh", "rattle.sh", "controls.py"):  # stack_scope.py and test_stack_controls.py read them
+        for name in ("test.sh", "rattle.sh", "rattle-compiler.sh", "controls.py"):  # stack_scope.py and test_stack_controls.py read them
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
         for path in (ROOT / "stack").glob("*/controls.py"):  # stack/controls.py gathers them
             (base / "stack" / path.parent.name).mkdir()

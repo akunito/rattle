@@ -1,0 +1,67 @@
+# Every night: the planted bugs of stack/, built with the Rattle compiler.
+# antt.yml builds them with rustc for every pull request. rustc leaves the
+# stack only once the tests catch every bug under Rattle too, and this run
+# says how far that is: a bug whose test does not pass with Rattle yet
+# (stack/rattle.sh lists those tests) is named and counted, and fails nothing.
+# It runs main only, at night, when the machines are free: each control builds
+# every crate again (stack/controls.py), so it costs more than the run with
+# rustc and is not asked of every pull request.
+name: planted stack bugs, built with Rattle
+
+on:
+  schedule:
+    - cron: "43 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stack-planted-rattle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  parts:
+    name: how many parts
+    if: github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      stack_parts: ${{ steps.scope.outputs.stack_parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # One part for every 300 controls, as in antt.yml.
+      - name: One part for every 300 planted bugs (.github/scripts/stack_scope.py)
+        id: scope
+        run: python3 -B .github/scripts/stack_scope.py --all < /dev/null >> "$GITHUB_OUTPUT"
+
+  controls:
+    name: planted bugs, built with Rattle (part ${{ matrix.part }})
+    needs: parts
+    runs-on: ubuntu-latest
+    # Not measured yet: the first nights say what a part takes.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read   # the compiler is an artifact of bootstrap.yml
+    # The one key `part` only makes the jobs, as in antt.yml: which part a
+    # job runs comes from strategy.job-index.
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        part: ${{ fromJSON(needs.parts.outputs.stack_parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The Rattle compiler and its standard library
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: stack/rattle-compiler.sh "$RUNNER_TEMP/rattle"
+      - name: Negative controls, built with Rattle (each planted bug must be caught)
+        env:
+          STACK_COMPILER: ${{ runner.temp }}/rattle/package
+        run: python3 -B stack/controls.py --shard "$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}"

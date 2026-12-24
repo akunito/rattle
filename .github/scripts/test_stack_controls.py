@@ -4,7 +4,9 @@ A control plants one bug, and the test run that must catch it rebuilds only the
 crates the bug can reach. These tests pin that choice down with a stand-in for
 rustc that only writes down what it was asked to build.
 """
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import stat
@@ -212,6 +214,25 @@ class Parts(unittest.TestCase):
         self.assertIn('--shard "$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}"', job)
         self.assertIn("fail-fast: false", job)
 
+    def test_every_night_each_part_is_built_with_the_rattle_compiler(self):
+        workflows = STACK.parent / ".github" / "workflows"
+        nightly = (workflows / "stack-planted-rattle.yml").read_text()
+        self.assertRegex(nightly, r'(?m)^  schedule:\n    - cron: "\d+ \d+ \* \* \*"$')
+        # The parts are those of a whole run of antt.yml, and run in the same way.
+        self.assertIn("run: python3 -B .github/scripts/stack_scope.py --all < /dev/null >> \"$GITHUB_OUTPUT\"", nightly)
+        job = nightly[nightly.index("\n  controls:\n"):]
+        self.assertIn("part: ${{ fromJSON(needs.parts.outputs.stack_parts) }}", job)
+        keys = re.search(r"^      matrix:\n((?:        .*\n)+)", job, re.M).group(1)
+        self.assertEqual(re.findall(r"^        (\w+):", keys, re.M), ["part"], keys)
+        self.assertIn("fail-fast: false", job)
+        shard = '--shard "$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}"'
+        self.assertIn("run: python3 -B stack/controls.py " + shard + "\n", job)
+        self.assertIn(shard, (workflows / "antt.yml").read_text())
+        # The compiler that the step before put there, and no other.
+        self.assertIn('run: stack/rattle-compiler.sh "$RUNNER_TEMP/rattle"\n', job)
+        self.assertIn("          STACK_COMPILER: ${{ runner.temp }}/rattle/package\n", job)
+        self.assertIn('echo "rattle-compiler.sh: now run stack/rattle.sh $folder/package"', (STACK / "rattle-compiler.sh").read_text())
+
     def test_the_matrix_has_a_part_for_every_300_controls(self):
         # 580 controls on one runner ran out of the job's 15 minutes on three PRs
         # (#748). After that PR's rebuild shortcut a part of 300 takes about 3
@@ -266,14 +287,22 @@ class TheCompilerIsOneSetting(unittest.TestCase):
         (self.work / "ws" / "src").mkdir(parents=True)
         (self.work / "ws" / "src" / "a.rs").write_text("let a = 1;")
 
-    def run_with_rattle_sh_saying(self, said):
-        """The verdict on CONTROL where rattle.sh is a stand-in that says SAID and writes down its arguments."""
+    PASSED = "ok ws::tests::a_test\nok ws::tests::b_test\n"
+    AS_LISTED = "rattle.sh: everything is as listed (outputs: x)\n"
+
+    def run_with_rattle_sh_saying(self, said, results=PASSED, control=CONTROL):
+        """The verdict on CONTROL where rattle.sh is a stand-in that says SAID and writes down its arguments and,
+        as the results of the tests of ws, RESULTS (None: the tests of ws did not run)."""
         (self.work / "said").write_text(said)
         script = self.work / "rattle.sh"
-        script.write_text('#!/bin/sh\ncd "$(dirname "$0")"\necho "$@" > asked\ncat ws/src/a.rs > built\ncat said\n')
+        script.write_text('#!/bin/sh\ncd "$(dirname "$0")"\necho "$@" > asked\ncat ws/src/a.rs > built\ncat said\n'
+                          'mkdir -p "$STACK_OUT/log"\n[ ! -f results ] || cp results "$STACK_OUT/log/ws.results"\n')
         script.chmod(0o755)
-        module = load_controls()
-        return module.run(self.CONTROL, str(self.work), "/clean", module.compiler_of(str(self.package)))
+        (self.work / "results").unlink(missing_ok=True)
+        if results is not None:
+            (self.work / "results").write_text(results)
+        self.module = load_controls()  # (each load has classes of its own)
+        return self.module.run(control, str(self.work), "/clean", self.module.compiler_of(str(self.package)))
 
     def test_rustc_is_the_compiler_when_none_is_named(self):
         module = load_controls()
@@ -288,13 +317,63 @@ class TheCompilerIsOneSetting(unittest.TestCase):
         self.assertEqual((self.work / "ws" / "src" / "a.rs").read_text(), "let a = 1;")
 
     def test_with_rattle_a_control_fails_as_it_does_with_rustc(self):
-        for said, wanted in (("rattle.sh: everything is as listed (outputs: x)\n", "undetected"),
+        for said, wanted in ((self.AS_LISTED, "undetected"),
                              ("ERROR: ws: the library does not build and is not listed: x\n", "errored: did not build"),
                              ("ERROR: ws::tests::b_test fails and is not listed (see x)\n", "errored: wanted only a_test")):
             self.assertTrue((self.run_with_rattle_sh_saying(said) or "caught").startswith(wanted), said)
 
+    def test_with_rattle_a_test_that_does_not_pass_without_the_bug_cannot_judge_it(self):
+        for results in ("FAILED ws::tests::a_test: panicked\nok ws::tests::b_test\n",  # listed as failing
+                        "ignored ws::tests::a_test\nok ws::tests::b_test\n",
+                        "ok ws::tests::b_test\nok ws::tests::not_a_test\n",  # not in the build with Rattle
+                        None):  # the tests of the crate are listed as not building
+            verdict = self.run_with_rattle_sh_saying(self.AS_LISTED, results)
+            self.assertIsInstance(verdict, self.module.NotJudged, results)
+            self.assertIn("a_test", verdict)
+        # A test in a module of its own, and a live one, are found by the name that a control gives them.
+        for line in ("ok ws::a::tests::a_test\n", "ok ws::a_tests::a_test\n", "ok ws::client_openssl::a_test\n"):
+            self.assertEqual(self.run_with_rattle_sh_saying(self.AS_LISTED, line), "undetected: every test passed", line)
+
+    def test_with_rattle_a_control_is_judged_only_when_each_of_its_tests_can_show_the_bug(self):
+        both = self.CONTROL[:4] + (("a_test", "b_test"),)
+        a_fails = "ERROR: ws::tests::a_test fails and is not listed (see x)\n"
+        listed = "FAILED ws::tests::a_test: panicked\nFAILED ws::tests::b_test: panicked\n"
+        self.assertIsInstance(self.run_with_rattle_sh_saying(a_fails, listed, both), self.module.NotJudged)
+        # ... and a test that passes with the bug in is no less undetected for it
+        self.assertTrue(self.run_with_rattle_sh_saying(a_fails, self.PASSED, both).startswith("errored: wanted only"))
+        # A test that is not named and fails is news whatever the named ones do.
+        other = "ERROR: ws::tests::c_test fails and is not listed (see x)\n"
+        self.assertNotIsInstance(self.run_with_rattle_sh_saying(other, listed), self.module.NotJudged)
+        # One that may pass now and then need not be among those that ran.
+        racing = self.CONTROL[:4] + (("a_test", "?b_test"),)
+        self.assertIsNone(self.run_with_rattle_sh_saying(a_fails, "ok ws::tests::c_test\n", racing))
+
+    def test_with_rustc_every_control_is_judged(self):
+        module = load_controls()
+        module.output_of = lambda command, env: "test result: ok. 3 passed\n"
+        verdict = module.run(self.CONTROL, str(self.work), "/clean")
+        self.assertEqual(verdict, "undetected: every test passed")
+        self.assertNotIsInstance(verdict, module.NotJudged)
+
+    def test_a_control_that_is_not_judged_is_named_and_counted_apart_and_fails_nothing(self):
+        module = load_controls()
+        other = ("ws", "ws/src/b.rs", "b = 1", "b = 2", "b_test")
+        verdicts = [(self.CONTROL, None), (other, module.NotJudged("not judged: b_test does not pass"))]
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.assertEqual(module.report(verdicts), 0)
+        self.assertIn("skip ws/src/b.rs: b = 2 -> b_test\n     not judged: b_test does not pass\n", said.getvalue())
+        self.assertTrue(said.getvalue().endswith("controls: 1 of 1 caught, 1 not judged\n"), said.getvalue())
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.assertEqual(module.report([(self.CONTROL, None), (other, "undetected: every test passed")], 2, 3), 1)
+        self.assertIn("FAIL ws/src/b.rs", said.getvalue())
+        self.assertTrue(said.getvalue().endswith("controls: 1 of 2 caught (part 2 of 3)\n"), said.getvalue())
+
     def test_the_runner_reads_the_words_that_rattle_sh_says(self):
         script = (STACK / "rattle.sh").read_text()
+        self.assertIn('echo "ok $test" >> "$log.results"', script)
+        self.assertIn('local log=$out/log/$name', script)
         self.assertIn('problem "$test fails and is not listed (see', script)
         self.assertIn('problem() { echo "ERROR: $*"', script)
         self.assertIn('echo "rattle.sh: everything is as listed (', script)

@@ -102,5 +102,6 @@ workflows:
   plan-drift.yml: no-pr
   prove-crates.yml: no-pr
   release-stale-claims.yml: no-pr
+  stack-planted-rattle.yml: no-pr
   upstream-sync.yml: no-pr
   welcome.yml: no-pr
