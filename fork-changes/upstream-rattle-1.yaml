@@ -15,3 +15,4 @@ files:
   - {"path": "rattle/compiler/syntax/specs/Grammar/Words.antt", "change": "edited", "why": "test(syntax): a rule that takes a fragment skips a `<=` or a `<<=` (anthropics/rattle#1667)"}
   - {"path": "rattle/compiler/syntax/specs/Internal/Tests.antt", "change": "edited", "why": "test(syntax): a rule that takes a fragment skips a `<=` or a `<<=` (anthropics/rattle#1667)"}
   - {"path": "rattle/compiler/syntax/src/parser/types.rt", "change": "edited", "why": "test(syntax): a rule that takes a fragment skips a `<=` or a `<<=` (anthropics/rattle#1667)"}
+  - {"path": "rattle/compiler/backend/refinement/model/source/model.lock", "change": "edited", "why": "x86-user: the sums of the model files that changed (anthropics/rattle#346)"}
