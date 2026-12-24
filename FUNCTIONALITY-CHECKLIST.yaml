@@ -1362,7 +1362,7 @@ rows:
     rust: "Rust UI libraries: app bundlers"
     openrattle: "No"
     issue: 355
-    reason: "app package makes a signed macOS .app and a .dmg from a built program (stack/app/src/package.rs, stack/app/package.py), and an unsigned .deb and .rpm (stack/app/src/deb.rs, stack/app/src/rpm.rs, stack/app/deb.py, stack/app/rpm.py); .msi, .apk, .ipa and notarising are missing."
+    reason: "app package makes a signed macOS .app and a .dmg from a built program (stack/app/src/package.rs, stack/app/package.py), and an unsigned .deb, .rpm and .msi (stack/app/src/deb.rs, stack/app/src/rpm.rs, stack/app/src/msi.rs, stack/app/deb.py, stack/app/rpm.py, stack/app/msi.py); .apk, .ipa, a signature in the .msi and notarising are missing."
   - id: ui-formatter
     area: frontend
     feature: "Formatter for markup inside the macro"
@@ -1823,9 +1823,9 @@ rows:
     rust: "aws-sdk-rust"
     openrattle: "No"
     issue: 1416
-    reason: "stack/object-store signs requests and reads and writes objects, tested against a fake server; it speaks plain http only and has never run against AWS."
-    done_steps: [signed requests, read and write and delete an object against a test server]
-    open_steps: [https, a run against AWS]
+    reason: "stack/object-store signs requests and reads and writes objects over https, tested against a test server; it has never run against AWS with an account."
+    done_steps: [signed requests, read and write and delete an object against a test server, https]
+    open_steps: [a run against AWS]
   - id: infra-azure
     area: cloud
     feature: "Azure: a deploy file for Container Apps"
@@ -1839,18 +1839,18 @@ rows:
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 1416
-    reason: "The S3 client (stack/object-store) speaks plain http only and has never run against Oracle Cloud, which offers the same API."
-    done_steps: [the S3 client]
-    open_steps: [https, a run against Oracle Cloud]
+    reason: "The S3 client (stack/object-store) speaks https, but has never run against Oracle Cloud, which offers the same API, with an account."
+    done_steps: [the S3 client, https]
+    open_steps: [a run against Oracle Cloud]
   - id: infra-backblaze
     area: cloud
     feature: "Backblaze: read and write B2 storage"
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 1416
-    reason: "The S3 client (stack/object-store) speaks plain http only and has never run against B2, which offers the same API."
-    done_steps: [the S3 client]
-    open_steps: [https, a run against Backblaze]
+    reason: "The S3 client (stack/object-store) speaks https, but has never run against B2, which offers the same API, with an account."
+    done_steps: [the S3 client, https]
+    open_steps: [a run against Backblaze]
 
   # ------------------------------------------------------------------
   # platform: where the tools run and what programs target
@@ -2087,11 +2087,11 @@ rows:
     feature: "Editions 2015, 2018 and 2021 for .rs files"
     rust: "edition in Cargo.toml, rustc --edition"
     openrattle: "No"
-    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel]
+    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel, rattle/tests/dialect/edition_2018/BUILD.bazel, rattle/tests/dialect/edition_2021/BUILD.bazel, rattle/tests/dialect/expr_2021/BUILD.bazel]
     issue: 1500
-    reason: "An older edition changes only when temporaries are dropped (rattle/tests/dialect/README.md, Older editions); its paths, preludes and closures follow 2024."
-    done_steps: [the drop order of temporaries with a test program that CI runs]
-    open_steps: [the other differences between editions]
+    reason: "The paths of 2015, panic! with a message that is no format string, and c\"a\" as two tokens follow 2024 (rattle/tests/dialect/README.md, Older editions)."
+    done_steps: [the drop order of temporaries, what a closure captures, into_iter on arrays and boxed slices, the traits of the prelude and the type after a panic, each with a test program]
+    open_steps: [the paths of 2015, panic! before 2021, c-string tokens before 2021]
   - id: lang-type-aliases
     area: language
     feature: "Type aliases"
@@ -2671,9 +2671,9 @@ rows:
     rust: "-C instrument-coverage, cargo llvm-cov"
     openrattle: "No"
     issue: 880
-    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. It stays No: it covers no tests, it does not count how often a line ran, and CI does not run a marked program from the real compiler."
-    done_steps: [a report of the lines that a program ran, an lcov file, match arms and closures without braces]
-    open_steps: [coverage of tests, how often a line ran, a CI test with the real compiler]
+    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran, also as lcov. With --test it runs the package's #[test] functions instead. It stays No: it does not count how often a line ran, and CI does not run a marked program from the real compiler."
+    done_steps: [a report of the lines that a program ran, an lcov file, match arms and closures without braces, coverage of tests]
+    open_steps: [how often a line ran, a CI test with the real compiler]
   - id: tool-fuzzing
     area: tooling
     feature: "Fuzz testing of a user's crate"
@@ -2825,7 +2825,7 @@ rows:
     openrattle: "No"
     evidence: [rattle/library/std/src/backtrace.rt]
     issue: 1494
-    reason: "Only the types exist, so that an error that carries one compiles. A backtrace has no frames, since nothing can walk the stack."
+    reason: "Only the types exist, so that an error that carries one compiles. `Backtrace::capture` follows `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE`, but a backtrace has no frames, since nothing can walk the stack."
   - id: lib-alloc-layout
     area: library
     feature: "Layouts and raw allocation"
@@ -3034,18 +3034,25 @@ rows:
     area: frontend
     feature: "Async closures as event handlers"
     rust: "Rust UI libraries: async event handlers"
-    openrattle: "No"
-    issue: 887
-    reason: "The async App/Runtime API is partial: no renderer polls Runtime::event_at_async; ui-web and ui-live still call event_at, and there is no end-to-end async renderer test."
-    done_steps: [async handlers in the shared code]
-    open_steps: [Web - the page waits for them, macOS - the window waits for them, a test of one in a renderer]
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/runtime.rs, stack/ui-web/src/js.rs, stack/ui-web/examples/later.rs, stack/ui-desktop/examples/check.rs]
+    test_file: stack/ui-state/src/tests/events.rs
+    test_name: a_spawned_future_leaves_the_app_live_and_ends_in_a_message
+    achieved_at: 2026-12-23
+    web_test: stack/ui-web/tests.js::a_waiting_handler_leaves_the_page_live
+    macos_test: stack/ui-desktop/test.py::main
   - id: ui-server-only-code
     area: frontend
     feature: "Code marked to run only on the server"
     rust: "Rust UI libraries: server-only blocks"
-    openrattle: "No"
-    issue: 887
-    reason: "Nothing in stack/ui-server strips server code from the client build."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui/src/server_only.rs, stack/ui-web/examples/server_only.rs, stack/ui-web/test.py]
+    test_file: stack/ui/src/tests/server_only.rs
+    test_name: a_client_build_holds_no_marked_code
+    achieved_at: 2026-12-23
+    web_test: stack/ui-web/test.py::server_only
   - id: ui-component-registry
     area: frontend
     feature: "Fetch ready-made components into a project from the CLI"
@@ -3934,7 +3941,9 @@ rows:
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1425
-    reason: "Configuration comes from the environment only (backend-config-env)."
+    reason: "stack/secret-store reads the stores of AWS, Google Cloud, Azure and Oracle Cloud, tested against the documented answers on one machine. It has never read a real secret with an account."
+    done_steps: [one call by name and version for AWS and Google Cloud and Azure and Oracle Cloud, a secret that is never printed]
+    open_steps: [a run that reads a real secret in each cloud, keys and tokens from the metadata service]
   - id: infra-queues
     area: cloud
     feature: "Message queues: send and receive jobs"
@@ -3978,7 +3987,9 @@ rows:
     rust: "Terraform, Pulumi"
     openrattle: "No"
     issue: 1423
-    reason: "No templates yet."
+    reason: "stack/deploy writes a setup for Google Cloud with the app and a database and a bucket. OpenTofu checks it in CI, but it has never made a real setup."
+    done_steps: [the file for Google Cloud with no secret in it, a check of every resource and argument by OpenTofu]
+    open_steps: [a run that makes the setup in a real project, a setup for the other clouds]
   - id: compute-launch-nvidia
     area: compute
     feature: "NVIDIA: load a kernel, copy memory and launch it"
@@ -4227,14 +4238,16 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 70
-    reason: "The Lambda runtime works (cloud-serverless); nothing handles its CDN events yet."
+    reason: "stack/serverless handles the four CDN events behind a small Node.js function, tested with events of the documented form. It has not run on the real service."
+    done_steps: [the four events with what each may change, the Node.js function that starts the program, an answer by the app's own router]
+    open_steps: [a run on the real service, another bucket as the origin, the deploy file]
   - id: infra-entra-sign-in
     area: cloud
     feature: "Azure: sign in with Entra ID"
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1409
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: infra-oracle-autonomous
     area: cloud
     feature: "Oracle Cloud: Autonomous Database"
@@ -4255,16 +4268,18 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 1411
-    reason: "No client yet."
+    reason: "stack/openid does it against a test provider; nobody has signed in with a real account yet."
   - id: infra-github-releases
     area: cloud
     feature: "GitHub: publish built programs as a release"
     rust: "community crates"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1433
-    reason: "stack/app/release.yml publishes built files and their SHA-256 sums as a release and stops when a file or a sum is missing; stack/app/release_test.py runs it with a stand-in for gh. It stays No until a run in a test repository is linked."
-    done_steps: [an example workflow that writes and checks the sums, a test of its steps with a stand-in for gh]
-    open_steps: [a run in a test repository]
+    origin: fork
+    evidence: [stack/app/release.yml, stack/app/README.md]
+    test_file: stack/app/release_test.py
+    test_name: test_every_built_file_is_published_with_its_sum
+    achieved_at: 2026-12-23
   - id: compute-launch-intel
     area: compute
     feature: "Intel: load a kernel, copy memory and launch it"
@@ -4495,14 +4510,14 @@ rows:
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1409
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: signin-apple
     area: cloud
     feature: "Sign in with Apple on a website"
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1410
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: signin-facebook
     area: cloud
     feature: "Sign in with Facebook"
@@ -4530,7 +4545,7 @@ rows:
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1411
-    reason: "No client yet."
+    reason: "stack/openid does it against a test provider; nobody has signed in with a real account yet."
   - id: signin-linkedin
     area: cloud
     feature: "Sign in with LinkedIn"
@@ -4544,7 +4559,7 @@ rows:
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1409
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: signin-steam
     area: cloud
     feature: "Sign in with Steam: website, session tickets, player name"
@@ -4667,9 +4682,13 @@ rows:
     area: cloud
     feature: "Cloud save on your own server"
     rust: "community crates"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cloud-save/src/lib.rs, stack/cloud-save/src/folder.rs, stack/cloud-save/src/routes.rs, stack/cloud-save/src/remote.rs, stack/cloud-save/README.md]
+    test_file: stack/cloud-save/src/tests.rs
+    test_name: two_devices_in_conflict_over_the_network
     issue: 1434
-    reason: "No client yet."
+    achieved_at: 2026-12-23
   - id: games-google
     area: cloud
     feature: "Scores and achievements: Google Play Games"
@@ -4714,9 +4733,9 @@ rows:
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 1416
-    reason: "The S3 client (stack/object-store) has no TLS yet, and R2 is reached over https only."
-    done_steps: [the S3 client]
-    open_steps: [https, a run against Cloudflare]
+    reason: "The S3 client (stack/object-store) speaks https, but has never run against R2, which offers the same API, with an account."
+    done_steps: [the S3 client, https]
+    open_steps: [a run against Cloudflare]
   - id: infra-cloudflare-containers
     area: cloud
     feature: "Cloudflare: a deploy file for Containers"

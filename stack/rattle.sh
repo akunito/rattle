@@ -34,6 +34,8 @@ cd "$(dirname "$0")"
 #       tests::markup::a_misspelled_name_is_a_compile_error_at_the_markup,
 #       tests::props::a_missing_required_prop_is_a_compile_error_and_a_missing_optional_one_is_not
 #       (they run rustc with std::process::Command, which Rattle's std does not have)
+#   server: tests::h2::a_connection_that_waits_for_window_holds_no_more_for_what_the_client_goes_on_to_send
+#       (its counting allocator needs std::alloc::GlobalAlloc, which Rattle's std does not have)
 #   ui-state: tests::mapped, the whole module
 #       (its signals have the type `Mapped<User, str>`, and Rattle refuses `str` as a type argument there)
 #   bindgen: tests::a_program_calls_c_through_the_written_module (runs rustc)
@@ -87,13 +89,17 @@ KNOWN_TEST_FAILS=(
   "app::tests::a_packaged_app_has_the_program_its_icon_and_its_files|it starts a process, which Rattle's std does not do yet"
   "app::tests::bash_completes_commands_options_folders_and_shells|it starts a process, which Rattle's std does not do yet"
   "app::tests::deb::dpkg_reads_the_package_and_its_program_runs|it starts a process, which Rattle's std does not do yet"
+  "app::tests::rpm::rpm_reads_the_package|it starts a process, which Rattle's std does not do yet"
+  "docs::tests::a_search_finds_names_the_best_match_first|it starts a process, which Rattle's std does not do yet"
   "bindgen::tests::the_c_compiler_agrees_with_every_layout_and_constant|it starts a process, which Rattle's std does not do yet"
   "bindgen::tests::an_array_without_a_length_has_its_place_and_its_element_checked|it starts a process, which Rattle's std does not do yet"
   "bindgen::tests::a_header_of_includes_alone_asks_for_the_files_that_declare|it starts a process, which Rattle's std does not do yet"
   "jobs::durable_tests::a_queue_left_by_a_dead_process_can_be_opened|it starts a process, which Rattle's std does not do yet"
+  "jobs::durable_tests::a_refused_queue_keeps_no_lock_while_children_start|it starts a process, which Rattle's std does not do yet"
   "server::tests::asynch::switched_connections_have_their_own_limit_and_do_not_count_in_the_connection_limit|it starts a process, which Rattle's std does not do yet"
   "server::tests::asynch::a_stop_ends_every_waiting_connection_whatever_their_number|it starts a process, which Rattle's std does not do yet"
   "server::tests::asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads|it starts a process, which Rattle's std does not do yet"
+  "serverless::tests::edge::the_node_function_starts_the_program_and_never_lets_a_failed_event_go_on|it starts a process, which Rattle's std does not do yet"
   "ui_state::tests::selector::selecting_among_ten_thousand_rows_rerenders_only_the_two_that_change|a component that two functions render has two ids under Rattle, one for each (#1165)"
 )
 # ---------------------------------------------------------------------------------------------------------

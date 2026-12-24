@@ -35,6 +35,13 @@ SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 
 CONTROLS = [
+    # A changed row counts as an added one, so a landing keeps the old and the new text of it.
+    ("scripts/keep_both.py", "if sides[BASE] is None or sides[BASE]:", "if sides[BASE] is None:",
+     "test_keep_both", ("test_an_edit_of_the_same_row_is_left_as_a_conflict", "test_one_edit_among_additions_leaves_all_of_it",
+                        "test_a_merge_with_a_changed_row_stays_stopped")),
+    # A row that a stacked branch and main both bring stays twice.
+    ("scripts/keep_both.py", "[line for line in theirs if line not in ours]", "[line for line in theirs]",
+     "test_keep_both", "test_a_row_both_sides_added_stays_once"),
     # A control whose bug fills the memory took the CI machine with it, and its log (HTTP/3, 23 Dec 2026).
     ("../stack/controls.py", "int(rss) * 1024 for", "int(rss) for",
      "test_stack_controls", "test_a_program_that_fills_the_memory_is_stopped"),
@@ -55,8 +62,12 @@ CONTROLS = [
     ("scripts/rattle_refs.py", 'if end not in (".rt", ".antt") or', 'if end not in (".rt",) or',
      "test_rattle_refs", ("test_compiler_a_lemma_module_in_neither_folder", "test_logic_a_module_whose_file_is_gone")),
     # A listener with a name that is dropped lines later goes unseen, as it did in four tests of stack/.
-    ("scripts/free_ports.py", "in sorted(numbers.union(dropped_later(text))):", "in sorted(numbers):",
+    ("scripts/free_ports.py", "in sorted(numbers.union(dropped_later(text), pair_dropped(text))):",
+     "in sorted(numbers.union(pair_dropped(text))):",
      "test_free_ports", ("test_bind_then_drop_on_later_lines_is_refused", "test_a_block_whose_value_is_the_port_is_refused")),
+    # So does one that a helper made, as in two tests of stack/.
+    ("scripts/free_ports.py", "dropped_later(text), pair_dropped(text))", "dropped_later(text))",
+     "test_free_ports", "test_a_listener_from_a_helper_that_is_dropped_is_refused"),
     # A bound kept in a variable goes unseen.
     ("scripts/flaky_tests.py", "if not elapsed and not re.search(", "if not elapsed or not re.search(",
      "test_flaky_tests", "test_a_tight_elapsed_bound_is_refused"),

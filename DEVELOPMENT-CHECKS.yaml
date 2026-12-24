@@ -25,6 +25,7 @@ scripts:
   free_ports.py: Refuses a test port taken from a dropped listener.
   functionality_checklist.py: Keeps FUNCTIONALITY-CHECKLIST.yaml honest.
   indexnow.py: Tells search engines which site pages changed.
+  keep_both.py: Lets a landing keep both of two rows added at the same place of a list; a changed row waits for a person.
   md_links.py: Fails a link, in a Markdown file or a root YAML document, to a repo file or heading that is not there.
   mistakes.py: Fails a MISTAKES.yaml lesson whose guard does not exist.
   model_declaration.py: Fails an AI disclosure that does not name the harness and the exact model.

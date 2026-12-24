@@ -11,8 +11,8 @@
 # the lists in rattle.sh. GitHub keeps the artifact for 90 days, so that has to happen at least that often.
 set -euo pipefail
 
-commit=8fba565b781e22343c6e7e8ee3c958bb9a93586b
-sha256=b8baff6a909a7cafc213367542aedb7a58bd1a350fc4a60daefb6c0d527beef5   # of the artifact's zip, as the upload step printed it
+commit=a43b4aa87c1c0a1c4d4ce4b2f973978d974b2659
+sha256=8054d3fa7b6b53818d659822abb32757b4ab36165e30b418e3785d059fa0b1ee   # of the artifact's zip, as the upload step printed it
 
 if [ $# -ne 1 ] || [ -e "$1" ]; then echo "usage: rattle-compiler.sh FOLDER   (a new one)" >&2; exit 2; fi
 repo=openrattleorg/rattle

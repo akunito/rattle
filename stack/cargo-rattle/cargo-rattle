@@ -6576,50 +6576,133 @@ class Build:
     def steps(self, order, upto):
         """Run `interface`, `bodies` and (for `upto` == "object") `object` for each crate.
         True when all succeeded."""
-        self.out.mkdir(parents=True, exist_ok=True)
-        libs = self.libraries()
-        std = self.compiler.std
         for name in order:
             crate = self.project.crates[name]
             below = [n for n in crate_order(self.project, [name]) if n != name]
-            outs = {ext: self.made(name + ext) for ext in (".rti", ".rtc", ".rtb", ".rtg", ".rto")}
-            key = self.key(below + [name], [upto, "steps"])
-            wanted = [p for ext, p in outs.items() if ext != ".rto" or upto == "object"]
-            if self.is_fresh(name, key, wanted):
-                continue
-            self.announce([name])
-            common = ["--library-crates", ",".join(libs), "--crate-name", name] + self.target_flags()
-            interfaces = []
-            for lib in [l for l in _STD_NEEDED if l in libs]:
-                interfaces += ["--interface", str(std / (lib + ".rti")),
-                               "--codegen-interface", str(std / (lib + ".rtc"))]
-            for dep in self.own_deps(crate):
-                interfaces += ["--interface", self.path(self.out / (dep + ".rti")),
-                               "--codegen-interface", self.path(self.out / (dep + ".rtc"))]
-            root = self.path(crate.root)
-            exe = str(self.compiler.exe)
-            commands = [
-                [exe, "interface"] + common + ["--output", self.path(outs[".rti"]),
-                                               "--codegen-output", self.path(outs[".rtc"])]
-                + interfaces + [root],
-                [exe, "bodies"] + common + ["--output", self.path(outs[".rtb"]),
-                                            "--export-output", self.path(outs[".rtg"])]
-                + interfaces + [root]]
-            if upto == "object" and self.compiler.windows:
-                # the baseline generator, the only one for Windows, takes the crate's source
-                commands.append([exe, "object", "--baseline"] + common
-                                + ["--output", self.path(outs[".rto"])] + interfaces + [root])
-            elif upto == "object":
-                exports = [str(std / (lib + ".rtg")) for lib in libs]
-                exports += [self.path(self.out / (n + ".rtg")) for n in below]
-                commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
-                                + ["--output", self.path(outs[".rto"]), self.path(outs[".rtb"])] + exports)
-            for command in commands:
-                if not self.compile(command):
-                    self.fail(crate)
-                    return False
-            self.remember(name, key, wanted)
+            if not self.library(crate, name, crate.root, {n: n for n in below}, self.own_deps(crate),
+                                [] if upto == "bodies" else [".rto"], self.key(below + [name], [upto, "steps"])):
+                self.fail(crate)
+                return False
         return True
+
+    def interfaces(self, stems):
+        """The options that name the interfaces of the standard library and of the files `stems`."""
+        found = [str(self.compiler.std / lib) for lib in _STD_NEEDED if lib in self.libraries()]
+        found += [self.path(self.out / stem) for stem in stems]
+        return [part for file in found
+                for part in ("--interface", file + ".rti", "--codegen-interface", file + ".rtc")]
+
+    def library(self, crate, stem, root, below, direct, objects, key, tests=()):
+        """The steps for one crate, into files named `stem`. "below": {crate: its files' stem} of
+        the crates below it, "direct": those that it names, "objects": the extension of its machine
+        code, if that is wanted, "tests": `--tests` to keep its tests."""
+        self.out.mkdir(parents=True, exist_ok=True)
+        libs = self.libraries()
+        std = self.compiler.std
+        outs = {ext: self.made(stem + ext) for ext in [".rti", ".rtc", ".rtb", ".rtg"] + objects}
+        if self.is_fresh(stem, key, list(outs.values())):
+            return True
+        if crate.name in self.project.crates:
+            self.announce([crate.name])
+        common = ["--library-crates", ",".join(libs), "--crate-name", crate.name] + self.target_flags()
+        interfaces = self.interfaces([below[dep] for dep in direct])
+        root = self.path(root)
+        exe = str(self.compiler.exe)
+        commands = [
+            [exe, "interface"] + common + list(tests) + ["--output", self.path(outs[".rti"]),
+                                                         "--codegen-output", self.path(outs[".rtc"])]
+            + interfaces + [root],
+            [exe, "bodies"] + common + list(tests) + ["--output", self.path(outs[".rtb"]),
+                                                      "--export-output", self.path(outs[".rtg"])]
+            + interfaces + [root]]
+        if objects and self.compiler.windows:
+            # the baseline generator, the only one for Windows, takes the crate's source
+            commands.append([exe, "object", "--baseline"] + common
+                            + ["--output", self.path(outs[objects[0]])] + interfaces + [root])
+        elif objects:
+            exports = [str(std / (lib + ".rtg")) for lib in libs]
+            exports += [self.path(self.out / (n + ".rtg")) for n in below.values()]
+            commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
+                            + ["--output", self.path(outs[objects[0]]), self.path(outs[".rtb"])] + exports)
+        for command in commands:
+            if not self.compile(command):
+                return False
+        self.remember(stem, key, list(outs.values()))
+        return True
+
+    # the tests of one crate, without Bazel: no verdict covers them
+    def list_tests(self, crate):
+        """[(id, name, how it has to end)] for each #[test] of `crate`, or None for a failure. How:
+        "" for a test that returns, "ignored", or "panics" and maybe its message in hexadecimal."""
+        if not self.below_tests(crate):
+            return None
+        self.announce([crate.name])
+        out = self.made(crate.name + ".tests.txt")
+        self.out.mkdir(parents=True, exist_ok=True)
+        libs = self.libraries()
+        command = [str(self.compiler.exe), "test-list", "--library-crates", ",".join(libs),
+                   "--crate-name", crate.name, "--output", self.path(out)]
+        status, shown, err = self.run(command + self.interfaces(self.own_deps(crate)) + [self.path(crate.root)])
+        if status != 0 and err.strip() == "error: `%s` has no tests" % crate.name:
+            return []
+        self.show_output(shown, err)
+        if status != 0:
+            self.fail(crate)
+            return None
+        lines = [line.split(" ", 2) + [""] for line in out.read_text(encoding="utf-8").splitlines()]
+        return [(number, name, end) for number, name, end, *_ in lines]
+
+    def below_tests(self, crate):
+        """The crates below `crate`, with the machine code that `rattle build` reads on x86-64."""
+        for name in [n for n in crate_order(self.project, [crate.name]) if n != crate.name]:
+            dep = self.project.crates[name]
+            under = {n: n for n in crate_order(self.project, [name]) if n != name}
+            if not self.library(dep, name, dep.root, under, self.own_deps(dep), [".rts"],
+                                self.key(list(under) + [name], ["below tests"])):
+                self.fail(dep)
+                return False
+        return True
+
+    def build_tests(self, crate, kind="tests"):
+        """Build the program that runs the tests of `crate`, or with "io_tests" those that have an
+        `io` clause: one program cannot run both. Its argument is a test's id. Returns its path, or
+        None for a failure. `list_tests` comes first: it builds the crates below."""
+        order = crate_order(self.project, [crate.name])
+        stems = {n: n for n in order if n != crate.name}
+        if not self.library(crate, crate.name + ".tests", crate.root, stems, self.own_deps(crate), [".rts"],
+                            self.key(order, ["tests"]), ["--tests"]):
+            self.fail(crate)
+            return None
+        stems[crate.name] = crate.name + ".tests"
+
+        stem = "%s.run_%s" % (crate.name, kind)
+        source = self.made(stem + ".rt")
+        text = _TEST_PROGRAM % (kind, " always io { ⊤ }" if kind == "io_tests" else "")
+        write_own(source, self.root, text)
+        key = self.key(order, ["run", kind, text])
+        runner = Crate(_TEST_CRATE, source, self.out, "bin", [], crate.package)
+        program = self.made(stem)
+        if not self.library(runner, stem, source, stems, [crate.name], [".rts"], key):
+            return None
+        if self.is_fresh(stem + ".program", key, [program]):
+            return program
+        libs = self.libraries()
+        command = [str(self.compiler.exe), "build", "--unproved"] + (["-O3"] if self.release else [])
+        if getattr(self.args, "jobs", None):
+            command += ["--threads", str(self.args.jobs)]
+        command += ["--crate-name", _TEST_CRATE, "--output", self.path(program), "--library-crates", ",".join(libs)]
+        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libs]
+        for name in order:
+            member = self.project.crates[name]
+            command.append("%s=%s" % (name, ",".join([self.path(self.out / (stems[name] + ".rti"))]
+                                                     + self.visible(member) + self.own_deps(member))))
+        command.append("%s=%s" % (_TEST_CRATE, ",".join([self.path(self.out / (stem + ".rti"))]
+                                                        + [l for l in _STD_NEEDED if l in libs] + [crate.name])))
+        if not self.compile(command):
+            self.fail(crate)
+            return None
+        self.remember(stem + ".program", key, [program])
+        return program
 
     def announce(self, names):
         """`Compiling` for each package that has a crate in `names`, once."""
@@ -7555,27 +7638,191 @@ def lcov_text(result, folder):
     return "".join(line + "\n" for line in out)
 
 
+# The program that runs the tests of one crate, by id: rattle/bazel/harness in one file. A test that
+# returns gives 50 and not 0, so that one that ends the program early does not pass.
+_TEST_CRATE = "rattle_coverage_tests"
+_TEST_PROGRAM = """\
+#![dialect(Rust)]
+
+macro_rules! the_tests {
+    ($callback:ident) => { builtin # with_%s };
+}
+
+macro_rules! run_requested {
+    ($($id:literal => $test:path,)*) => {
+        match requested() {
+            $(Some($id) => Outcome::status($test()),)*
+            _ => 52,
+        }
+    };
+}
+
+fn requested() -> Option<u64> {
+    let argument = std::env::args().nth(1)?;
+    u64::from_str_radix(&argument, 16).ok()
+}
+
+trait Outcome {
+    fn status(self) -> u8;
+}
+
+impl Outcome for () {
+    fn status(self) -> u8 {
+        50
+    }
+}
+
+impl Outcome for u8 {
+    fn status(self) -> u8 {
+        if self == 0 { 50 } else { 51 }
+    }
+}
+
+fn main() -> u8%s
+{
+    the_tests!(run_requested)
+}
+"""
+_TEST_PASSED, _TEST_ERROR, _TEST_ELSEWHERE = 50, 51, 52
+_TEST_SECONDS = 60
+
+
+def run_test(program, number, folder):
+    """One test in its own process: (exit status or None for too long, its stdout, its stderr)."""
+    try:
+        done = subprocess.run([str(program), number], cwd=str(folder), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_TEST_SECONDS)
+        status, out, err = done.returncode, done.stdout, done.stderr
+    except subprocess.TimeoutExpired as e:
+        status, out, err = None, e.stdout or b"", e.stderr or b""
+    except OSError as e:
+        die("could not start %s: %s" % (program, e))
+    return status, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+# Where the message of a panic starts, as rattle/bazel/run_tests.sh finds it.
+_PANIC_LINE = re.compile(r"(?m)^(?:thread '.*' )?panicked(?:: | at .*:\n)")
+_PANIC_ANYWHERE = re.compile(r"panicked(?:: | at .*:\n)")
+
+
+def panic_message(err):
+    """What a panic said, from the standard error of its program, or None: a crate that is not
+    unconfined prints no message for `panic!` and `assert!`."""
+    found = list(_PANIC_LINE.finditer(err))[-1:] or list(_PANIC_ANYWHERE.finditer(err))[:1]
+    return err[found[0].end():] if found else None
+
+
+def test_failure(end, status, err):
+    """Why a test failed, or None: "end" is how it has to end, as `Build.list_tests` gives it."""
+    if status is None:
+        return "still ran after %d seconds" % _TEST_SECONDS
+    word, _, message = end.partition(" ")
+    if word != "panics":
+        if status == _TEST_PASSED:
+            return None
+        if status == _TEST_ERROR:
+            return "returned an error"
+        if status in _PANICKED or (status < 0 and panic_message(err) is not None):
+            return "panicked"
+        return "ended early (%s)" % exit_text(status)
+    if status in (_TEST_PASSED, _TEST_ERROR):
+        return "did not panic, and has `should_panic`"
+    if status not in _PANICKED:
+        return "ended without a panic (%s)" % exit_text(status)
+    message, said = bytes.fromhex(message).decode("utf-8", "replace"), panic_message(err)
+    if message and message not in (said or ""):
+        return "panicked, but %s %s" % (
+            "printed no message; it has to have" if said is None else "its message does not have",
+            json.dumps(message, ensure_ascii=False))
+    return None
+
+
+def run_crate_tests(job, crate, words):
+    """Build and run the tests of one crate whose names have one of "words" in them (all without
+    words): (how many it has, how many failed), or None when it does not compile."""
+    listed = job.list_tests(crate)
+    if not listed:
+        return None if listed is None else (0, 0)
+    chosen = [test for test in listed if not words or any(word in test[1] for word in words)]
+    programs, failed, ignored = {}, [], 0
+    if any(end != "ignored" for _, _, end in chosen):
+        programs["tests"] = job.build_tests(crate)
+        if programs["tests"] is None:
+            return None
+    print("\nrunning %d test%s of `%s`" % (len(chosen), "" if len(chosen) == 1 else "s", crate.name))
+    for number, name, end in chosen:
+        if end == "ignored":
+            ignored += 1
+            print("test %s ... ignored" % name)
+            continue
+        status, out, err = run_test(programs["tests"], number, job.project.folder)
+        if status == _TEST_ELSEWHERE:  # it has an `io` clause
+            if "io_tests" not in programs:
+                sys.stdout.flush()
+                programs["io_tests"] = job.build_tests(crate, "io_tests")
+            if programs["io_tests"] is None:
+                return None
+            status, out, err = run_test(programs["io_tests"], number, job.project.folder)
+        why = test_failure(end, status, err)
+        print("test %s ... %s" % (name, "ok" if why is None else "FAILED"))
+        if why is not None:
+            failed.append((name, why, out, err))
+    for name, why, out, err in failed:
+        print("\n---- %s: %s ----" % (name, why))
+        for text in filter(None, (out.rstrip(), err.rstrip())):
+            print(text)
+    print("\ntest result: %s. %d passed; %d failed; %d ignored; %d filtered out\n" % (
+        "FAILED" if failed else "ok", len(chosen) - len(failed) - ignored, len(failed), ignored,
+        len(listed) - len(chosen)))
+    sys.stdout.flush()
+    return len(listed), len(failed)
+
+
 def cmd_coverage(args):
     _safe_streams()
     args.lib, args.example = False, None  # `pick_in_members` asks for them, and `coverage` has neither
-    (job, (name,)), = pick_in_members(build_jobs(args, "run"), args, "run")
+    if args.test and any(word.startswith("-") for word in args.rest):
+        die("only parts of test names go after `--` with --test")
+    mode = "build" if args.test else "run"  # what has tests is every program and library
+    (job, names), *others = pick_in_members(build_jobs(args, "run"), args, mode)
+    if others:
+        die("coverage --test takes one member at a time: name it with -p; the members are: %s"
+            % ", ".join(j.project.package.name for j in [job] + [j for j, _ in others]))
+    if args.test and job.compiler.windows:
+        die("coverage --test is not available for Windows yet")
     job.out = own_path(job.target / "coverage", job.root)
     job.out.mkdir(parents=True, exist_ok=True)
-    marked = Coverage(job, crate_order(job.project, [name]))
+    marked = Coverage(job, crate_order(job.project, names))
     if not marked.lines:
         die("no statement to count" + (": could not read " + ", ".join(marked.unread) if marked.unread else ""))
+    write_own(marked.record, job.root, b"")
+    code, shown, results = 0, None, []
     try:
-        program = job.build_program(job.project.crates[name])
+        if args.test:
+            job.out = own_path(job.out / "tests", job.root)
+            for name in crate_order(job.project, names):
+                crate = job.project.crates[name]
+                if crate.package is job.project.package and (not args.bin or name in names):
+                    results.append(run_crate_tests(job, crate, args.rest))
+                    if results[-1] is None:
+                        break
+        else:
+            program = job.build_program(job.project.crates[names[0]])
+            results.append(program)
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)
         sys.exit(_BUILD_INTERRUPTED)
-    if program is None:
+    if None in results:
         print("help: this was a copy of the package with marks in it. If `cargo rattle "
               "build` succeeds here, the marks are at fault: please report it", file=sys.stderr)
         sys.exit(FAILED)
-    job.finish()
-    write_own(marked.record, job.root, b"")
-    code, shown = start_program(job, program, args.rest)
+    if args.test:
+        if not any(count for count, _ in results):
+            die("no `#[test]` in " + ", ".join("`%s`" % name for name in names))
+        print(NOT_PROVED, file=sys.stderr)
+    else:
+        job.finish()
+        code, shown = start_program(job, program, args.rest)
     result = marked.result()
     sys.stdout.flush()
     print(coverage_report(result))
@@ -7589,6 +7836,12 @@ def cmd_coverage(args):
     for where in marked.unread:
         print("warning: %s: no line of this file or of its modules is counted: `coverage` does "
               "not know what stands here" % where, file=sys.stderr)
+    if args.test:
+        failed = sum(count for _, count in results)
+        if failed:
+            print("error: %d test%s failed" % (failed, "" if failed == 1 else "s"), file=sys.stderr)
+            sys.exit(FAILED)
+        return
     end_with(code, shown)
 
 
@@ -8497,14 +8750,16 @@ def main():
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser(
-        "coverage", help="run a program and show which of its lines ran",
+        "coverage", help="run a program or the tests and show which lines ran",
         description="Copy the package's own crates into target/coverage, put a mark before each "
                     "statement and match arm of the copy, build and run it, and print which lines ran. A "
                     "line counts when one of those starts on it, and it ran when all of them did. "
                     "Nothing is proved. Arguments after `--` go to the program, whose exit status is "
-                    "this command's.")
+                    "this command's. With --test they choose tests by parts of their names.")
     build_flags(p, programs=False)
-    p.add_argument("--bin", metavar="NAME", help="the program to run")
+    p.add_argument("--bin", metavar="NAME", help="the program to run, or with --test to test")
+    p.add_argument("--test", action="store_true",
+                   help="run the #[test] functions of the package's crates, not a program")
     p.add_argument("--lcov", metavar="FILE", help="also write the lines to FILE as lcov does")
     p.set_defaults(fn=cmd_coverage)
 

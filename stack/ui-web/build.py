@@ -11,8 +11,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 
 
-def build(app, output, *, native=False, server=False, also=()):
-    """Build `app` with ui-web and what it needs, and the crates in `also`."""
+def build(app, output, *, native=False, server=False, also=(), options=()):
+    """Build `app` with ui-web and what it needs, and the crates in `also`. rustc gets `options` for `app` alone."""
     with tempfile.TemporaryDirectory() as work:
         flags = ["rustc", "--edition=2024", "-Dwarnings", "-L", work]
         if not native:
@@ -31,7 +31,7 @@ def build(app, output, *, native=False, server=False, also=()):
             flags.extend(["--extern", f"{name}={target}"])
         if not native:
             flags.extend(["--crate-type=cdylib", "-Clto", "-Cstrip=symbols"])
-        subprocess.run([*flags, app, "-o", output], check=True)
+        subprocess.run([*flags, *options, app, "-o", output], check=True)
 
 
 def counter(directory):
