@@ -114,7 +114,12 @@ fn dns_within(name: &[u8], constraint: &[u8], any: bool) -> bool {
     // subtree `c` (the constraint without its leading dot) if `rest` is `c` or ends with `.c`: then each
     // `label.rest` is below `c`, whatever the label is. A subtree that is one name below `rest`
     // (`x.rest`) holds for that label only, so it does not hold for all of them. The empty subtree holds for all.
-    let c = constraint.strip_prefix(b".").unwrap_or(constraint);
+    // A leading dot means "below" (`plain_within`): `label.rest` is never below a subtree that is one
+    // label below `rest`, so that last branch is for a constraint without the dot.
+    let (c, leading_dot) = match constraint.strip_prefix(b".") {
+        Some(c) => (c, true),
+        None => (constraint, false),
+    };
     let all = constraint.is_empty()
         || rest.eq_ignore_ascii_case(c)
         || (rest.len() > c.len() && rest[rest.len() - c.len() - 1] == b'.' && ends_with_ignoring_case(rest, c));
@@ -124,9 +129,12 @@ fn dns_within(name: &[u8], constraint: &[u8], any: bool) -> bool {
     if all {
         return true;
     }
-    // One of them is in the subtree if the subtree is one label below `rest` (`a.rest`), or
-    // if it is `rest` with a leading dot cut off in the same way.
-    c.len() > rest.len() && c[c.len() - rest.len() - 1] == b'.' && ends_with_ignoring_case(c, rest) && !c[..c.len() - rest.len() - 1].contains(&b'.')
+    // One of them is in the subtree if the subtree is one label below `rest` (`a.rest`).
+    !leading_dot
+        && c.len() > rest.len()
+        && c[c.len() - rest.len() - 1] == b'.'
+        && ends_with_ignoring_case(c, rest)
+        && !c[..c.len() - rest.len() - 1].contains(&b'.')
 }
 
 /// `constraint` is an address and a mask, as long as two addresses.
