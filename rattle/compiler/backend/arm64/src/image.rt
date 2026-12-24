@@ -37,7 +37,6 @@ pub(crate) struct Layout {
     pub(crate) imports_start: u64,
     pub(crate) data_start: u64,
     pub(crate) bss_start: u64,
-    pub(crate) tables_start: u64,
     pub(crate) locals_start: u64,
     pub(crate) end_of_image: u64,
 }

@@ -305,8 +305,7 @@ pub(crate) fn layout(sizes: Sizes) -> Layout {
     let imports_start = text_start.wrapping_add(align_page(sizes.code));
     let data_start = imports_start.wrapping_add(PAGE_SIZE);
     let bss_start = data_start.wrapping_add(align_page(sizes.data));
-    let tables_start = bss_start.wrapping_add(align_page(sizes.zeroed));
-    let locals_start = tables_start.wrapping_add(PAGE_SIZE);
+    let locals_start = bss_start.wrapping_add(align_page(sizes.zeroed));
     let end_of_image = locals_start.wrapping_add(align_page(sizes.locals));
     Layout {
         pointers_start,
@@ -316,7 +315,6 @@ pub(crate) fn layout(sizes: Sizes) -> Layout {
         imports_start,
         data_start,
         bss_start,
-        tables_start,
         locals_start,
         end_of_image,
     }

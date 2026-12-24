@@ -7,6 +7,7 @@
 use crate::arm64::*;
 use crate::buf::*;
 use crate::darwin::*;
+use crate::runtime;
 
 // ---- Darwin errno conversion (-1 -> -linux_errno)
 
@@ -1064,106 +1065,20 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
 
 // ---- LC_MAIN Entrypoint (`Start`)
 
-fn emit_count_list(b: &mut CodeBuf) {
-    let empty = b.new_label();
-    let str_loop = b.new_label();
-    let byte_loop = b.new_label();
-    let byte_done = b.new_label();
-    let done = b.new_label();
-
-    b.emit(cmp_imm(X9, 0));
-    b.b_cond(Cond::Eq, empty);
-    b.bind(str_loop);
-    b.emit(ldr_uoff(Width::B64, X10, X9, 0));
-    b.emit(cmp_imm(X10, 0));
-    b.b_cond(Cond::Eq, empty);
-    b.bind(byte_loop);
-    b.emit(ldr_uoff(Width::B8, X11, X10, 0));
-    b.emit(cmp_imm(X11, 0));
-    b.b_cond(Cond::Eq, byte_done);
-    b.emit(add_imm(X10, X10, 1));
-    b.emit(add_imm(X22, X22, 1));
-    b.b(byte_loop);
-    b.bind(byte_done);
-    b.emit(add_imm(X22, X22, 1));
-    b.emit(add_imm(X9, X9, 8));
-    b.emit(add_imm(X21, X21, 8));
-    b.b(str_loop);
-    b.bind(empty);
-    b.emit(add_imm(X21, X21, 8));
-    b.bind(done);
-}
-
-fn emit_copy_list(b: &mut CodeBuf) {
-    let empty = b.new_label();
-    let str_loop = b.new_label();
-    let byte_loop = b.new_label();
-    let byte_done = b.new_label();
-
-    b.emit(cmp_imm(X9, 0));
-    b.b_cond(Cond::Eq, empty);
-    b.bind(str_loop);
-    b.emit(ldr_uoff(Width::B64, X10, X9, 0));
-    b.emit(cmp_imm(X10, 0));
-    b.b_cond(Cond::Eq, empty);
-    b.emit(str_uoff(Width::B64, X24, X23, 0));
-    b.emit(add_imm(X23, X23, 8));
-    b.bind(byte_loop);
-    b.emit(ldr_uoff(Width::B8, X11, X10, 0));
-    b.emit(cmp_imm(X11, 0));
-    b.b_cond(Cond::Eq, byte_done);
-    b.emit(str_uoff(Width::B8, X11, X24, 0));
-    b.emit(add_imm(X10, X10, 1));
-    b.emit(add_imm(X24, X24, 1));
-    b.b(byte_loop);
-    b.bind(byte_done);
-    b.emit(str_uoff(Width::B8, XZR, X24, 0));
-    b.emit(add_imm(X24, X24, 1));
-    b.emit(add_imm(X9, X9, 8));
-    b.b(str_loop);
-    b.bind(empty);
-    b.emit(str_uoff(Width::B64, XZR, X23, 0));
-    b.emit(add_imm(X23, X23, 8));
-}
-
 pub fn emit_start(main_key: ItemKey) -> CodeBuf {
     let mut b = CodeBuf::new();
-    let reloc_loop = b.new_label();
-    let reloc_done = b.new_label();
     let mmap_ok = b.new_label();
 
     // VERY FIRST instruction: BaseReg = VA of Start, then subtract start_offset -> image base!
-    b.emit(adr(BASE_REG, 0));
-    b.load_item_offset(X9, rt_key(MARKER_START_OFF), 0);
-    b.emit(sub_reg(BASE_REG, BASE_REG, X9));
+    runtime::emit_image_base(&mut b);
     b.emit(mov_reg(X19, X1)); // argv
     b.emit(mov_reg(X20, X2)); // envp
 
     // 1. Relocate all static pointers in [PointersStart .. PointersEnd)
-    b.load_item_addr(X9, rt_key(MARKER_POINTERS_START), 0);
-    b.load_item_addr(X10, rt_key(MARKER_POINTERS_END), 0);
-    b.bind(reloc_loop);
-    b.emit(cmp_reg(X9, X10));
-    b.b_cond(Cond::Eq, reloc_done);
-    b.emit(ldr_uoff(Width::B64, X11, X9, 0));
-    b.emit(ldr_uoff(Width::B64, X12, X9, 2));
-    b.emit(add_reg(X11, X11, BASE_REG));
-    b.emit(add_reg(X12, X12, BASE_REG));
-    b.emit(str_uoff(Width::B64, X12, X11, 0));
-    b.emit(add_imm(X9, X9, 24));
-    b.b(reloc_loop);
-    b.bind(reloc_done);
+    runtime::emit_relocations(&mut b);
 
     // 2. Copy argv & envp into mmap'd buffer and store 6 bounds in RT_BOUNDS (static 2001)
-    b.emit(movz(X21, 0, 0));
-    b.emit(movz(X22, 0, 0));
-    b.emit(mov_reg(X9, X19));
-    emit_count_list(&mut b);
-    b.emit(mov_reg(X9, X20));
-    emit_count_list(&mut b);
-
-    b.emit(add_reg(X1, X21, X22));
-    b.emit(add_imm(X1, X1, 16));
+    runtime::emit_arguments_size(&mut b);
     b.emit(movz(X0, 0, 0));
     b.emit(movz(X2, 3, 0));
     b.emit(movz(X3, 0x1002, 0));
@@ -1175,19 +1090,7 @@ pub fn emit_start(main_key: ItemKey) -> CodeBuf {
     b.emit(brk(2));
     b.bind(mmap_ok);
 
-    b.emit(mov_reg(X23, X0));
-    b.emit(add_reg(X24, X0, X21));
-    b.load_item_addr(X14, rt_key(RT_BOUNDS), 0);
-    b.emit(str_uoff(Width::B64, X24, X14, 0));
-    b.emit(str_uoff(Width::B64, X23, X14, 3));
-    b.emit(mov_reg(X9, X19));
-    emit_copy_list(&mut b);
-    b.emit(str_uoff(Width::B64, X24, X14, 1));
-    b.emit(str_uoff(Width::B64, X23, X14, 4));
-    b.emit(mov_reg(X9, X20));
-    emit_copy_list(&mut b);
-    b.emit(str_uoff(Width::B64, X24, X14, 2));
-    b.emit(str_uoff(Width::B64, X23, X14, 5));
+    runtime::emit_copy_arguments(&mut b);
 
     // 3. Init Rattle registers and call `main`
     b.emit(movz(TLS_REG, 0, 0));

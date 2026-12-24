@@ -312,7 +312,6 @@ pub(crate) fn layout(sizes: Sizes) -> Layout {
         imports_start: 0,
         data_start,
         bss_start,
-        tables_start: bss_start,
         locals_start,
         end_of_image,
     }
@@ -452,7 +451,6 @@ pub(crate) fn dynamic_layout(
         imports_start,
         data_start,
         bss_start,
-        tables_start: bss_start,
         locals_start,
         end_of_image,
     };
