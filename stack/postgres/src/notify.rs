@@ -19,10 +19,10 @@
 //! session listens on: `is_listen_statement` makes `query` refuse a raw
 //! `LISTEN` or `UNLISTEN`. A `LISTEN` run from a `DO` block, a function or a
 //! trigger cannot be seen by the first keyword, so before keeping a
-//! connection that ran a query the pool asks the server for its channels with
-//! `pg_listening_channels()`. Both are refused while a transaction is open,
-//! because PostgreSQL applies them at commit and a rollback would make the
-//! record wrong.
+//! connection that ran a statement the pool asks the server for its channels
+//! with `pg_listening_channels()`. Both are refused while a transaction is
+//! open, because PostgreSQL applies them at commit and a rollback would make
+//! the record wrong.
 
 use crate::error::Error;
 use std::collections::VecDeque;
