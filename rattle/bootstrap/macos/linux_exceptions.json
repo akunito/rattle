@@ -3,5 +3,9 @@
   "//compiler/backend/abi/tables/tests/races:races*": "the test needs types that are made as it runs, from tables. ARM64 code has a copy of a function for each type, and here their number doubles at each level",
   "//library/std/tests/threads/left_stacks:left_stacks*": "a stack has room for at least 2 MiB of calls, since ARM64 frames are larger, and 160 such threads need more than this `ulimit -v` allows",
   "//tests/config:tables_fit*": "the test needs types that are made as it runs, from tables. ARM64 code has a copy of a function for each type, and here their number doubles at each level",
-  "//tests/config:tables_overflow*": "the test needs types that are made as it runs, from tables. ARM64 code has a copy of a function for each type, and here their number doubles at each level"
+  "//tests/config:tables_overflow*": "the test needs types that are made as it runs, from tables. ARM64 code has a copy of a function for each type, and here their number doubles at each level",
+  "//tests/dialect/accepted/shared_recursion:shared_recursion_test": "ARM64 frames are larger, and this test runs with `ulimit -s 8192`. It passes with 9 MiB",
+  "//tests/dialect/accepted/shared_recursion:shared_recursion.baseline_test": "ARM64 frames are larger, and this test runs with `ulimit -s 8192`. It passes with 9 MiB",
+  "//tests/library/slots:large_elements_test": "ARM64 frames are larger, and this test runs with `ulimit -s 8192`. It passes with 9 MiB",
+  "//tests/library/slots:large_elements.baseline_test": "ARM64 frames are larger, and this test runs with `ulimit -s 8192`. It passes with 9 MiB"
 }
