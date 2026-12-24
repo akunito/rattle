@@ -14,6 +14,7 @@ use object_store::sigv4::{Credentials, Date};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 const KEY: &str = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
 const TOKEN: &str = "EXAMPLE-SESSION-TOKEN";
@@ -477,4 +478,178 @@ fn oracle_sends_nothing_odd() {
         assert!(matches!(oracle::Store::new(config, Roots::new()), Err(Error::BadRequest(_))), "{private_key:?}");
     }
     assert!(oracle::Store::on_this_machine(oracle_config(), "192.0.2.1:80".parse().unwrap()).is_err());
+}
+
+/// A read that nobody answers, with a limit of its own.
+fn unanswered<T>(read: impl Fn(SocketAddr) -> Result<T, Error>) -> Error {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let start = Instant::now();
+    let error = read(listener.local_addr().unwrap()).err().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5), "the limit of the caller was not kept");
+    error
+}
+
+#[test]
+fn a_read_ends_at_the_time_that_the_caller_set() {
+    let short = Duration::from_millis(30);
+    let timeout = Error::Client(client::Error::Timeout);
+    assert_eq!(unanswered(|at| Store::on_this_machine(config(), at)?.timeout(short).get(NAME, Version::Latest)), timeout);
+    assert_eq!(unanswered(|at| google::Store::on_this_machine(google_config(), at)?.timeout(short).get("database", Version::Latest)), timeout);
+    assert_eq!(unanswered(|at| azure::Store::on_this_machine(azure_config(), at)?.timeout(short).get("mysecretname", Version::Latest)), timeout);
+    assert_eq!(unanswered(|at| oracle::Store::on_this_machine(oracle_config(), at)?.timeout(short).get("database", Version::Latest)), timeout);
+}
+
+#[test]
+fn an_answer_may_be_half_a_mebibyte_and_not_more() {
+    let padded = |length: usize| format!("{GOOGLE}{}", " ".repeat(length - GOOGLE.len()));
+    assert_eq!(ask_google("200 OK", &padded(512 * 1024), "database", Version::Latest).0.unwrap().text(), Some(PASSWORD));
+    let (address, thread) = serve("200 OK", &padded(512 * 1024 + 1));
+    let error = google::Store::on_this_machine(google_config(), address).unwrap().get("database", Version::Latest).unwrap_err();
+    // The reader stops at the length, so the server may fail to send the rest.
+    let _ = thread.join();
+    assert!(matches!(error, Error::Client(client::Error::TooLarge(_))), "{error:?}");
+}
+
+#[test]
+fn a_name_of_the_greatest_length_is_sent_and_a_longer_one_is_not() {
+    let date = Date { year: 2026, month: 12, day: 23, hour: 8, minute: 5, second: 9 };
+    let a = "a".repeat(2049);
+    let one = "1".repeat(21);
+    let aws = Store::new(config(), Roots::new()).unwrap();
+    let aws = |name: &str, version: Version| aws.request(name, version, &date).is_ok();
+    let google = google::Store::new(google_config(), Roots::new());
+    let google = |name: &str, version: Version| google.request(name, version).is_ok();
+    let azure = azure::Store::new(azure_config(), Roots::new()).unwrap();
+    let azure = |name: &str, version: Version| azure.request(name, version).is_ok();
+    let oracle = oracle::Store::new(oracle_config(), Roots::new()).unwrap();
+    let oracle = |name: &str, version: Version| oracle.request(name, version, 0).is_ok();
+    let project = |n: usize| {
+        let config = google::Config { project: a[..n].to_string(), ..google_config() };
+        google::Store::new(config, Roots::new()).request("database", Version::Latest).is_ok()
+    };
+    let region = |n: usize| Store::new(Config { region: a[..n].to_string(), ..config() }, Roots::new()).is_ok();
+    let vault = |n: usize| azure::Store::new(azure::Config { vault: a[..n].to_string(), ..azure_config() }, Roots::new()).is_ok();
+    let oracle_region = |n: usize| oracle::Store::new(oracle::Config { region: a[..n].to_string(), ..oracle_config() }, Roots::new()).is_ok();
+    let oracle_vault = |n: usize| oracle::Store::new(oracle::Config { vault: a[..n].to_string(), ..oracle_config() }, Roots::new()).is_ok();
+    let sizes: [(&str, usize, &dyn Fn(usize) -> bool); 15] = [
+        ("a name of AWS", 2048, &|n| aws(&a[..n], Version::Latest)),
+        ("a version id of AWS", 64, &|n| aws(NAME, Version::Id(&a[..n]))),
+        ("a label of AWS", 256, &|n| aws(NAME, Version::Label(&a[..n]))),
+        ("a region of AWS", 32, &region),
+        ("a project", 100, &project),
+        ("a name of Google Cloud", 255, &|n| google(&a[..n], Version::Latest)),
+        ("a version id of Google Cloud", 20, &|n| google("database", Version::Id(&one[..n]))),
+        ("a label of Google Cloud", 63, &|n| google("database", Version::Label(&a[..n]))),
+        ("a vault of Azure", 24, &vault),
+        ("a name of Azure", 127, &|n| azure(&a[..n], Version::Latest)),
+        ("a version id of Azure", 64, &|n| azure("mysecretname", Version::Id(&a[..n]))),
+        ("a region of Oracle Cloud", 32, &oracle_region),
+        ("a vault of Oracle Cloud", 255, &oracle_vault),
+        ("a name of Oracle Cloud", 255, &|n| oracle(&a[..n], Version::Latest)),
+        ("a version id of Oracle Cloud", 15, &|n| oracle("database", Version::Id(&one[..n]))),
+    ];
+    for (what, most, sent) in sizes {
+        assert!(sent(most), "{what} of {most}");
+        assert!(!sent(most + 1), "{what} of {}", most + 1);
+    }
+    assert!(aws(NAME, Version::Id(&a[..32])) && !aws(NAME, Version::Id(&a[..31])));
+    assert!(vault(3) && !vault(2));
+}
+
+#[test]
+fn the_word_of_a_refusal_has_at_most_64_letters() {
+    for (length, code) in [(64, "A".repeat(64)), (65, String::new())] {
+        let body = format!(r#"{{"__type":"{}"}}"#, "A".repeat(length));
+        assert_eq!(ask("400 Bad Request", &body, NAME, Version::Latest).unwrap_err(), Error::Refused { status: 400, code });
+    }
+}
+
+#[test]
+fn an_error_says_in_words_what_happened() {
+    let refused = |code: &str| Error::Refused { status: 403, code: code.to_string() };
+    for (error, text) in [
+        (Error::BadRequest("a reason"), "the secret was not asked for: a reason"),
+        (refused(""), "the secret store answered with status 403"),
+        (refused("Denied"), "the secret store answered with status 403: Denied"),
+        (Error::Client(client::Error::Timeout), "the secret store was not reached: Timeout"),
+        (Error::BadAnswer("a reason"), "the answer of the secret store was refused: a reason"),
+    ] {
+        assert_eq!(error.to_string(), text);
+    }
+}
+
+#[test]
+fn a_refused_answer_says_what_is_missing() {
+    let aws = |body: String| ask("200 OK", &body, NAME, Version::Latest).unwrap_err();
+    assert_eq!(aws("no JSON".to_string()), Error::BadAnswer("it is not JSON"));
+    assert_eq!(aws(text_answer().replace("VersionId", "Version")), Error::BadAnswer("it has no version"));
+    assert_eq!(aws(answer("")), Error::BadAnswer("it has no value, or two"));
+    assert_eq!(aws(answer(r#""SecretBinary":"","SecretString":"","#)), Error::BadAnswer("it has no value, or two"));
+    assert_eq!(aws(answer(r#""SecretBinary":"A","#)), Error::BadAnswer("its binary value is not base64"));
+    let google = |old: &str, new: &str| ask_google("200 OK", &GOOGLE.replace(old, new), "database", Version::Latest).0.unwrap_err();
+    assert_eq!(google("/versions/7", ""), Error::BadAnswer("it has no version"));
+    assert_eq!(google("/versions/", "/version/"), Error::BadAnswer("it has no version"));
+    assert_eq!(google("projects/", "folders/"), Error::BadAnswer("it has no version"));
+    assert_eq!(google("payload", "load"), Error::BadAnswer("it has no value"));
+    assert_eq!(google("RA==", "RA="), Error::BadAnswer("its value is not base64"));
+    let azure = |old: &str, new: &str| ask_azure("200 OK", &AZURE.replace(old, new), "mysecretname", Version::Latest).0.unwrap_err();
+    assert_eq!(azure("/secrets/", "/keys/"), Error::BadAnswer("it has no version"));
+    assert_eq!(azure("\"value\"", "\"text\""), Error::BadAnswer("it has no value"));
+}
+
+#[test]
+fn azure_reads_an_id_in_either_case() {
+    let (secret, _) = ask_azure("200 OK", AZURE, "mysecretname", Version::Id(&AZURE_ID.to_ascii_uppercase()));
+    assert_eq!(secret.unwrap().version(), AZURE_ID);
+}
+
+#[test]
+fn a_project_of_a_domain_is_sent() {
+    let config = google::Config { project: "example.com:my-project".to_string(), ..google_config() };
+    let request = google::Store::new(config, Roots::new()).request("data_base-1", Version::Label("live_1-a")).unwrap();
+    assert_eq!(request.url().target, "/v1/projects/example.com:my-project/secrets/data_base-1/versions/live_1-a:access");
+}
+
+#[test]
+fn oracle_has_five_labels() {
+    let store = oracle::Store::new(oracle_config(), Roots::new()).unwrap();
+    for label in ["CURRENT", "PENDING", "LATEST", "PREVIOUS", "DEPRECATED"] {
+        assert!(store.request("database", Version::Label(label), 0).is_ok(), "{label}");
+    }
+}
+
+#[test]
+fn a_dot_or_a_letter_beyond_ascii_does_not_become_part_of_a_host() {
+    let none = Roots::new;
+    for text in ["my.vault", "my\u{e9}vault"] {
+        assert!(azure::Store::new(azure::Config { vault: text.to_string(), ..azure_config() }, none()).is_err(), "{text}");
+        assert!(oracle::Store::new(oracle::Config { region: text.to_string(), ..oracle_config() }, none()).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn base64_takes_no_letter_of_another_alphabet_and_no_white_space() {
+    for text in ["Zm9-", "Zm9_", "Zm9v    ", "Zm9v\n\n\n\n", "A==="] {
+        assert_eq!(base64::decode(text), None, "{text:?}");
+    }
+}
+
+#[test]
+fn an_arn_without_its_end_lacks_a_hyphen_and_six_characters() {
+    let result = |body: &str| ask("200 OK", body, &ARN[..ARN.len() - 7], Version::Latest).map(|_| ());
+    assert_eq!(result(&text_answer()), Ok(()));
+    let other = Err(Error::BadAnswer("it is about another secret"));
+    assert_eq!(result(&text_answer().replace("Secret-a1b2c3", "Secret_a1b2c3")), other);
+    assert_eq!(result(&text_answer().replace("Secret-a1b2c3", "Secret-a1b2c")), other);
+}
+
+#[test]
+fn the_port_of_the_store_is_signed_too() {
+    let date = Date { year: 2026, month: 12, day: 23, hour: 8, minute: 5, second: 9 };
+    let head = |at: &str| {
+        let request = Store::on_this_machine(config(), at.parse().unwrap()).unwrap().request(NAME, Version::Latest, &date).unwrap();
+        String::from_utf8(request.head_bytes()).unwrap()
+    };
+    let signature = |head: String| head.split("Signature=").nth(1).unwrap()[..64].to_string();
+    assert_ne!(signature(head("127.0.0.1:8001")), signature(head("127.0.0.1:8002")));
 }
