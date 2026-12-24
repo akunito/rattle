@@ -39,12 +39,12 @@ impl<'m> Scope<'m> for Only<'m> {
 
 /// The tokens that `m!` writes as items in a `.rs` file, with one space between them. A fragment's
 /// bracket is a `|`.
-fn expand(rules: &str, arguments: &str) -> Result<String, Error> {
+pub(crate) fn expand(rules: &str, arguments: &str) -> Result<String, Error> {
     expand_in(true, rules, arguments)
 }
 
 fn expand_in(is_rs: bool, rules: &str, arguments: &str) -> Result<String, Error> {
-    let rules = Macro::new(ItemId::root("test"), Input::source(rules), false)?;
+    let rules = Macro::new(ItemId::root("test"), Input::source(rules), false, 2024)?;
     let configuration = Configuration::without_features(Tests::Erased);
     let text = format!("m! {{ {arguments} }}");
     let file = syntax::parse_file(&text);

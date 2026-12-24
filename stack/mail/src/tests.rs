@@ -2,7 +2,7 @@
 //! contracts. The guards that `stack/controls.py` could plant bugs in
 //! are each checked by one test alone.
 
-use crate::encoding::{base64, base64_wrapped, encoded_word, quoted_printable};
+use crate::encoding::{base64, base64_wrapped, encoded_word, extended_value, quoted_printable};
 use crate::message::{Attachment, Error as MessageError, Message};
 use crate::smtp::{Client, Options};
 use std::io::{Read, Write};
@@ -92,6 +92,18 @@ fn spaces_inside_the_text_survive_encoding() {
     // inside it instead of being lost between two words.
     let encoded = encoded_word("h\u{e9}llo w\u{f6}rld");
     assert_eq!(encoded.matches("=?UTF-8?").count(), 1, "got: {encoded}");
+}
+
+#[test]
+fn an_extended_value_keeps_only_what_rfc_2231_allows() {
+    // Section 7: any ASCII character except space, controls, `*`, `'`,
+    // `%` and the tspecials of RFC 2045.
+    let kept = "AZaz09!#$&+-.^_`{|}~";
+    assert_eq!(extended_value(kept), format!("utf-8''{kept}"));
+    assert_eq!(extended_value(" *'%"), "utf-8''%20%2A%27%25");
+    assert_eq!(extended_value("()<>@,;:\\\"/[]?="), "utf-8''%28%29%3C%3E%40%2C%3B%3A%5C%22%2F%5B%5D%3F%3D");
+    assert_eq!(extended_value("\t\u{7f}"), "utf-8''%09%7F");
+    assert_eq!(extended_value("\u{fc}\u{20ac}\u{1f4ce}"), "utf-8''%C3%BC%E2%82%AC%F0%9F%93%8E");
 }
 
 // ---------- message builder ----------
@@ -237,6 +249,87 @@ fn quotes_in_a_filename_are_escaped() {
     let text = String::from_utf8(msg.build().unwrap()).unwrap();
     assert!(text.contains("filename=\"a\\\"b\\\\c.txt\""), "got: {text}");
     assert!(text.contains("name=\"a\\\"b\\\\c.txt\""), "got: {text}");
+}
+
+#[test]
+fn a_non_ascii_filename_is_an_extended_parameter() {
+    let cases = [
+        ("\u{dc}bersicht 2026.pdf", "%C3%9Cbersicht%202026.pdf"),
+        ("\u{1f4ce} 100% \"it's\".txt", "%F0%9F%93%8E%20100%25%20%22it%27s%22.txt"),
+    ];
+    for (filename, encoded) in cases {
+        let mut msg = basic_message();
+        msg.attachments.push(Attachment {
+            filename: filename.to_string(),
+            content_type: "application/pdf".to_string(),
+            data: b"x".to_vec(),
+        });
+        let text = String::from_utf8(msg.build().unwrap()).unwrap();
+        assert!(text.is_ascii(), "got: {text}");
+        assert!(text.contains(&format!("Content-Type: application/pdf; name*=utf-8''{encoded}\r\n")), "got: {text}");
+        assert!(text.contains(&format!("Content-Disposition: attachment; filename*=utf-8''{encoded}\r\n")), "got: {text}");
+    }
+}
+
+#[test]
+fn an_ascii_filename_stays_a_quoted_string() {
+    let mut msg = basic_message();
+    msg.attachments.push(Attachment {
+        filename: "it's 100% *new*.txt".to_string(),
+        content_type: "text/plain".to_string(),
+        data: b"x".to_vec(),
+    });
+    let text = String::from_utf8(msg.build().unwrap()).unwrap();
+    assert!(text.contains("Content-Type: text/plain; name=\"it's 100% *new*.txt\"\r\n"), "got: {text}");
+    assert!(text.contains("Content-Disposition: attachment; filename=\"it's 100% *new*.txt\"\r\n"), "got: {text}");
+}
+
+#[test]
+fn an_encoded_filename_counts_toward_the_line_limit() {
+    // `Content-Disposition: attachment; filename*=utf-8''` is 50 bytes,
+    // which leaves 948 for the name: 158 times the 6 of `%C3%BC`.
+    for (count, fits) in [(158, true), (159, false)] {
+        let mut msg = basic_message();
+        msg.attachments.push(Attachment {
+            filename: "\u{fc}".repeat(count),
+            content_type: "text/plain".to_string(),
+            data: b"x".to_vec(),
+        });
+        match msg.build() {
+            Ok(bytes) => {
+                assert!(fits, "{count} characters were not refused");
+                let text = String::from_utf8(bytes).unwrap();
+                assert_eq!(text.split("\r\n").map(str::len).max(), Some(998));
+            }
+            Err(error) => {
+                assert!(!fits, "{count} characters were refused");
+                assert_eq!(error, MessageError::LineTooLong);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_content_type_leaves_less_room_for_the_filename() {
+    // `Content-Type: `, this type of 71 bytes and `; name*=utf-8''` are
+    // 100 bytes, which leaves 898: 149 times the 6 of `%C3%BC`. The
+    // Content-Disposition line alone would still have room for 158.
+    let content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    for (count, fits) in [(149, true), (150, false)] {
+        let mut msg = basic_message();
+        msg.attachments.push(Attachment {
+            filename: "\u{fc}".repeat(count),
+            content_type: content_type.to_string(),
+            data: b"x".to_vec(),
+        });
+        match msg.build() {
+            Ok(_) => assert!(fits, "{count} characters were not refused"),
+            Err(error) => {
+                assert!(!fits, "{count} characters were refused");
+                assert_eq!(error, MessageError::LineTooLong);
+            }
+        }
+    }
 }
 
 #[test]
@@ -701,4 +794,96 @@ fn multiline_replies_are_read_correctly() {
     let port = addr.port();
     let client = Client::connect("127.0.0.1", port, Options::default());
     assert!(client.is_ok(), "multiline replies should work: {:?}", client.err());
+}
+
+#[test]
+fn bare_reply_codes_are_accepted() {
+    // RFC 5321 section 4.2: the client acts on the code alone and must
+    // accept a reply with no text after the code.
+    let (addr, handle) = fake_server("220", vec!["250", "250", "250", "354", "250", "221"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    client.send("a@b.c", &["d@e.f".to_string()], b"x").unwrap();
+    client.quit().unwrap();
+    handle.join().unwrap();
+}
+
+#[test]
+fn a_code_with_only_a_trailing_space_or_ending_a_multiline_reply_is_accepted() {
+    for reply in ["250 ", "250-fake.server\r\n250"] {
+        let (addr, _handle) = fake_server("220 ready", vec![reply]);
+        let result = Client::connect("127.0.0.1", addr.port(), Options::default());
+        assert!(result.is_ok(), "{reply:?}: {:?}", result.err());
+    }
+}
+
+#[test]
+fn a_bare_server_error_keeps_its_code_and_resets_the_transaction() {
+    let (addr, handle) = fake_server("220 ready", vec!["250 hello", "250 sender ok", "550"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    let error = client.send("a@b.c", &["d@e.f".to_string()], b"x").unwrap_err();
+    assert_eq!(error, crate::smtp::Error::Server(550, String::new()));
+    client.quit().unwrap();
+    let received = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
+    assert!(received.contains("RSET\r\n"), "got: {received}");
+}
+
+#[test]
+fn a_server_error_with_non_utf8_text_keeps_its_code() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"220 ready\r\n").unwrap();
+        let mut received = Vec::new();
+        let _ = read_line(&mut stream, &mut received); // EHLO
+        stream.write_all(b"250 ok\r\n").unwrap();
+        let _ = read_line(&mut stream, &mut received); // MAIL FROM
+        stream.write_all(b"550-caf\xE9\r\n550 not \xFC allowed\r\n").unwrap();
+    });
+    let mut client = Client::connect("127.0.0.1", address.port(), Options::default()).unwrap();
+    let error = client.send("a@b.c", &["d@e.f".to_string()], b"x").unwrap_err();
+    assert_eq!(error, crate::smtp::Error::Server(550, "not \u{fffd} allowed".to_string()));
+    handle.join().unwrap();
+}
+
+#[test]
+fn malformed_reply_lines_are_protocol_errors() {
+    for bad in ["25", "2500", "250x"] {
+        let (addr, _handle) = fake_server("220 ready", vec![bad]);
+        let result = Client::connect("127.0.0.1", addr.port(), Options::default());
+        assert!(matches!(result, Err(crate::smtp::Error::Protocol(_))), "{bad}: {:?}", result.err());
+    }
+}
+
+#[test]
+fn only_a_2xx_completes_a_step() {
+    // RFC 5321 section 4.2.1: a 3xx waits for more, and SMTP has no 1xx.
+    let steps: [(&str, &[&'static str]); 6] = [
+        ("greeting", &[]),
+        ("EHLO", &["220 ready"]),
+        ("AUTH PLAIN", &["220 ready", "250 hello"]),
+        ("MAIL FROM", &["220 ready", "250 hello", "235 signed in"]),
+        ("RCPT TO", &["220 ready", "250 hello", "235 signed in", "250 sender ok"]),
+        ("message", &["220 ready", "250 hello", "235 signed in", "250 sender ok", "250 recipient ok", "354 go"]),
+    ];
+    for (step, before) in steps {
+        for reply in ["199 wait", "300 more", "334 more", "354 more"] {
+            let mut replies = before.to_vec();
+            replies.push(reply);
+            let greeting = replies.remove(0);
+            let (addr, _handle) = fake_server(greeting, replies);
+            let options = Options { auth: Some(("user".into(), "secret".into())), ..Options::default() };
+            let connected = Client::connect("127.0.0.1", addr.port(), options);
+            assert_eq!(connected.is_err(), matches!(step, "greeting" | "EHLO" | "AUTH PLAIN"), "{step}: {reply}");
+            let result = connected.and_then(|mut client| client.send("a@b.c", &["d@e.f".to_string()], b"x"));
+            assert!(matches!(result, Err(crate::smtp::Error::Protocol(_))), "{step}: {reply}: {result:?}");
+        }
+    }
+}
+
+#[test]
+fn a_251_for_a_recipient_is_accepted() {
+    let (addr, _handle) = fake_server("220 ready", vec!["250 hello", "250 sender ok", "251 will forward"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    client.send("a@b.c", &["d@e.f".to_string()], b"x").unwrap();
 }

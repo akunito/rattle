@@ -30,10 +30,13 @@ class Order(unittest.TestCase):
         block = block[:block.index("\nfi\n")]
         self.assertNotIn("FORK-CHANGES.md", text)
         self.assertIn("grep -vxF -e FORK-CHANGES.yaml -e MISTAKES.yaml -e REDTEST-CHECKLIST.yaml", block)
+        # The merge bot tells an author that these, and no others, need no move of theirs.
+        import automerge_gate
+        self.assertIn("grep -vxF " + " ".join("-e " + name for name in automerge_gate.SELF_MERGING) + " ", block)
         self.assertIn("mistakes.py --resolve\n    git add MISTAKES.yaml", block)
         self.assertIn("redtest_checklist.py", block)
         # Keeping both sides of a rewritten row leaves its old reasons twice; --tidy says each once.
-        self.assertLess(block.index("keep_both"), block.index("fork_changes.py --tidy"))
+        self.assertLess(block.index("def keep_both"), block.index("fork_changes.py --tidy"))
         self.assertLess(block.index("fork_changes.py --tidy"), block.index("git add FORK-CHANGES.yaml"))
 
 
@@ -92,6 +95,10 @@ echo "$*" >> "$GH_LOG"
 case "$*" in
   *headRefName*) echo "OPEN openrattleorg rattle topic" ;;
   *mergeCommit*) git rev-parse origin/main ;;
+  *pulls/7/reviews*) echo "[${REVIEWS:-[]}]" ;;
+  *issues/7/timeline*) echo '[[]]' ;;
+  *compare/*) echo '[{"total_commits": 0, "commits": []}]' ;;
+  *--slurp*pulls/7) echo '[{"user": {"login": "author"}, "base": {"sha": "0"}}]' ;;
   *actions/jobs/*/rerun*) : > "$GH_LOG.again" ;;
   *check-runs*) sha=${2#*commits/}; sha=${sha%%/*}; name=${2#*check_name=}; name=${name%%&*}
     case "$GREEN" in *"$sha"*|all) end=success ;; *) end=failure ;; esac
@@ -127,6 +134,9 @@ class Landing(unittest.TestCase):
             self.put(f".github/scripts/{name}", "")
         self.put("tools/maintainer/land-pr.sh", LAND.read_text())
         shutil.copy2(MAINTAINER / "ci_ok.py", self.work / "tools/maintainer/ci_ok.py")
+        for name in ("keep_both.py", "review_hold.py"):
+            shutil.copy2(MAINTAINER.parents[1] / ".github/scripts" / name, self.work / ".github/scripts" / name)
+        self.put("MAINTAINERS", "Core maintainers: @Ann @Bo\n")
         for name in ("FUNCTIONALITY-CHECKLIST.yaml", "REDTEST-CHECKLIST.yaml", "a"):
             self.put(name, "1\n")
         self.git("remote", "add", "origin", "https://github.com/openrattleorg/rattle.git")
@@ -174,6 +184,37 @@ class Landing(unittest.TestCase):
         self.assertIn("is not merged", out.stderr)
         self.assertEqual(self.git("branch", "--list", "land-*"), "")
 
+    def both_change(self, path, base, mine, yours):
+        """The pull request and main each change path, which the commit before both already has."""
+        self.git("switch", "-q", "main")
+        self.put(path, base)
+        self.commit("a list")
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-q", "topic")
+        self.git("merge", "-q", "main", "-m", "main")
+        self.put(path, mine)
+        self.reviewed = self.commit("mine")
+        self.git("push", "-q", "origin", "topic")
+        self.git("switch", "-q", "main")
+        self.put(path, yours)
+        self.commit("yours")
+        self.git("push", "-q", "origin", "main")
+
+    def test_rows_that_both_sides_add_need_no_person(self):
+        """cloud-save waited five hours for one row beside another."""
+        self.both_change("stack/test.sh", "a\nz\n", "a\nmine\nz\n", "a\nyours\nz\n")
+        out, merges = self.land(green="all")
+        self.assertEqual((out.returncode, len(merges)), (0, 1), out.stderr)
+        self.git("fetch", "-q", "origin", "topic")
+        self.assertEqual(self.git("show", "FETCH_HEAD:stack/test.sh"), "a\nmine\nyours\nz")
+
+    def test_a_row_that_both_sides_change_waits_for_a_person(self):
+        self.both_change("stack/test.sh", "a\nz\n", "mine\nz\n", "yours\nz\n")
+        out, merges = self.land(green="all")
+        self.assertEqual((merges, out.returncode), ([], 1), out.stderr)
+        self.assertIn("resolve these by hand", out.stderr)
+        self.assertEqual(self.git("ls-remote", "origin", "topic").split()[0], self.reviewed)
+
     def test_a_green_commit_is_merged_at_that_commit(self):
         out, merges = self.land(green="all")
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -192,6 +233,34 @@ class Landing(unittest.TestCase):
         out, merges = self.land(green="none")
         self.assertEqual(merges, [], out.stderr)
         self.assertNotEqual(self.git("ls-remote", "origin", "topic").split()[0], self.reviewed)
+
+    REQUEST = ('[{"id": 5, "user": {"login": "Ann"}, "state": "CHANGES_REQUESTED", "commit_id": "0123456789",'
+               ' "submitted_at": "2026-12-01T10:00:00Z", "body": ""}]')
+
+    def test_standing_request_stops_the_merge_call(self):
+        out, merges = self.land(green="all", REVIEWS=self.REQUEST)
+        self.assertEqual((merges, out.returncode), ([], 1), out.stderr)
+        self.assertIn("held: @Ann asked for changes (review 5 at 0123456)", out.stderr)
+        self.assertEqual(self.git("branch", "--list", "land-*"), "")
+        # What GitHub does not answer is no yes either.
+        self.assertEqual(self.land(green="all", REVIEWS="no")[1], [])
+
+    def test_reviews_are_read_after_the_checks_and_before_the_merge(self):
+        out, merges = self.land(green="all")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        reads = [n for n, c in enumerate(self.calls) if "pulls/7/reviews" in c]
+        checks = [n for n, c in enumerate(self.calls) if "check-runs" in c]
+        self.assertEqual(reads, [self.calls.index(merges[0]) - 1])
+        self.assertLess(max(checks), reads[0])
+
+    def test_roles_are_read_from_main_and_not_from_the_pull_request(self):
+        self.git("switch", "-q", "topic")
+        self.put("MAINTAINERS", "Core maintainers: @Bo\n")
+        self.reviewed = self.commit("Ann is gone")
+        self.git("push", "-q", "origin", "topic")
+        self.git("switch", "-q", "main")
+        out, merges = self.land(green="all", REVIEWS=self.REQUEST)
+        self.assertEqual((merges, out.returncode), ([], 1), out.stderr)
 
     def test_no_landing_merges_with_administrator_rights(self):
         """22 of 60 merges passed a red or missing ci-ok this way (MISTAKES: admin-merge-skips-every-check)."""

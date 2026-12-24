@@ -345,6 +345,24 @@ class PublishRefuses(Case):
         self.assertEqual(status, 1)
         self.assertIn("needs a license", err)
 
+    def test_a_package_table_that_is_not_a_table_is_refused(self):
+        folder = self.package()
+        (folder / "rattle.toml").write_text("package = 5\n", encoding="utf-8")
+        status, out, err = self.publish(folder, license=None, url=None)
+        self.assertEqual(status, 1)
+        self.assertIn("`package` of", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_a_setting_that_is_not_text_is_refused(self):
+        for key in ("license", "description", "repository"):
+            with self.subTest(key=key):
+                folder = self.package(name="parser" + key)
+                (folder / "rattle.toml").write_text("[package]\n%s = 5\n" % key, encoding="utf-8")
+                status, out, err = self.publish(folder, license=None, url=None)
+                self.assertEqual(status, 1)
+                self.assertIn("`package.%s` of" % key, err)
+                self.assertNotIn("Traceback", err)
+
     def test_a_license_that_is_not_an_spdx_expression(self):
         self.refused(self.publish(self.package(), license="Apache 2.0"), "license-form")
         self.refused(self.publish(self.package(), license="MIT OR"), "license-form")

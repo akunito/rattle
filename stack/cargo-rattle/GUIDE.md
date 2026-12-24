@@ -126,9 +126,7 @@ $ cargo rattle bench --compiler DIR         # the programs in benches/
 
       cargo rattle: no MODULE.bazel in ... or above it: run this inside a Bazel module with Rattle crates (the stack/ crates run with stack/rattle.sh instead)
 
-- Doc tests build each example with `rattle build --unproved`. `DIR` holds `rattle` and `std/`, and `$RATTLE_COMPILER` names it too. `cargo rattle toolchain link NAME DIR` and `toolchain default NAME` save typing it ([the README](README.md#toolchains)). Without a compiler, the command refuses and exits 1:
-
-      cargo rattle: 1 doc test in `tiny`, and no compiler to run them: name a compiler package (`rattle` and `std/`) with --compiler or $RATTLE_COMPILER, choose one with `cargo rattle toolchain`, or leave them out with --no-doc
+- Doc tests build each example with `rattle build --unproved`. `DIR` holds `rattle` and `std/`, and `$RATTLE_COMPILER` names it too. `cargo rattle toolchain link NAME DIR` and `toolchain default NAME` save typing it ([the README](README.md#toolchains)). Without either, the compiler is looked for as `build` looks for it. If there is none, the command says where to get one and exits 1. `--no-doc` leaves the doc tests out.
 
 - `bench` times whole programs, `benches/NAME.rt` or `benches/NAME/main.rt`, with criterion's lines. Nothing is proved there. The README says what is measured and what is not.
 
@@ -162,6 +160,8 @@ cargo rattle: added tiny 0.1.0
 A name from the index does the same without a download: `cargo rattle add tiny` writes the entry of the newest version that is not yanked, and `cargo rattle add tiny@0.1.0` that of one version.
 
 That file is also the lock file: a build reads nothing else, and it checks the hash. A new release by someone else cannot change your build. While you work on a package and its user together, give a folder instead of a URL. `cargo rattle add --path ../tiny` writes `"tiny": {"version": "0.1.0", "path": "../tiny"}`, in place of the entry that was there.
+
+`cargo rattle add --git https://github.com/you/tiny --tag v0.1.0` takes a package from a git repository that has no archive to download. The entry holds the commit and a hash, so a later push does not change your build either. `cargo rattle build` fetches it; Bazel does not, so there, run `cargo rattle vendor` and use the entry that it prints.
 
 `cargo rattle remove tiny` takes the entry out again, unless another listed package requires it.
 

@@ -183,6 +183,8 @@ function release(node) {
 const events = ["click", "input", "submit", "keydown", "compositionstart", "compositionend"];
 // The frame kind of any other event a listener names: a custom element's own.
 const CUSTOM = 4;
+// The answer to a page call the app awaits, by the call's number.
+const ANSWER = 255;
 
 const characters = text => Array.from(text).length;
 
@@ -302,7 +304,8 @@ function customNames(value, found) {
 // a page whose Content Security Policy forbids `unsafe-eval` cannot run them.
 // What the app logs (`ui_state::devtools::log`) goes to the console, or to
 // `log(level, source, message)` when given.
-export function mount(host, app, {hydrate, report, emit, log} = {}) {
+// `work` is `workers(module)` from `work.js`, for an app with heavy work.
+export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
     if (active.has(host) || active.has(app)) throw new Error("already mounted");
     const encoder = new TextEncoder();
     const decoder = new TextDecoder("utf-8", {fatal: true});
@@ -342,6 +345,22 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
     function languagesChanged() {
         sendLanguages();
         host.firstElementChild?.dispatchEvent(new CustomEvent("languagechange", {detail: navigator.languages}));
+    }
+
+    // The window's size and preferences, for `ui_web::window`. They are there
+    // before `ui_start` and again on each change.
+    const dark = view?.matchMedia?.("(prefers-color-scheme: dark)");
+    const calm = view?.matchMedia?.("(prefers-reduced-motion: reduce)");
+    function sendWindow() {
+        const scheme = dark?.matches ? "dark" : "light";
+        const motion = calm?.matches ? "reduce" : "no-preference";
+        const text = encoder.encode(`${view?.innerWidth ?? 0} ${view?.innerHeight ?? 0} ${scheme} ${motion}`);
+        const address = app.ui_window(text.length);
+        new Uint8Array(app.memory.buffer, address, text.length).set(text);
+    }
+    function windowChanged() {
+        sendWindow();
+        host.firstElementChild?.dispatchEvent(new CustomEvent("window-change", {detail: {}}));
     }
 
     // An attribute callback can fire before later moves in the same
@@ -435,7 +454,7 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
     }
 
     // True if the app was asked: an element on the way up listens.
-    function deliver(type, target, event, pending, draft) {
+    function deliver(type, target, event, pending, draft, call) {
         const names = type === CONTACT ? GESTURES : [type];
         const path = [];
         let handled = false;
@@ -449,24 +468,24 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
             if (!parent) return;
             if (parent !== host) path.push(Array.prototype.indexOf.call(parent.childNodes, node));
         }
-        if (!handled) return;
+        if (!handled && call === undefined) return;
         let emitted = [], scripts = [];
         try {
             // Little-endian words: kind, child count, child indices, then
             // a pair of signed coordinates or the remaining UTF-8 bytes. A
             // custom event's name comes first, after its length.
             const short = events.indexOf(type);
-            const kind = short >= 0 && short < CUSTOM ? short : isTyped(event) ? typed.get(type)[0] : CUSTOM;
+            const kind = call !== undefined ? ANSWER : short >= 0 && short < CUSTOM ? short : isTyped(event) ? typed.get(type)[0] : CUSTOM;
             const text = kind === 1 ? draft ?? inputValue(target) : kind === 3 ? event.key :
-                kind === CUSTOM ? detailJson(event) : "";
+                kind === CUSTOM || kind === ANSWER ? detailJson(event) : "";
             const name = kind === CUSTOM ? encoder.encode(type) : null;
             const payload = name ? concat(name, encoder.encode(text)) :
-                kind > CUSTOM ? pack(event, target, encoder) : encoder.encode(text ?? "");
+                kind > CUSTOM && kind !== ANSWER ? pack(event, target, encoder) : encoder.encode(text ?? "");
             const offset = 8 + 4 * path.length + (name ? 4 : 0);
             const input = bytes(offset + (kind === 0 ? 8 : payload.length));
             const words = new DataView(input.buffer, input.byteOffset, input.byteLength);
             words.setUint32(0, kind, true);
-            words.setUint32(4, path.length, true);
+            words.setUint32(4, call ?? path.length, true);
             path.reverse().forEach((child, i) => words.setUint32(8 + 4 * i, child, true));
             if (name) words.setUint32(offset - 4, name.length, true);
             if (kind === 0) {
@@ -508,6 +527,7 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
         for (const [op, name, value] of scripts) {
             if (!live) break;
             if (op === "run") run(name, value);
+            else if (op === "ask") ask(name, value);
             else channels.get(name)?.take(value);
         }
         return true;
@@ -528,6 +548,10 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
         const channel = {
             signal: end.signal,
             send: message => answer({message: message ?? null}),
+            work(index, input) {
+                if (!work) throw new Error("mount was given no `work`");
+                return work(index, input, end.signal);
+            },
             get onmessage() { return receive; },
             set onmessage(handler) {
                 receive = handler;
@@ -545,6 +569,16 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
                   error => answer({error: String(error?.message ?? error)}))
             .finally(() => {
                 if (channels.get(name) === port) channels.delete(name);
+            });
+    }
+
+    // A call the app awaits has no channel: its one answer goes back by number.
+    function ask(call, code) {
+        Promise.resolve()
+            .then(() => new AsyncFunction(code)())
+            .then(result => ({result: result ?? null}), error => ({error: String(error?.message ?? error)}))
+            .then(detail => {
+                if (live) deliver("answer", host, {detail}, undefined, undefined, call);
             });
     }
 
@@ -567,6 +601,11 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
         clearTimeout(wake);
         listening.clear();
         view?.removeEventListener("languagechange", languagesChanged);
+        if (app.ui_window) {
+            view?.removeEventListener("resize", windowChanged);
+            dark?.removeEventListener("change", windowChanged);
+            calm?.removeEventListener("change", windowChanged);
+        }
         release(host);
         app.ui_stop();
         host.replaceChildren(saved);
@@ -575,6 +614,7 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
     try {
         // An app that gets its frames from another program has no such export.
         if (app.ui_languages) sendLanguages();
+        if (app.ui_window) sendWindow();
         const first = hydrate ? null : frame(app.ui_start());
         const root = hydrate ? null : build(host.ownerDocument, first, childSpace(host));
         if (!hydrate) release(host);
@@ -585,13 +625,18 @@ export function mount(host, app, {hydrate, report, emit, log} = {}) {
                 break;
             }
         }
-        const edits = hydrate?.(host, app, {frame, build, syncAttrs, report, release});
+        const edits = hydrate?.(host, app, {frame, build, childSpace, syncAttrs, report, release});
         live = true;
         active.set(app, unmount);
         active.set(host, unmount);
         if (root) host.replaceChildren(root);
         for (const type of events) host.addEventListener(type, handle);
         if (app.ui_languages) view?.addEventListener("languagechange", languagesChanged);
+        if (app.ui_window) {
+            view?.addEventListener("resize", windowChanged);
+            dark?.addEventListener("change", windowChanged);
+            calm?.addEventListener("change", windowChanged);
+        }
         drain();
         if (first) listen(customNames(first, new Set()));
         else for (const node of host.querySelectorAll("*")) {

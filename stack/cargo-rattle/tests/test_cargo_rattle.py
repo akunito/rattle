@@ -62,6 +62,16 @@ def run_cargo_rattle(*argv, by_cargo=True):
     return code, out.getvalue(), err.getvalue()
 
 
+@contextlib.contextmanager
+def no_compiler_around():
+    """No variable, folder of PATH or folder of a downloaded package supplies a compiler here, whoever runs this."""
+    with tempfile.TemporaryDirectory() as home, unittest.mock.patch.object(Path, "home", return_value=Path(home)), \
+            unittest.mock.patch.dict(os.environ, {"PATH": ""}):
+        for name in ("RATTLE_COMPILER", "RATTLE_STD"):
+            os.environ.pop(name, None)
+        yield
+
+
 def _cwd(folder: Path):
     """os.chdir for tests; returns a context manager that restores the cwd."""
     @contextlib.contextmanager
@@ -201,6 +211,26 @@ class PackTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("a package can have 3000", err)
 
+    def test_pack_refuses_a_manifest_that_is_not_valid_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            (folder / "Rattle.json").write_text("{", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("is not valid JSON", err)
+            self.assertNotIn("Traceback", err)
+
+    def test_pack_refuses_a_manifest_that_is_not_a_json_object(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            (folder / "Rattle.json").write_text("[]", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("is not a JSON object", err)
+            self.assertNotIn("Traceback", err)
+
     def test_pack_stores_the_files_so_that_no_zlib_reaches_the_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = make_package(Path(directory) / "pkg")
@@ -225,6 +255,40 @@ class PackTests(unittest.TestCase):
                 manifest = json.loads(z.read("demo-0.2.0/Rattle.json"))
             self.assertEqual(manifest["version"], "0.2.0")
             self.assertEqual(list(manifest["crates"]), ["demo"])
+
+    def test_pack_refuses_a_rattle_toml_whose_package_is_not_a_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg", with_manifest=False)
+            (folder / "rattle.toml").write_text("package = 5\n", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("`package` of", err)
+            self.assertNotIn("Traceback", err)
+
+    def test_pack_refuses_a_package_name_that_is_not_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg", with_manifest=False)
+            (folder / "rattle.toml").write_text("[package]\nname = 5\n", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("`package.name` of", err)
+            self.assertNotIn("Traceback", err)
+
+    def test_pack_refuses_a_falsy_name_or_version_that_is_not_text(self):
+        for key, value, before in (("name", "0", ""), ("name", "false", ""),
+                                   ("version", "0", 'name = "demo"\n'),
+                                   ("version", "false", 'name = "demo"\n')):
+            with self.subTest(key=key, value=value), tempfile.TemporaryDirectory() as directory:
+                folder = make_package(Path(directory) / "pkg", with_manifest=False)
+                (folder / "rattle.toml").write_text(
+                    "[package]\n%s%s = %s\n" % (before, key, value), encoding="utf-8")
+                with _cwd(folder):
+                    code, out, err = run_cargo_rattle("pack")
+                self.assertEqual(code, 1)
+                self.assertIn("`package.%s` of" % key, err)
+                self.assertNotIn("Traceback", err)
 
     def test_pack_refuses_a_non_package_name(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -417,6 +481,19 @@ class ProofStatusTests(unittest.TestCase):
                         self.assertEqual(out, "")
                         self.assertIn("package.proved", err)
 
+    def test_proof_status_refuses_a_package_or_proof_that_is_not_a_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for text, word in (("package = 5\n", "`package` of"),
+                               ("[package]\nname = 5\n", "`package.name` of"),
+                               ("proof = 5\n[package]\nproved = true\n", "`proof` of")):
+                with self.subTest(text=text), _cwd(root):
+                    (root / "rattle.toml").write_text(text, encoding="utf-8")
+                    code, out, err = run_cargo_rattle("proof-status")
+                    self.assertEqual(code, 1)
+                    self.assertIn(word, err)
+                    self.assertNotIn("Traceback", err)
+
     def test_proof_status_absent_or_false(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -440,6 +517,21 @@ class ProofStatusTests(unittest.TestCase):
             rows = json.loads(out)
             self.assertEqual(rows[0]["package"], "demo")
             self.assertTrue(rows[0]["proved"])
+
+    def test_proof_status_json_output_takes_a_toml_date(self):
+        # TOML has dates and times, and a receipt may hold them, even in a list:
+        # `checked = 2026-12-19`. The table prints them; JSON has to show them too.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "rattle.toml").write_text(
+                '[package]\nname = "demo"\nproved = true\n'
+                '\n[proof]\nchecked = 2026-12-19\ntimes = [10:30:00]\n', encoding="utf-8")
+            with _cwd(root):
+                code, out, err = run_cargo_rattle("proof-status", "--json")
+            self.assertEqual(code, 0, err)
+            proof = json.loads(out)[0]["proof"]
+            self.assertEqual(proof["checked"], "2026-12-19")
+            self.assertEqual(proof["times"], ["10:30:00"])
 
     def test_proof_status_prints_on_a_cp1252_pipe(self):
         # A Windows pipe encodes in cp1252, which has no check mark: the table

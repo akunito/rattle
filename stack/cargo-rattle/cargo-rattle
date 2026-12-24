@@ -21,6 +21,9 @@ the index, by name (`cargo rattle add http`, rfcs/0157-packages.md, step 5).
                                 manifest inside, and write the dependency entry
   cargo rattle add NAME[@VERSION]
                                 write the entry that the index has for a package
+  cargo rattle add --git URL [NAME]
+                                use a package of a git repository, at the commit that
+                                it has now, or --branch, --tag or --rev gives
   cargo rattle remove NAME...   take dependencies out of Rattle.json, as `cargo remove`
   cargo rattle add --path DIR   use the package in a folder, in place of any other
                                 version of it
@@ -84,7 +87,7 @@ import urllib.request
 import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
 VERSION = "0.1.0"
@@ -193,6 +196,17 @@ def read_json(path):
         return json.load(f)
 
 
+def _manifest_json(path):
+    """The JSON object at PATH, or die with the file and what is wrong."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        die("%s is not valid JSON: %s" % (path, e))
+    if type(data) is not dict:
+        die("%s is not a JSON object" % path)
+    return data
+
+
 def crate_names_from_build(root):
     """The crate names a folder's BUILD.bazel declares (rattle_library/binary)."""
     build = root / "BUILD.bazel"
@@ -202,6 +216,14 @@ def crate_names_from_build(root):
     return re.findall(r"rattle_(?:library|binary)\(\s*name\s*=\s*\"([^\"]+)\"", text)
 
 
+def _package_table(t, path):
+    """The `[package]` table of a rattle.toml read at PATH, or die."""
+    pkg = t.get("package", {})
+    if type(pkg) is not dict:
+        die("`package` of %s has to be a table" % path)
+    return pkg
+
+
 def package_manifest(folder):
     """The package's manifest. `Rattle.json` if the author wrote one; else a
     best-effort one synthesised from rattle.toml + BUILD.bazel, so an existing
@@ -209,19 +231,23 @@ def package_manifest(folder):
     folder = Path(folder)
     bt = folder / MANIFEST
     if bt.exists():
-        return read_json(bt), False
+        return _manifest_json(bt), False
     rt = folder / "rattle.toml"
     if not rt.exists():
         die("no %s and no rattle.toml in %s — write a %s (a package: its name, version and "
             "crates)" % (MANIFEST, folder, MANIFEST))
     with open(rt, "rb") as f:
         t = tomllib.load(f)
-    pkg = t.get("package", {})
+    pkg = _package_table(t, rt)
     crates = {c: {"path": "."} for c in crate_names_from_build(folder)}
     # A package is named by its crate (a package name), not by its repo: the
     # repo may carry a dash (rattle-json), the crate may not (json). Prefer a
     # crate name when one exists and the repo name is not itself a package name.
-    name = pkg.get("name") or folder.name
+    name = pkg.get("name")
+    if name is None:
+        name = folder.name
+    if type(name) is not str:
+        die("`package.name` of %s has to be text" % rt)
     if not _NAME_OK.match(name):
         crate = next((c for c in sorted(crates) if _NAME_OK.match(c)), None)
         if crate is None:
@@ -230,10 +256,29 @@ def package_manifest(folder):
                 "name the package by its crate, not by its repo"
                 % (name, folder))
         name = crate
-    version = pkg.get("version") or "0.1.0"
+    version = pkg.get("version")
+    if version is None:
+        version = "0.1.0"
+    if type(version) is not str:
+        die("`package.version` of %s has to be text" % rt)
     if not crates:
         crates = {name: {"path": "."}}
     return {"name": name, "version": version, "crates": crates}, True
+
+
+def write_package_zip(out, manifest, members):
+    """Write the archive of a package to `out`, a path or an open file: the manifest at the root of
+    the one top folder, NAME-VERSION, where the build reads it, then each (path, bytes) of
+    `members`. The bytes depend on these and on nothing else (see `pack_folder`)."""
+    top = "%s-%s" % (manifest["name"], manifest["version"])
+    first = (MANIFEST, (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+        for entry, data in [first, *members]:
+            info = zipfile.ZipInfo(top + "/" + entry, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            info.external_attr = 0o644 << 16
+            info.create_system = 3  # Unix, whatever system packs: Windows writes 0 here
+            z.writestr(info, data)
 
 
 def pack_folder(folder):
@@ -295,15 +340,7 @@ def pack_folder(folder):
         members.append((path.relative_to(folder).as_posix(), path))
     members.sort()
 
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
-        # The manifest at the root of the one top folder, where the build reads it.
-        for entry, data in ([(MANIFEST, (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))]
-                            + [(rel, path.read_bytes()) for rel, path in members]):
-            info = zipfile.ZipInfo(top + "/" + entry, date_time=(1980, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_STORED
-            info.external_attr = 0o644 << 16
-            info.create_system = 3  # Unix, whatever system packs: Windows writes 0 here
-            z.writestr(info, data)
+    write_package_zip(out, manifest, [(rel, path.read_bytes()) for rel, path in members])
 
     size = out.stat().st_size
     if size > MOST_BYTES:
@@ -387,10 +424,16 @@ def refuse_add_at_workspace_root():
 
 
 def cmd_add_any(args):
-    """`add`: an archive URL, a package name of the index, or --path DIR."""
-    if (args.url is None) == (args.path is None):
+    """`add`: an archive URL, a package name of the index, --path DIR, or --git URL."""
+    if args.git is None and any(it is not None for it in (args.branch, args.tag, args.rev)):
+        die("--branch, --tag and --rev go with --git URL")
+    if args.git is not None and args.path is not None:
+        die("add takes --git URL or --path DIR, and one of the two")
+    if args.git is None and (args.url is None) == (args.path is None):
         die("add takes the archive's URL, or --path DIR for a folder, and one of the two")
     refuse_add_at_workspace_root()
+    if args.git is not None:
+        return add_from_git(args)
     if args.path is not None:
         return add_folder(args.path)
     if re.match(r"^(https://|file:///)", args.url):
@@ -449,9 +492,12 @@ def add_folder(given):
     print("cargo rattle: added %s %s (%s)" % (name, version, path))
     if type(old) is dict:
         print("  it replaces %s %s (%s) for every package that uses it"
-              % (name, old.get("version"), old.get("path") or old.get("url")))
+              % (name, old.get("version"), _entry_where(old)))
         if "url" in old:
             print("  to go back: cargo rattle add %s" % old["url"])
+        elif "git" in old:
+            print("  to go back: cargo rattle add --git %s --rev %s %s"
+                  % (old["git"], old.get("commit"), name))
     print("  a build reads the folder as it is: there is no sha256 to check")
 
 
@@ -486,6 +532,9 @@ def cmd_add(args):
     name, version = manifest.get("name"), manifest.get("version")
     if not name or not version:
         die("the manifest inside has no name/version")
+    problem = _entry_problem(name, version)
+    if problem:
+        die("the manifest inside names %s %s, and %s" % (q(name), q(version), problem))
 
     prog = Path.cwd() / PROGRAM_MANIFEST
     prog_manifest = read_json(prog) if prog.exists() else {"packages": {}}
@@ -611,14 +660,22 @@ def cmd_proof_status(args):
         die("no rattle.toml in %s" % root)
     with open(rt, "rb") as f:
         t = tomllib.load(f)
-    pkg = t.get("package", {})
+    pkg = _package_table(t, rt)
+    name = pkg.get("name", ".")
+    if type(name) is not str:
+        die("`package.name` of %s has to be text" % rt)
     proved = pkg.get("proved", False)
     if not isinstance(proved, bool):
         die("package.proved must be a TOML boolean")
-    rows = [(pkg.get("name", "."), proved, t.get("proof"))]
+    proof = t.get("proof")
+    if proof is not None and type(proof) is not dict:
+        die("`proof` of %s has to be a table" % rt)
+    rows = [(name, proved, proof)]
     if args.json:
         out = [{"package": n, "proved": p, "proof": pr} for n, p, pr in rows]
-        print(json.dumps(out, indent=2))
+        # TOML reads a bare date or time as one, and a receipt may hold one: the
+        # table prints it, so JSON shows the same text instead of failing.
+        print(json.dumps(out, indent=2, default=str))
         return
     marks = {True: "✓ proved", False: "✗ unproved"}
     try:  # a Windows pipe is often cp1252, which has no check mark
@@ -679,16 +736,20 @@ def _read_root_manifest(folder):
         die("%s is not a folder" % folder)
     path = folder / MANIFEST
     if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            die("%s is not valid JSON: %s" % (path, e))
-        if type(data) is not dict:
-            die("%s is not a JSON object" % path)
-        return data, path
+        return _manifest_json(path), path
     if (folder / "rattle.toml").exists():
         return package_manifest(folder)[0], folder / "rattle.toml"
     die("no %s and no rattle.toml in %s" % (MANIFEST, folder))
+
+
+def _manifest_requires(manifest, where):
+    """`requires` of a manifest, as an object of version texts, or die."""
+    requires = manifest.get("requires")
+    if requires is not None and (
+            type(requires) is not dict
+            or any(type(v) is not str for v in requires.values())):
+        die("`requires` of %s has to be an object of version texts" % where)
+    return requires
 
 
 def _package_info(manifest, where):
@@ -697,11 +758,7 @@ def _package_info(manifest, where):
     if type(name) is not str or type(version) is not str:
         die("%s needs a name and a version, both text" % where)
     crates = manifest.get("crates", {})
-    requires = manifest.get("requires")
-    if requires is not None and (
-            type(requires) is not dict
-            or any(type(v) is not str for v in requires.values())):
-        die("`requires` of %s has to be an object of version texts" % where)
+    requires = _manifest_requires(manifest, where)
     return {"name": name, "version": version,
             "crates": sorted(crates) if type(crates) is dict else [],
             "rattle": manifest.get("rattle"), "requires": requires}
@@ -748,9 +805,9 @@ def _load_dependency(name, entry, base, archives, problems):
             info["status"] = "unreadable"
             problems.append({"package": name, "message": "%s in %s: %s"
                              % (MANIFEST, folder.as_posix(), e)})
-    elif type(entry.get("url")) is str and type(entry.get("sha256")) is str:
-        url = entry["url"]
-        info["source"] = {"kind": "url", "url": url, "sha256": entry["sha256"]}
+    elif _entry_source(entry) is not None:
+        info["source"] = _entry_source(entry)
+        url = entry.get("url", "")
         why = _entry_problem(name, entry["version"])
         if why:
             info["status"] = "unreadable"
@@ -770,8 +827,7 @@ def _load_dependency(name, entry, base, archives, problems):
                 problems.append({"package": name, "message": note})
     else:
         info["status"] = "unreadable"
-        problems.append({"package": name, "message": "the entry has neither `path` nor "
-                         "`url` with a `sha256`"})
+        problems.append({"package": name, "message": NO_SOURCE})
     manifest = info["manifest"]
     if manifest is not None and (manifest.get("name") != name
                                  or manifest.get("version") != entry["version"]):
@@ -998,9 +1054,12 @@ def locate(folder):
         "or to `exclude`" % (folder, ws.root / MANIFEST))
 
 
+def _entry_where(entry):
+    return _git_label(entry) if "git" in entry else entry.get("path") or entry.get("url") or "?"
+
+
 def _describe(entry):
-    where = entry.get("path") or entry.get("url") or "?"
-    return "%s from %s" % (entry.get("version", "?"), where)
+    return "%s from %s" % (entry.get("version", "?"), _entry_where(entry))
 
 
 def workspace_packages(ws):
@@ -1331,9 +1390,14 @@ def _lock_from_graph(graph, known, comparing):
             requires = {e["name"]: e["req"] for e in node["dependencies"]}
         else:
             old = (known or {}).get(node["name"])
-            # The sha256 fixes the archive, so what it requires is fixed with it.
+            old_source = old.get("source") if old is not None else None
+            # The sha256 fixes the archive, so what it requires is fixed with it: a
+            # moved archive (another url, the same bytes) keeps its entry.
             same = old is not None and old.get("version") == node["version"] \
-                and old.get("source") == node["source"] and node["source"]["kind"] == "url"
+                and type(old_source) is dict \
+                and old_source.get("kind") == node["source"].get("kind") \
+                and old_source.get("kind") != "path" \
+                and old_source.get("sha256") == node["source"].get("sha256")
             if old is not None and (same or comparing) and type(old.get("requires")) is dict:
                 requires = old["requires"]
             else:
@@ -1423,10 +1487,9 @@ def _fresh_lock(folder, archives, offline, fetch, known, comparing=False):
         if fetch:
             staged = False
             for node in graph["packages"]:
-                if node["status"] != "not-fetched" or node["source"]["kind"] != "url":
+                if node["status"] != "not-fetched" or node["source"]["kind"] == "path":
                     continue
-                entry = {"version": node["version"], "url": node["source"]["url"],
-                         "sha256": node["source"]["sha256"]}
+                entry = {**node["source"], "version": node["version"]}
                 body, why = _vendor_fetch(node["name"], entry, archives, offline)
                 if body is None:
                     # Offline, the old lock may still say what is required.
@@ -1503,6 +1566,301 @@ def cmd_lock(args):
 
 
 # ---------------------------------------------------------------------------
+# Packages from a git repository: `cargo rattle add --git URL`. Cargo's git dependency names a
+# branch, and Cargo.lock has the commit. Here `packages` is the lock itself, so the entry has the
+# commit, and the sha256 of the archive that `pack` makes from the package's folder in it. From
+# there on it is an archive like any other: vendor, lock and build check it the same way.
+#
+# The repository is not trusted. No file of it is ever checked out: its files are read from
+# git's own store, byte for byte, so no hook, filter, line-end setting, link or submodule of it
+# has any effect. git is asked for https:// (and file:///) addresses only, never through a shell.
+
+GIT_SECONDS = 600
+# What makes git work on another repository than the one it is given, or gives it settings that the
+# user did not write in a file (git rev-parse --local-env-vars).
+_GIT_LOCAL_ENV = {
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE", "GIT_NAMESPACE", "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX", "GIT_QUARANTINE_PATH", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE"}
+_GIT_REV = re.compile(r"[0-9a-f]{7,64}")
+# git's own rule for the names of branches and tags (git-check-ref-format), as what they may not have.
+_NOT_IN_A_REF = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|//|/\Z|\A/|\.\Z")
+
+
+def git_url_problem(url):
+    """Why this is not the address of a repository that `add --git` takes, or None."""
+    if len(url) > MOST_URL:
+        return "is longer than %d characters" % MOST_URL
+    if not re.fullmatch(r"[!-~]+", url) or re.search(r"[\\\"'<>`{}|^?#]", url):
+        return "has a space, a query, a fragment or another character that no such address has"
+    if url.startswith("file:///"):
+        return None
+    if not url.startswith("https://"):
+        return "has to start with https:// (or file:/// for a repository of this machine)"
+    host = url[len("https://"):].split("/")[0]
+    if "@" in host:
+        return ("has a user name or a token in it, which would be written into %s: git's own "
+                "credential helper signs you in" % MANIFEST)
+    if not re.fullmatch(r"[0-9A-Za-z.-]+(:[0-9]+)?|\[[0-9A-Fa-f:.]+\](:[0-9]+)?", host):
+        return "has no host"
+    return None
+
+
+def _entry_source(entry):
+    """The source of an entry of `packages` that names an archive, as `metadata` and the lock
+    file have it: a `url` and its sha256, or a `git` repository, a commit, the folder in it (if
+    not the root) and the sha256 of the archive that they give. None for any other entry."""
+    if type(entry.get("sha256")) is not str:
+        return None
+    if "git" not in entry:
+        return {"kind": "url", "url": entry["url"], "sha256": entry["sha256"]} \
+            if type(entry.get("url")) is str else None
+    keys = [k for k in ("git", "commit", "folder") if k != "folder" or k in entry]
+    if "url" in entry or any(type(entry.get(k)) is not str for k in keys):
+        return None
+    return {"kind": "git", **{k: entry[k] for k in keys}, "sha256": entry["sha256"]}
+
+
+NO_SOURCE = "the entry has neither `path`, nor `url` with a `sha256`, nor `git` with a `commit` and a `sha256`"
+
+
+def _git_label(entry):
+    """URL#COMMIT (12 digits), and the folder, for a message."""
+    return "%s#%s%s" % (entry["git"], str(entry.get("commit"))[:12],
+                        " (%s)" % entry["folder"] if entry.get("folder") else "")
+
+
+class _GitRepo:
+    """What a dependency needs of the repository at `url`, in `folder`, a scratch folder: a bare
+    repository of our own, into which `resolve` fetches one commit."""
+
+    def __init__(self, url, folder):
+        self.program = program_on_path("git")
+        if self.program is None:
+            raise Refusal("git-missing", "`git` is not on PATH, and a git dependency needs it")
+        self.url, self.folder = url, str(folder)
+        self.env = {k: v for k, v in os.environ.items() if k.upper() not in _GIT_LOCAL_ENV}
+        # ssh only for a user whose own git settings write https:// addresses as ssh ones: no
+        # address and no answer of a server leads there.
+        self.env.update(GIT_ALLOW_PROTOCOL="file" if url.startswith("file:") else "https:ssh",
+                        GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", LC_ALL="C",
+                        GIT_NO_REPLACE_OBJECTS="1")
+        self.run("init", "--quiet", "--bare", "--template=")
+
+    def run(self, *args, stdin=b""):
+        """The output of `git ARGS` as bytes, or a Refusal with git's own reason."""
+        # Every option is ours, and an address or a name from outside never starts with a dash.
+        command = [self.program, "-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false",
+                   "-c", "gc.auto=0", "-c", "maintenance.auto=false", "--git-dir=" + self.folder]
+        try:
+            done = subprocess.run(command + list(args), input=stdin, capture_output=True,
+                                  env=self.env, cwd=self.folder, timeout=GIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise Refusal("git-failed", "`git %s` took more than %d minutes"
+                          % (args[0], GIT_SECONDS // 60)) from None
+        except OSError as e:
+            raise Refusal("git-failed", "git could not be started: %s" % e) from None
+        if done.returncode != 0:
+            said = [l.strip() for l in done.stderr.decode("utf-8", "replace").splitlines() if l.strip()]
+            why = next((l for l in said if l.startswith(("fatal:", "error:"))), said[-1] if said else
+                       "it ended with %d" % done.returncode)
+            raise Refusal("git-failed", "`git %s` of %s failed: %s" % (
+                args[0], self.url, "".join(c if c.isprintable() else " " for c in why)[:300]))
+        return done.stdout
+
+    def _fetch(self, *refs, whole=False):
+        self.run("fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
+                 *([] if whole else ["--depth=1"]), self.url, *refs)
+
+    def _commit(self, name):
+        return self.run("rev-parse", "--verify", "--quiet", name + "^{commit}").decode("ascii").strip()
+
+    def resolve(self, branch=None, tag=None, rev=None):
+        """The full name of the commit that is meant (default: what the repository's HEAD is),
+        which is here afterwards."""
+        for what, text in (("branch", branch), ("tag", tag)):
+            if text is not None and (not text or _NOT_IN_A_REF.search(text)):
+                raise Refusal("git-ref", "%s is not the name of a %s" % (q(text), what))
+        if rev is None or rev.startswith("refs/"):
+            if rev is not None and _NOT_IN_A_REF.search(rev):
+                raise Refusal("git-ref", "%s is not the name of a ref" % q(rev))
+            wanted = rev or ("refs/heads/" + branch if branch is not None else
+                             "refs/tags/" + tag if tag is not None else "HEAD")
+            self._fetch("+%s:refs/rattle/wanted" % wanted)
+            return self._commit("refs/rattle/wanted")
+        if not _GIT_REV.fullmatch(rev):
+            raise Refusal("git-ref", "--rev takes a commit, 7 or more digits 0-9 and a-f, or a name "
+                          "that starts with refs/, not %s" % q(rev))
+        if _COMMIT.fullmatch(rev):
+            try:
+                self._fetch("+%s:refs/rattle/wanted" % rev)
+                return self._commit("refs/rattle/wanted")
+            except Refusal:
+                pass  # an older server gives a commit only through a branch or a tag
+        self._fetch("+refs/heads/*:refs/rattle/heads/*", "+refs/tags/*:refs/rattle/tags/*", whole=True)
+        try:
+            return self._commit(rev)
+        except Refusal:
+            raise Refusal("git-ref", "no branch and no tag of %s has the one commit %s"
+                          % (self.url, rev)) from None
+
+    def files(self, commit):
+        """{path: (mode, object, size)} of everything in the commit. A submodule has no size."""
+        found = {}
+        for line in self.run("ls-tree", "-r", "-z", "-l", "--full-tree", commit).split(b"\0"):
+            if line:
+                head, _, path = line.partition(b"\t")
+                mode, _kind, name, size = head.split()
+                found[path.decode("utf-8", "surrogateescape")] = (
+                    mode.decode("ascii"), name.decode("ascii"), int(size) if size != b"-" else 0)
+        return found
+
+    def read(self, names):
+        """The bytes of each of the objects."""
+        out = self.run("cat-file", "--batch", stdin="".join(n + "\n" for n in names).encode("ascii"))
+        found, at = [], 0
+        for name in names:
+            end = out.index(b"\n", at)
+            head = out[at:end].split()
+            if len(head) != 3 or head[0] != name.encode("ascii") or head[1] != b"blob":
+                raise Refusal("git-failed", "git did not give the file %s of %s" % (name, self.url))
+            at = end + 1 + int(head[2])
+            found.append(out[end + 1:at])
+            at += 1
+        return found
+
+    def packages(self, files):
+        """[(folder, manifest)] of the packages in the commit: every `Rattle.json` that has a name, a
+        version and crates. The one of a program or of a workspace's root has not."""
+        paths = [p for p, (mode, _name, size) in sorted(files.items())
+                 if posixpath.basename(p) == MANIFEST and mode.startswith("100") and size <= MOST_MANIFEST]
+        found = []
+        for path, data in zip(paths, self.read([files[p][1] for p in paths])):
+            try:
+                manifest = json.loads(data)
+            except (ValueError, RecursionError):
+                continue
+            if type(manifest) is dict and type(manifest.get("name")) is str \
+                    and type(manifest.get("version")) is str and type(manifest.get("crates")) is dict:
+                found.append((posixpath.dirname(path), manifest))
+        return found
+
+    def archive(self, files, folder, manifest):
+        """The bytes of the archive that `pack` makes of the package in `folder` of the commit."""
+        members, size = [], 0
+        for path in sorted(files):
+            if folder and not path.startswith(folder + "/"):
+                continue
+            rel = path[len(folder) + 1:] if folder else path
+            if rel == MANIFEST or _skip(PurePosixPath(rel), PurePosixPath(".")) or (
+                    "/" not in rel and rel.endswith(".zip") and rel.startswith(manifest["name"] + "-")):
+                continue
+            mode, name, length = files[path]
+            if not mode.startswith("100"):
+                raise Refusal("git-tree", "%s is a %s, and a package holds files and folders only" % (
+                    q(path), {"120000": "link", "160000": "submodule"}.get(mode, "special file")))
+            try:
+                rel.encode("utf-8")
+            except UnicodeEncodeError:
+                raise Refusal("git-tree", "the name of the file %s is not UTF-8" % q(path)) from None
+            size += length
+            members.append((rel, name))
+        if size > MOST_BYTES:
+            raise Refusal("dl-size", "the package has %d bytes; a package can have %d" % (size, MOST_BYTES))
+        out = io.BytesIO()
+        write_package_zip(out, manifest, zip((rel for rel, _ in members),
+                                             self.read([name for _, name in members])))
+        return out.getvalue()
+
+
+def _git_entry_problem(entry):
+    """Why a git entry, which anyone may have written, cannot be fetched, or None."""
+    why = git_url_problem(entry["git"])
+    if why:
+        return "its `git` %s" % why
+    if not _COMMIT.fullmatch(entry["commit"]):
+        return "its `commit` has to be the full name of a commit, not %s" % q(entry["commit"])
+    folder = entry.get("folder")
+    if folder is not None and ("\\" in folder or any(p in ("", ".", "..") for p in folder.split("/"))):
+        return "its `folder` has to be a folder of the repository, like crates/util, not %s" % q(folder)
+    return None
+
+
+def git_archive(name, entry):
+    """The archive that a git entry names, as bytes: its folder in its commit, packed."""
+    why = _git_entry_problem(entry)
+    if why:
+        raise Refusal("git-entry", why)
+    folder = entry.get("folder", "")
+    with tempfile.TemporaryDirectory(prefix="cargo-rattle-git-") as tmp:
+        repo = _GitRepo(entry["git"], tmp)
+        if repo.resolve(rev=entry["commit"]) != entry["commit"]:
+            raise Refusal("git-entry", "its `commit` %s is not a commit" % entry["commit"])
+        files = repo.files(entry["commit"])
+        for at, manifest in repo.packages(files):
+            if at == folder and manifest["name"] == name:
+                return repo.archive(files, folder, manifest)
+    raise Refusal("git-entry", "%s of the commit has no package %s" % (
+        "the folder " + q(folder) if folder else "the root", name))
+
+
+def add_from_git(args):
+    """`add --git URL [NAME]`: the package of the repository with that name, or its only one, as
+    `cargo add --git` finds it. The entry has the commit, so a later push changes nothing."""
+    why = git_url_problem(args.git)
+    if why:
+        die("the address of the repository %s" % why)
+    wanted = args.url
+    if wanted is not None and not _NAME_OK.fullmatch(wanted):
+        die("with --git, add takes the name of a package in the repository, not %s" % q(wanted))
+    with tempfile.TemporaryDirectory(prefix="cargo-rattle-git-") as tmp:
+        repo = _GitRepo(args.git, tmp)
+        commit = repo.resolve(args.branch, args.tag, args.rev)
+        files = repo.files(commit)
+        packages = repo.packages(files)
+        found = [it for it in packages if wanted is None or it[1]["name"] == wanted]
+        names = sorted({manifest["name"] for _folder, manifest in packages})
+        if not found:
+            die("%s has no package%s at the commit %s%s" % (
+                args.git, " " + wanted if wanted else "", commit[:12],
+                "; it has " + ", ".join(q(n) for n in names[:20]) if names else
+                ": no %s with a `name`, a `version` and `crates`" % MANIFEST))
+        if len(found) > 1:
+            if wanted is None and len(names) > 1:
+                die("%s has %d packages: name the one to add, as in `cargo rattle add --git %s %s`; "
+                    "it has %s" % (args.git, len(found), args.git, names[0],
+                                   ", ".join(q(n) for n in names[:20])))
+            die("%s has the package %s more than once: %s" % (
+                args.git, found[0][1]["name"], ", ".join(q(f or ".") for f, _m in found[:20])))
+        folder, manifest = found[0]
+        data = repo.archive(files, folder, manifest)
+    manifest = read_archive_manifest(data)  # the rules of every archive
+    name, version = manifest["name"], manifest["version"]
+    problem = _entry_problem(name, version)
+    if problem:
+        die("the manifest in %s names %s %s, and %s" % (args.git, q(name), q(version), problem))
+    if len(data) > MOST_BYTES:
+        die("the package is %d bytes; a package can have %d" % (len(data), MOST_BYTES))
+    # The archive's manifest is a stranger's file, and the entry below is written before
+    # the note is printed: refuse a `requires` that the note cannot read, as `_package_info`
+    # does, so that nothing is written for a package that this command cannot describe.
+    requires = _manifest_requires(manifest, args.git)
+    entry = {"version": version, "git": args.git, "commit": commit}
+    if folder:
+        entry["folder"] = folder
+    entry["sha256"] = hashlib.sha256(data).hexdigest()
+    write_program_entry(name, entry)
+    print("cargo rattle: added %s %s (%s)" % (name, version, _git_label(entry)))
+    print("  sha256: %s" % entry["sha256"])
+    if requires:
+        print("  note: it requires %s" % ", ".join("%s %s" % kv for kv in sorted(requires.items())))
+    print("  wrote the entry into %s; `cargo rattle build` fetches it. Bazel fetches nothing from "
+          "git: for a build with Bazel, `cargo rattle vendor` copies it into the project" % PROGRAM_MANIFEST)
+
+
+# ---------------------------------------------------------------------------
 # Vendoring: `cargo rattle vendor` copies the source of every package in the
 # program's `packages` into one folder, so that a build needs no network. Like
 # `cargo vendor`, it writes the folder and prints on stdout what to put in the
@@ -1521,25 +1879,26 @@ def _vendor_fetch(name, entry, archives, offline):
     """(bytes, None) of the archive that an entry names, or (None, why). The
     archive is taken from a `file:///` url, then from NAME-VERSION.zip in the
     `archives` folder, then downloaded (unless `offline`), with the limits of
-    `fetch`. Its sha256 has to be the entry's. Nothing is written."""
+    `fetch`, or for a git entry packed from its commit. Its sha256 has to be the entry's. Nothing is written."""
     why = _entry_problem(name, entry["version"])
     if why:
         return None, why
-    url = entry["url"]
+    git = "git" in entry
+    url = entry["git"] if git else entry["url"]
     spelled = "%s-%s.zip" % (name, entry["version"])
-    if url.startswith("file:///"):
+    if url.startswith("file:///") and not git:
         source = Path(urllib.request.url2pathname(urllib.parse.urlparse(url).path))
     elif archives is not None and (archives / spelled).is_file():
         source = archives / spelled
     elif offline:
         return None, "its archive is not here and --offline allows no download of %s" % url
-    elif url.startswith("https://"):
+    elif git or url.startswith("https://"):
         source = None
     else:
         return None, "its url has to start with https:// or file:///, not %s" % q(url)
     try:
         if source is None:
-            data = fetch(url, MOST_BYTES)
+            data = git_archive(name, entry) if git else fetch(url, MOST_BYTES)
         elif source.stat().st_size > MOST_BYTES:
             return None, "%s is over %d bytes" % (source.name, MOST_BYTES)
         else:
@@ -1641,10 +2000,10 @@ def cmd_vendor(args):
         elif "path" in entry:
             folder = (root / str(entry["path"])).resolve()
             kept.append((name, entry, folder))
-        elif type(entry.get("url")) is str and type(entry.get("sha256")) is str:
+        elif _entry_source(entry) is not None:
             todo.append((name, entry))
         else:
-            problems.append((name, "the entry has neither `path` nor `url` with a `sha256`"))
+            problems.append((name, NO_SOURCE))
     if out.exists() and not out.is_dir():
         die("%s is not a folder" % out)
     # A vendored folder may not be, or hold, a package that is a `path` already.
@@ -2458,6 +2817,9 @@ class PackageFile:
                 raise Refusal("index-invalid", "%s of the index is not valid: %s"
                               % (where, getattr(error, "detail", error))) from None
             kind = record.get("t") if type(record) is dict else None
+            if kind in ("version", "yank", "unyank") and type(record.get("vers")) is not str:
+                raise Refusal("index-invalid",
+                              "%s of the index is not valid: `vers` has to be text" % where)
             if kind == "owners":
                 self.owners = record.get("github", [])
             elif kind == "version":
@@ -2938,14 +3300,21 @@ def _source(args):
 
 
 def _package_settings(folder):
-    """The [package] table of the folder's rattle.toml, if there is one."""
+    """The [package] table of the folder's rattle.toml, if there is one: the file
+    is read best-effort, but a table that is there and malformed is refused."""
     if folder is None or not (Path(folder) / "rattle.toml").is_file():
         return {}
+    path = Path(folder) / "rattle.toml"
     try:
-        with open(Path(folder) / "rattle.toml", "rb") as f:
-            return tomllib.load(f).get("package", {})
+        with open(path, "rb") as f:
+            t = tomllib.load(f)
     except (tomllib.TOMLDecodeError, OSError):
         return {}
+    pkg = _package_table(t, path)
+    for key in ("license", "description", "repository"):
+        if key in pkg and type(pkg[key]) is not str:
+            die("`package.%s` of %s has to be text" % (key, path))
+    return pkg
 
 
 def refuse_submit_elsewhere(args):
@@ -3224,7 +3593,8 @@ def run_integration_tests(jobs, args):
         for program in build_crates(job, [t.name for t in tests]):
             built.append((job, program))
         job.finish()
-    shown = [t.root.relative_to(t.package.folder).as_posix() for _, tests in jobs for t in tests]
+    shown = [t.root.relative_to(t.package.folder if len(jobs) == 1 else job.root).as_posix()
+             for job, tests in jobs for t in tests]
     if args.no_run:
         for name, (_, program) in zip(shown, built):
             print("  Executable %s (%s)" % (name, program))
@@ -3351,8 +3721,8 @@ _DOC_LIBRARIES = ("core", "os", "access", "heap", "global", "alloc", "std")  # t
 _DOC_BUILD_SECONDS = 600
 _DOC_RUN_SECONDS = 60
 # A panic aborts a Rattle program with an illegal instruction: the shell says 132 (stack/rattle.sh),
-# and Python says -4, the signal.
-_PANICKED = (132, -4)
+# and Python says -4, the signal. On an arm64 Mac the instruction is a breakpoint: 133 and -5.
+_PANICKED = (132, -4) + ((133, -5) if sys.platform == "darwin" else ())
 
 # The words of a fence's info string that rustdoc understands, and what each one does.
 _FENCE_RUNS = {"rust", "rattle"}  # the code is Rattle (a bare fence is too)
@@ -3367,6 +3737,7 @@ _ITEM_HEAD = re.compile(
 _IMPL_HEAD = re.compile(r"(?:unsafe\s+)?impl\b")
 _NAMES_A_BLOCK = {"mod", "struct", "enum", "union", "trait"}  # their `{` opens a path part
 _MAIN = re.compile(r"\bfn\s+main\s*\(")
+_GIVES_A_RESULT = re.compile(r"\(\(\)\)\s*\Z")  # rustdoc's sign that an example uses `?`
 
 
 class DocBlock:
@@ -3410,6 +3781,27 @@ def _code_without_strings(line, in_block):
     return "".join(out), in_block
 
 
+def _comment_end(line, depth):
+    """Where the block comment that is open `depth` deep ends in `line` (the index after its
+    last `*/`, or None), and how deep it is open at the end of the line. They nest."""
+    for found in re.finditer(r"/\*|\*/", line):
+        depth += 1 if found.group(0) == "/*" else -1
+        if depth == 0:
+            return found.end(), 0
+    return None, depth
+
+
+def _long_comment_lines(lines):
+    """The text of a `/** */` comment, line by line, without the column of stars that may stand
+    before it. The first line, after the `/**`, has an indent of its own."""
+    first, rest = lines[0].lstrip(), lines[1:]
+    stars = {len(t) - len(t.lstrip()) for t in rest if t.strip()}
+    if len(stars) == 1 and all(t.lstrip().startswith("*") for t in rest if t.strip()):
+        rest = [t.lstrip()[1:] for t in rest]
+    indent = min([len(t) - len(t.lstrip()) for t in rest if t.strip()] or [0])
+    return [first] + [t[indent:] for t in rest]
+
+
 def _impl_name(head):
     """The type that an `impl` line is for: `impl<T> Trait for Type<T> {` gives `Type`."""
     rest = head[len("impl"):].lstrip() if head.startswith("impl") else head
@@ -3436,8 +3828,24 @@ def scan_doc_comments(text):
     blocks, modules = [], []
     names, depth, pending, in_block = [], 0, None, False  # names: (depth it opened at, name)
     current, waiting = None, []
+    long, open_comments = None, 0  # a `/** */` or `/*! */` that goes on, as `current` is
     for number, raw in enumerate(text.splitlines(), 1):
         stripped = raw.strip()
+        if (long is None and not in_block and stripped.startswith(("/**", "/*!"))
+                and not stripped.startswith(("/***", "/**/"))):
+            if current is not None:
+                _end_block(current, names, waiting, blocks)
+                current = None
+            long, open_comments = (number, stripped[2] == "!", []), 1
+            raw = raw.lstrip()[3:]
+        if long is not None:
+            end, open_comments = _comment_end(raw, open_comments)
+            long[2].append(raw if end is None else raw[:end - 2])
+            if end is None:
+                continue
+            _end_block((long[0], long[1], _long_comment_lines(long[2])), names, waiting, blocks)
+            long, raw = None, raw[end:]  # what follows the comment is code
+            stripped = raw.strip()
         if not in_block and stripped.startswith(("///", "//!")) and not stripped.startswith("////"):
             inner = stripped.startswith("//!")
             body = raw.lstrip()[3:]
@@ -3561,13 +3969,19 @@ def _unhide(line):
 
 def wrap_example(code):
     """The program for an example: the code, in `fn main() { ... }` unless it has a `main`.
-    `#![...]` and `extern crate` lines go above it, as rustdoc puts them."""
+    `#![...]` and `extern crate` lines go above it, as rustdoc puts them. An example that ends
+    with `(())`, as `Ok::<(), E>(())` does, may use `?`: it is the body of a function that
+    returns that `Result`, and an `Err` is a panic."""
     if _MAIN.search(code):
         return code
     top, rest = [], []
     for line in code.splitlines():
         (top if line.lstrip().startswith(("#![", "extern crate")) else rest).append(line)
-    return "".join(l + "\n" for l in top) + "fn main() {\n" + "".join(l + "\n" for l in rest) + "}\n"
+    before, after = "fn main() {\n", "}\n"
+    if _GIVES_A_RESULT.search(code):
+        before += "fn _inner() -> core::result::Result<(), impl std::fmt::Debug> {\n"
+        after = "}\n_inner().unwrap()\n}\n"
+    return "".join(l + "\n" for l in top) + before + "".join(l + "\n" for l in rest) + after
 
 
 def module_files(root):
@@ -3637,22 +4051,6 @@ def collect_doc_tests(package):
     return tests
 
 
-def find_compiler(option):
-    """The folder with `rattle` and `std/`, from --compiler or the toolchain that is active in
-    this folder (see `active_toolchain`), or None."""
-    if option:
-        folder = Path(option)
-    else:
-        active = active_toolchain(Path.cwd().resolve())
-        if active is None:
-            return None
-        folder = active[1]
-    if not (folder / "rattle").is_file() or not (folder / "std" / "std.rti").is_file():
-        die("%s has no `rattle` and `std/std.rti`: --compiler names the folder of a compiler "
-            "package (see stack/rattle.sh)" % folder)
-    return folder.resolve()
-
-
 def _crate_closure(name, crates):
     """`name` and the crates of the package below it, the ones that it needs first."""
     order = []
@@ -3679,10 +4077,10 @@ def build_command(compiler, crates, test, example, output):
 def app_command(compiler, crates, direct, example, output):
     """The `rattle build` command line for a program, `example`, that uses the crates `direct`
     of the package (each one's own crates below it are built first)."""
-    libraries = [lib for lib in _DOC_LIBRARIES if (compiler / "std" / (lib + ".rti")).is_file()]
-    command = [str(compiler / "rattle"), "build", "--unproved", "--crate-name", "app",
+    libraries = compiler.libraries()
+    command = [str(compiler.exe), "build", "--unproved", "--crate-name", "app",
                "--output", str(output), "--library-crates", ",".join(libraries)]
-    command += ["%s=%s" % (lib, compiler / "std" / (lib + ".rti")) for lib in libraries]
+    command += ["%s=%s" % (lib, compiler.std / (lib + ".rti")) for lib in libraries]
     order = []
     for name in direct:
         order += [c for c in _crate_closure(name, crates) if c not in order]
@@ -3762,14 +4160,14 @@ def run_doc_tests(package, args):
     crates = {name: (root, deps) for name, root, deps in doc_crates(package)}
     chosen_of = {name: [t for t in found if not args.filter or args.filter in t.name]
                  for name, found in tests.items()}
-    # A pinned toolchain that is not installed is an error only when something needs it.
-    compiler = find_compiler(args.compiler) if args.compiler or any(chosen_of.values()) else None
-    for name, chosen in chosen_of.items():  # refuse before the first line of output
-        todo = [t for t in chosen if t.flags.isdisjoint({"ignore", "test_harness"})]
-        if todo and compiler is None:
-            die("%d doc test%s in `%s`, and no compiler to run them: name a compiler package "
-                "(`rattle` and `std/`) with --compiler or $RATTLE_COMPILER, choose one with "
-                "`cargo rattle toolchain`, or leave them out with --no-doc" % (len(todo), "" if len(todo) == 1 else "s", name))
+    todo_of = {name: [t for t in chosen if t.flags.isdisjoint({"ignore", "test_harness"})]
+               for name, chosen in chosen_of.items()}
+    # No compiler, or a pinned toolchain that is not installed, is an error only when something needs it.
+    count = sum(map(len, todo_of.values()))
+    compiler = (compiler_for_programs(args.compiler, " to run %d doc test%s (--no-doc leaves them out)"
+                                      % (count, "" if count == 1 else "s"))
+                if args.compiler or count else None)
+    for name, todo in todo_of.items():  # refuse before the first line of output
         unknown = [d for d in crates[name][1] if d not in crates and d not in _DOC_LIBRARIES]
         if todo and unknown:
             die("`%s` depends on %s, which is not a crate of this package or of the compiler's "
@@ -3820,7 +4218,10 @@ _BENCH_RUN_SECONDS = 600
 _BENCH_RESAMPLES = 2000  # bootstrap resamples: criterion takes 100,000, and a run here is slow
 _BENCH_CONFIDENCE = 0.95
 _BENCH_SIGNIFICANCE = 0.05  # criterion's significance level
-_BENCH_NOISE = 0.02  # a change smaller than this is noise (criterion's guide: +-2%)
+_BENCH_NOISE = 0.02  # the least noise that is assumed (criterion's guide: +-2%)
+_BENCH_BLOCKS = 5  # the parts of a run, in time order, whose means show its noise
+_BENCH_T = 2.776  # Student's t, two-sided 95%, for _BENCH_BLOCKS - 1 degrees of freedom
+_BENCH_MOST_SEEN = 5  # how many differences between runs of one program are kept
 _BENCH_LEAST_SAMPLES = 10  # criterion refuses fewer
 _BENCH_FOLDER = ("target", "rattle-bench")  # where the programs and the saved samples go
 _BENCH_FORMAT = 1
@@ -3934,13 +4335,32 @@ def bench_change(new, old, seed=1):
     return min(low, change), change, max(high, change), as_large / _BENCH_RESAMPLES
 
 
-def bench_verdict(low, high, p):
-    """The sentence criterion prints under a change line."""
+def bench_noise(new, old=None):
+    """How far apart (0.03 is 3%) the means of two runs of ONE program can be by chance, 95 times
+    in 100, as measured in these samples; without `old`, for a second run like `new`.
+
+    The bootstrap takes the samples as independent. Runs that follow each other are not: the
+    machine gets warm or busy for a while, and all of them are slower. So the samples are cut, in
+    the order they were taken, into _BENCH_BLOCKS parts, and the spread of the parts' means is
+    used ("batch means"). It cannot see what changes only between one command and the next."""
+    def variance_of_mean(samples):
+        count = min(_BENCH_BLOCKS, len(samples))
+        ends = [len(samples) * i // count for i in range(count + 1)]
+        means = [_mean(samples[a:b]) for a, b in zip(ends, ends[1:])]
+        middle = _mean(means)
+        return sum((x - middle) ** 2 for x in means) / (count - 1) / count
+
+    old = new if old is None else old
+    return _BENCH_T * math.sqrt(variance_of_mean(new) + variance_of_mean(old)) / _mean(old)
+
+
+def bench_verdict(low, high, p, noise=_BENCH_NOISE):
+    """The sentence criterion prints under a change line, with `noise` as its threshold."""
     if p >= _BENCH_SIGNIFICANCE:
         return "No change in performance detected."
-    if low > _BENCH_NOISE and high > _BENCH_NOISE:
+    if low > noise and high > noise:
         return "Performance has regressed."
-    if low < -_BENCH_NOISE and high < -_BENCH_NOISE:
+    if low < -noise and high < -noise:
         return "Performance has improved."
     return "Change within noise threshold."
 
@@ -3958,20 +4378,30 @@ def format_percent(fraction):
     return "%+.3f%%" % (fraction * 100)
 
 
-def bench_report(name, samples, saved, micro="\u00b5"):
+def bench_report(name, samples, saved, micro="\u00b5", same_program=False, seen=()):
     """The lines for one benchmark, as criterion prints them: the time, the change against `saved`
-    (a list of times, or None), and the outliers."""
+    (a list of times, or None), and the outliers; and between them the noise, which criterion does
+    not print. `same_program` says that `saved` are times of this very program; `seen` are the
+    differences that earlier pairs of runs of one program had."""
     low, mean, high = bench_estimate(samples)
     lines = [] if len(name) < 24 else [name]  # a long name has a line of its own
     lines.append("%stime:   [%s %s %s]" % (
         name.ljust(24) if len(name) < 24 else " " * 24,
         format_time(low, micro), format_time(mean, micro), format_time(high, micro)))
+    measured = bench_noise(samples, saved)
+    noise = max([_BENCH_NOISE, measured, *seen])
+    lines.append("%snoise:  %.2f%% (this run%s: %.2f%%%s; at least %.0f%%)" % (
+        " " * 24, noise * 100, " and the last" if saved else "", measured * 100,
+        "; the same program before: %.2f%%" % (max(seen) * 100) if seen else "",
+        _BENCH_NOISE * 100))
     if saved:
         lo, ch, hi, p = bench_change(samples, saved)
         lines.append("%schange: [%s %s %s] (p = %.2f %s %.2f)" % (
             " " * 24, format_percent(lo), format_percent(ch), format_percent(hi), p,
             "<" if p < _BENCH_SIGNIFICANCE else ">", _BENCH_SIGNIFICANCE))
-        lines.append(" " * 24 + bench_verdict(lo, hi, p))
+        lines.append(" " * 24 + (
+            "The program is the same as in the last run: this difference is noise."
+            if same_program else bench_verdict(lo, hi, p, noise)))
     counts = bench_outliers(samples)
     total = sum(counts.values())
     if total:
@@ -3986,9 +4416,14 @@ def _saved_path(package, name):
     return package.joinpath(*_BENCH_FOLDER, name + ".json")
 
 
-def read_saved_samples(path):
-    """(samples in nanoseconds, None) from a file of an earlier run, (None, None) when there is
-    none, and (None, why) when it is there and cannot be used."""
+def _is_time(x):
+    return type(x) in (int, float) and math.isfinite(x) and x > 0
+
+
+def read_saved_run(path):
+    """({"samples": nanoseconds, "program": SHA-256 or None, "seen": differences}, None) from the
+    file of an earlier run, (None, None) when there is none, and (None, why) when it is there and
+    cannot be used. A file from before the noise was measured has no `program` and no `seen`."""
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -4001,15 +4436,20 @@ def read_saved_samples(path):
         return None, "not JSON (%s)" % error
     samples = data.get("samples_ns") if type(data) is dict else None
     if (type(data) is not dict or data.get("format") != _BENCH_FORMAT or type(samples) is not list
-            or len(samples) < 2
-            or not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in samples)):
+            or len(samples) < 2 or not all(map(_is_time, samples))):
         return None, "not a list of at least two times of format %d" % _BENCH_FORMAT
-    return [float(x) for x in samples], None
+    program, seen = data.get("program_sha256"), data.get("same_program_differences", [])
+    if (type(program) not in (str, type(None)) or type(seen) is not list
+            or not all(x == 0 or _is_time(x) for x in seen)):
+        return None, "its program or its differences are not what this command writes"
+    return {"samples": [float(x) for x in samples], "program": program,
+            "seen": [float(x) for x in seen]}, None
 
 
-def write_saved_samples(path, name, samples):
+def write_saved_run(path, name, samples, program, seen):
     record = {"format": _BENCH_FORMAT, "bench": name, "unit": "ns",
-              "samples_ns": [max(1, round(x)) for x in samples]}
+              "samples_ns": [max(1, round(x)) for x in samples],
+              "program_sha256": program, "same_program_differences": seen}
     write_own(path, path.parent, json.dumps(record, indent=1) + "\n")
 
 
@@ -4051,13 +4491,19 @@ def run_bench(name, program, package, seconds_warming, size, micro):
     except subprocess.TimeoutExpired:
         return "the benchmark ran for more than %d seconds" % _BENCH_RUN_SECONDS
     path = _saved_path(package, name)
-    saved, why = read_saved_samples(path)
+    saved, why = read_saved_run(path)
     if why:
         print("cargo rattle: the saved samples %s are unusable (%s); no change is shown"
               % (path, why), file=sys.stderr)
-    for line in bench_report(name, samples, saved, micro):
+    digest = hashlib.sha256(program.read_bytes()).hexdigest()
+    old, seen, same = None, [], False
+    if saved:
+        old, seen, same = saved["samples"], saved["seen"], saved["program"] == digest
+    for line in bench_report(name, samples, old, micro, same, seen):
         print(line)
-    write_saved_samples(path, name, samples)
+    if same:  # what two runs of one program really differed by, for the runs after a change
+        seen = [*seen, abs(_mean(samples) / _mean(old) - 1)][-_BENCH_MOST_SEEN:]
+    write_saved_run(path, name, samples, digest, seen)
     return None
 
 
@@ -4084,12 +4530,8 @@ def cmd_bench(args):
             package, " match %r" % args.filter if args.filter and targets else ""))
         return
     crates = {name: (root, deps) for name, root, deps in doc_crates(package)}
-    compiler = find_compiler(args.compiler)
-    if compiler is None:
-        die("%d benchmark%s, and no compiler to build them: name a compiler package (`rattle` and "
-            "`std/`) with --compiler or $RATTLE_COMPILER, or choose one with `cargo rattle "
-            "toolchain`" % (len(chosen), "" if len(chosen) == 1
-                                                              else "s"))
+    compiler = compiler_for_programs(args.compiler, " to build %d benchmark%s"
+                                     % (len(chosen), "" if len(chosen) == 1 else "s"))
     unknown = sorted({d for _, _, deps in doc_crates(package) for d in deps
                       if d not in crates and d not in _DOC_LIBRARIES})
     if unknown:
@@ -4135,11 +4577,12 @@ def cmd_bench(args):
 # program, as `cargo fuzz`'s targets are, that reads ONE input from the file named by its first
 # argument (`std::env::args().nth(1)`, then `std::fs::read`), so that any input can be replayed by
 # hand. It is built once against the package's libraries (as a doc test is) and then run once for
-# each generated input. This fuzzer is black box: the compiler has no coverage counters (row
-# `tool-coverage`), so nothing here sees which code an input reached. What it can see is how the
-# program ended, and what it printed. A crash is a panic (_PANICKED), a signal, a Windows
-# exception, or a run over --timeout. An input joins the corpus only when the pair (how the
-# program ended, hash of its standard output) is new. The layout and names are `cargo fuzz`'s
+# each generated input. The compiler has no coverage counters (row `tool-coverage`), so `run` builds
+# the target and the package's crates from the copy with marks that `coverage` makes (`Coverage`), and
+# an input joins the corpus when it runs a statement that no input ran before, or ends the program
+# with a new status. Without marks (--no-coverage, or a copy that does not build) it is black box: an
+# input joins when the pair (how the program ended, hash of its standard output) is new. A crash is
+# a panic (_PANICKED), a signal, a Windows exception, or a run over --timeout. The layout and names are `cargo fuzz`'s
 # (its book, "Tutorial": `fuzz/fuzz_targets/NAME.rs`, `fuzz/artifacts/NAME/crash-HASH`; the hash
 # here is SHA-1, as libFuzzer's).
 
@@ -4302,12 +4745,13 @@ def fuzz_mutate(data, corpus, rng, max_len):
 # --- The loop.
 
 def fuzz_loop(execute, seeds, rng, max_len, runs=None, until=None, clock=time.monotonic,
-              say=print, keep=lambda data: None):
+              say=print, keep=lambda data: None, marks=None):
     """Run every seed once, then mutated inputs until `runs` executions, the time `until` (on
     `clock`), or a crash. `execute(data)` returns (kind, status, digest, stderr). New inputs (a new
-    pair of kind and status, and digest) are passed to `keep`. Returns (crash, runs) where crash
-    is None or (data, kind, status, stderr)."""
-    corpus, seen, count = [], set(), 0
+    status, or a mark that no run had; without `marks` a new pair of status and digest) are passed
+    to `keep`. `marks()` returns the set of the marks that the last run had. Returns (crash, runs)
+    where crash is None or (data, kind, status, stderr)."""
+    corpus, seen, reached, count = [], set(), set(), 0
     queue = list(seeds) or [b""]
 
     def run(data):
@@ -4316,14 +4760,18 @@ def fuzz_loop(execute, seeds, rng, max_len, runs=None, until=None, clock=time.mo
         kind, status, digest, text = execute(data)
         if fuzz_crash_key(kind, status):
             return (data, kind, status, text)
-        mark = (status, digest)
-        if mark not in seen and len(corpus) < _FUZZ_MOST_CORPUS:
-            seen.add(mark)
+        ending, ran, shown = (status, digest), set(), ""
+        if marks is not None:
+            ending, ran = status, marks()
+            shown = "\tcov: %d" % len(reached | ran)
+        if (ending not in seen or ran - reached) and len(corpus) < _FUZZ_MOST_CORPUS:
+            seen.add(ending)
+            reached.update(ran)
             corpus.append(data)
             keep(data)
-            say("#%d\tNEW\tcorp: %d\tlen: %d" % (count, len(corpus), len(data)))
+            say("#%d\tNEW%s\tcorp: %d\tlen: %d" % (count, shown, len(corpus), len(data)))
         elif count & (count - 1) == 0:
-            say("#%d\tpulse\tcorp: %d" % (count, len(corpus)))
+            say("#%d\tpulse%s\tcorp: %d" % (count, shown, len(corpus)))
         return None
 
     for data in queue:
@@ -4389,14 +4837,11 @@ def _fuzz_target(package, name):
         % (name, package, ", ".join(n for n, _ in targets) or "none"))
 
 
-def _fuzz_build(package, name, file, args):
-    """Build the target; returns the program's path."""
+def _fuzz_build(package, name, file, args, marked=False):
+    """Build the target; returns the program's path, and with `marked` its marks, or None for them
+    when there are none or when the marked copy does not build."""
     crates = {n: (root, deps) for n, root, deps in doc_crates(package)}
-    compiler = find_compiler(args.compiler)
-    if compiler is None:
-        die("the fuzz target `%s` needs a compiler to build it: name a compiler package (`rattle` "
-            "and `std/`) with --compiler or $RATTLE_COMPILER, or choose one with `cargo rattle "
-            "toolchain`" % name)
+    compiler = compiler_for_programs(args.compiler, " to build the fuzz target `%s`" % name)
     unknown = sorted({d for _, _, deps in doc_crates(package) for d in deps
                       if d not in crates and d not in _DOC_LIBRARIES})
     if unknown:
@@ -4407,17 +4852,26 @@ def _fuzz_build(package, name, file, args):
     work = package.joinpath(*_FUZZ_WORK, name)
     program = own_file(work / "target.bin", package)
     work.mkdir(parents=True, exist_ok=True)
-    command = app_command(compiler, crates, sorted(crates), file, program)
-    try:
-        built = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, encoding="utf-8", errors="replace",
-                               timeout=_DOC_BUILD_SECONDS, check=False)
-    except subprocess.TimeoutExpired:
-        die("the build took more than %d seconds" % _DOC_BUILD_SECONDS)
+
+    def build(crates, file, program):
+        command = app_command(compiler, crates, sorted(crates), file, program)
+        try:
+            return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, encoding="utf-8", errors="replace",
+                                  timeout=_DOC_BUILD_SECONDS, check=False)
+        except subprocess.TimeoutExpired:
+            die("the build took more than %d seconds" % _DOC_BUILD_SECONDS)
+
+    if marked:
+        marks = _FuzzMarks(package, work, crates, file)
+        with_marks = own_file(work / "marked.bin", package)
+        if marks.lines and build(marks.crates, marks.file, with_marks).returncode == 0:
+            return with_marks, marks
+    built = build(crates, file, program)
     if built.returncode != 0:
         print("the fuzz target did not compile:\n" + _output_of(built))
         sys.exit(FAILED)
-    return program
+    return program, None
 
 
 def _fuzz_read_dir(folder, max_len):
@@ -4462,16 +4916,21 @@ def cmd_fuzz_run(args):
         die("--timeout has to be more than 0")
     if args.runs is not None and args.runs < 0:
         die("--runs cannot be negative")
-    program = _fuzz_build(package, args.target, file, args)
-    work = program.parent
-
-    def execute(data):
-        return fuzz_run_input(program, work, data, args.timeout)
-
     files = [Path(p) for p in args.path if Path(p).is_file()]
     folders = [Path(p) for p in args.path if not Path(p).is_file()]
     for missing in [p for p in folders if not p.is_dir()]:
         die("%s is neither a file nor a folder" % missing)
+    guided = not files and not args.no_coverage
+    program, marks = _fuzz_build(package, args.target, file, args, guided)
+    work = program.parent
+
+    def execute(data):
+        if marks is None:
+            return fuzz_run_input(program, work, data, args.timeout)
+        marks.forget()
+        kind, status, digest, text = fuzz_run_input(program, work, data, args.timeout)
+        return kind, status, digest, marks.original(text)
+
     if files:  # replay: no mutation, no new corpus
         for one in files:
             data = one.read_bytes()
@@ -4492,6 +4951,11 @@ def cmd_fuzz_run(args):
     print("INFO: Seed: %d" % seed)
     print("INFO: %d seed input%s in %s" % (len(seeds), "" if len(seeds) == 1 else "s",
                                            corpus_folder.relative_to(package).as_posix()))
+    if marks is not None:
+        print("INFO: guided by coverage: %d marks" % len(marks.lines))
+    elif guided:
+        print("cargo rattle: the copy with marks for coverage has none or does not build, so this "
+              "run does not see which code an input reaches", file=sys.stderr)
     known = {hashlib.sha1(s).hexdigest() for s in seeds}
     began = time.monotonic()
 
@@ -4503,7 +4967,7 @@ def cmd_fuzz_run(args):
     until = began + args.max_total_time if args.max_total_time is not None else None
     try:
         found, count = fuzz_loop(execute, seeds, random.Random(seed), args.max_len, args.runs,
-                                 until, keep=keep)
+                                 until, keep=keep, marks=None if marks is None else marks.ran)
     except KeyboardInterrupt:
         print("\nINFO: interrupted")
         sys.exit(130)
@@ -4528,7 +4992,7 @@ def cmd_fuzz_tmin(args):
     start = Path(args.file)
     if not start.is_file():
         die("%s is not a file" % start)
-    program = _fuzz_build(package, args.target, file, args)
+    program, _ = _fuzz_build(package, args.target, file, args)
     data = start.read_bytes()
 
     def outcome(candidate):
@@ -4801,7 +5265,7 @@ def plan_update(folder, index, names, precise, recursive):
     movable, fixed, stays = {}, {}, {}
     for name in sorted(packages):
         entry, node = packages[name], nodes[name]
-        file = known.package(name) if "path" not in entry and _NAME_OK.match(name) else None
+        file = known.package(name) if "url" in entry and _NAME_OK.match(name) else None
         record = _release(file, entry["version"]) if file is not None else None
         if record is not None and record.get("sha256") == entry.get("sha256") \
                 and _VERS.fullmatch(entry["version"]):
@@ -4820,6 +5284,8 @@ def plan_update(folder, index, names, precise, recursive):
         fixed[name] = (entry["version"], requires)
         if "path" in entry:
             stays[name] = "a path dependency"
+        elif "git" in entry:
+            stays[name] = "a git dependency: `cargo rattle add --git` moves it"
         elif file is None:
             stays[name] = "not in the index"
         elif record is None:
@@ -4905,7 +5371,7 @@ def plan_update(folder, index, names, precise, recursive):
         if "path" in entry:
             source = {"kind": "path", "path": entry["path"]}
         else:
-            source = {"kind": "url", "url": entry["url"], "sha256": entry["sha256"]}
+            source = _entry_source(entry)
         if name in fixed:
             requires = fixed[name][1]
         else:
@@ -5361,7 +5827,8 @@ class Compiler:
     """A compiler package: `exe` is the compiler, `std` the folder of the standard library."""
 
     def __init__(self, exe, std):
-        self.exe, self.std = Path(exe), Path(std)
+        # whole paths, since a step may run in another folder than the one that a user named them from
+        self.exe, self.std = Path(exe).absolute(), Path(std).absolute()
         self.target = compiler_names()[2]
 
     @property
@@ -5477,7 +5944,7 @@ def locate_compiler(option):
         return _named_compiler(option, "--compiler")
     if _plus_toolchain is None and os.environ.get("RATTLE_COMPILER"):
         return _named_compiler(os.environ["RATTLE_COMPILER"], "$RATTLE_COMPILER")
-    active = active_toolchain(Path.cwd().resolve())  # the same choice as `test`, `bench` and `fuzz`
+    active = active_toolchain(Path.cwd().resolve())
     if active is not None:
         return _named_compiler(str(active[1]), "the toolchain %s (%s)" % (active[0], active[2]))
     on_path = which_on_path(compiler_names()[0])
@@ -5499,20 +5966,29 @@ def _quote_argument(text):
     return '"%s"' % text if IS_WINDOWS else "'%s'" % text.replace("'", "'\\''")
 
 
-def compiler_or_die(option):
+def compiler_or_die(option, use=""):
+    """The Compiler that `locate_compiler` finds. `use` says in the refusal what needs one."""
     found = locate_compiler(option)
     if found is None:
         near = compiler_nearby()
         if near is not None:
-            die("no Rattle compiler found, and a package in %s is not started on its own, since a "
+            die("no Rattle compiler found%s, and a package in %s is not started on its own, since a "
                 "project must not supply its own compiler: if you trust it, run again with "
-                "--compiler %s" % (near.exe.parent, _quote_argument(str(near.exe.parent))))
+                "--compiler %s" % (use, near.exe.parent, _quote_argument(str(near.exe.parent))))
         name = compiler_names()[1] + (".zip" if IS_WINDOWS else ".tar.gz")
-        die("no Rattle compiler found: download %s from %s, unpack it, and name its folder "
+        die("no Rattle compiler found%s: download %s from %s, unpack it, and name its folder "
             "with --compiler or $RATTLE_COMPILER (or leave it in ~/Downloads or ~/.rattle)%s"
-            % (name, RELEASES, "" if sys.platform in ("linux", "win32") else
+            % (use, name, RELEASES, "" if sys.platform in ("linux", "win32") else
                "; there is none for this system yet, only for Linux and Windows on x86-64"))
     return found
+
+
+def compiler_for_programs(option, use):
+    """The compiler that builds doc tests, benchmarks and fuzz targets: the one that `build` takes."""
+    compiler = compiler_or_die(option, use)
+    if compiler.windows:
+        die("doc tests, benchmarks and fuzz targets are not built on Windows yet, only on Linux")
+    return compiler
 
 
 # --- the project -----------------------------------------------------------
@@ -5550,6 +6026,7 @@ class Project:
         self.folder, self.package = folder, package
         self.packages = [package]  # the others first, the project's own last
         self.crates = {}
+        self.workspace = None  # the Workspace that the project is a member of
 
 
 def _crate_path(folder, text, where):
@@ -5640,6 +6117,8 @@ def _add_extras(project):
         folders.append(("test", package.folder / "tests"))
     programs = {c.name.lower(): c.root for c in own if c.kind == "bin"}
     for group, folder in folders:
+        # members share one `target`, and all their tests are built before the first one runs
+        shared = group == "test" and project.workspace is not None
         for shown, root in program_files(folder, package.folder):
             if group == "bin":
                 if shown.lower() in programs:
@@ -5649,11 +6128,13 @@ def _add_extras(project):
                     die("%s: `%s` is the name of a folder of the output" % (root, shown))
                 programs[shown.lower()] = root
             # the compiler knows a crate by its name alone, and `examples/app.rt` may stand beside `app`
-            name = "%s_%s" % (group, shown.lower().replace("-", "_"))
+            name = "_".join([group] + [package.name] * shared + [shown.lower().replace("-", "_")])
             while name in project.crates:
                 name += "_"
-            project.crates[name] = Extra(name, shown, group, folder, root,
-                                         deps if group == "bin" else for_tests, package)
+            crate = project.crates[name] = Extra(name, shown, group, folder, root,
+                                                 deps if group == "bin" else for_tests, package)
+            if shared:
+                crate.output = ("tests", package.name, shown)
 
 
 def _holds_archive(folder, data):
@@ -5716,17 +6197,17 @@ def _package_entry(project, name, entry, args):
     if "path" in entry:
         folder = (project.folder / str(entry["path"])).resolve()
         source = "path"
-    elif type(entry.get("url")) is str and type(entry.get("sha256")) is str:
+    elif _entry_source(entry) is not None:
         # Both go into a path.
         why = _entry_problem(name, entry["version"])
         if why:
             die("the entry for %r in `packages`: %s" % (name, why))
         root, target = target_root(project, args)
         folder = own_path(target / "packages", root) / ("%s-%s" % (name, entry["version"]))
-        source = entry["url"]
+        source = _git_label(entry) if "git" in entry else entry["url"]
         _unpacked_package(name, entry, folder, args)
     else:
-        die("the entry for `%s` in `packages` needs a `path`, or a `url` with its `sha256`" % name)
+        die("the package `%s`: %s" % (name, NO_SOURCE))
     file = folder / MANIFEST
     try:
         manifest = json.loads(file.read_text(encoding="utf-8"))
@@ -5756,11 +6237,13 @@ def find_manifest(manifest_path):
 
 def target_root(project, args):
     """(root, folder of the output): below `root` no link is followed. The folder that
-    --target-dir names is the user's choice and may be a link; the project's `target` may not."""
+    --target-dir names is the user's choice and may be a link; the project's `target` may not.
+    The members of a workspace share the `target` beside its root's manifest, as Cargo's do."""
     if getattr(args, "target_dir", None):
         folder = named_folder(args.target_dir)
         return folder, folder
-    return project.folder, project.folder / "target"
+    root = project.folder if project.workspace is None else project.workspace.root
+    return root, root / "target"
 
 
 def load_project(args):
@@ -5771,8 +6254,6 @@ def load_project(args):
         die("%s is not readable: %s" % (file, e))
     if type(manifest) is not dict:
         die("%s is not a JSON object" % file)
-    if "workspace" in manifest:
-        die("%s is a workspace root: go into a member, or name one with --manifest-path" % file)
     name, version = manifest.get("name"), manifest.get("version")
     if "crates" not in manifest:
         die("%s has no `crates`: it is a program's list of packages, which Bazel builds, and "
@@ -5780,6 +6261,10 @@ def load_project(args):
     if type(name) is not str or type(version) is not str or not _NAME_OK.match(name):
         die("%s needs a `name` (lowercase letters and digits) and a `version`, both text" % file)
     project = Project(file.parent, Package(name, version, file.parent, "path"))
+    found = locate(file.parent)
+    if found is not None:
+        project.workspace = found[0]
+        workspace_packages(project.workspace)  # one version of each package, as the lock has
     packages = manifest.get("packages", {})
     if type(packages) is not dict:
         die("`packages` of %s has to be an object" % file)
@@ -5942,6 +6427,7 @@ class Build:
         self.out = own_path(self.target / ("check" if mode == "check" else self.profile), self.root)
         self.started = time.monotonic()
         self.announced = []
+        self.marked = set()  # the crates that have marks: see `Coverage`
         self.secret = _build_secret()
 
     # the options that every step of one build shares
@@ -6163,50 +6649,135 @@ class Build:
     def steps(self, order, upto):
         """Run `interface`, `bodies` and (for `upto` == "object") `object` for each crate.
         True when all succeeded."""
-        self.out.mkdir(parents=True, exist_ok=True)
-        libs = self.libraries()
-        std = self.compiler.std
         for name in order:
             crate = self.project.crates[name]
             below = [n for n in crate_order(self.project, [name]) if n != name]
-            outs = {ext: self.made(name + ext) for ext in (".rti", ".rtc", ".rtb", ".rtg", ".rto")}
-            key = self.key(below + [name], [upto, "steps"])
-            wanted = [p for ext, p in outs.items() if ext != ".rto" or upto == "object"]
-            if self.is_fresh(name, key, wanted):
-                continue
-            self.announce([name])
-            common = ["--library-crates", ",".join(libs), "--crate-name", name] + self.target_flags()
-            interfaces = []
-            for lib in [l for l in _STD_NEEDED if l in libs]:
-                interfaces += ["--interface", str(std / (lib + ".rti")),
-                               "--codegen-interface", str(std / (lib + ".rtc"))]
-            for dep in self.own_deps(crate):
-                interfaces += ["--interface", self.path(self.out / (dep + ".rti")),
-                               "--codegen-interface", self.path(self.out / (dep + ".rtc"))]
-            root = self.path(crate.root)
-            exe = str(self.compiler.exe)
-            commands = [
-                [exe, "interface"] + common + ["--output", self.path(outs[".rti"]),
-                                               "--codegen-output", self.path(outs[".rtc"])]
-                + interfaces + [root],
-                [exe, "bodies"] + common + ["--output", self.path(outs[".rtb"]),
-                                            "--export-output", self.path(outs[".rtg"])]
-                + interfaces + [root]]
-            if upto == "object" and self.compiler.windows:
-                # the baseline generator, the only one for Windows, takes the crate's source
-                commands.append([exe, "object", "--baseline"] + common
-                                + ["--output", self.path(outs[".rto"])] + interfaces + [root])
-            elif upto == "object":
-                exports = [str(std / (lib + ".rtg")) for lib in libs]
-                exports += [self.path(self.out / (n + ".rtg")) for n in below]
-                commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
-                                + ["--output", self.path(outs[".rto"]), self.path(outs[".rtb"])] + exports)
-            for command in commands:
-                if not self.compile(command):
-                    self.fail(crate)
-                    return False
-            self.remember(name, key, wanted)
+            if not self.library(crate, name, crate.root, {n: n for n in below}, self.own_deps(crate),
+                                [] if upto == "bodies" else [".rto"], self.key(below + [name], [upto, "steps"])):
+                self.fail(crate)
+                return False
         return True
+
+    def interfaces(self, stems):
+        """The options that name the interfaces of the standard library and of the files `stems`."""
+        found = [str(self.compiler.std / lib) for lib in _STD_NEEDED if lib in self.libraries()]
+        found += [self.path(self.out / stem) for stem in stems]
+        return [part for file in found
+                for part in ("--interface", file + ".rti", "--codegen-interface", file + ".rtc")]
+
+    def library(self, crate, stem, root, below, direct, objects, key, tests=()):
+        """The steps for one crate, into files named `stem`. "below": {crate: its files' stem} of
+        the crates below it, "direct": those that it names, "objects": the extension of its machine
+        code, if that is wanted, "tests": `--tests` to keep its tests."""
+        self.out.mkdir(parents=True, exist_ok=True)
+        libs = self.libraries()
+        std = self.compiler.std
+        outs = {ext: self.made(stem + ext) for ext in [".rti", ".rtc", ".rtb", ".rtg"] + objects}
+        if self.is_fresh(stem, key, list(outs.values())):
+            return True
+        if crate.name in self.project.crates:
+            self.announce([crate.name])
+        common = ["--library-crates", ",".join(libs), "--crate-name", crate.name] + self.target_flags()
+        interfaces = self.interfaces([below[dep] for dep in direct])
+        root = self.path(root)
+        exe = str(self.compiler.exe)
+        commands = [
+            [exe, "interface"] + common + list(tests) + ["--output", self.path(outs[".rti"]),
+                                                         "--codegen-output", self.path(outs[".rtc"])]
+            + interfaces + [root],
+            [exe, "bodies"] + common + list(tests) + ["--output", self.path(outs[".rtb"]),
+                                                      "--export-output", self.path(outs[".rtg"])]
+            + interfaces + [root]]
+        if objects and self.compiler.windows:
+            # the baseline generator, the only one for Windows, takes the crate's source
+            commands.append([exe, "object", "--baseline"] + common
+                            + ["--output", self.path(outs[objects[0]])] + interfaces + [root])
+        elif objects:
+            exports = [str(std / (lib + ".rtg")) for lib in libs]
+            exports += [self.path(self.out / (n + ".rtg")) for n in below.values()]
+            commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
+                            + ["--output", self.path(outs[objects[0]]), self.path(outs[".rtb"])] + exports)
+        for command in commands:
+            if not self.compile(command):
+                return False
+        self.remember(stem, key, list(outs.values()))
+        return True
+
+    # the tests of one crate, without Bazel: no verdict covers them
+    def list_tests(self, crate):
+        """[(id, name, how it has to end)] for each #[test] of `crate`, or None for a failure. How:
+        "" for a test that returns, "ignored", or "panics" and maybe its message in hexadecimal."""
+        if not self.below_tests(crate):
+            return None
+        self.announce([crate.name])
+        out = self.made(crate.name + ".tests.txt")
+        self.out.mkdir(parents=True, exist_ok=True)
+        libs = self.libraries()
+        command = [str(self.compiler.exe), "test-list", "--library-crates", ",".join(libs),
+                   "--crate-name", crate.name, "--output", self.path(out)]
+        status, shown, err = self.run(command + self.interfaces(self.own_deps(crate)) + [self.path(crate.root)])
+        if status != 0 and err.strip() == "error: `%s` has no tests" % crate.name:
+            return []
+        self.show_output(shown, err)
+        if status != 0:
+            self.fail(crate)
+            return None
+        lines = [line.split(" ", 2) + [""] for line in out.read_text(encoding="utf-8").splitlines()]
+        return [(number, name, end) for number, name, end, *_ in lines]
+
+    def below_tests(self, crate):
+        """The crates below `crate`, with the machine code that `rattle build` reads on x86-64."""
+        for name in [n for n in crate_order(self.project, [crate.name]) if n != crate.name]:
+            dep = self.project.crates[name]
+            under = {n: n for n in crate_order(self.project, [name]) if n != name}
+            if not self.library(dep, name, dep.root, under, self.own_deps(dep), [".rts"],
+                                self.key(list(under) + [name], ["below tests"])):
+                self.fail(dep)
+                return False
+        return True
+
+    def build_tests(self, crate, kind="tests"):
+        """Build the program that runs the tests of `crate`, or with "io_tests" those that have an
+        `io` clause: one program cannot run both. Its argument is a test's id. Returns its path, or
+        None for a failure. `list_tests` comes first: it builds the crates below."""
+        order = crate_order(self.project, [crate.name])
+        stems = {n: n for n in order if n != crate.name}
+        if not self.library(crate, crate.name + ".tests", crate.root, stems, self.own_deps(crate), [".rts"],
+                            self.key(order, ["tests"]), ["--tests"]):
+            self.fail(crate)
+            return None
+        stems[crate.name] = crate.name + ".tests"
+
+        stem = "%s.run_%s" % (crate.name, kind)
+        source = self.made(stem + ".rt")
+        text = _TEST_PROGRAM % (kind, " always io { ⊤ }" if kind == "io_tests" else "",
+                                "\n    let _end = ::%s::%s::End;" % (crate.name, _COVER_MODULE)
+                                if crate.name in self.marked else "")
+        write_own(source, self.root, text)
+        key = self.key(order, ["run", kind, text])
+        runner = Crate(_TEST_CRATE, source, self.out, "bin", [], crate.package)
+        program = self.made(stem)
+        if not self.library(runner, stem, source, stems, [crate.name], [".rts"], key):
+            return None
+        if self.is_fresh(stem + ".program", key, [program]):
+            return program
+        libs = self.libraries()
+        command = [str(self.compiler.exe), "build", "--unproved"] + (["-O3"] if self.release else [])
+        if getattr(self.args, "jobs", None):
+            command += ["--threads", str(self.args.jobs)]
+        command += ["--crate-name", _TEST_CRATE, "--output", self.path(program), "--library-crates", ",".join(libs)]
+        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libs]
+        for name in order:
+            member = self.project.crates[name]
+            command.append("%s=%s" % (name, ",".join([self.path(self.out / (stems[name] + ".rti"))]
+                                                     + self.visible(member) + self.own_deps(member))))
+        command.append("%s=%s" % (_TEST_CRATE, ",".join([self.path(self.out / (stem + ".rti"))]
+                                                        + [l for l in _STD_NEEDED if l in libs] + [crate.name])))
+        if not self.compile(command):
+            self.fail(crate)
+            return None
+        self.remember(stem + ".program", key, [program])
+        return program
 
     def announce(self, names):
         """`Compiling` for each package that has a crate in `names`, once."""
@@ -6232,14 +6803,19 @@ class Build:
         print(NOT_CHECKED if self.mode == "check" else NOT_PROVED, file=sys.stderr)
 
 
+def own_targets(project):
+    """What the project's own package has to build: ({program: crate}, {example: crate}, [library])."""
+    own = [c for c in project.crates.values() if c.package is project.package]
+    return ({c.shown: c.name for c in own if c.kind == "bin" and c.group == "bin"},
+            {c.shown: c.name for c in own if c.group == "example"},
+            sorted(c.name for c in own if c.kind == "lib"))
+
+
 def pick_targets(project, args, mode):
     """The crates to build: --bin NAME, --example NAME, --examples, --lib, or every library and
     program of the project's own package but its examples and tests."""
-    own = [c for c in project.crates.values() if c.package is project.package]
-    programs = {c.shown: c.name for c in own if c.kind == "bin" and c.group == "bin"}
-    examples = {c.shown: c.name for c in own if c.group == "example"}
+    programs, examples, libs = own_targets(project)
     bins = sorted(programs)
-    libs = sorted(c.name for c in own if c.kind == "lib")
     if getattr(args, "bin", None):
         if args.bin not in programs:
             die("no program named `%s`%s" % (args.bin, "; the programs are: " + ", ".join(bins)
@@ -6272,12 +6848,87 @@ def pick_targets(project, args, mode):
     return names if mode == "run" else names + libs
 
 
+def build_jobs(args, mode):
+    """A Build for each package that the command is about: the one that you are in, or the selected
+    members of a workspace. All are read before the first is built."""
+    here = find_manifest(args.manifest_path).parent
+    found = locate(here)
+    if found is None:
+        check_standalone_selection(here, args)
+        return [Build(args, mode)]
+    ws, current = found
+    named = args.package or (current is not None and not args.workspace)
+    jobs = []
+    for member in select_members(ws, current, args):
+        if "crates" not in member.data and not named:
+            say("Skipping", "%s (it has no `crates`: Bazel builds it)" % member.label, args.quiet)
+            continue
+        options = argparse.Namespace(**dict(vars(args), manifest_path=str(member.manifest_path)))
+        jobs.append(Build(options, mode))
+    if not jobs:
+        die("none of the selected members of %s has `crates`, so there is nothing to build here: "
+            "Bazel builds them" % (ws.root / MANIFEST))
+    return jobs
+
+
+def pick_in_members(jobs, args, mode):
+    """[(Build, crates to build)]. With several members, those that have what the options name, and
+    for `run` the only one that has it."""
+    if len(jobs) > 1:
+        def having(job):
+            """The names of what this member has of the kind that was asked for."""
+            programs, examples, libs = own_targets(job.project)
+            if args.bin:
+                return [args.bin] if args.bin in programs else []
+            if args.example:
+                return [args.example] if args.example in examples else []
+            if args.lib:
+                return libs
+            if getattr(args, "examples", False):
+                return sorted(examples)
+            return sorted(programs) if mode == "run" else sorted(programs) + libs
+
+        found = [(job, having(job)) for job in jobs]
+        if not any(names for _, names in found):
+            what = "a program named `%s`" % args.bin if args.bin \
+                else "an example named `%s`" % args.example if args.example \
+                else "a library" if args.lib else "an example" if mode != "run" else "a program"
+            die("none of the selected members has %s: %s"
+                % (what, ", ".join(job.project.package.name for job in jobs)))
+        shown = ["%s (%s)" % (name, job.project.package.name) for job, names in found for name in names]
+        if mode == "run" and len(shown) > 1 and not args.lib:
+            die("`cargo rattle run` could not determine which program to run: name its member with "
+                "-p, or use --bin NAME; the programs are: %s" % ", ".join(shown))
+        jobs = [job for job, names in found if names]
+    picked = [(job, pick_targets(job.project, args, mode)) for job in jobs]
+    if mode == "build":
+        _refuse_same_output(picked)
+    return picked
+
+
+def _refuse_same_output(picked):
+    """Die when two members would write one file of the shared `target` from different sources: the
+    second would silently replace the first."""
+    seen = {}
+    for job, wanted in picked:
+        crates = job.project.crates
+        for name in wanted:
+            for made in [name] if crates[name].kind == "bin" else crate_order(job.project, [name]):
+                crate = crates[made]
+                output = "/".join(crate.output) + (".rto" if crate.kind == "lib" else "")
+                other = seen.setdefault(output.lower(), crate)
+                if other.root != crate.root:
+                    die("%s and %s would both be built as %s: rename one, or build one member at a "
+                        "time with -p" % (other.root, crate.root, job.out / output))
+
+
 def run_build(args, mode):
-    """The part of build, run and check that they share. Returns (Build, programs built)."""
+    """The part of build, run and check that they share. Returns (the last Build, its programs)."""
     _safe_streams()
-    job = Build(args, mode)
-    programs = build_crates(job, pick_targets(job.project, args, mode))
-    job.finish()
+    picked = pick_in_members(build_jobs(args, mode), args, mode)
+    for job, wanted in picked:
+        programs = build_crates(job, wanted)
+    picked[0][0].finish()  # it started first
     return job, programs
 
 
@@ -6332,23 +6983,1077 @@ def exit_text(code):
 
 def cmd_run(args):
     job, programs = run_build(args, "run")
-    program = programs[0]
+    end_with(*start_program(job, programs[0], args.rest))
+
+
+def start_program(job, program, rest):
+    """Run a program that `job` built: (its exit status, its path as shown)."""
     shown = os.path.relpath(program) if _same_drive(program) else str(program)
     say("Running", "`%s`" % shown, job.quiet)
     try:
-        proc = subprocess.Popen([str(program)] + list(args.rest))
+        proc = subprocess.Popen([str(program)] + list(rest))
     except OSError as e:
         die("could not start %s: %s" % (program, e))
     while True:
         try:  # Ctrl+C reaches the program as well; it decides what to do, and so do we after it
-            code = proc.wait()
-            break
+            return proc.wait(), shown
         except KeyboardInterrupt:
             continue
+
+
+def end_with(code, shown):
+    """End this command as the program ended that it ran."""
     if code != 0:
         print("error: process didn't exit successfully: `%s` (%s)" % (shown, exit_text(code)),
               file=sys.stderr)
         sys.exit(code if 0 < code < 256 else FAILED)
+
+
+# --- coverage --------------------------------------------------------------
+#
+# The compiler has no coverage counters, and none are asked of it: its code generators are proved, and
+# counters would change what is proved. So `coverage` marks the source. It copies the package's own
+# crates into target/coverage/marked, puts a call before each statement of the copy, and before the
+# value of each match arm and closure without braces, on the same line, and builds that copy as `build`
+# does. A mark that runs for the first time adds its number to a file, at once: an abort or
+# `std::process::exit` does not lose that a line ran. How often it ran is written in steps, as each
+# write opens the file: up to 32 every time, from there on when the count has grown by a 32nd to a
+# 16th. The rest follows when `main` ends; a program that ends in another way leaves it out.
+
+_COVER_MODULE = "rattle_coverage_marks"
+_COVER_TOKEN = re.compile(r'''
+    (?P<space>\s+|//[^\n]*)
+  | (?P<comment>/\*)
+  | (?P<raw>(?:b|c)?r(?P<hashes>\#*)")
+  | (?P<text>(?:b|c)?")
+  | (?P<char>b?'(?:\\(?:u\{[^}]*\}|x..|.)|[^\\'\n])')
+  | (?P<life>'\w+)
+  | (?P<word>(?:r\#)?[^\W\d]\w*)
+  | (?P<number>\d\w*(?:\.\d\w*)?)
+  | (?P<sign>::|->|=>|==|!=|<=|>=|&&|\|\||\.\.=|\.\.\.|\.\.|.)
+''', re.X | re.S)
+_COVER_HIT = re.compile(r"([0-9]{1,9})(?:\+([0-9]{1,19}))?")
+_COVER_CLAUSES = ("always", "canceled", "panics_only_if", "spec", "total_if")
+_COVER_ITEMS = ("pub", "final", "fn", "struct", "enum", "trait", "impl", "type", "static", "mod",
+                "ghost", "use", "extern")
+# after these words an expression starts, so a brace there opens a block and no struct
+_COVER_BEFORE_VALUE = ("return", "break", "in", "as", "move", "mut", "ref", "else", "async", "unsafe",
+                       "loop", "do", "finally", "const", "dyn", "let", "if", "while", "match", "for")
+_COVER_BLOCK_LIKE = ("if", "match", "while", "loop", "for", "unsafe", "do", "const")
+_COVER_CLOSER = {"(": ")", "[": "]", "{": "}"}
+
+
+class CannotMark(Exception):
+    """The reader below met something that it does not know: that file gets no marks."""
+
+    def __init__(self, line):
+        super().__init__(line)
+        self.line = line
+
+
+def _antt_end(text, start):
+    """Where the "{ .. }" of antt at "start" ends. Its comments and strings are not Rattle's."""
+    depth, i = 0, start
+    while i < len(text):
+        if text.startswith("{-", i):
+            inner, i = 1, i + 2
+            while inner and i < len(text):
+                step = {"{-": 1, "-}": -1}.get(text[i:i + 2], 0)
+                inner, i = inner + step, i + (2 if step else 1)
+            continue
+        c = text[i]
+        if text.startswith("--", i) and (i == start or text[i - 1] in " \n(){}.;,@"):
+            i = text.find("\n", i)
+            if i < 0:
+                break
+        elif c == '"':
+            i += 1
+            while i < len(text) and text[i] not in '"\n':
+                i += 2 if text[i] == "\\" else 1
+        elif c == "\u00ab":
+            while i < len(text) and text[i] not in "\u00bb\n":
+                i += 1
+        elif c == "b" and re.match(r"b'(?:\\.|[^\\'])'", text[i:i + 5]) and text[i - 1] in " \n(){}.;,@":
+            i += 3 if text[i + 2] != "\\" else 4
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    raise CannotMark(text.count("\n", 0, start) + 1)
+
+
+class _Marks:
+    """Finds where the statements of one source file start. It follows the compiler's parser
+    (rattle/compiler/syntax/src/parser) as far as that needs, and knows no types.
+
+    "places": [offset, line, end] for each statement, and for the value of a match arm or a closure
+    that has no braces: a mark needs a pair there, and "end" is where it closes (else None).
+    "modules": (folders, name, path) of each "mod x;"; "constant": how many "const fn"s have no marks;
+    "mains": where the body of each "fn main" outside of any braces starts."""
+
+    def __init__(self, text, rust=False):  # "rust": a .rs file, which has no contracts and no antt
+        self.text, self.tokens, self.rust = text, [], rust
+        self.places, self.modules, self.mains = [], [], []
+        self.constant = 0
+        self.at, self.inside, self.nested = 0, [], 0
+        self.quiet = 0  # above 0 in code that is read and not marked
+        self.scan()
+        try:
+            self.items(None)
+        except RecursionError:
+            raise CannotMark(self.line()) from None
+
+    # tokens: (kind, text, offset)
+    def scan(self):
+        text, i = self.text, 0
+        if text.startswith("#!") and not re.match(r"#!\s*\[", text):
+            i = text.find("\n") if "\n" in text else len(text)
+        nested = 0
+        signature = False  # words such as "always" open a contract only there; elsewhere they are names
+        while i < len(text):
+            found = _COVER_TOKEN.match(text, i)
+            kind, start, i = found.lastgroup, i, found.end()
+            if found.group("raw"):
+                kind = "text"
+                end = text.find('"' + found.group("hashes"), i)
+                i = end + 1 + len(found.group("hashes")) if end >= 0 else -1
+            elif kind == "text":
+                while i < len(text) and text[i] != '"':
+                    i += 2 if text[i] == "\\" else 1
+                i = i + 1 if i < len(text) else -1
+            elif kind == "comment":
+                depth = 1
+                while depth and i < len(text):
+                    step = {"/*": 1, "*/": -1}.get(text[i:i + 2], 0)
+                    depth, i = depth + step, i + (2 if step else 1)
+                if depth:
+                    i = -1
+            if i < 0:
+                raise CannotMark(text.count("\n", 0, start) + 1)
+            if kind in ("space", "comment"):
+                continue
+            word = text[start:i]
+            if word == "{" and not self.rust and self.opens_antt(signature):
+                i = _antt_end(text, start)
+                kind, word = "antt", "{}"
+            elif word in ("fn", "->"):
+                signature = True
+            elif word == "{" or (word == ";" and not nested):  # not the ";" of "[T; N]"
+                signature, nested = False, 0
+            nested = max(nested + {"(": 1, "[": 1, ")": -1, "]": -1}.get(word, 0), 0)
+            self.tokens.append((kind, word, start))
+        self.tokens.append(("end", "", len(text)))
+
+    def opens_antt(self, signature):
+        """Whether the brace after the tokens so far holds antt: "requires {", "ensures * name {",
+        "ghost x: {" and its "= {", "for \"C\" {", "prove! {"."""
+        words = [t[1] for t in self.tokens[-6:]]
+        kinds = [t[0] for t in self.tokens[-6:]]
+        if words[-2:] == ["prove", "!"] or (kinds[-1:] == ["text"] and words[-2:-1] == ["for"]):
+            return True
+        if words[-1:] == [":"] and words[-3:-2] == ["ghost"]:
+            return True
+        if words[-1:] == ["="] and (words[-3:-2] == ["ghost"]
+                                    or (kinds[-2:-1] == ["antt"] and words[-5:-4] == ["ghost"])):
+            return True
+        back = len(words)
+        if back and kinds[-1] == "word" and words[-1] not in _COVER_CLAUSES + ("requires", "ensures", "ghost"):
+            back -= 1
+        if back and words[back - 1] == "*":
+            back -= 1
+        if not back or kinds[back - 1] != "word":
+            return False
+        before = words[back - 2] if back > 1 else ""
+        if words[back - 1] in ("requires", "ensures", "ghost"):
+            return True
+        return signature and words[back - 1] in _COVER_CLAUSES and (before in (")", "}", "{}", ">", ",", "]", "!")
+                                                                    or kinds[back - 2:back - 1] == ["word"])
+
+    def line(self):
+        return self.text.count("\n", 0, self.tokens[self.at][2]) + 1
+
+    def word(self, ahead=0):
+        kind, word, _ = self.tokens[min(self.at + ahead, len(self.tokens) - 1)]
+        return word if kind in ("word", "sign", "antt") else ""
+
+    def kind(self, ahead=0):
+        return self.tokens[min(self.at + ahead, len(self.tokens) - 1)][0]
+
+    def next(self):
+        if self.kind() == "end":
+            raise CannotMark(self.line())
+        self.at += 1
+
+    def expect(self, word):
+        if self.word() != word:
+            raise CannotMark(self.line())
+        self.next()
+
+    def group(self):
+        """Skip "( .. )", "[ .. ]" or "{ .. }", or one other token."""
+        closers = []
+        while True:
+            word = self.word()
+            if word in _COVER_CLOSER:
+                closers.append(_COVER_CLOSER[word])
+            elif word in (")", "]", "}") and (not closers or closers.pop() != word):
+                raise CannotMark(self.line())
+            self.next()
+            if not closers:
+                return
+
+    def angles(self):
+        """Skip "< .. >"."""
+        depth = 0
+        while True:
+            word = self.word()
+            depth += {"<": 1, ">": -1, ">=": -1}.get(word, 0)
+            if word == ">=" and depth == 0:
+                raise CannotMark(self.line())
+            self.group()
+            if depth == 0:
+                return
+
+    def attributes(self):
+        """Skip attributes, and say whether they leave this out of a program (tests), and the file
+        that a "#[path = ..]" names."""
+        left_out, path = False, None
+        while self.word() == "#":
+            start = self.at
+            self.next()
+            if self.word() == "!":
+                self.next()
+            self.group()
+            words = [t[1] for t in self.tokens[start:self.at]]
+            if words[1:] in (["[", "test", "]"], ["[", "cfg", "(", "test", ")", "]"]):
+                left_out = True
+            if words[1:4] == ["[", "path", "="]:
+                path = words[4].strip('"')
+        return left_out, path
+
+    # items
+    def items(self, closer):
+        while self.kind() != "end" and self.word() != closer:
+            if self.word() == "}":
+                raise CannotMark(self.line())
+            self.item()
+        if closer is not None:
+            self.expect(closer)
+
+    def item(self):
+        left_out, path = self.attributes()
+        if self.word() == "}" or self.kind() == "end":
+            return
+        self.quiet += left_out
+        try:
+            self.declaration(path)
+        finally:
+            self.quiet -= left_out
+
+    def declaration(self, path):
+        constant = assembly = False
+        while True:
+            word = self.word()
+            if word == "pub":
+                self.next()
+                if self.word() == "(":
+                    self.group()
+            elif word == "const" and self.word(1) in ("fn", "async", "unsafe", "extern"):
+                constant = True
+                self.next()
+            elif word == "asm" and self.word(1) == "fn":
+                assembly = True
+                self.next()
+            elif word in ("final", "async", "unsafe") or (word == "safe" and self.word(1) in ("fn", "static")):
+                self.next()
+            elif word == "extern" and self.kind(1) == "text" and self.word(2) == "fn":
+                self.next()
+                self.next()
+            elif word == "extern" and self.word(1) == "fn":
+                self.next()
+            else:
+                break
+        if word == "fn":
+            self.function(constant, assembly)
+        elif word == "mod":
+            self.next()
+            name = self.word()
+            self.next()
+            if self.word() == ";":
+                self.next()
+                if not self.quiet:
+                    self.modules.append((tuple(self.inside), name, path))
+                return
+            self.expect("{")
+            self.inside.append(name)
+            self.items("}")
+            self.inside.pop()
+        elif word in ("impl", "trait") or (word == "extern" and self.word(1) != "crate"):
+            self.header()
+            if self.word() == ";":
+                self.next()
+            else:
+                self.expect("{")
+                self.nested += 1
+                self.items("}")
+                self.nested -= 1
+        elif word in ("struct", "enum", "union"):
+            self.header()
+            self.group()
+        elif word in ("type", "const", "static", "use", "ghost", "extern"):
+            self.to_semicolon()
+        elif self.kind() == "word":  # a macro call, or macro_rules
+            while self.word() not in ("(", "[", "{", "{}"):
+                if self.kind() not in ("word", "sign") or self.word() in ("", ";", "}"):
+                    raise CannotMark(self.line())
+                self.next()
+            braces = self.word().startswith("{")
+            self.group()
+            if self.word() == ";" and not braces:
+                self.next()
+        elif word == ";":
+            self.next()
+        else:
+            raise CannotMark(self.line())
+
+    def to_semicolon(self):
+        while self.word() != ";":
+            self.group()
+        self.next()
+
+    def header(self):
+        """Go to the "{" or ";" that ends an item's header."""
+        while self.word() not in ("{", ";"):
+            if self.word() == "<":
+                self.angles()
+            else:
+                self.group()
+
+    def function(self, constant, assembly):
+        self.next()
+        main = self.word() == "main" and not (self.nested or self.inside or self.quiet)
+        self.next()
+        self.header()
+        if self.word() == ";":
+            return self.next()
+        if assembly:
+            return self.group()
+        if constant and not self.quiet:
+            self.constant += 1
+        self.quiet += constant
+        self.block(main)
+        self.quiet -= constant
+
+    # statements and expressions
+    def block(self, main=False):
+        self.expect("{")
+        self.nested += 1
+        start = self.tokens[self.at - 1][2] + 1
+        while self.word() == "#" and self.word(1) == "!":  # and no further: the next ones are a statement's
+            self.next()
+            self.next()
+            self.group()
+            start = self.tokens[self.at - 1][2] + 1
+        if main:
+            self.mains.append(start)
+        while self.word() != "}":
+            self.statement()
+        self.nested -= 1
+        self.next()
+
+    def statement(self):
+        if self.word() == ";":
+            return self.next()
+        start = self.at
+        left_out, _ = self.attributes()
+        word, second = self.word(), self.word(1)
+        is_item = (word in _COVER_ITEMS and not (self.rust and word in ("ghost", "final"))) or (word == "const" and second not in ("{", "{}")) \
+            or (word == "unsafe" and second != "{") or (word == "async" and second in ("fn", "unsafe")) \
+            or (word == "asm" and second == "fn") or (word == "macro_rules" and second == "!")
+        if is_item:
+            self.at = start
+            return self.item()
+        if word == "prove" and second == "!":
+            self.next()
+            self.next()
+            self.group()
+            if self.word() == ";":
+                self.next()
+            return
+        self.quiet += left_out
+        if not self.quiet:
+            self.places.append([self.tokens[start][2], self.line(), None])
+        self.expression((";", "}"), True, True)
+        self.quiet -= left_out
+        if self.word() == ";":
+            self.next()
+
+    def expression(self, ends, structs, starts=False):
+        """Read up to one of "ends", which stays unread, or, without "structs" (a condition), up to
+        the "{" of the body. "starts": a statement or an arm, which ends at the "}" of an "if", a
+        "match" or such a thing at its start, unless a "." or a "?" follows."""
+        value = False  # whether the token before ended a value
+        while True:
+            word, kind = self.word(), self.kind()
+            if word in ends:
+                return
+            if kind == "end" or word in (")", "]", "}"):
+                raise CannotMark(self.line())
+            first, starts = starts, False
+            if first and kind == "life":
+                self.next()
+                self.expect(":")
+                word, kind = self.word(), self.kind()
+            if word == "{" and value and not structs:
+                return
+            whole = False  # a block-like expression, or a macro call with braces
+            if word == "{" and value:  # a struct: its fields are expressions
+                self.next()
+                self.expression(("}",), True)
+                self.next()
+            elif word == "{":
+                self.block()
+                whole = value = True
+            elif word in ("(", "["):
+                self.next()
+                self.expression((_COVER_CLOSER[word],) + ((";",) if word == "[" else ()), True)
+                while word == "[" and self.word() != "]":  # the length is a constant
+                    self.group()
+                self.next()
+                value = True
+            elif kind == "word" and not word.startswith("r#") and self.before() != "." \
+                    and (word in _COVER_BLOCK_LIKE or word == "let"):
+                whole = value = self.keyword(word)
+            elif kind == "word" and self.word(1) == "!" and self.word(2) in ("(", "[", "{", "{}") \
+                    and word not in _COVER_BEFORE_VALUE:
+                self.next()
+                self.next()
+                whole = self.word().startswith("{")
+                self.group()
+                value = True
+            elif word == "#":
+                self.attributes()
+                starts = first
+                continue
+            elif word in ("|", "||") and not value:
+                value = self.closure(word, ends, structs)
+            elif word == "::" and self.word(1) == "<":
+                self.next()
+                self.angles()
+                value = True
+            elif word == "<" and not value:  # <T as Trait>::name
+                self.angles()
+                value = True
+            elif word == "<" and self.word(1) == "<" \
+                    and self.tokens[self.at + 1][2] == self.tokens[self.at][2] + 1:  # a shift
+                self.next()
+                self.next()
+                value = False
+            else:
+                value = (kind in ("word", "number", "text", "char", "life", "antt") or word == "?") \
+                    and (word not in _COVER_BEFORE_VALUE or self.before() == ".")
+                self.next()
+            if first and whole and self.word() not in (".", "?"):
+                return
+
+    def before(self):
+        return self.tokens[self.at - 1][1] if self.at else ""
+
+    def keyword(self, word):
+        """What starts with "if", "match", "let" and the like. True when it is a value by now."""
+        self.next()
+        if word == "let":
+            self.pattern(("=", ";"))
+            return False
+        if word == "const":
+            if self.word() != "{":
+                return False
+            self.group()
+            return True
+        if word in ("unsafe", "loop"):
+            self.block()
+            return True
+        if word == "do":
+            self.block()
+            self.expect("finally")
+            self.block()
+            return True
+        if word == "for" and self.word() == "<":  # for<'a> fn(&'a u8)
+            self.angles()
+            return False
+        if word == "for":
+            self.pattern(("in",))
+            self.next()
+        self.expression((), False)
+        if word == "match":
+            self.match_arms()
+            return True
+        self.block()
+        if word == "if" and self.word() == "else":
+            self.next()
+            if self.word() == "if":
+                return self.keyword("if")
+            self.block()
+        return True
+
+    def pattern(self, ends):
+        """Skip a pattern and its type."""
+        while self.word() not in ends:
+            if self.word() == "<":
+                self.angles()
+            else:
+                self.group()
+
+    def closure(self, word, ends, structs):
+        """Read a closure's head, and its value too unless that starts with a brace. True when the
+        value was read."""
+        self.next()
+        if word == "|":
+            self.pattern(("|",))
+            self.next()
+        if (not self.rust and self.contract()) or self.word() in ("->", "ghost"):
+            self.header()
+            self.block()
+            self.at -= 1  # the block is a value: let its "}" be read as the end of one
+            self.tokens[self.at] = ("text", "", self.tokens[self.at][2])
+            return False
+        if self.word() == "{":
+            return False
+        self.value(ends + (",",), structs)
+        return True
+
+    def contract(self):
+        """After a closure's head too, "total_if {" and the like open antt. Only here is it known
+        that a closure stands before them, so their tokens are put right now. True if there are any."""
+        at = self.at
+        while self.tokens[at][1] in _COVER_CLAUSES + ("requires", "ensures"):
+            brace = at + 1
+            while self.tokens[brace][1] == "*" or (self.tokens[brace][0] == "word" and brace < at + 3):
+                brace += 1
+            kind, word, start = self.tokens[brace]
+            if word == "{":
+                end, after = _antt_end(self.text, start), brace
+                while self.tokens[after][2] < end:
+                    after += 1
+                self.tokens[brace:after] = [("antt", "{}", start)]
+            elif kind != "antt":
+                break
+            at = brace + 1
+        return at > self.at
+
+    def value(self, ends, structs, starts=False):
+        """Read the value of an arm or a closure that has no braces, and give it a mark. In braces
+        it means the same: its temporaries are dropped at its end with and without them."""
+        place = [self.tokens[self.at][2], self.line(), None]
+        if not self.quiet:
+            self.places.append(place)
+        self.expression(ends, structs, starts)
+        place[2] = self.tokens[self.at][2]
+
+    def match_arms(self):
+        self.expect("{")
+        while self.word() != "}":
+            left_out, _ = self.attributes()
+            self.pattern(("=>", "if"))
+            if self.word() == "if":
+                self.next()
+                self.expression(("=>",), True)
+            self.next()
+            self.quiet += left_out
+            if self.word() in ("{", "unsafe", "loop", "do"):  # what is in the braces has marks
+                self.expression((",", "}"), True, True)
+            else:
+                self.value((",", "}"), True, True)
+            self.quiet -= left_out
+            if self.word() == ",":
+                self.next()
+        self.next()
+
+
+def marked_text(text, places, first, mains=()):
+    """"text" with a mark before each place, numbered from "first", and at each of "mains" what
+    writes the last counts when that body ends. No line moves."""
+    added = [(end, 0, "}") for _, _, end in places if end is not None]
+    added += [(start, 0, " let _rattle_coverage_end = crate::%s::End;" % _COVER_MODULE) for start in mains]
+    for number, (offset, _, end) in enumerate(places, first):
+        added.append((offset, 1, "%scrate::%s::ran(%d); " % ("" if end is None else "{ ", _COVER_MODULE, number)))
+    out, last = [], 0
+    for offset, _, mark in sorted(added):  # where one value ends and another starts, the end is first
+        out += [text[last:offset], mark]
+        last = offset
+    return "".join(out) + text[last:]
+
+
+def marks_module(count, base, record, below=()):
+    """The module that a marked crate ends with. "record": the file that gets the numbers. A line "7"
+    there is one more hit of mark 7, and "7+4" is four more; "start" and "end" stand there once for
+    each process and crate. "below": the crates that this one uses and that have such a module too."""
+    name = str(record).replace("\\", "\\\\").replace('"', '\\"')
+    return """
+pub mod %s {
+    use ::std::io::Write;
+    use ::std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    static HITS: [AtomicU64; %d] = [const { AtomicU64::new(0) }; %d];
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    static FINISHED: AtomicBool = AtomicBool::new(false);
+    const ENDED: u64 = 1 << 63; // a counter from there on was written by "end"
+    fn in_steps(hits: u64) -> u64 {
+        if hits < 32 {
+            return hits;
+        }
+        let low = 59 - hits.leading_zeros();
+        (hits >> low) << low
+    }
+    pub fn ran(mark: usize) {
+        let before = HITS[mark].fetch_add(1, Ordering::Relaxed);
+        let more = if before >= ENDED { 1 } else { in_steps(before + 1) - in_steps(before) };
+        if more == 0 {
+            return;
+        }
+        let mut text = ::std::string::String::new();
+        if before == 0 && !STARTED.swap(true, Ordering::Relaxed) {
+            text.push_str("start\\n");
+        }
+        add(&mut text, mark, more);
+        write(&text);
+    }
+    fn add(text: &mut ::std::string::String, mark: usize, more: u64) {
+        if more == 1 {
+            text.push_str(&::std::format!("{}\\n", mark + %d));
+        } else {
+            text.push_str(&::std::format!("{}+{}\\n", mark + %d, more));
+        }
+    }
+    pub fn end() {
+        if !FINISHED.swap(true, Ordering::Relaxed) && STARTED.load(Ordering::Relaxed) {
+            let mut text = ::std::string::String::new();
+            for mark in 0..HITS.len() {
+                let hits = HITS[mark].swap(ENDED, Ordering::Relaxed);
+                if hits < ENDED && hits > in_steps(hits) {
+                    add(&mut text, mark, hits - in_steps(hits));
+                }
+            }
+            text.push_str("end\\n");
+            write(&text);
+        }%s
+    }
+    pub struct End;
+    impl Drop for End {
+        fn drop(&mut self) {
+            end();
+        }
+    }
+    fn write(text: &str) {
+        let written = match ::std::fs::OpenOptions::new().append(true).open("%s") {
+            Ok(mut file) => file.write_all(text.as_bytes()).is_ok(),
+            Err(_) => false,
+        };
+        if !written {
+            ::std::eprintln!("cargo rattle coverage: a line that ran could not be recorded");
+        }
+    }
+}
+""" % (_COVER_MODULE, count, count, base, base,
+       "".join("\n        ::%s::%s::end();" % (crate, _COVER_MODULE) for crate in below), name)
+
+
+def _module_files(root, name, marks, files):
+    """The files of the "mod x;"s in the file "name": names in "files" ("/" between folders)."""
+    folder, _, file = name.rpartition("/")
+    stem = file.rpartition(".")[0]
+    own = folder if name == root or stem == "mod" else "/".join(filter(None, (folder, stem)))
+    for inside, module, path in marks.modules:
+        if path is not None:
+            tried = [posixpath.normpath("/".join(filter(None, (own if inside else folder,)
+                                                        + inside + (path,))))]
+        else:
+            base = "/".join(filter(None, (own,) + inside + (module,)))
+            tried = [base + end for end in (".rt", ".rs", "/mod.rt", "/mod.rs")]
+        yield from [t for t in tried if t in files][:1]
+
+
+class Coverage:
+    """The marked copy of a project's own crates, and which line each mark stands for."""
+
+    def __init__(self, job, order):
+        self.begin(job, job.made("ran.txt"))
+        folder = own_path(job.out / "marked", job.root)
+        if folder.exists():
+            shutil.rmtree(folder)
+        for name in order:
+            crate = job.project.crates[name]
+            if crate.package is job.project.package:
+                self.mark(crate, folder / name)
+        job.project.package.folder = folder  # what "source_files" lets the copies lie in
+
+    def begin(self, job, record):
+        self.job, self.record = job, record
+        self.lines = []  # for each mark: (file, line)
+        self.constant = 0
+        self.unread, self.texts = [], {}  # "texts": {file as in "lines": its source}
+        self.modules = set()  # the crates that end with "marks_module"
+        self.cut_short = False  # whether a process ended before it wrote its last counts
+
+    def mark(self, crate, folder):
+        files = source_files(crate.sources, crate.package.folder)
+        root = crate.root.relative_to(crate.sources).as_posix()
+        base, todo, texts = len(self.lines), [root], {}
+        while todo:
+            name = todo.pop()
+            if name in texts:
+                continue
+            shown = self.job.path(files[name])
+            try:
+                text = files[name].read_bytes().decode("utf-8")
+                marks = _Marks(text, name.endswith(".rs"))
+            except (UnicodeDecodeError, CannotMark) as error:
+                self.unread.append("%s:%s" % (shown, getattr(error, "line", 1)))
+                texts[name] = None
+                continue
+            self.texts[shown] = text
+            mains = marks.mains if name == root and crate.kind == "bin" and marks.places else ()
+            texts[name] = marked_text(text, marks.places, len(self.lines) - base, mains)
+            self.lines += [(shown, line) for _, line, _ in marks.places]
+            self.constant += marks.constant
+            todo += _module_files(root, name, marks, files)
+        count = len(self.lines) - base
+        below = [dep for dep in crate.deps if dep in self.modules]
+        if count or (below and texts[root] is not None):  # with "count" the root was read
+            texts[root] += marks_module(count, base, self.record, below)
+            self.modules.add(crate.name)
+            self.job.marked = self.modules
+        for name, path in files.items():
+            text = texts.get(name)
+            data = path.read_bytes() if text is None else text.encode("utf-8")
+            write_own(folder / "src" / name, self.job.root, data)
+        crate.root, crate.folder, crate.sources = folder / "src" / root, folder, folder / "src"
+
+    def hits(self):
+        """How often each mark was reached."""
+        hits, open_ends = [0] * len(self.lines), 0
+        for line in self.record.read_text(encoding="ascii", errors="replace").splitlines():
+            hit = _COVER_HIT.fullmatch(line)
+            if hit and int(hit[1]) < len(hits):
+                hits[int(hit[1])] += int(hit[2] or 1)
+            open_ends += {"start": 1, "end": -1}.get(line, 0)
+        self.cut_short = open_ends > 0 and max(hits, default=0) > 32
+        return hits
+
+    def ran(self):
+        """The numbers of the marks that ran."""
+        return {number for number, count in enumerate(self.hits()) if count}
+
+    def result(self):
+        """{file: {line: how often it ran}}: 0 when a statement that starts on it did not run, else
+        the count of the one that ran most."""
+        hits = self.hits()
+        found = {}
+        for (file, line), count in zip(self.lines, hits):
+            lines = found.setdefault(file, {})
+            before = lines.get(line, count)
+            lines[line] = max(before, count) if before and count else 0
+        return {file: dict(sorted(found[file].items())) for file in sorted(found)}
+
+
+class _FuzzMarks(Coverage):
+    """The marked copy of a fuzz target and of the package's crates, for `fuzz run`."""
+
+    def __init__(self, package, work, crates, file):
+        self.begin(argparse.Namespace(root=package, path=str), work / "ran.txt")
+        folder = own_path(work / "marked", package)
+        if folder.exists():
+            shutil.rmtree(folder)
+        self.folders, self.crates = [], {}  # (a folder of the copy, the one it stands for)
+        whole = Package("", "", package, "path")
+        for name, (root, deps) in crates.items():
+            crate = Crate(name, root.parent.parent, root, "lib", deps, whole)
+            self.crates[name] = (self.copy(crate, folder / "crates" / name), deps)
+        target = Crate("app", file.parent, file, "bin", [], whole)
+        target.sources = file.parent
+        self.file = self.copy(target, folder / "target")
+
+    def copy(self, crate, folder):
+        sources = crate.sources
+        self.mark(crate, folder)
+        self.folders.append((str(crate.sources), str(sources)))
+        return crate.root
+
+    def forget(self):
+        write_own(self.record, self.job.root, b"")
+
+    def original(self, text):
+        """`text`, a program's message, with the names of the package's files and not the copies'."""
+        for copy, source in self.folders:
+            text = text.replace(copy, source)
+        return text
+
+
+def _line_ranges(lines):
+    """"3, 7-9" for the missed ones of {line: ran}: a range has no line that ran in it."""
+    out, last = [], None
+    for line, ran in lines.items():
+        if ran:
+            last = None
+        elif last is None:
+            last = [line, line]
+            out.append(last)
+        else:
+            last[1] = line
+    return ", ".join("%d" % a if a == b else "%d-%d" % (a, b) for a, b in out)
+
+
+def coverage_report(result):
+    rows = [("File", "Lines", "Missed", "Run", "Missed lines")]
+    total = missed = 0
+    for file, lines in result.items():
+        gone = sum(not ran for ran in lines.values())
+        total, missed = total + len(lines), missed + gone
+        rows.append((file, len(lines), gone, _share(len(lines), gone), _line_ranges(lines)))
+    rows.append(("Total", total, missed, _share(total, missed), ""))
+    width = max(len(row[0]) for row in rows)
+    return "\n".join(("%-*s  %6s  %6s  %7s  %s" % ((width,) + row)).rstrip() for row in rows)
+
+
+def counts_text(result, texts):
+    """The source of each file with how often each of its lines ran; the others have no number."""
+    out = []
+    for file, lines in result.items():
+        out.append(file)
+        source = texts[file].split("\n")
+        for number, line in enumerate(source[:-1] if source[-1] == "" else source, 1):
+            out.append(("%10s  %5d  %s" % (lines.get(number, ""), number, line)).rstrip())
+        out.append("")
+    return "\n".join(out)
+
+
+def _share(total, missed):
+    """Rounded down, so that 100% means every line."""
+    return "%.1f%%" % ((total - missed) * 1000 // total / 10) if total else "-"
+
+
+def lcov_text(result, folder):
+    """The report as lcov's "genhtml" and the coverage sites read it."""
+    out = []
+    for file, lines in result.items():
+        out += ["TN:", "SF:%s" % (folder / file)]
+        out += ["DA:%d,%d" % (line, ran) for line, ran in lines.items()]
+        out += ["LF:%d" % len(lines), "LH:%d" % sum(ran > 0 for ran in lines.values()), "end_of_record"]
+    return "".join(line + "\n" for line in out)
+
+
+# The program that runs the tests of one crate, by id: rattle/bazel/harness in one file. A test that
+# returns gives 50 and not 0, so that one that ends the program early does not pass.
+_TEST_CRATE = "rattle_coverage_tests"
+_TEST_PROGRAM = """\
+#![dialect(Rust)]
+
+macro_rules! the_tests {
+    ($callback:ident) => { builtin # with_%s };
+}
+
+macro_rules! run_requested {
+    ($($id:literal => $test:path,)*) => {
+        match requested() {
+            $(Some($id) => Outcome::status($test()),)*
+            _ => 52,
+        }
+    };
+}
+
+fn requested() -> Option<u64> {
+    let argument = std::env::args().nth(1)?;
+    u64::from_str_radix(&argument, 16).ok()
+}
+
+trait Outcome {
+    fn status(self) -> u8;
+}
+
+impl Outcome for () {
+    fn status(self) -> u8 {
+        50
+    }
+}
+
+impl Outcome for u8 {
+    fn status(self) -> u8 {
+        if self == 0 { 50 } else { 51 }
+    }
+}
+
+fn main() -> u8%s
+{%s
+    the_tests!(run_requested)
+}
+"""
+_TEST_PASSED, _TEST_ERROR, _TEST_ELSEWHERE = 50, 51, 52
+_TEST_SECONDS = 60
+
+
+def run_test(program, number, folder):
+    """One test in its own process: (exit status or None for too long, its stdout, its stderr)."""
+    try:
+        done = subprocess.run([str(program), number], cwd=str(folder), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_TEST_SECONDS)
+        status, out, err = done.returncode, done.stdout, done.stderr
+    except subprocess.TimeoutExpired as e:
+        status, out, err = None, e.stdout or b"", e.stderr or b""
+    except OSError as e:
+        die("could not start %s: %s" % (program, e))
+    return status, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+# Where the message of a panic starts, as rattle/bazel/run_tests.sh finds it.
+_PANIC_LINE = re.compile(r"(?m)^(?:thread '.*' )?panicked(?:: | at .*:\n)")
+_PANIC_ANYWHERE = re.compile(r"panicked(?:: | at .*:\n)")
+
+
+def panic_message(err):
+    """What a panic said, from the standard error of its program, or None: a crate that is not
+    unconfined prints no message for `panic!` and `assert!`."""
+    found = list(_PANIC_LINE.finditer(err))[-1:] or list(_PANIC_ANYWHERE.finditer(err))[:1]
+    return err[found[0].end():] if found else None
+
+
+def test_failure(end, status, err):
+    """Why a test failed, or None: "end" is how it has to end, as `Build.list_tests` gives it."""
+    if status is None:
+        return "still ran after %d seconds" % _TEST_SECONDS
+    word, _, message = end.partition(" ")
+    if word != "panics":
+        if status == _TEST_PASSED:
+            return None
+        if status == _TEST_ERROR:
+            return "returned an error"
+        if status in _PANICKED or (status < 0 and panic_message(err) is not None):
+            return "panicked"
+        return "ended early (%s)" % exit_text(status)
+    if status in (_TEST_PASSED, _TEST_ERROR):
+        return "did not panic, and has `should_panic`"
+    if status not in _PANICKED:
+        return "ended without a panic (%s)" % exit_text(status)
+    message, said = bytes.fromhex(message).decode("utf-8", "replace"), panic_message(err)
+    if message and message not in (said or ""):
+        return "panicked, but %s %s" % (
+            "printed no message; it has to have" if said is None else "its message does not have",
+            json.dumps(message, ensure_ascii=False))
+    return None
+
+
+def run_crate_tests(job, crate, words):
+    """Build and run the tests of one crate whose names have one of "words" in them (all without
+    words): (how many it has, how many failed), or None when it does not compile."""
+    listed = job.list_tests(crate)
+    if not listed:
+        return None if listed is None else (0, 0)
+    chosen = [test for test in listed if not words or any(word in test[1] for word in words)]
+    programs, failed, ignored = {}, [], 0
+    if any(end != "ignored" for _, _, end in chosen):
+        programs["tests"] = job.build_tests(crate)
+        if programs["tests"] is None:
+            return None
+    print("\nrunning %d test%s of `%s`" % (len(chosen), "" if len(chosen) == 1 else "s", crate.name))
+    for number, name, end in chosen:
+        if end == "ignored":
+            ignored += 1
+            print("test %s ... ignored" % name)
+            continue
+        status, out, err = run_test(programs["tests"], number, job.project.folder)
+        if status == _TEST_ELSEWHERE:  # it has an `io` clause
+            if "io_tests" not in programs:
+                sys.stdout.flush()
+                programs["io_tests"] = job.build_tests(crate, "io_tests")
+            if programs["io_tests"] is None:
+                return None
+            status, out, err = run_test(programs["io_tests"], number, job.project.folder)
+        why = test_failure(end, status, err)
+        print("test %s ... %s" % (name, "ok" if why is None else "FAILED"))
+        if why is not None:
+            failed.append((name, why, out, err))
+    for name, why, out, err in failed:
+        print("\n---- %s: %s ----" % (name, why))
+        for text in filter(None, (out.rstrip(), err.rstrip())):
+            print(text)
+    print("\ntest result: %s. %d passed; %d failed; %d ignored; %d filtered out\n" % (
+        "FAILED" if failed else "ok", len(chosen) - len(failed) - ignored, len(failed), ignored,
+        len(listed) - len(chosen)))
+    sys.stdout.flush()
+    return len(listed), len(failed)
+
+
+def cmd_coverage(args):
+    _safe_streams()
+    args.lib, args.example = False, None  # `pick_in_members` asks for them, and `coverage` has neither
+    if args.test and any(word.startswith("-") for word in args.rest):
+        die("only parts of test names go after `--` with --test")
+    mode = "build" if args.test else "run"  # what has tests is every program and library
+    (job, names), *others = pick_in_members(build_jobs(args, "run"), args, mode)
+    if others:
+        die("coverage --test takes one member at a time: name it with -p; the members are: %s"
+            % ", ".join(j.project.package.name for j in [job] + [j for j, _ in others]))
+    if args.test and job.compiler.windows:
+        die("coverage --test is not available for Windows yet")
+    job.out = own_path(job.target / "coverage", job.root)
+    job.out.mkdir(parents=True, exist_ok=True)
+    marked = Coverage(job, crate_order(job.project, names))
+    if not marked.lines:
+        die("no statement to count" + (": could not read " + ", ".join(marked.unread) if marked.unread else ""))
+    write_own(marked.record, job.root, b"")
+    code, shown, results = 0, None, []
+    try:
+        if args.test:
+            job.out = own_path(job.out / "tests", job.root)
+            for name in crate_order(job.project, names):
+                crate = job.project.crates[name]
+                if crate.package is job.project.package and (not args.bin or name in names):
+                    results.append(run_crate_tests(job, crate, args.rest))
+                    if results[-1] is None:
+                        break
+        else:
+            program = job.build_program(job.project.crates[names[0]])
+            results.append(program)
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        sys.exit(_BUILD_INTERRUPTED)
+    if None in results:
+        print("help: this was a copy of the package with marks in it. If `cargo rattle "
+              "build` succeeds here, the marks are at fault: please report it", file=sys.stderr)
+        sys.exit(FAILED)
+    if args.test:
+        if not any(count for count, _ in results):
+            die("no `#[test]` in " + ", ".join("`%s`" % name for name in names))
+        print(NOT_PROVED, file=sys.stderr)
+    else:
+        job.finish()
+        code, shown = start_program(job, program, args.rest)
+    result = marked.result()
+    sys.stdout.flush()
+    if args.counts:
+        print(counts_text(result, marked.texts))
+    print(coverage_report(result))
+    if args.lcov:
+        try:
+            Path(args.lcov).write_text(lcov_text(result, job.project.folder), encoding="utf-8")
+        except OSError as e:
+            die("cannot write %s: %s" % (args.lcov, e))
+    if marked.cut_short and (args.counts or args.lcov):
+        print("note: a process did not end by returning from `main`: a count above 32 can be up to a "
+              "16th too low", file=sys.stderr)
+    if marked.constant:
+        print("note: %d `const fn` functions are not counted" % marked.constant, file=sys.stderr)
+    for where in marked.unread:
+        print("warning: %s: no line of this file or of its modules is counted: `coverage` does "
+              "not know what stands here" % where, file=sys.stderr)
+    if args.test:
+        failed = sum(count for _, count in results)
+        if failed:
+            print("error: %d test%s failed" % (failed, "" if failed == 1 else "s"), file=sys.stderr)
+            sys.exit(FAILED)
+        return
+    end_with(code, shown)
 
 
 def _same_drive(path):
@@ -6381,7 +8086,11 @@ def cmd_clean(args):
 def load_project_for_clean(args):
     """`clean` needs only where the project is, so a broken `crates` does not stop it."""
     file = find_manifest(getattr(args, "manifest_path", None))
-    return Project(file.parent, Package("", "", file.parent, "path"))
+    project = Project(file.parent, Package("", "", file.parent, "path"))
+    found = None if args.target_dir else locate(file.parent)
+    if found is not None:
+        project.workspace = found[0]
+    return project
 
 
 def _make_writable(function, path, _error):
@@ -6904,6 +8613,15 @@ def main():
                    help="the archive's URL (https:// or file:///), or the name of a package "
                         "of the index, with a version if you want one (default: the newest "
                         "that is not yanked); not with --path")
+    p.add_argument("--git", metavar="URL", help="use a package of this git repository "
+                   "(https://), by its NAME if there are several. The entry has the commit, "
+                   "so it stays the same until you add it again")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--branch", help="with --git: the newest commit of this branch "
+                       "(default: that of the repository's own default branch)")
+    which.add_argument("--tag", help="with --git: the commit of this tag")
+    which.add_argument("--rev", metavar="COMMIT", help="with --git: this commit, or a ref by "
+                       "its full name, like refs/pull/1/head")
     p.add_argument("--index", default=INDEX, help="for a name: the index, a folder (a "
                    "checkout of openrattleorg/crates-index) or an https:// address "
                    "(default: %(default)s)")
@@ -7047,7 +8765,7 @@ def main():
                    help="do not run the doc tests after the test targets")
     p.add_argument("--compiler", metavar="DIR",
                    help="the folder with `rattle` and `std/` that builds the doc tests "
-                        "(default: the active toolchain)")
+                        "(default: the one that `build` takes)")
     p.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1), metavar="N",
                    help="build this many doc tests at once (default: %(default)s)")
     p.set_defaults(fn=cmd_test)
@@ -7071,14 +8789,13 @@ def main():
                         "(default: %(default)s)")
     p.add_argument("--compiler", metavar="DIR",
                    help="the folder with `rattle` and `std/` that builds the benchmarks "
-                        "(default: the active toolchain)")
+                        "(default: the one that `build` takes)")
     p.set_defaults(fn=cmd_bench)
 
     p = sub.add_parser(
         "fuzz", help="feed the fuzz targets generated inputs, as `cargo fuzz` does",
         description="Fuzz the programs in fuzz/fuzz_targets/ of the package that you are in. "
-                    "Each reads one input from the file named by its first argument. The fuzzer "
-                    "is black box (the compiler has no coverage counters).")
+                    "Each reads one input from the file named by its first argument.")
     fz = p.add_subparsers(dest="fuzz_cmd", required=True)
     q = fz.add_parser("list", help="the names of the fuzz targets")
     q.set_defaults(fn=cmd_fuzz_list)
@@ -7094,8 +8811,10 @@ def main():
                    "the target is deterministic")
     q.add_argument("--timeout", type=float, default=_FUZZ_TIMEOUT, metavar="SECONDS",
                    help="one run that takes longer is a crash (default: %(default)s)")
+    q.add_argument("--no-coverage", action="store_true", help="do not look at which statements an "
+                   "input reaches, only at the exit status and the output")
     q.add_argument("--compiler", metavar="DIR", help="the folder with `rattle` and `std/` "
-                   "(default: the active toolchain)")
+                   "(default: the one that `build` takes)")
     q.set_defaults(fn=cmd_fuzz_run)
     q = fz.add_parser("tmin", help="shrink a crashing input")
     q.add_argument("target")
@@ -7104,7 +8823,7 @@ def main():
                    help="the most attempts (default: %(default)s)")
     q.add_argument("--timeout", type=float, default=_FUZZ_TIMEOUT, metavar="SECONDS")
     q.add_argument("--compiler", metavar="DIR", help="the folder with `rattle` and `std/` "
-                   "(default: the active toolchain)")
+                   "(default: the one that `build` takes)")
     q.set_defaults(fn=cmd_fuzz_tmin)
 
     p = sub.add_parser(
@@ -7200,6 +8919,7 @@ def main():
     p.set_defaults(fn=cmd_init)
 
     def build_flags(p, programs=True):
+        _select_flags(p)
         p.add_argument("-r", "--release", action="store_true",
                        help="build with every optimization pass (-O3); not for Windows yet")
         if programs:
@@ -7213,7 +8933,7 @@ def main():
         p.add_argument("--manifest-path", metavar="FILE", help="the Rattle.json to read "
                        "(default: the nearest one, here or above)")
         p.add_argument("--target-dir", metavar="DIR", help="where the output goes "
-                       "(default: target, beside Rattle.json)")
+                       "(default: target, beside Rattle.json; in a workspace, beside its root's)")
         p.add_argument("--compiler", metavar="PATH", help="the folder of a compiler package "
                        "(`rattle` and `std/`), or its `rattle` (default: $RATTLE_COMPILER, the "
                        "`rattle` on PATH, then a package in ~/Downloads, ~/.rattle or beside "
@@ -7242,6 +8962,23 @@ def main():
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser(
+        "coverage", help="run a program or the tests and show which lines ran",
+        description="Copy the package's own crates into target/coverage, put a mark before each "
+                    "statement and match arm of the copy, build and run it, and print which lines ran. A "
+                    "line counts when one of those starts on it, and it ran when all of them did. "
+                    "With --counts or --lcov you also see how often. "
+                    "Nothing is proved. Arguments after `--` go to the program, whose exit status is "
+                    "this command's. With --test they choose tests by parts of their names.")
+    build_flags(p, programs=False)
+    p.add_argument("--bin", metavar="NAME", help="the program to run, or with --test to test")
+    p.add_argument("--test", action="store_true",
+                   help="run the #[test] functions of the package's crates, not a program")
+    p.add_argument("--counts", action="store_true",
+                   help="also print the source, with how often each line ran")
+    p.add_argument("--lcov", metavar="FILE", help="also write the lines and their counts to FILE as lcov does")
+    p.set_defaults(fn=cmd_coverage)
+
+    p = sub.add_parser(
         "check", help="read the package and check its types, and make no program",
         description="Check the package and its dependencies as far as the compiler can without "
                     "making a program, into target/check. Nothing is proved.")
@@ -7250,7 +8987,8 @@ def main():
 
     p = sub.add_parser(
         "clean", help="remove the target folder",
-        description="Remove target, or with --release only target/release.")
+        description="Remove target, or with --release only target/release. The members of a "
+                    "workspace share one, so this removes what was built for all of them.")
     p.add_argument("-r", "--release", action="store_true", help="remove only target/release")
     p.add_argument("--manifest-path", metavar="FILE", help="the Rattle.json to read")
     p.add_argument("--target-dir", metavar="DIR", help="the output folder to remove")
@@ -7259,8 +8997,8 @@ def main():
     p = sub.add_parser(
         "toolchain", help="install, link, list and choose compilers, as rustup does",
         description="Keep several compilers in ~/.rattle/toolchains and choose one. A command that "
-                    "needs a compiler (build, run, check, test --doc, bench, fuzz) takes --compiler, else +NAME (cargo "
-                    "rattle +NAME bench), else $RATTLE_COMPILER, else the channel of the nearest "
+                    "needs a compiler (build, run, check, test --doc, bench, coverage, fuzz) "
+                    "takes --compiler, else +NAME (cargo rattle +NAME bench), else $RATTLE_COMPILER, else the channel of the nearest "
                     "rattle-toolchain.toml, else the default. No compiler is published yet, so "
                     "`install` takes an archive and `link` a folder that you built. Bazel does not "
                     "read any of this: a module's build uses the compiler that the module names.")
@@ -7305,7 +9043,7 @@ def main():
     if argv and not argv[0].startswith("-") and argv[0] not in sub.choices:
         argv = expand_alias(argv, sub.choices, read_config(Path.cwd(), _home())["alias"])
     rest = []
-    if argv[:1] in (["test"], ["install"], ["run"]) and "--" in argv:  # what follows `--` is for Bazel (`run`: the program)
+    if argv[:1] in (["test"], ["install"], ["run"], ["coverage"]) and "--" in argv:  # what follows `--` is for Bazel (`run`, `coverage`: the program)
         cut = argv.index("--")
         argv, rest = argv[:cut], argv[cut + 1:]
     args = ap.parse_args(argv)
