@@ -46,7 +46,7 @@ pub struct Configuration {
 }
 
 impl Configuration {
-    const NEWEST_EDITION: u16 = 2024;
+    pub const NEWEST_EDITION: u16 = 2024;
 
     pub fn without_features(tests: Tests) -> Self {
         Configuration {

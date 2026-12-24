@@ -210,8 +210,7 @@ jobs:
         if: steps.compiler.outputs.cache-hit == 'true'
         run: python3 -B .github/scripts/same_bytes.py one/rattle rattle/build/rattle
 
-  # The new compiler on the programs of rattle/tests (#1493): it is of exactly
-  # this commit, and no pull request's lane has one that is.
+  # The new compiler on the programs of rattle/tests (#1493).
   programs:
     needs: second
     uses: ./.github/workflows/rattle-programs.yml
