@@ -289,7 +289,8 @@ impl Backend {
         self.promoter.run(b, BUILDS_AFTER_UNROLLING, true)
     }
 
-    /// The frame of the code that `finish` has just given. It is there once, so nobody reads an older one.
+    /// The frame of the code that `finish` has just given. It is there once, so nobody reads an
+    /// older one.
     fn take_frame(&mut self) -> Option<Frame> {
         self.frame.take()
     }
