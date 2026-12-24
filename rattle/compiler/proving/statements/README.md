@@ -484,7 +484,7 @@ For a thread local `POOL`, or a type that has `uses`, a crate's `types` has the 
 
 ## `main`'s lock limit
 
-`main`'s proof knows that `main-lock_limit ≤ this-call.lock_limit`. That number is 2^32, unless `specs/Lib.antt` has a `pub` item of exactly that name.
+`main`'s proof knows that `main-lock_limit ≤ this-call.lock_limit`. That number is 2^32, unless `specs/Lib.antt` has a `pub` item of exactly that name. Unless the program is unconfined, it also knows `specs.env.IsFixed this-call.ends`, as `known.environment_is_fixed`.
 
 ## Recursive types
 

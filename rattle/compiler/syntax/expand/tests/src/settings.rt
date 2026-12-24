@@ -39,3 +39,25 @@ fn a_setting_that_is_off_is_left_out() {
         assert!(!settings.contains(&String::from(off)));
     }
 }
+
+#[test]
+fn the_target_decides_which_system_holds() {
+    let mut configuration = Configuration::without_features(Tests::Erased);
+    let linux = ["unix", "target_os=\"linux\"", "target_family=\"unix\"", "target_vendor=\"unknown\""];
+    let windows = ["windows", "target_os=\"windows\"", "target_family=\"windows\"", "target_vendor=\"pc\""];
+    for (is_windows, on, off) in [(false, linux, windows), (true, windows, linux)] {
+        configuration.is_windows = is_windows;
+        let settings = configuration.settings();
+        for setting in &settings {
+            assert!(holds(&configuration, setting.as_str()));
+        }
+        for setting in on {
+            assert!(holds(&configuration, setting));
+            assert!(settings.contains(&String::from(setting)));
+        }
+        for setting in off {
+            assert!(!holds(&configuration, setting));
+            assert!(!settings.contains(&String::from(setting)));
+        }
+    }
+}

@@ -21,7 +21,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from test_cargo_rattle import _cwd, cargo_rattle, run_cargo_rattle
+from test_cargo_rattle import _cwd, cargo_rattle, no_compiler_around, run_cargo_rattle
 
 
 def examples(source):
@@ -441,20 +441,25 @@ class Running(unittest.TestCase):
 
     def test_examples_without_a_compiler_are_refused_and_nothing_is_said_to_pass(self):
         self.lib(("", "assert!(true);"))
-        self.addCleanup(os.environ.update, dict(os.environ))
-        os.environ.pop("RATTLE_COMPILER", None)
-        with _cwd(self.package):
+        with _cwd(self.package), no_compiler_around():
             code, out, err = run_cargo_rattle("test", "--doc")
         self.assertEqual(code, 1)
-        self.assertIn("no compiler to run them", err)
+        self.assertIn("no Rattle compiler found to run 1 doc test (--no-doc leaves them out):", err)
         self.assertNotIn("passed", out)
+
+    def test_examples_that_are_all_ignored_need_no_compiler(self):
+        self.lib(("ignore", "assert!(true);"))
+        with _cwd(self.package), no_compiler_around():
+            code, out, err = run_cargo_rattle("test", "--doc")
+        self.assertEqual(code, 0, err)
+        self.assertIn("0 passed; 0 failed; 1 ignored", out)
 
     def test_a_folder_that_is_not_a_compiler_is_refused(self):
         self.lib(("", "assert!(true);"))
         with _cwd(self.package):
             code, _, err = run_cargo_rattle("test", "--doc", "--compiler", str(self.package))
         self.assertEqual(code, 1)
-        self.assertIn("has no `rattle` and `std/std.rti`", err)
+        self.assertIn("has no `rattle` and no `std/std.rti`", err)
 
     def test_outside_a_package_it_refuses(self):
         with tempfile.TemporaryDirectory() as bare:
@@ -515,12 +520,10 @@ class AfterTheTargets(unittest.TestCase):
         log.write_text("1 passed, 0 failed\n")
 
     def test_without_a_compiler_the_run_is_refused_and_no_doc_leaves_them_out(self):
-        self.addCleanup(os.environ.update, dict(os.environ))
-        os.environ.pop("RATTLE_COMPILER", None)
-        with _cwd(self.root):
+        with _cwd(self.root), no_compiler_around():
             code, out, err = run_cargo_rattle("test")
             self.assertEqual(code, 1)
-            self.assertIn("no compiler to run them", err)
+            self.assertIn("no Rattle compiler found to run 1 doc test", err)
             code, out, _ = run_cargo_rattle("test", "--no-doc")
         self.assertEqual(code, 0, out)
         self.assertNotIn("Doc-tests", out)

@@ -155,10 +155,11 @@ class Workflows(unittest.TestCase):
         self.texts = workflow_texts()
 
     def test_every_long_workflow_starts_with_the_box(self):
-        for name, first, then in (("antt.yml", "changes", ("macos", "stack")),
+        for name, first, then in (("antt.yml", "changes", ("antt", "stack")),
                                   ("platforms.yml", "gate", ("build",)),
                                   ("x86-run.yml", "ready", ("host-tests",)),
                                   ("models.yml", "ready", ("lean",)),
+                                  ("model-hardware.yml", "ready", ("compare",)),
                                   ("windows-tests.yml", "ready", ("test",)),
                                   ("windows-packages.yml", "ready", ("install",)),
                                   ("stack-cloud.yml", "ready", ("container",)),
@@ -189,7 +190,7 @@ class Workflows(unittest.TestCase):
     def test_the_long_jobs_of_a_pull_request_wait_for_the_quick_checks(self):
         found = jobs(self.texts["antt.yml"])
         self.assertIn("(github.event_name != 'pull_request' || needs.changes.result == 'success')", found["repo"])
-        for job in ("macos", "stack"):
+        for job in ("antt", "stack"):
             self.assertIn("    needs: [changes, repo]\n", found[job], job)
             self.assertIn("(github.event_name != 'pull_request' || needs.repo.result == 'success')", found[job], job)
 

@@ -365,8 +365,12 @@ impl<S: Read + Write + Timeouts> Read for TlsStream<S> {
             let data = self.conn.read(buf.len());
             if !data.is_empty() {
                 buf[..data.len()].copy_from_slice(&data);
-                // What was waiting for room in the read queue can come in now.
-                self.feed()?;
+                // What was waiting for room in the read queue can come in now. A failed flush of an
+                // answer (a passed deadline, a socket that takes no more) must not lose what was just
+                // taken: the plaintext is the caller's, and the unsent bytes stay in `outbox` for the
+                // next call, which flushes them or gives the same error again. A failure of the
+                // connection itself is kept in `failed`, and the next call gives it.
+                let _ = self.feed();
                 return Ok(data.len());
             }
             if let Status::Failed(failed) = self.conn.status() {
