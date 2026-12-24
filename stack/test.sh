@@ -94,7 +94,7 @@ CRATES=(
   "deploy:deploy:"
   "publish-site:publish_site:crypto,tls,x509,client,object_store,files,assets"
   "aws:aws:json,crypto,client,object_store,datetime"
-  "warehouse:warehouse:json,client,datetime,session,google_storage,no_panic"
+  "warehouse:warehouse:json,client,datetime,base64,google_storage,no_panic"
   "cloud-db:cloud_db:base64,json,crypto,client,object_store,datetime,aws,google_storage"
   "cloud-jobs:cloud_jobs:http,json,crypto,session,base64,client,object_store,datetime,no_panic,auth,aws,google_storage,secret_store"
   "cbindgen:cbindgen:"
