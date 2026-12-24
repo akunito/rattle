@@ -9,7 +9,9 @@
 //! compiled piece refers to.
 
 use crate::buf::*;
+use crate::bytes::in_32_bits;
 use crate::data::{CalleeKey, Interner};
+use crate::handles;
 use base::ItemId;
 use layout::{Concrete, Types, View};
 use mir::{Generics, List, Term, TermBuf, Ty};
@@ -77,7 +79,7 @@ impl Canon {
     }
 
     /// The function `id`, which has no generic arguments.
-    pub(crate) fn plain_function(&mut self, id: ItemId) -> u32 {
+    pub(crate) fn plain_function(&mut self, id: ItemId) -> Result<u32, String> {
         self.callees.intern(id, Vec::new())
     }
 
@@ -153,37 +155,46 @@ impl Canon {
         known: &mut KnownTypes,
     ) -> Result<CanonTarget, String> {
         let position = key.id as usize;
-        let named = match key.kind {
-            KIND_FUNCTION => interner.callees.get(position).map(
-                |callee| CanonTarget::Function(self.callee(callee, types, known)),
-            ),
-            KIND_DESCRIPTOR => interner.callees.get(position).map(
-                |callee| CanonTarget::Descriptor(self.callee(callee, types, known)),
-            ),
-            KIND_TABLE => interner.tables.get(position).map(
-                |&table| CanonTarget::Table(self.types.from_concrete(types, table, known)),
-            ),
-            KIND_SYSCALL => interner.syscalls.get(position).map(
-                |name| CanonTarget::Syscall(self.syscalls.intern(name.as_str())),
-            ),
-            KIND_FOREIGN_ADAPTER => interner.foreign_adapters.get(position).map(
-                |adapter| CanonTarget::ForeignAdapter(adapter.to_bits()),
-            ),
-            KIND_STATIC => Some(CanonTarget::Static(key.id)),
-            KIND_LOCAL => Some(CanonTarget::Local(key.id)),
-            KIND_RUNTIME => Some(CanonTarget::Runtime(key.id)),
-            _ => None,
-        };
-        named.ok_or_else(
-            || format!("arm64: item kind {} id {} is not in its interner", key.kind, key.id),
-        )
+        let missing =
+            || format!("arm64: item kind {} id {} is not in its interner", key.kind, key.id);
+        Ok(match key.kind {
+            KIND_FUNCTION => {
+                let callee = interner.callees.get(position).ok_or_else(missing)?;
+                CanonTarget::Function(self.callee(callee, types, known)?)
+            }
+            KIND_DESCRIPTOR => {
+                let callee = interner.callees.get(position).ok_or_else(missing)?;
+                CanonTarget::Descriptor(self.callee(callee, types, known)?)
+            }
+            KIND_TABLE => {
+                let table = *interner.tables.get(position).ok_or_else(missing)?;
+                CanonTarget::Table(self.types.from_concrete(types, table, known)?)
+            }
+            KIND_SYSCALL => {
+                let name = interner.syscalls.get(position).ok_or_else(missing)?;
+                CanonTarget::Syscall(self.syscalls.intern(name.as_str())?)
+            }
+            KIND_FOREIGN_ADAPTER => {
+                let adapter = interner.foreign_adapters.get(position).ok_or_else(missing)?;
+                CanonTarget::ForeignAdapter(adapter.to_bits())
+            }
+            KIND_STATIC => CanonTarget::Static(key.id),
+            KIND_LOCAL => CanonTarget::Local(key.id),
+            KIND_RUNTIME => CanonTarget::Runtime(key.id),
+            _ => return Err(missing()),
+        })
     }
 
     #[partial]
-    fn callee(&mut self, callee: &CalleeKey, types: &Types<'_>, known: &mut KnownTypes) -> u32 {
+    fn callee(
+        &mut self,
+        callee: &CalleeKey,
+        types: &Types<'_>,
+        known: &mut KnownTypes,
+    ) -> Result<u32, String> {
         let mut arguments = Vec::with_capacity(callee.args.len());
         for &argument in &callee.args {
-            arguments.push(self.types.from_concrete(types, argument, known));
+            arguments.push(self.types.from_concrete(types, argument, known)?);
         }
         self.callees.intern(callee.id, arguments)
     }
@@ -219,11 +230,11 @@ impl CanonTypes {
         }
     }
 
-    fn intern(&mut self, node: CanonNode) -> u32 {
+    fn intern(&mut self, node: CanonNode) -> Result<u32, String> {
         if let Some(&id) = self.map.get(&node) {
-            return id;
+            return Ok(id);
         }
-        let id = self.nodes.len() as u32;
+        let id = in_32_bits("the number of its types", self.nodes.len() as u64)?;
         let depth = match &node {
             CanonNode::Scalar(_) | CanonNode::Const(_) => 0,
             CanonNode::Array(inner, _) | CanonNode::Simd(inner, _) | CanonNode::MaybeUninit(inner) => {
@@ -238,7 +249,7 @@ impl CanonTypes {
         self.depths.push(depth);
         self.nodes.push(node.clone());
         self.map.insert(node, id);
-        id
+        Ok(id)
     }
 
     fn deepest(&self, ids: &[u32]) -> u32 {
@@ -255,45 +266,45 @@ impl CanonTypes {
         types: &Types<'_>,
         c: Concrete,
         known: &mut KnownTypes,
-    ) -> u32 {
+    ) -> Result<u32, String> {
         if let Some(&id) = known.canonical.get(&c) {
-            return id;
+            return Ok(id);
         }
-        let node = match types.view(c) {
+        let node = match handles::view(types, c).map_err(handles::unknown_type)? {
             View::Scalar(ty) => CanonNode::Scalar(ty),
             View::Const(n) => CanonNode::Const(n),
             View::Array(elem, len) => {
-                let eid = self.from_concrete(types, elem, known);
+                let eid = self.from_concrete(types, elem, known)?;
                 CanonNode::Array(eid, len)
             }
             View::Simd(lane, count) => {
-                let lid = self.from_concrete(types, lane, known);
+                let lid = self.from_concrete(types, lane, known)?;
                 CanonNode::Simd(lid, count)
             }
             View::MaybeUninit(inner) => {
-                let iid = self.from_concrete(types, inner, known);
+                let iid = self.from_concrete(types, inner, known)?;
                 CanonNode::MaybeUninit(iid)
             }
             View::Instance(item_id) => {
-                let raw_args = types.arguments_of(c);
+                let raw_args = handles::arguments_of(types, c).map_err(handles::unknown_type)?;
                 let mut arg_ids = Vec::with_capacity(raw_args.len());
                 for a in raw_args {
-                    arg_ids.push(self.from_concrete(types, a, known));
+                    arg_ids.push(self.from_concrete(types, a, known)?);
                 }
                 CanonNode::Instance(item_id, arg_ids)
             }
             View::Witness(item_id) => {
-                let raw_args = types.arguments_of(c);
+                let raw_args = handles::arguments_of(types, c).map_err(handles::unknown_type)?;
                 let mut arg_ids = Vec::with_capacity(raw_args.len());
                 for a in raw_args {
-                    arg_ids.push(self.from_concrete(types, a, known));
+                    arg_ids.push(self.from_concrete(types, a, known)?);
                 }
                 CanonNode::Witness(item_id, arg_ids)
             }
         };
-        let id = self.intern(node);
+        let id = self.intern(node)?;
         known.canonical.insert(c, id);
-        id
+        Ok(id)
     }
 
     #[partial]
@@ -403,15 +414,15 @@ impl CanonCallees {
         }
     }
 
-    fn intern(&mut self, id: ItemId, args: Vec<u32>) -> u32 {
+    fn intern(&mut self, id: ItemId, args: Vec<u32>) -> Result<u32, String> {
         let key = CanonCalleeKey { id, args };
         if let Some(&ccid) = self.map.get(&key) {
-            return ccid;
+            return Ok(ccid);
         }
-        let ccid = self.items.len() as u32;
+        let ccid = in_32_bits("the number of its functions", self.items.len() as u64)?;
         self.items.push(key.clone());
         self.map.insert(key, ccid);
-        ccid
+        Ok(ccid)
     }
 }
 
@@ -430,14 +441,14 @@ impl CanonSyscalls {
         }
     }
 
-    fn intern(&mut self, name: &str) -> u32 {
+    fn intern(&mut self, name: &str) -> Result<u32, String> {
         let s = String::from(name);
         if let Some(&sid) = self.map.get(&s) {
-            return sid;
+            return Ok(sid);
         }
-        let sid = self.names.len() as u32;
+        let sid = in_32_bits("the number of its system calls", self.names.len() as u64)?;
         self.names.push(s.clone());
         self.map.insert(s, sid);
-        sid
+        Ok(sid)
     }
 }

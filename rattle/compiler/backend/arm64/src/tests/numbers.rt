@@ -5,6 +5,7 @@
 
 use crate::arm64::{RegisterField, Width};
 use crate::bytes::{align_up, distance, halves, in_32_bits};
+use crate::foreign_adapter::{offset, parameter_home};
 use crate::macho::build_fixups;
 use crate::sha256::build_code_signature;
 use crate::target::Import;
@@ -37,6 +38,17 @@ fn names_of_imports() {
     let first = [import(long), import(String::from("_f"))];
     let error = "arm64: the names of the program's imports are too long";
     assert!(matches!(build_fixups(&first, 0), Err(why) if why == error));
+}
+
+#[test]
+fn foreign_arguments() {
+    assert!(offset((1 << 63) - 1) == Ok(i64::MAX));
+    let error = "arm64: the arguments of a foreign function are too large";
+    assert!(matches!(offset(1 << 63), Err(why) if why == error));
+    // Six are below the frame pointer, and the others above the two registers that are saved there.
+    for (index, home) in [(0usize, -16i64), (5, -56), (6, 16), (7, 24)] {
+        assert!(parameter_home(index) == Ok(home));
+    }
 }
 
 #[test]

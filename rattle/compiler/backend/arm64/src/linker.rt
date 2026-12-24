@@ -202,7 +202,7 @@ impl Linker {
         if index.function(units, main).is_none() {
             return Err(format!("error: missing `{}::main`", request.main_crate));
         }
-        let main = CanonTarget::Function(self.cache.canon.plain_function(main));
+        let main = CanonTarget::Function(self.cache.canon.plain_function(main)?);
         let mut verdicts = HashMap::new();
         for &crossing in request.verdicts {
             if let Some(adapter) = adapter_of(crossing) {

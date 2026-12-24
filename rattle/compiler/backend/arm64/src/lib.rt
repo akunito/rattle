@@ -9,6 +9,7 @@
 //!   changed since the last round.
 //! - `canon` gives items names that stay the same between functions and rounds; `piece` is the code or
 //!   data of one item under such names; `image` places pieces and writes addresses into them.
+//! - `handles` answers questions about types.
 //! - `emit` and `ops` compile functions, `data` encodes statics and tables, `arm64` and `buf` encode
 //!   instructions.
 //! - `target` is the only place that tells systems apart. `darwin` and `darwin_runtime` are for macOS and
@@ -29,6 +30,7 @@ mod darwin_runtime;
 mod data;
 mod emit;
 mod foreign_adapter;
+mod handles;
 mod image;
 mod incremental;
 mod index;

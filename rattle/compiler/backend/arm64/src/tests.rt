@@ -5,5 +5,6 @@
 //! last number that each field of a file holds, and a program that is too large for single branches.
 
 mod distances;
+mod foreign_handles;
 mod numbers;
 mod rounds;
