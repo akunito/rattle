@@ -86,6 +86,24 @@ test
 unix
 END
 "$rattle" --print cfg | grep -qx debug_assertions
+says cfg --target x86_64-windows --no-debug-assertions app --crate-name app << 'END'
+panic="abort"
+target_abi=""
+target_arch="x86_64"
+target_endian="little"
+target_env=""
+target_family="windows"
+target_has_atomic="16"
+target_has_atomic="32"
+target_has_atomic="64"
+target_has_atomic="8"
+target_has_atomic="ptr"
+target_os="windows"
+target_pointer_width="64"
+target_vendor="pc"
+windows
+END
+says cfg --target windows <<< "error: unknown target \`windows\`"
 says sysroot <<< "error: \`--print\` takes \`target-list\`, \`cfg\` or \`compiler-path\`, and not \`sysroot\`"
 says target-list --tests <<< "error: this \`--print\` doesn't take \`--tests\`"
 says cfg --feature app/fast <<< "error: this option names a crate, so it needs \`--crate-name\`"

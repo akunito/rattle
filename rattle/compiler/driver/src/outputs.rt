@@ -42,7 +42,7 @@ pub type Errors = Vec<Diagnostic>;
 
 /// The target that the session builds for: Linux unless `--target x86_64-windows` was given.
 fn target_of(session: &Session) -> BuildTarget {
-    if session.is_windows {
+    if session.configuration.is_windows {
         BuildTarget::X64Windows
     } else {
         BuildTarget::X64Linux

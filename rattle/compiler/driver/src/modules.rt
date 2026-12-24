@@ -344,10 +344,10 @@ impl Session {
         self.configuration.variables = variables;
     }
 
-    /// Makes the crate one for Windows, so that [`file_for`] prefers a `.windows.rt` file. Call this before the
-    /// first [`Self::load`].
+    /// Makes the crate one for Windows, so that `cfg(windows)` holds in its `.rs` files, and [`file_for`] prefers
+    /// a `.windows.rt` file. Call this before the first [`Self::load`].
     pub fn set_windows(&mut self, is_windows: bool) {
-        self.is_windows = is_windows;
+        self.configuration.is_windows = is_windows;
     }
 
     /// Reads the root and every file that it leads to. An error comes with its file's path, and leaves
@@ -371,7 +371,7 @@ impl Session {
             is_certain: true,
         }];
         let (old, configuration) = (contents_by_id(&self.modules), self.configuration.clone());
-        let is_windows = self.is_windows;
+        let is_windows = configuration.is_windows;
         let (mut loaded, mut edited, mut ids) = (Vec::new(), Vec::new(), HashSet::new());
         let (mut declared, mut wanted, asked) = (Declared::new(), 1usize, &self.asked_modules);
 

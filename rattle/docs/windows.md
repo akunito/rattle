@@ -95,7 +95,7 @@ What each option does:
 |---|---|
 | `--unproved` | Required. No proof step runs, and no verdict is written |
 | `--baseline` | Required. The only code generator that `build` takes for Windows. `-O3` is refused |
-| `--target x86_64-windows` | The target. The default of every `rattle` is `x86_64-linux` |
+| `--target x86_64-windows` | The target. The default of every `rattle` is `x86_64-linux`. In `.rs` files `cfg(windows)` and `cfg(target_os = "windows")` hold for it |
 | `--library-crates`, `NAME=...rti` | The built standard library, as in [the Linux example](../README.md#building-without-proofs) |
 
 `build` keeps no cache, so each run compiles your sources again. `--incremental` and `--watch` are refused for Windows. [`tests/windows/build`](../tests/windows/build/README.md) says what else is checked, including a program that is still running when it is built again: Windows will not replace a running file, so the build stops and names it.
