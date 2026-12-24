@@ -19,7 +19,8 @@ SAID = {PANICKED: "panicked", FULL: "ran out of room", 51: "returned an error", 
 
 def run_test(folder, name, line):
     """The test's path, and why it failed (or None)."""
-    number, path, expected, *text = line.split(" ")
+    number, path, *rest = line.split(" ")
+    expected, *text = rest or [""]
     if expected == "ignored":
         return path, None
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:

@@ -77,6 +77,9 @@ for p in programs:
         problems.append(f"exit {status}, wanted {wanted_status}")
     if out != wanted:
         problems.append(f"output of {len(out)} bytes, wanted {len(wanted)}")
+        lines, wanted_lines = out.split(b"\n"), wanted.split(b"\n")
+        first = next((it for it, pair in enumerate(zip(lines, wanted_lines)) if pair[0] != pair[1]), min(len(lines), len(wanted_lines)) - 1)
+        problems.append(f"line {first + 1} is {lines[first][:100]!r}, wanted {wanted_lines[first][:100]!r}")
     if problems and p["key"] in KNOWN:
         known += 1
         print("known", p["key"], "; ".join(problems), "(%s: %s)" % KNOWN[p["key"]])
