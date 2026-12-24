@@ -276,6 +276,7 @@ fn split(name: &str) -> (&str, &str) {
     ("", name)
 }
 
+#[derive(Drop)]
 struct Entries<'a> {
     info: &'a DebugInfo,
     /// The section after its first field, which is its length.
