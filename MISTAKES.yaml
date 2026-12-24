@@ -321,6 +321,9 @@ enforcement:
   - test:.github/scripts/test_ci_slots.py::test_the_alarm_is_one_issue_that_opens_and_closes
   - test:.github/scripts/test_ci_slots.py::test_the_sweep_pumps_and_watches_from_main
   - test:.github/scripts/test_ci_slots.py::test_the_report_is_written_daily_from_main
+  sweep-cancelled-runs-that-held-machines:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_that_holds_a_machine_ends_only_for_a_contributor_who_waits
+  - test:.github/scripts/test_ci_slots.py::test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits
   sweep-waits-in-the-queue-it-sweeps:
   - test:.github/scripts/test_ci_queue.py::test_every_rule_names_a_test_that_exists
   - test:.github/scripts/test_ci_queue.py::test_every_limit_is_read_by_the_collector
@@ -340,6 +343,10 @@ enforcement:
   - test:.github/scripts/test_free_ports.py::test_a_port_from_a_dropped_listener_is_refused
   - test:.github/scripts/test_free_ports.py::test_the_tree_has_none
   - workflow:.github/workflows/antt.yml::No test picks a port by dropping its listener (MISTAKES.yaml test-port-picked-then-dropped)
+  test-writes-down-what-the-code-did:
+  - test:stack/db/src/tests.rs::select_orders_limits_offsets_and_counts
+  - test:stack/db/src/having_tests.rs::count_star_picked_alone_makes_having_legal_without_group_by
+  - gate:stack/controls.py
   three-dot-diff-hides-merge-result:
   - test:.github/scripts/test_automerge_gate.py::test_a_revert_hidden_by_two_merge_bases_is_seen
   - test:.github/scripts/test_trusted_base.py::test_a_revert_hidden_by_two_merge_bases_is_seen
@@ -698,6 +705,10 @@ lessons:
     cause: The merge bot stopped merging for hours while green pull requests waited, and nothing said so; the only sign was contributors asking
     prevention: The sweep opens one issue titled Merging has stalled when a pull request the gate would merge has waited stall_hours with no merge, updates it instead of opening more and closes it at the next merge; ci-report.yml keeps one issue that shows daily who and what used the machines
     guards: [.github/scripts/test_ci_slots.py alarm and report tests and their planted bugs in ci_controls.py, ci_slots.py watch in .github/workflows/ci-sweep.yml, .github/workflows/ci-report.yml daily]
+  sweep-cancelled-runs-that-held-machines:
+    cause: 'The sweep cancelled every run beyond a pusher''s share, also when nobody waited for a machine, so one pull request''s test run was cancelled twice after 12 and 5 minutes of work (24 Dec 2026); it also counted a run that only waits for a Mac, which the admit step leaves out, so the sweep could cancel what admit had just let in'
+    prevention: 'A run beyond the share that holds a machine is cancelled only while a person who is not a maintainer waits for one; admit and the sweep count the same runs'
+    guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
   sweep-waits-in-the-queue-it-sweeps:
     cause: The only sweep ran as an Actions job, so when 110 runs piled up it waited in the same queue it was meant to clear, and core maintainers could not merge for hours while the owner cleared runs by hand (21 Dec 2026); code scanning's default-setup runs needed a force-cancel the sweep never gave them
     prevention: 'GC.yaml is the policy, one rule per thing collected, each with a test; ci_queue.py is the one collector and reads its limits from GC.yaml; any core maintainer''s desktop runs the same collector every five minutes (tools/gc/gc.py install: launchd, systemd or Task Scheduler) with a fine-grained token limited to the repository''s Actions, so the sweep never needs a free runner and never rests on one machine'
@@ -714,6 +725,10 @@ lessons:
     cause: stack/tls's two OpenSSL tests each bound port 0, read the number, dropped the listener and handed it to openssl s_server; run at once, both could end on one port, one server took both clients and reset one (Connection reset by peer), so main's antt run failed and the automerge bot held every PR as main-red
     prevention: Never pass a port from a dropped listener; keep the listener, or let the server bind port 0 itself and read back the port it prints (s_server prints ACCEPT host:port without -quiet); a test that wants a closed port holds one (closed-port-by-dropping-a-listener)
     guards: [.github/scripts/free_ports.py in the repo checks job, test_free_ports.py]
+  test-writes-down-what-the-code-did:
+    cause: stack/db applied LIMIT and OFFSET to the rows count(*) counted, so SELECT count(*) ... LIMIT 2 over three rows gave 2; two tests asserted that 2, taken from what the code returned, and so held the fault in place (24 Dec 2026)
+    prevention: Take the value a test expects from the rule (here SQL, where LIMIT applies to the rows a query returns), never from a run of the code under test; write the rule beside the assertion and add the edge that tells the two readings apart (LIMIT 0 returns no row)
+    guards: [stack/db/src/tests.rs select_orders_limits_offsets_and_counts, two planted bugs for LIMIT and OFFSET in stack/controls.py]
   three-dot-diff-hides-merge-result:
     cause: The auto-merge gate, trusted-base and the antt path filter judged a PR by a three-dot diff, which reads from one merge base; with two (a criss-cross history) a merge commit could revert a trusted file that the real merge changes yet the diff never shows
     prevention: Judge what the merge itself makes (git merge-tree --write-tree, then a two-dot diff from the base to that tree) and treat a conflict as unreadable, never a three-dot diff
