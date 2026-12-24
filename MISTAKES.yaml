@@ -235,6 +235,9 @@ enforcement:
   - test:.github/scripts/test_trusted_base.py::test_what_could_take_the_repo_over_stays_the_owners
   - gate:.github/scripts/trusted_base.py
   - workflow:.github/workflows/trusted-base.yml::A change to the trusted base says why it is sound
+  page-shown-before-it-hears-a-click:
+  - test:stack/app/src/tests.rs::the_starter_button_can_be_pressed_only_once_its_script_listens
+  - gate:stack/app/test.py
   pair-of-changes-merged-untested:
   - test:.github/scripts/test_automerge_bot.py::test_two_changes_that_only_break_together_are_held
   - gate:tools/maintainer/land-pr.sh
@@ -349,6 +352,10 @@ enforcement:
   - test:.github/scripts/test_free_ports.py::test_a_port_from_a_dropped_listener_is_refused
   - test:.github/scripts/test_free_ports.py::test_the_tree_has_none
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
+  tests-that-no-job-runs:
+  - test:.github/scripts/test_check.py::test_every_folder_of_python_tests_in_stack_has_a_step
+  - test:.github/scripts/test_check.py::test_ci_runs_what_check_runs
+  - workflow:.github/workflows/antt.yml::The tests of cargo rattle
   three-dot-diff-hides-merge-result:
   - test:.github/scripts/test_automerge_gate.py::test_a_revert_hidden_by_two_merge_bases_is_seen
   - test:.github/scripts/test_trusted_base.py::test_a_revert_hidden_by_two_merge_bases_is_seen
@@ -608,6 +615,10 @@ lessons:
     cause: The ruleset lets the core team merge any PR past code-owner review, but trusted_base.py held a PR to the owner's paths only when its author was a core maintainer, so a core maintainer could merge a second account's PR, or push to the owner's own PR, that rewrote .github/workflows, CODEOWNERS or MAINTAINERS (21 Dec 2026)
     prevention: Judge the files, never the author; a PR touching a path whose CODEOWNERS line lacks the core team fails for everyone, the owner included, and only the owner's admin merge (land-pr) lands it; widen the core team's paths in CODEOWNERS instead of trusting who wrote the PR
     guards: [.github/scripts/test_trusted_base.py test_the_owners_paths_fail_whoever_wrote_the_pr in the repo checks job, trusted-base workflow]
+  page-shown-before-it-hears-a-click:
+    cause: 'The page of app new showed an enabled button while the scripts that listen to it were still loading, so a click then was lost, for people too; stack/app/test.py clicked as soon as the text showed and lost three clicks on a slow runner (24 Dec 2026)'
+    prevention: A control that needs a script is disabled in the markup and enabled by that script after it listens; a browser test waits for that state, not for the text, and holds a script back once to prove it
+    guards: [first_click in stack/app/test.py, the control on app/src/template.rs in stack/controls.py]
   pair-of-changes-merged-untested:
     cause: A pull request was green on its own base and merged after main had moved a file it linked to, so main failed on a broken link that neither change had alone
     prevention: The merge bot runs the quick checks of the whole tree on what the merge would make, with main's own scripts, and holds the pull request when one fails; land-pr.sh does the same for a maintainer
@@ -728,6 +739,10 @@ lessons:
     cause: stack/tls's two OpenSSL tests each bound port 0, read the number, dropped the listener and handed it to openssl s_server; run at once, both could end on one port, one server took both clients and reset one (Connection reset by peer), so main's antt run failed and the automerge bot held every PR as main-red
     prevention: Never pass a port from a dropped listener; keep the listener, or let the server bind port 0 itself and read back the port it prints (s_server prints ACCEPT host:port without -quiet); a test that wants a closed port holds one (closed-port-by-dropping-a-listener)
     guards: [.github/scripts/free_ports.py in the repo checks job, test_free_ports.py]
+  tests-that-no-job-runs:
+    cause: stack/cargo-rattle grew to over 500 Python tests while the stack job of the pull request ran only the Rust crates, so a green pull request said nothing about them and only tools/check.py ran them (found 22 Dec 2026)
+    prevention: A folder of tests lands with the CI step that runs it; tools/check.py names for each step the CI job that runs the same command, and a test compares the two, so --before-ci can leave out only what CI runs
+    guards: [.github/scripts/test_check.py in the repo checks job, the cargo rattle step of the stack job in antt.yml]
   three-dot-diff-hides-merge-result:
     cause: The auto-merge gate, trusted-base and the antt path filter judged a PR by a three-dot diff, which reads from one merge base; with two (a criss-cross history) a merge commit could revert a trusted file that the real merge changes yet the diff never shows
     prevention: Judge what the merge itself makes (git merge-tree --write-tree, then a two-dot diff from the base to that tree) and treat a conflict as unreadable, never a three-dot diff

@@ -1,6 +1,7 @@
 """Tests for tools/check.py: it runs what the required CI jobs run."""
 import importlib.util
 import re
+import shlex
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,7 +22,64 @@ def scripts(text):
     return set(re.findall(r"scripts/(\w+\.py)", text))
 
 
+def plain(cmd):
+    """A command without the words that only say how it is started."""
+    cmd = ["python3" if w == C.sys.executable else str(w) for w in cmd if w not in ("-B", "bash")]
+    if "--shard" in cmd:  # the parts of the job together run all of them
+        del cmd[cmd.index("--shard"):cmd.index("--shard") + 2]
+    return cmd
+
+
+class Ci:
+    """What antt.yml runs on a pull request that changes `files`, read from the workflow itself."""
+
+    def __init__(self, files):
+        self.jobs = jobs(workflow_texts()["antt.yml"])
+        self.required = re.search(r"^    needs: \[(.+)\]$", self.jobs["ci-ok"], re.M)[1].split(", ")
+        self.outputs = C.stack_scope(files, "BASE")
+        for name, pattern in re.findall(r"echo \"(\w+)=\$\(touches '(.+)'\)\"", self.jobs["changes"]):
+            self.outputs[name] = "true" if any(re.search(pattern, f) for f in files) else "false"
+
+    def holds(self, condition):
+        """Whether an `if:` of a job or a step lets it run; a condition that is not known here is an error."""
+        condition = re.sub(r"\s*&& \(github\.event_name != 'pull_request' \|\| needs\.repo\.result == 'success'\)", "", condition)
+        for part in condition.strip("${} ").split(" && "):
+            asked = re.fullmatch(r"needs\.changes\.outputs\.(\w+) (==|!=) '(\w*)'", part)
+            if asked:
+                if (self.outputs[asked[1]] == asked[3]) != (asked[2] == "=="):
+                    return False
+            elif part not in ("!cancelled()", "strategy.job-index == 0"):
+                raise AssertionError(f"antt.yml has a condition that this test cannot judge: {part}")
+        return True
+
+    def commands(self, job):
+        """[(folder, words)] of every line that the job's steps run."""
+        head, steps = self.jobs[job].split("    steps:\n", 1)
+        if not self.holds(re.search(r"^    if: (.+)$", head, re.M)[1]):
+            return []
+        folder = re.search(r"^        working-directory: (.+)$", head, re.M)
+        found = []
+        for step in re.split(r"^      - ", steps, flags=re.M)[1:]:
+            step = "        " + step
+            condition = re.search(r"^        if: (.+)$", step, re.M)
+            run = re.search(r"^        run: (?:\|\n((?: {10}.*\n|\n)+)|(.+))", step, re.M)
+            if not run or (condition and not self.holds(condition[1])):
+                continue
+            env = dict(re.findall(r"^          (\w+): \$\{\{ needs\.changes\.outputs\.(\w+) \}\}$", step, re.M))
+            at = re.search(r"^        working-directory: (.+)$", step, re.M) or folder
+            for line in (run[1] or run[2]).splitlines():
+                words = [w for word in shlex.split(line, comments=True)
+                         for w in (self.outputs[env[word[1:]]].split() if word[1:] in env else [word])]
+                found.append((at[1] if at else ".", plain(words)))
+        return found
+
+
 class SameAsCi(unittest.TestCase):
+    CHANGES = ([".github/workflows/antt.yml"], [".github/scripts/stack_browser.py"], [".github/scripts/stack_scope.py"],
+               ["antt/lib/x.antt"], ["antt/crates/antt-text/src/lib.rs"], ["stack/ui-web/src/lib.rs"],
+               ["stack/postgres/src/lib.rs"], ["stack/cargo-rattle/cargo-rattle"], ["stack/README.md"], ["stack/test.sh"],
+               ["docs/a.md"])
+
     def setUp(self):
         self.jobs = jobs(workflow_texts()["antt.yml"])
 
@@ -31,6 +89,29 @@ class SameAsCi(unittest.TestCase):
         for check in C.tree_checks.CHECKS:  # one only warns, on a pull request and on main
             self.assertEqual(check.name in [s.name for s in here], not check.warns, check.name)
         self.assertIn("unittest discover -s .github/scripts", words(here))
+
+    def test_ci_runs_what_check_runs(self):
+        # What --before-ci leaves out runs in the job it names, for the same change and with the same words;
+        # what no required job runs is not left out. Both are read from the two lists themselves.
+        jobs_named = set()
+        for files in self.CHANGES:
+            ci, repo = Ci(files), len(C.steps_for(files, "BASE", "UP", quick=True))
+            here, left = C.before_ci(C.steps_for(files, "BASE", "UP"))
+            for step in left:
+                self.assertIn((step.cwd, plain(step.cmd)), ci.commands(step.job), f"{files}: {step.name}")
+                self.assertIn(step.job, ci.required)
+                self.assertNotIn("continue-on-error", ci.jobs[step.job])
+                jobs_named.add(step.job)
+            for step in here[repo:]:
+                for job in ("antt", "stack"):
+                    self.assertNotIn((step.cwd, plain(step.cmd)), ci.commands(job), f"{files}: {step.name}")
+        self.assertEqual(jobs_named, {"antt", "stack"})
+
+    def test_every_folder_of_python_tests_in_stack_has_a_step(self):
+        folders = {p.parent.relative_to(ROOT).as_posix() for p in (ROOT / "stack").glob("*/tests/test_*.py")}
+        self.assertTrue(folders)
+        for folder in folders:
+            self.assertIn((".", ["python3", "-m", "unittest", "discover", "-s", folder]), Ci(["stack/test.sh"]).commands("stack"))
 
     def test_every_command_of_the_build_job_runs_here(self):
         here = words(C.antt_steps([]))
@@ -113,13 +194,19 @@ class Report(unittest.TestCase):
         self.assertEqual(many[:32], [*(f"FAIL: {n}" for n in range(30)), "(60 more lines like these)", "(the last 40 of 130 lines)"])
         self.assertEqual(many[32:], ["end"] * 40)
 
-    def run_main(self, codes, *argv):
-        said = []
-        answers = {"status": "", "merge-base": "b" * 40, "merge-tree": "t" * 40, "diff": "docs/a.md\n",
+    def run_main(self, codes, *argv, files="docs/a.md", conflict=0):
+        said, self.ran = [], []
+        answers = {"status": "", "merge-base": "b" * 40, "merge-tree": "t" * 40, "diff": files + "\n",
                    "rev-list": "0", "rev-parse": "0123456789ab"}
-        git = lambda *a, check=True: mock.Mock(stdout=answers[a[0]], returncode=0)  # noqa: E731
+
+        def git(*a, check=True):
+            return mock.Mock(stdout=answers[a[0]], returncode=conflict if a[0] == "merge-tree" else 0)
+
+        def run(step):
+            self.ran.append(step.name)
+            return codes, "", 0
         with mock.patch.object(C, "git", git), mock.patch.object(C, "fetch", lambda url, ref: ref), \
-                mock.patch.object(C, "run", lambda s: (codes, "", 0)), \
+                mock.patch.object(C, "run", run), \
                 mock.patch("builtins.print", lambda *a, **k: said.append(" ".join(map(str, a)))):
             return C.main(list(argv)), "\n".join(said)
 
@@ -128,9 +215,29 @@ class Report(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(pr_box.named(said), ["0123456789ab"])
 
+    def test_before_ci_runs_no_stack_step(self):
+        code, said = self.run_main(0, "--before-ci", files="stack/ui-web/src/lib.rs")
+        self.assertEqual((code, pr_box.named(said)), (0, ["0123456789ab"]))
+        self.assertIn("`tools/check.py --before-ci` passed at", said)
+        self.assertEqual(self.ran, [s.name for s in C.repo_steps("BASE", "UP") if not s.missing])
+        self.assertRegex(said, "left to the pull request's CI: stack crate tests, .*cargo rattle, browser tests")
+
+    def test_before_ci_runs_what_no_job_of_ci_runs(self):
+        with mock.patch.object(C.shutil, "which", lambda name: name), mock.patch.object(C.tree_checks, "missing", lambda *_: None):
+            self.run_main(0, "--before-ci", files="antt/lib/x.antt\n.github/scripts/plan.py")
+        self.assertIn("cargo fmt", self.ran)
+        self.assertIn("planted CI bugs are caught", self.ran)
+        self.assertNotIn("release build", self.ran)
+
+    def test_a_branch_that_conflicts_with_main_gets_no_line(self):
+        for argv in ([], ["--before-ci"]):
+            code, said = self.run_main(0, *argv, conflict=1)
+            self.assertEqual((code, self.ran, pr_box.named(said)), (1, [], []), argv)
+
     def test_no_line_after_a_failure_or_a_quick_run(self):
         code, said = self.run_main(1)
         self.assertEqual((code, pr_box.named(said)), (1, []))
+        self.assertEqual(pr_box.named(self.run_main(1, "--before-ci")[1]), [])
         self.assertEqual(pr_box.named(self.run_main(0, "--quick")[1]), [])
 
 

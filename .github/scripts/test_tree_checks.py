@@ -83,7 +83,7 @@ class Run(unittest.TestCase):
 
 
 # The real script with a list of one check, which refuses a tree that holds both b and c.
-LIST = 'CHECKS = (Check("not both", script("both.py")),)\n\n\nif __name__ =='
+LIST = 'CHECKS = (Check("not both", script("a.py")),)\n\n\nif __name__ =='
 BOTH = """import subprocess, sys
 files = subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout.split()
 parents = subprocess.run(["git", "log", "-1", "--format=%P"], capture_output=True, text=True, check=True).stdout.split()
@@ -98,7 +98,7 @@ def with_one_check(root):
     scripts.mkdir(parents=True, exist_ok=True)
     text = Path(T.__file__).read_text(encoding="utf-8")
     (scripts / "tree_checks.py").write_text(text.replace("if __name__ ==", LIST), encoding="utf-8")
-    (scripts / "both.py").write_text(BOTH, encoding="utf-8")
+    (scripts / "a.py").write_text(BOTH, encoding="utf-8")
 
 
 class Merged(unittest.TestCase):
@@ -139,7 +139,7 @@ class Merged(unittest.TestCase):
 
     def test_only_a_reviewed_head_runs_its_own_scripts(self):
         self.git("switch", "-q", "topic")
-        head = self.commit(".github/scripts/both.py", "import sys\nsys.exit('mine')\n")
+        head = self.commit(".github/scripts/a.py", "import sys\nsys.exit('mine')\n")
         self.git("switch", "-q", "main")
         self.assertEqual(T.on_merge("main", head, self.root)[0], True)
         passed, said = T.on_merge("main", head, self.root, reviewed=True)

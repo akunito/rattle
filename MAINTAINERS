@@ -89,6 +89,8 @@ L:	A-ui
 F:	stack/
 F:	/stack/crypto/
 F:	/stack/tls/
+F:	/stack/foreign/
+F:	/stack/runtime/
 F:	/stack/controls.py
 F:	/stack/rattle.sh
 F:	/stack/rattle-std.sh
