@@ -147,9 +147,10 @@ impl Encoder {
         }
     }
 
-    /// Where the next instruction starts, as long as no jump was written.
+    /// Where the next instruction starts, as long as no jump was written. (`finish` refuses code that
+    /// is longer than `MAX_OFFSET`.)
     pub fn position(&self) -> u32 {
-        self.bytes.len() as u32
+        self.bytes.len().min(MAX_OFFSET as usize) as u32
     }
 
     pub fn is_empty(&self) -> bool

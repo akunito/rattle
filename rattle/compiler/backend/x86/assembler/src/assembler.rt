@@ -108,7 +108,7 @@ impl Assembler {
 
     /// Where the next instruction starts, in code of a known size.
     pub fn position(&self) -> u32 {
-        self.bytes.len() as u32
+        nearest_offset(self.bytes.len())
     }
 
     #[inline(always)]
