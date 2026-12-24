@@ -9,7 +9,6 @@
 
 use crate::web::{is_name, object, only, until, Place, SOON};
 use crate::{field, finish, seconds, text, Held, Job, Once, Outcome};
-use aws::base64;
 use client::Roots;
 use google_storage::Tokens;
 use json::Value;
@@ -170,7 +169,7 @@ fn read(answer: &Value) -> Option<Option<Job>> {
     }
     let Some(received) = only(answer, "receivedMessages")? else { return Some(None) };
     let message = received.get("message")?;
-    let body = String::from_utf8(base64::decode(message.get("data")?.as_str()?)?).ok()?;
+    let body = String::from_utf8(base64::decode(message.get("data")?.as_str()?).ok()?).ok()?;
     // Absent or 0 when the subscription does not count.
     let tries = received.get("deliveryAttempt").and_then(|n| n.as_f64()).map_or(1, |n| (n as u32).max(1));
     Some(Some(Job { id: message.get("messageId")?.as_str()?.to_string(), body, tries, receipt: received.get("ackId")?.as_str()?.into() }))
