@@ -194,7 +194,7 @@ fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> O
                 // Both sides of an operator share one sequence, but the application ends there.
                 found.push(
                     rest.clone()
-                        .take_while(|item| !may_be_operator(&tokens, file, item))
+                        .take_while(|atom| !matches!(atom, [item] if may_be_operator(&tokens, file, item)))
                         .nth(index)
                         .and_then(text_of)
                         .unwrap_or_default(),
