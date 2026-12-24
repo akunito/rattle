@@ -17,6 +17,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | `src/i18n/direction.rs` | `TextDirection`: whether a locale is written from left to right or from right to left |
 | `src/format.rs` | Formatter: lays out every `markup!` in a Rust file, leaving what it cannot read as written |
 | `src/lint.rs` | Hook rules and server-only references: reports unsafe hook calls and calls to server-marked functions from unmarked callers |
+| `src/server_only.rs` | `server_only!` and `on_server!`: code that only the server build has |
 | `src/main.rs` | The `ui` command: HTML to `markup!` (default), `ui fmt` (format a Rust file) and `ui lint FILE...` (hook and server-only rules) |
 | `editor/` | Editor extension: `ui fmt` and HTML to `markup!` as commands |
 | `src/a11y.rs` | Accessible output: the accessibility tree (roles, names, states), keyboard focus order and a check for unnamed controls |
@@ -46,6 +47,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | Placeholders fill in one pass, reorder per locale, keep unknown names and unescape `{{` / `}}` | `i18n::word_order_per_locale`, `i18n::unknown_placeholders_stay`, `i18n::values_are_not_rescanned`, `i18n::braces_escape` |
 | Every language's plural forms agree with another implementation of CLDR's rules, for whole and decimal numbers | `plural::every_language_agrees_with_the_reference_on_every_number` |
 | A count's message has the form of its language, or else that language's `other`, before the fallback locale is asked | `plural::a_catalog_finds_the_form_that_the_language_uses` |
+| A plural form has its placeholders filled, with the number as given or as the values show it | `plural::a_plural_form_has_its_placeholders_filled` |
 | A user gets the first of their languages that the catalog has | `plural::a_user_gets_the_first_of_their_languages_that_the_catalog_has` |
 | A locale's direction comes from its script, or else its language, and never from its settings | `direction::a_locale_runs_by_its_script_and_else_by_its_language`, `direction::settings_in_a_locale_are_no_script` |
 | Unknown tags, bad or repeated attributes, unknown entities, stray and unclosed tags are flagged; the rest is kept | `html::unsupported_parts_are_flagged_and_the_rest_is_kept` |
@@ -59,6 +61,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | A report has one `path:line:column:` line per finding, with its fix | `lint::a_report_has_one_editor_line_per_finding` |
 | Server-only calls from an unmarked caller are reported; local shadows, qualified paths and server callers stay clean | `lint::server_only_calls_are_reported_at_the_call`, `lint::server_only_clean_code_is_not_reported` |
 | Turbofish, const expressions, simple associated items and expression-start parenthesized calls are handled; complex headers and argument positions stay silent | `lint::server_only_parser_regressions_are_reported`, `lint::server_only_parser_regressions_are_clean` |
+| A client build holds no code, name or string that is marked as the server's, and gets `None` for its value | `server_only::a_client_build_holds_no_marked_code`, `server_only::shared_code_gets_the_value_on_the_server_and_none_on_a_client` |
 | A server-only report has the rule and a fix | `lint::a_report_has_one_editor_line_per_finding` |
 
 These are tests today, not proofs. The files are in Rattle's Rust dialect (`.rs`), so the same source builds with Rattle and with rustc. Each property becomes a contract when its file is renamed to `.rt`, which needs a built Rattle compiler.
@@ -301,6 +304,41 @@ it reads standard input. A hook is known by its name, so run it on UI code:
 elsewhere `use_` may mean something else. A nested `fn` starts over, so a
 component defined inside a loop is checked on its own.
 
+### Code that only the server has
+
+An app that renders on the server is compiled twice from one source. Mark what
+the client must not hold, such as a query, a price rule or a key:
+
+```rust
+ui::server_only! {
+    use std::fs;
+
+    fn prices() -> String {
+        fs::read_to_string("/srv/prices.txt").unwrap_or_default()
+    }
+}
+
+fn first() -> State {
+    State { prices: ui::on_server!(prices()) } // Option<String>: None on a client
+}
+```
+
+Build the server program with `--cfg rpc_server`, the switch that
+[`rpc`](../rpc/README.md)'s server functions use too. Every other build is a
+client, and the compiler never sees the marked code there, so no name, string
+or constant of it can be in the program. A forgotten switch leaves the
+server without its code, and never gives it to a client. A client that calls a
+marked function outside `on_server!` does not compile.
+
+The switch is not the target. A desktop app is no Wasm but a client, and a
+server can be a Wasm module; `#[cfg(not(target_arch = "wasm32"))]` would put
+the code in the desktop app. What the page shows is no secret: only the code
+stays on the server, not the values that it gives to the page. For data after
+the first page, call a server function.
+
+[`server_only.rs`](../ui-web/examples/server_only.rs) is a whole app with a
+price that only the server can work out.
+
 ### Server-only references
 
 The additional `server-only-code` rule recognizes a function marked with the
@@ -323,7 +361,8 @@ function inherits the cfg of the body containing it, so a server-only body can
 contain nested server helpers without warnings.
 
 This is deliberately a small, name-based source check. It recognizes the exact
-function attribute above, not every `cfg` form or a module-level marker. Only
+function attribute above, not `server_only!`, whose functions a client build
+refuses by itself, and not every `cfg` form or a module-level marker. Only
 unqualified calls are resolved, using lexical free/local function items: a local
 `fn load()` shadows an outer server `load`. Where one block has two functions of
 the called name, as when `cfg` picks one for the server and one for `wasm32`, the
@@ -417,8 +456,20 @@ assert_eq!(messages.plural("pl", "files", 22), Some("pliki"));
 assert_eq!(messages.choose(["de", "pl-PL", "en"]), "pl");
 ```
 
-`plural` gives the message as it is written: unlike `format`, it fills no
-placeholders.
+`plural` gives the message as it is written. `format_plural` also fills its
+placeholders, as `format` does. `{number}` is the number as given; to show it
+another way, pass a `number` with the values:
+
+```rust
+let messages = Catalog::new("en")
+    .with("en", "files.one", "{name} has {number} file")
+    .with("en", "files.other", "{name} has {number} files");
+
+let ada = ("name", "Ada");
+assert_eq!(messages.format_plural("en", "files", 1, &[ada]), "Ada has 1 file");
+let shown = [ada, ("number", "1,234")];
+assert_eq!(messages.format_plural("en", "files", 1234, &shown), "Ada has 1,234 files");
+```
 
 A number is read as it is written, so pass `"1.0"` as text if that is what
 the page shows. The forms are for counts, not for "1st, 2nd". `choose` takes
