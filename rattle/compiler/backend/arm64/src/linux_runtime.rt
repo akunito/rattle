@@ -11,13 +11,12 @@
 
 use crate::arm64::*;
 use crate::buf::*;
-use crate::runtime::rt_key;
 
 /// Return the 7 fixed base libc GOT imports for dynamic-PIE ARM64 Linux executables.
 ///
 /// - glibc / musl boot via `__libc_start_main`
 /// - Android Bionic (`/system/bin/linker64`) boots via `__libc_init`
-pub fn linux_base_imports(is_bionic: bool) -> [&'static str; 7] {
+pub fn base_imports(is_bionic: bool) -> [&'static str; 7] {
     [
         if is_bionic { "__libc_init" } else { "__libc_start_main" },
         "exit",
@@ -29,18 +28,7 @@ pub fn linux_base_imports(is_bionic: bool) -> [&'static str; 7] {
     ]
 }
 
-/// Fixed `libc.so.6` GOT slots used ONLY when emitting a dynamic-PIE ARM64 Linux executable.
-///
-/// Static-PIE executables emit zero dynamic imports and never reference these slots.
-pub const LINUX_BASE_IMPORTS: [&str; 7] = [
-    "__libc_start_main",
-    "exit",
-    "pthread_create",
-    "pthread_detach",
-    "pthread_attr_init",
-    "pthread_attr_setstacksize",
-    "pthread_attr_destroy",
-];
+// Where these imports are in the list.
 pub const LINUX_IMP_LIBC_START_MAIN: u32 = 0;
 pub const LINUX_IMP_EXIT: u32 = 1;
 pub const LINUX_IMP_PTHREAD_CREATE: u32 = 2;

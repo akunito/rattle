@@ -4,6 +4,7 @@
 //! The command line.
 
 use crate::{host, paths};
+use arm64_macos::{Arm64Cpu, Arm64Os};
 use driver::Tests;
 use limits::{CompilationConfig, EffortConfig};
 use runtime::RuntimeConfig;
@@ -220,12 +221,6 @@ pub enum Target {
     X86_64Windows,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Arm64Cpu {
-    Armv80A,
-    Armv81Lse,
-}
-
 /// How much to optimize. Each names a preset of the backend's `Config`.
 #[derive(Clone, Copy)]
 pub enum Level {
@@ -311,8 +306,9 @@ impl<'a> Arguments<'a> {
     /// that runs on Windows can. A test passes it, to take every branch on one machine.
     pub fn parse_on(words: &'a [String], links_windows: bool) -> Result<Self, String> {
         let mut words = words.iter().enumerate();
+        let step = parse_step(words.next().map_or("", |(_, word)| word.as_str()))?;
         let mut arguments = Arguments {
-            step: parse_step(words.next().map_or("", |(_, word)| word.as_str()))?,
+            step,
             crate_name: "",
             library_crates: Vec::new(),
             features: Vec::new(),
@@ -367,7 +363,7 @@ impl<'a> Arguments<'a> {
             if_io_tests: Vec::new(),
             threads: None,
             seed: None,
-            target: Target::X86_64Linux,
+            target: default_target(step),
             cpu: None,
             dynamic_linker: None,
         };
@@ -562,7 +558,7 @@ impl<'a> Arguments<'a> {
                 "error: only `build` takes `-g`, so a proved program has no line tables yet",
             ));
         }
-        if matches!(self.target, Target::Arm64Macos | Target::Arm64Linux) {
+        if self.arm64().is_some() {
             return Err(String::from(
                 "error: `-g` doesn't go with `--target arm64-macos` or `--target aarch64-linux` yet, since the ARM64 backend writes no line tables",
             ));
@@ -726,11 +722,22 @@ impl<'a> Arguments<'a> {
         Ok(())
     }
 
+    /// The system and the processor that the ARM64 backend compiles for, or none for a target of another
+    /// backend. The processor is the one that `--cpu` names, or else the usual one of the system.
+    pub fn arm64(&self) -> Option<(Arm64Os, Arm64Cpu)> {
+        let os = match self.target {
+            Target::Arm64Macos => Arm64Os::Macos,
+            Target::Arm64Linux => Arm64Os::Linux,
+            Target::X86_64Linux | Target::X86_64Windows => return None,
+        };
+        Some((os, self.cpu.unwrap_or(os.default_cpu())))
+    }
+
     fn check_cpu(&self) -> Result<(), String> {
         if self.cpu.is_none() {
             return Ok(());
         }
-        if matches!(self.target, Target::X86_64Linux | Target::X86_64Windows) {
+        if self.arm64().is_none() {
             return Err(String::from(
                 "error: `--cpu` is only supported on ARM64 targets (`arm64-macos` and `aarch64-linux`)",
             ));
@@ -779,7 +786,7 @@ impl<'a> Arguments<'a> {
         // foreign calls name (`rattle` itself calls the host's functions); an ARM64 `build` (macOS or Linux)
         // links in process too and takes the shared library its foreign calls name.
         let builds_with_image = matches!(self.step, Step::Build)
-            && (self.is_windows || matches!(self.target, Target::Arm64Macos | Target::Arm64Linux));
+            && (self.is_windows || self.arm64().is_some());
         let takes_image = matches!(self.step, Step::Link | Step::Verdict | Step::Arm64Link) || builds_with_image;
         if self.image.is_some() && !takes_image {
             return Err(String::from("error: only `link`, `arm64-link` and `verdict` take an `--image`, and `build` for Windows or ARM64"));
@@ -1166,6 +1173,14 @@ pub(crate) const TARGETS: &[(&str, Target)] = &[
     ("arm64-macos", Target::Arm64Macos),
     ("aarch64-linux", Target::Arm64Linux),
 ];
+
+/// `arm64-link` writes only ARM64 executables, and one for macOS unless `--target` says otherwise.
+fn default_target(step: Step) -> Target {
+    match step {
+        Step::Arm64Link => Target::Arm64Macos,
+        _ => Target::X86_64Linux,
+    }
+}
 
 /// `arm64-linux` is another name for `aarch64-linux`.
 fn parse_target(word: &str) -> Result<Target, String> {

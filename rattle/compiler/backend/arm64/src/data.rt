@@ -6,7 +6,7 @@
 use crate::buf::*;
 use base::ItemId;
 use layout::{Concrete, Environment, Types, View};
-use mir::{Constant, Declaration, Generics, Static, Ty};
+use mir::{Constant, Declaration, Generics, Static};
 use std::collections::HashMap;
 
 /// A pointer inside a data/rodata/descriptor/table item that `Start` must relocate by `BaseReg`.
@@ -426,24 +426,6 @@ pub fn encode_static(
         writable: item.writable,
         relocs,
     })
-}
-
-/// Encode a `Descriptor` item (8-byte pointer to function code; function pointers point to `descriptor + 8`).
-pub fn encode_descriptor(callee_id: u64) -> EncodedData {
-    EncodedData {
-        bytes: vec![0u8; 8],
-        align: 8,
-        writable: false,
-        relocs: vec![PtrReloc {
-            offset: 0,
-            target: ItemKey {
-                kind: KIND_FUNCTION,
-                id: callee_id,
-                extra: 0,
-            },
-            addend: 0,
-        }],
-    }
 }
 
 /// Encode a `Table` item for a concrete `Concrete` (either a `Witness(impl_id)` vtable or a type `[size, align]`).

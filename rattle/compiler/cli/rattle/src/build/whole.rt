@@ -6,7 +6,7 @@
 use crate::{config, proved};
 use backend::{Built, Program};
 use base::ItemId;
-use cli::arguments::{Arguments, Target};
+use cli::arguments::Arguments;
 use cli::{disk, messages, steps};
 use codegen::{Named, Unit};
 use link::elf::lines::Position;
@@ -43,13 +43,8 @@ pub fn write_executable(
         limits: arguments.limits,
         runtime: arguments.runtime(),
     };
-    let arm64_os = match arguments.target {
-        Target::Arm64Macos => Some(arm64_macos::Arm64Os::Macos),
-        Target::Arm64Linux => Some(arm64_macos::Arm64Os::Linux),
-        Target::X86_64Linux | Target::X86_64Windows => None,
-    };
-    if let Some(os) = arm64_os {
-        let image = proved::arm64_image(os, arguments, program, arguments.image, pool)?;
+    if let Some(machine) = arguments.arm64() {
+        let image = proved::arm64_image(machine, arguments, program, arguments.image, pool)?;
         return disk::write_executable_bytes(arguments.output, &image);
     }
 

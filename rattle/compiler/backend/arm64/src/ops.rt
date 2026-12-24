@@ -5,7 +5,6 @@
 
 use crate::arm64::*;
 use crate::buf::*;
-use crate::runtime::rt_key;
 use mir::{BinaryOp, Format, IntTy, Mode, Rounding, Ty, UnaryOp, WideOp};
 
 pub fn int_width(ity: IntTy) -> Width {

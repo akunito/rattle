@@ -5,9 +5,9 @@
 //! place in an image. What a piece refers to is a [`CanonTarget`], so a later link can use it again.
 
 use crate::buf::*;
+use crate::bytes::{is_all_zero, push_u32};
 use crate::canon::{CanonTarget, Mentions};
 use crate::data::EncodedData;
-use crate::{is_all_zero, push_u32_le};
 
 /// Instructions that get a target's place when the image is made.
 #[derive(Clone, Copy)]
@@ -67,7 +67,7 @@ impl Code {
 fn bytes_of(words: &[u32]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(words.len().wrapping_mul(4));
     for &word in words {
-        push_u32_le(&mut bytes, word);
+        push_u32(&mut bytes, word);
     }
     bytes
 }

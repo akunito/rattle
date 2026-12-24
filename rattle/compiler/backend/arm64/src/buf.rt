@@ -16,6 +16,15 @@ pub struct ItemKey {
     pub extra: u64,
 }
 
+/// The runtime item `id`, one of the `RT_` and `MARKER_` numbers.
+pub fn rt_key(id: u64) -> ItemKey {
+    ItemKey {
+        kind: KIND_RUNTIME,
+        id,
+        extra: 0,
+    }
+}
+
 pub const KIND_FUNCTION: u8 = 1;
 pub const KIND_DESCRIPTOR: u8 = 2;
 pub const KIND_TABLE: u8 = 3;
@@ -115,10 +124,6 @@ impl CodeBuf {
 
     pub fn emit(&mut self, insn: u32) {
         self.words.push(insn);
-    }
-
-    pub fn byte_len(&self) -> u64 {
-        (self.words.len() as u64).wrapping_mul(4)
     }
 
     pub fn new_label(&mut self) -> usize {

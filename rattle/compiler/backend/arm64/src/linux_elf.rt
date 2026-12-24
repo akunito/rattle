@@ -13,7 +13,8 @@
 //!   eager `R_AARCH64_RELATIVE` + `R_AARCH64_GLOB_DAT` binding via `.rela.dyn` and `.got`
 //!   (zero PLT stubs needed), `DT_NEEDED`, and `DT_RUNPATH`.
 
-use crate::macho::LayoutOffsets;
+use crate::bytes::*;
+use crate::image::{Contents, Layout, Sizes};
 use crate::sha256;
 
 /// 64 KiB segment alignment guarantees strict W^X non-overlapping mappings on
@@ -102,34 +103,12 @@ const SYM_SIZE: u64 = 24;
 const RELA_SIZE: u64 = 24;
 const DYN_SIZE: u64 = 16;
 
-fn align_up(n: u64, align: u64) -> u64 {
-    let mask = align.wrapping_sub(1);
-    n.wrapping_add(mask) & !mask
-}
-
 fn align_seg(n: u64) -> u64 {
     if n == 0 {
         ELF_PAGE_SIZE
     } else {
         align_up(n, ELF_PAGE_SIZE)
     }
-}
-
-fn push_u16(out: &mut Vec<u8>, v: u16) {
-    out.push((v & 0xFF) as u8);
-    out.push(((v >> 8) & 0xFF) as u8);
-}
-
-fn push_u32(out: &mut Vec<u8>, v: u32) {
-    out.push((v & 0xFF) as u8);
-    out.push(((v >> 8) & 0xFF) as u8);
-    out.push(((v >> 16) & 0xFF) as u8);
-    out.push(((v >> 24) & 0xFF) as u8);
-}
-
-fn push_u64(out: &mut Vec<u8>, v: u64) {
-    push_u32(out, (v & 0xFFFF_FFFF) as u32);
-    push_u32(out, ((v >> 32) & 0xFFFF_FFFF) as u32);
 }
 
 fn push_phdr(
@@ -181,21 +160,6 @@ fn push_ehdr(out: &mut Vec<u8>, entry_offset: u64, phnum: u16) {
     push_u16(out, 0);            // e_shentsize
     push_u16(out, 0);            // e_shnum
     push_u16(out, 0);            // e_shstrndx
-}
-
-const ZERO_PAGE: [u8; 4096] = [0u8; 4096];
-
-#[partial]
-fn pad_to(out: &mut Vec<u8>, target: u64) {
-    let target_usize = target as usize;
-    while out.len() < target_usize {
-        let chunk = target_usize.wrapping_sub(out.len()).min(ZERO_PAGE.len());
-        if let Some(slice) = ZERO_PAGE.get(0..chunk) {
-            out.extend_from_slice(slice);
-        } else {
-            break;
-        }
-    }
 }
 
 /// Precomputed read-only dynamic ELF64 metadata (`.interp`, `.dynsym`, `.hash`, `.dynstr`)
@@ -325,29 +289,22 @@ fn resolve_needed_and_runpath(
 /// - Segment 0 (`PF_R`):      `[0 .. rodata_end)` containing ELF header, 4 Phdrs, `pointers`, `.rodata`
 /// - Segment 1 (`PF_R|PF_X`): `[text_start .. text_end)` containing `.text`
 /// - Segment 2 (`PF_R|PF_W`): `[data_start .. end_of_image)` containing `.data` (`filesz`) + `.bss` + `locals` (`memsz`)
-pub fn compute_layout(
-    pointers_bytes: u64,
-    rodata_bytes: u64,
-    text_bytes: u64,
-    data_bytes: u64,
-    bss_bytes: u64,
-    locals_bytes: u64,
-) -> LayoutOffsets {
+pub(crate) fn layout(sizes: Sizes) -> Layout {
     let pointers_start: u64 = SECTION_ALIGN;
-    let pointers_end = pointers_start.wrapping_add(pointers_bytes);
+    let pointers_end = pointers_start.wrapping_add(sizes.pointers);
     let rodata_start = align_up(pointers_end, SECTION_ALIGN);
-    let rodata_end = rodata_start.wrapping_add(rodata_bytes);
+    let rodata_end = rodata_start.wrapping_add(sizes.constants);
 
     let text_start = align_seg(rodata_end.max(SECTION_ALIGN));
-    let text_end = text_start.wrapping_add(text_bytes.max(4));
+    let text_end = text_start.wrapping_add(sizes.code.max(4));
 
     let data_start = align_seg(text_end);
-    let data_file_len = data_bytes.max(16);
+    let data_file_len = sizes.data.max(16);
     let bss_start = align_up(data_start.wrapping_add(data_file_len), SECTION_ALIGN);
-    let locals_start = align_up(bss_start.wrapping_add(bss_bytes), SECTION_ALIGN);
-    let end_of_image = locals_start.wrapping_add(locals_bytes.max(16));
+    let locals_start = align_up(bss_start.wrapping_add(sizes.zeroed), SECTION_ALIGN);
+    let end_of_image = locals_start.wrapping_add(sizes.locals.max(16));
 
-    LayoutOffsets {
+    Layout {
         pointers_start,
         pointers_end,
         rodata_start,
@@ -367,17 +324,12 @@ pub fn compute_layout(
 /// - Segment 1 (`PF_R|PF_X`): `[text_start .. text_end)` containing `.text`
 /// - Segment 2 (`PF_R|PF_W`): `[rw_start .. end_of_image)` containing `.dynamic`, `.got` (`imports_start`), `.data` (`filesz`) + `.bss` + `locals` (`memsz`)
 #[partial]
-pub fn compute_dynamic_layout(
-    pointers_bytes: u64,
-    rodata_bytes: u64,
-    text_bytes: u64,
-    data_bytes: u64,
-    bss_bytes: u64,
-    locals_bytes: u64,
+pub(crate) fn dynamic_layout(
+    sizes: Sizes,
     imports: &[String],
     foreign_lib: Option<&str>,
     dynamic_linker: Option<&str>,
-) -> (LayoutOffsets, DynamicPlan) {
+) -> (Layout, DynamicPlan) {
     let libc = detect_libc(dynamic_linker);
     let interp_str = dynamic_linker.unwrap_or(DEFAULT_INTERP_PATH);
     let mut interp_bytes: Vec<u8> = Vec::with_capacity(interp_str.len().wrapping_add(1));
@@ -465,17 +417,17 @@ pub fn compute_dynamic_layout(
 
     // `.rela.dyn` holds `pointers` (R_AARCH64_RELATIVE) followed by GOT imports (R_AARCH64_GLOB_DAT)
     let pointers_start = align_up(dynstr_end, SECTION_ALIGN);
-    let pointers_end = pointers_start.wrapping_add(pointers_bytes);
+    let pointers_end = pointers_start.wrapping_add(sizes.pointers);
     let got_rela_bytes = (imports.len() as u64).wrapping_mul(RELA_SIZE);
     let rela_off = pointers_start;
-    let rela_len = pointers_bytes.wrapping_add(got_rela_bytes);
+    let rela_len = sizes.pointers.wrapping_add(got_rela_bytes);
     let rela_end = rela_off.wrapping_add(rela_len);
 
     let rodata_start = align_up(rela_end, SECTION_ALIGN);
-    let rodata_end = rodata_start.wrapping_add(rodata_bytes);
+    let rodata_end = rodata_start.wrapping_add(sizes.constants);
 
     let text_start = align_seg(rodata_end.max(SECTION_ALIGN));
-    let text_end = text_start.wrapping_add(text_bytes.max(4));
+    let text_end = text_start.wrapping_add(sizes.code.max(4));
 
     // RW segment: `.dynamic` -> `.got` (`imports_start`) -> `.data` -> `.bss` -> `locals`
     let rw_start = align_seg(text_end);
@@ -487,12 +439,12 @@ pub fn compute_dynamic_layout(
     let imports_start = align_up(rw_start.wrapping_add(dynamic_size), 16);
     let got_bytes = (imports.len() as u64).wrapping_mul(8);
     let data_start = align_up(imports_start.wrapping_add(got_bytes), SECTION_ALIGN);
-    let data_file_len = data_bytes.max(16);
+    let data_file_len = sizes.data.max(16);
     let bss_start = align_up(data_start.wrapping_add(data_file_len), SECTION_ALIGN);
-    let locals_start = align_up(bss_start.wrapping_add(bss_bytes), SECTION_ALIGN);
-    let end_of_image = locals_start.wrapping_add(locals_bytes.max(16));
+    let locals_start = align_up(bss_start.wrapping_add(sizes.zeroed), SECTION_ALIGN);
+    let end_of_image = locals_start.wrapping_add(sizes.locals.max(16));
 
-    let layout = LayoutOffsets {
+    let layout = Layout {
         pointers_start,
         pointers_end,
         rodata_start,
@@ -530,13 +482,10 @@ pub fn compute_dynamic_layout(
 /// Assemble a complete, zero-dependency 64-bit static-PIE ELF executable for `aarch64-linux`.
 #[partial]
 pub fn emit_executable(
-    layout: LayoutOffsets,
-    entry_offset: u64,
-    pointers: &[u8],
-    rodata: &[u8],
-    text: &[u8],
-    data: &[u8],
+    layout: Layout,
+    contents: &Contents<'_>,
 ) -> Vec<u8> {
+    let Contents { entry: entry_offset, pointers, constants: rodata, code: text, data } = *contents;
     let seg0_end = layout
         .rodata_start
         .wrapping_add(rodata.len() as u64)
@@ -633,14 +582,11 @@ fn compute_build_id(
 /// Assemble a complete 64-bit dynamic-PIE ELF executable for `aarch64-linux`.
 #[partial]
 pub fn emit_dynamic_executable(
-    layout: LayoutOffsets,
+    layout: Layout,
     plan: &DynamicPlan,
-    entry_offset: u64,
-    pointers: &[u8],
-    rodata: &[u8],
-    text: &[u8],
-    data: &[u8],
+    contents: &Contents<'_>,
 ) -> Vec<u8> {
+    let Contents { entry: entry_offset, pointers, constants: rodata, code: text, data } = *contents;
     let seg0_end = layout
         .rodata_start
         .wrapping_add(rodata.len() as u64)

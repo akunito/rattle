@@ -274,12 +274,3 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         _ => CallKind::Enosys,
     }
 }
-
-/// An imported symbol in the Mach-O `__DATA __got` page (bound by `LC_DYLD_CHAINED_FIXUPS`).
-#[derive(Clone, Drop)]
-pub struct DylibImport {
-    /// Mach-O symbol name (including leading `_`).
-    pub symbol: String,
-    /// Library ordinal: 1 = `/usr/lib/libSystem.B.dylib`, 2 = foreign dylib (e.g. `libantt_facade.dylib`).
-    pub ordinal: u8,
-}

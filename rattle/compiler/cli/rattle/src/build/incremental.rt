@@ -11,13 +11,14 @@ use super::executable::Executable;
 use super::kept::Kept;
 use super::round::{self, Bases};
 use super::specialized::Export;
+use arm64_macos::{Arm64Cpu, Arm64Incremental, Arm64Os};
 use base::{ItemId, Name};
-use cli::arguments::{Arguments, Target};
+use cli::arguments::Arguments;
 use cli::{disk, messages};
 use codegen::Unit;
 use driver::Scratches;
 use limits::{
-    WATCH_GLANCE_FILES, WATCH_GLANCE_MILLISECONDS,
+    CompilationConfig, WATCH_GLANCE_FILES, WATCH_GLANCE_MILLISECONDS,
     WATCH_LONGEST_LOOK_MILLISECONDS, WATCH_PAUSE_MILLISECONDS, WATCH_PAUSE_PER_LOOK,
 };
 use mir::PackedFunction;
@@ -31,11 +32,7 @@ use std::time::{Duration, UNIX_EPOCH};
 #[never_panics]
 #[unconfined]
 pub fn run(arguments: &Arguments<'_>, listed: &[Crate<'_>], pool: &Pool) -> Result<(), String> {
-    let arm64 = match arguments.target {
-        Target::Arm64Macos => Some(Arm64State::new(arm64_macos::Arm64Os::Macos, arguments)),
-        Target::Arm64Linux => Some(Arm64State::new(arm64_macos::Arm64Os::Linux, arguments)),
-        Target::X86_64Linux | Target::X86_64Windows => None,
-    };
+    let arm64 = arguments.arm64().map(|(os, cpu)| Arm64State::new(os, cpu, arguments.limits));
     let mut build = Build {
         crates: Vec::new(),
         bases: Bases::new(),
@@ -61,7 +58,7 @@ pub fn run(arguments: &Arguments<'_>, listed: &[Crate<'_>], pool: &Pool) -> Resu
 /// Persistent ARM64 incremental backend + incremental ID collision checker.
 #[derive(Drop)]
 struct Arm64State {
-    backend: arm64_macos::Arm64Incremental,
+    backend: Arm64Incremental,
     checked_units: Vec<Arc<Unit>>,
     checked_foreign: Vec<Name>,
     id_names: HashMap<ItemId, (usize, Name)>,
@@ -73,10 +70,9 @@ struct Arm64State {
 
 impl Arm64State {
     #[never_panics]
-    fn new(os: arm64_macos::Arm64Os, arguments: &Arguments<'_>) -> Self {
-        let cpu = crate::proved::arm64_cpu(arguments, os);
+    fn new(os: Arm64Os, cpu: Arm64Cpu, limits: CompilationConfig) -> Self {
         Arm64State {
-            backend: arm64_macos::Arm64Incremental::new(os, cpu, arguments.limits),
+            backend: Arm64Incremental::new(os, cpu, limits),
             checked_units: Vec::new(),
             checked_foreign: Vec::new(),
             id_names: HashMap::new(),

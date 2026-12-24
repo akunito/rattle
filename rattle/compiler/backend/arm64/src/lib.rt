@@ -11,8 +11,10 @@
 //!   data of one item under such names; `image` places pieces and writes addresses into them.
 //! - `emit` and `ops` compile functions, `data` encodes statics and tables, `arm64` and `buf` encode
 //!   instructions.
-//! - `runtime` and `darwin` are for macOS, `linux_runtime` for Linux; `macho` (with `sha256`) and
-//!   `linux_elf` write the files.
+//! - `target` is the only place that tells systems apart. `darwin` and `darwin_runtime` are for macOS and
+//!   `linux_runtime` is for Linux; `runtime` is for both. `macho` (with `sha256`) and `linux_elf` write
+//!   the files, with `bytes`.
+//! - `foreign_adapter` calls C functions.
 
 #![targets("x86_64-linux", "x86_64-windows")]
 #![total(derives)]
@@ -20,10 +22,13 @@
 
 mod arm64;
 mod buf;
+mod bytes;
 mod canon;
 mod darwin;
+mod darwin_runtime;
 mod data;
 mod emit;
+mod foreign_adapter;
 mod image;
 mod incremental;
 mod index;
@@ -35,36 +40,10 @@ mod ops;
 mod piece;
 mod runtime;
 mod sha256;
+mod target;
 
 pub use incremental::Arm64Incremental;
-
-/// Target operating system & executable format for the ARM64 backend.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Arm64Os {
-    /// Apple Silicon macOS: 16 KiB self-signed Mach-O executable + libSystem + ARMv8.1 LSE atomics by default.
-    Macos,
-    /// Linux aarch64: 64 KiB-aligned static-PIE or dynamic-PIE ELF64 + `svc #0` + ARMv8.0-A LL/SC atomics by default.
-    Linux,
-}
-
-/// ARM64 atomic ISA profile.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Arm64Cpu {
-    /// Portable ARMv8.0-A LL/SC atomics (`ldaxr`/`stlxr`; Cortex-A53 safe, zero LSE instructions).
-    Armv80A,
-    /// ARMv8.1-A Large System Extensions (`ldaddal`, `ldclral`, `ldeoral`, `ldsetal`,
-    /// `ldsmaxal`, `ldsminal`, `ldumaxal`, `lduminal`, `swpal`, `casal`).
-    Armv81Lse,
-}
-
-impl Arm64Os {
-    pub fn default_cpu(self) -> Arm64Cpu {
-        match self {
-            Arm64Os::Macos => Arm64Cpu::Armv81Lse,
-            Arm64Os::Linux => Arm64Cpu::Armv80A,
-        }
-    }
-}
+pub use target::{Arm64Cpu, Arm64Os};
 
 use crate::index::{Index, adapter_of};
 use crate::linker::{Linker, Request};
@@ -120,38 +99,4 @@ pub fn compile_program(
         dynamic_linker: program.dynamic_linker,
     };
     Linker::new(os, cpu).link(&index, &units, &request)
-}
-
-pub(crate) fn align_up(v: u64, align: u64) -> u64 {
-    let a = align.max(1);
-    let rem = v.checked_rem(a).unwrap_or(0);
-    if rem == 0 {
-        v
-    } else {
-        v.wrapping_add(a.wrapping_sub(rem))
-    }
-}
-
-#[partial]
-pub(crate) fn is_all_zero(bytes: &[u8]) -> bool {
-    let mut i: usize = 0;
-    while i < bytes.len() {
-        if *bytes.get(i).unwrap_or(&0) != 0 {
-            return false;
-        }
-        i = i.wrapping_add(1);
-    }
-    true
-}
-
-pub(crate) fn push_u32_le(out: &mut Vec<u8>, v: u32) {
-    out.push((v & 0xFF) as u8);
-    out.push(((v >> 8) & 0xFF) as u8);
-    out.push(((v >> 16) & 0xFF) as u8);
-    out.push(((v >> 24) & 0xFF) as u8);
-}
-
-pub(crate) fn push_u64_le(out: &mut Vec<u8>, v: u64) {
-    push_u32_le(out, (v & 0xFFFF_FFFF) as u32);
-    push_u32_le(out, ((v >> 32) & 0xFFFF_FFFF) as u32);
 }

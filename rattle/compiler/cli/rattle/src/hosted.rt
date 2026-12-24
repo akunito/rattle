@@ -8,7 +8,7 @@
 use crate::ids::Ids;
 use crate::{axioms, bodies, config, proved};
 use backend::Program;
-use cli::arguments::{Arguments, Target};
+use cli::arguments::Arguments;
 use cli::steps::{image_error, link_error};
 use cli::{disk, messages};
 use codegen::Unlinked;
@@ -27,12 +27,7 @@ pub fn write_executable(
     logic_axioms: &[String],
     pool: &Pool,
 ) -> Result<(), String> {
-    let arm64_os = match arguments.target {
-        Target::Arm64Macos => Some(arm64_macos::Arm64Os::Macos),
-        Target::Arm64Linux => Some(arm64_macos::Arm64Os::Linux),
-        Target::X86_64Linux | Target::X86_64Windows => None,
-    };
-    if let Some(os) = arm64_os {
+    if let Some(machine) = arguments.arm64() {
         axioms::check(&arguments.axioms, verdict.imports())?;
         let hints = bodies::read_all(&arguments.bodies, verdict.limits())?;
         let program = Program {
@@ -48,7 +43,7 @@ pub fn write_executable(
             crossings.push(import.crossing());
         }
         let image = proved::arm64_image_with_crossings(
-            os,
+            machine,
             arguments,
             program,
             &crossings,

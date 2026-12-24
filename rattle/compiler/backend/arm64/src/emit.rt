@@ -5,15 +5,15 @@
 
 use crate::arm64::*;
 use crate::buf::*;
+use crate::bytes::align_up;
 use crate::data::Interner;
 use crate::ops::*;
-use crate::runtime::{is_word_type, rt_key};
 use base::ItemId;
 use layout::{Concrete, Environment, Types, View};
 use mir::{
     AbortKind, BinaryOp, Body, BulkOp, Declaration, Entry, Format, Function, FunctionRef,
     GenericArg, ImplConstant, IntTy, Intrinsic, Local, Mask, Operand, Place, Projection, Rvalue,
-    Statement, Ty, UnaryOp, VectorOp,
+    Statement, Ty, VectorOp,
 };
 use std::collections::HashSet;
 
@@ -32,13 +32,16 @@ fn neg_off(d: u64) -> i64 {
     0i64.wrapping_sub(d as i64)
 }
 
-fn align_up(v: u64, align: u64) -> u64 {
-    let a = align.max(1);
-    let rem = v.checked_rem(a).unwrap_or(0);
-    if rem == 0 {
-        v
-    } else {
-        v.wrapping_add(a.wrapping_sub(rem))
+pub fn is_word_type(types: &mut Types<'_>, c: Concrete) -> bool {
+    match types.view(c) {
+        View::Scalar(Ty::Int(IntTy::U128 | IntTy::I128)) => false,
+        View::Scalar(_) => true,
+        // The internal ABI can carry a one-word wrapper in the same register
+        // as its contents. Do not read past a packed or zero-sized object.
+        _ => match types.layout(c) {
+            Ok(layout) => matches!(layout.size(), 1 | 2 | 4 | 8),
+            Err(_) => false,
+        },
     }
 }
 

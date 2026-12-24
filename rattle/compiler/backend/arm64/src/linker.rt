@@ -9,19 +9,16 @@ use crate::Crossing;
 use crate::buf::*;
 use crate::canon::{Canon, CanonTarget, KnownTypes};
 use crate::data::{self, Interner};
-use crate::darwin::{DylibImport, LIBSYSTEM_IMPORTS};
 use crate::emit;
-use crate::image::{BRANCH_REACH, POINTER_ENTRY_SIZE, Section, SectionBytes, TargetMap};
+use crate::image::{
+    BRANCH_REACH, Contents, POINTER_ENTRY_SIZE, Section, SectionBytes, Sizes, TargetMap,
+};
 use crate::index::{Index, adapter_of};
-use crate::linux_elf::{self, LinuxLibc};
-use crate::linux_runtime::{self, linux_base_imports};
-use crate::macho::{self, LayoutOffsets};
 use crate::piece::{Code, Data, DataSection};
 use crate::runtime;
-use crate::{Arm64Cpu, Arm64Os};
+use crate::target::{Arm64Cpu, Arm64Os, Imports};
 use base::ItemId;
 use codegen::Unit;
-use foreign::Role;
 use layout::{Concrete, Types};
 use mir::{Declaration, Generics, ThreadLocal};
 use std::collections::{HashMap, HashSet};
@@ -330,7 +327,7 @@ impl<'a, 'c> Round<'a, 'c> {
                 self.reached.locals.push(target);
             }
             CanonTarget::Runtime(id) => {
-                if runtime_cell(id).is_some() {
+                if runtime::cell(id).is_some() {
                     self.reached.zeroed.push(target);
                 } else {
                     self.reached.code.push(target);
@@ -433,11 +430,7 @@ impl<'a, 'c> Round<'a, 'c> {
         let Some(name) = self.cache.canon.syscall(call) else {
             return Err(String::from("arm64: internal missing syscall"));
         };
-        let buf = match self.os {
-            Arm64Os::Linux => linux_runtime::emit_syscall(name),
-            Arm64Os::Macos => runtime::emit_syscall(name),
-        };
-        Ok(Code::of_routine(&buf, self.main))
+        Ok(Code::of_routine(&self.os.syscall(name), self.main))
     }
 
     #[partial]
@@ -450,12 +443,7 @@ impl<'a, 'c> Round<'a, 'c> {
         };
         let import = self.imports.add(adapter, crossing, self.request)?;
         if !self.cache.adapters.contains_key(&(adapter, import)) {
-            let buf = runtime::emit_foreign_adapter(
-                crossing,
-                &mut self.types,
-                import,
-                matches!(self.os, Arm64Os::Linux),
-            )?;
+            let buf = self.os.foreign_adapter(crossing, &mut self.types, import)?;
             self.cache.adapters.insert((adapter, import), Code::of_routine(&buf, self.main));
         }
         Ok(())
@@ -465,7 +453,7 @@ impl<'a, 'c> Round<'a, 'c> {
     #[partial]
     fn add_routines(&mut self) {
         for id in ALWAYS {
-            if let Some(buf) = runtime_routine(self.os, id, self.imports.library) {
+            if let Some(buf) = self.os.routine(id, self.imports.library) {
                 self.routines.insert(id, Code::of_routine(&buf, self.main));
             }
         }
@@ -492,7 +480,7 @@ impl<'a, 'c> Round<'a, 'c> {
                 Some((data.size, data.align))
             }
             CanonTarget::Local(id) => self.cache.locals.get(&id).copied(),
-            CanonTarget::Runtime(id) if runtime_cell(id).is_some() => runtime_cell(id),
+            CanonTarget::Runtime(id) if runtime::cell(id).is_some() => runtime::cell(id),
             _ => Some((self.code_of(target)?.bytes.len() as u64, 4)),
         };
         extent.ok_or_else(|| String::from("arm64: a reached item has no size"))
@@ -523,42 +511,16 @@ impl<'a, 'c> Round<'a, 'c> {
         for &target in &self.reached.data {
             pointers = pointers.wrapping_add(data_of(self.cache, target)?.pointers.len() as u64);
         }
-        let pointers_size = pointers.wrapping_mul(POINTER_ENTRY_SIZE);
-
-        let mut plan = None;
-        let layout = match self.os {
-            Arm64Os::Linux if self.imports.library.is_some() => {
-                let (layout, dynamic) = linux_elf::compute_dynamic_layout(
-                    pointers_size,
-                    constants.size,
-                    code.size,
-                    data.size,
-                    zeroed.size,
-                    locals.size,
-                    &self.imports.symbols(),
-                    self.request.dylib,
-                    self.request.dynamic_linker,
-                );
-                plan = Some(dynamic);
-                layout
-            }
-            Arm64Os::Linux => linux_elf::compute_layout(
-                pointers_size,
-                constants.size,
-                code.size,
-                data.size,
-                zeroed.size,
-                locals.size,
-            ),
-            Arm64Os::Macos => LayoutOffsets::compute(
-                pointers_size,
-                constants.size,
-                code.size,
-                data.size,
-                zeroed.size,
-                locals.size,
-            ),
+        let sizes = Sizes {
+            pointers: pointers.wrapping_mul(POINTER_ENTRY_SIZE),
+            constants: constants.size,
+            code: code.size,
+            data: data.size,
+            zeroed: zeroed.size,
+            locals: locals.size,
         };
+        let plan = self.os.plan(sizes, &self.imports, self.request);
+        let layout = plan.layout;
 
         let mut places = TargetMap::new();
         constants.place(layout.rodata_start, &mut places);
@@ -582,11 +544,8 @@ impl<'a, 'c> Round<'a, 'c> {
         for &(target, _) in &code.items {
             text.push_code(self.code_of(target)?, &places)?;
         }
-        let kind = match self.os {
-            Arm64Os::Linux => linux_elf::R_AARCH64_RELATIVE,
-            Arm64Os::Macos => 8,
-        };
-        let mut table = Vec::with_capacity(pointers_size as usize);
+        let kind = self.os.pointer_kind();
+        let mut table = Vec::with_capacity(sizes.pointers as usize);
         let mut constant_bytes = SectionBytes::new(layout.rodata_start, constants.size);
         for &(target, offset) in &constants.items {
             let item = data_of(self.cache, target)?;
@@ -598,25 +557,14 @@ impl<'a, 'c> Round<'a, 'c> {
             data_bytes.push_data(offset, item, &places, kind, &mut table)?;
         }
 
-        let (rodata, text, data) = (&constant_bytes.bytes, &text.bytes, &data_bytes.bytes);
-        Ok(Some(match (self.os, &plan) {
-            (Arm64Os::Linux, Some(plan)) => linux_elf::emit_dynamic_executable(
-                layout, plan, entry, &table, rodata, text, data,
-            ),
-            (Arm64Os::Linux, None) => {
-                linux_elf::emit_executable(layout, entry, &table, rodata, text, data)
-            }
-            (Arm64Os::Macos, _) => macho::emit_executable(
-                layout,
-                entry,
-                &table,
-                rodata,
-                text,
-                data,
-                &self.imports.list,
-                if self.imports.uses_dylib { self.request.dylib } else { None },
-            ),
-        }))
+        let contents = Contents {
+            entry,
+            pointers: &table,
+            constants: &constant_bytes.bytes,
+            code: &text.bytes,
+            data: &data_bytes.bytes,
+        };
+        Ok(Some(self.os.write(&plan, &contents, &self.imports, self.request)))
     }
 }
 
@@ -628,154 +576,4 @@ fn data_of(cache: &Cache, target: CanonTarget) -> Result<&Data, String> {
         _ => None,
     };
     data.ok_or_else(|| String::from("arm64: a reached data item was not encoded"))
-}
-
-/// The size and alignment of a runtime item that is memory, not code.
-fn runtime_cell(id: u64) -> Option<(u64, u64)> {
-    match id {
-        RT_SETTINGS => Some((4208, 16)),
-        RT_IGNORE_ACTION => Some((32, 8)),
-        RT_BOUNDS => Some((48, 8)),
-        _ => None,
-    }
-}
-
-/// The code of a runtime item. `library` is the C library that starts the program, on Linux.
-#[partial]
-fn runtime_routine(os: Arm64Os, id: u64, library: Option<LinuxLibc>) -> Option<CodeBuf> {
-    // The routine that starts the program is the only one that refers to `main`.
-    let main = ItemKey { kind: KIND_FUNCTION, id: 0, extra: 0 };
-    Some(match (id, os) {
-        (RT_PANIC, _) => runtime::emit_trap(1),
-        (RT_OVERFLOW, _) => runtime::emit_trap(2),
-        (RT_START, Arm64Os::Macos) => runtime::emit_start(main),
-        (RT_START, Arm64Os::Linux) => match library {
-            Some(library) => {
-                linux_runtime::emit_start_dynamic(main, matches!(library, LinuxLibc::Bionic))
-            }
-            None => linux_runtime::emit_start(main),
-        },
-        (RT_MAP_PAGES, Arm64Os::Macos) => runtime::emit_map_pages(),
-        (RT_MAP_PAGES, Arm64Os::Linux) => linux_runtime::emit_map_pages(),
-        (RT_UNMAP_PAGES, Arm64Os::Macos) => runtime::emit_unmap_pages(),
-        (RT_UNMAP_PAGES, Arm64Os::Linux) => linux_runtime::emit_unmap_pages(),
-        (RT_REMAP_PAGES, Arm64Os::Macos) => runtime::emit_remap_pages(),
-        (RT_REMAP_PAGES, Arm64Os::Linux) => linux_runtime::emit_remap_pages(),
-        (RT_WAIT, Arm64Os::Macos) => runtime::emit_wait(),
-        (RT_WAIT, Arm64Os::Linux) => linux_runtime::emit_wait(),
-        (RT_WAKE, Arm64Os::Macos) => runtime::emit_wake(),
-        (RT_WAKE, Arm64Os::Linux) => linux_runtime::emit_wake(),
-        (RT_SPAWN, Arm64Os::Macos) => runtime::emit_spawn(),
-        (RT_SPAWN, Arm64Os::Linux) => match library {
-            Some(_) => linux_runtime::emit_spawn_dynamic(),
-            None => linux_runtime::emit_spawn(),
-        },
-        _ => return None,
-    })
-}
-
-/// The functions that the image imports, in the order of their addresses in the image.
-#[derive(Drop)]
-struct Imports {
-    os: Arm64Os,
-    list: Vec<DylibImport>,
-    /// Where a foreign function's symbol is in the list.
-    positions: HashMap<String, u32>,
-    adapters: HashMap<u64, u32>,
-    uses_dylib: bool,
-    /// The C library that a Linux program runs in, if it has one. A program that imports nothing has none.
-    library: Option<LinuxLibc>,
-}
-
-impl Imports {
-    #[partial]
-    fn new(os: Arm64Os, request: &Request<'_>) -> Self {
-        let mut it = Imports {
-            os,
-            list: Vec::new(),
-            positions: HashMap::new(),
-            adapters: HashMap::new(),
-            uses_dylib: false,
-            library: None,
-        };
-        match os {
-            Arm64Os::Linux => {
-                let library = linux_elf::detect_libc(request.dynamic_linker);
-                for symbol in linux_base_imports(matches!(library, LinuxLibc::Bionic)) {
-                    it.push(String::from(symbol), 1);
-                }
-                if request.dylib.is_some() || request.dynamic_linker.is_some() {
-                    it.library = Some(library);
-                }
-            }
-            Arm64Os::Macos => {
-                for symbol in LIBSYSTEM_IMPORTS {
-                    // The runtime finds these by position, so a foreign function of the same name gets its own.
-                    it.list.push(DylibImport { symbol: String::from(symbol), ordinal: 1 });
-                }
-            }
-        }
-        it
-    }
-
-    #[partial]
-    fn push(&mut self, symbol: String, ordinal: u8) -> u32 {
-        let position = self.list.len() as u32;
-        self.positions.insert(symbol.clone(), position);
-        self.list.push(DylibImport { symbol, ordinal });
-        position
-    }
-
-    /// Imports the function that an adapter calls, and gives its position.
-    #[partial]
-    fn add(
-        &mut self,
-        adapter: u64,
-        crossing: &Crossing,
-        request: &Request<'_>,
-    ) -> Result<u32, String> {
-        let name = crossing.name();
-        let Some(symbol) = crossing.symbol() else {
-            return Err(format!("arm64: foreign function `{}` has no symbol", name.as_str()));
-        };
-        if matches!(crossing.role(), Role::ShimImport) && request.dylib.is_none() {
-            let kind = match self.os {
-                Arm64Os::Linux => "shared-library",
-                Arm64Os::Macos => "dylib",
-            };
-            return Err(format!(
-                "error: foreign function `{}` requires `--image <{kind}>`",
-                name.as_str()
-            ));
-        }
-        let symbol = match self.os {
-            Arm64Os::Linux => {
-                self.library = Some(linux_elf::detect_libc(request.dynamic_linker));
-                String::from(symbol.as_str())
-            }
-            Arm64Os::Macos => format!("_{}", symbol.as_str()),
-        };
-        let position = match self.positions.get(&symbol) {
-            Some(&position) => position,
-            None => {
-                let ordinal = if request.dylib.is_some() { 2 } else { 1 };
-                self.uses_dylib = self.uses_dylib || request.dylib.is_some();
-                self.push(symbol, ordinal)
-            }
-        };
-        if matches!(self.os, Arm64Os::Macos) && self.list.len() > 2048 {
-            return Err(String::from("arm64: more than 2048 dynamic imports in GOT page"));
-        }
-        self.adapters.insert(adapter, position);
-        Ok(position)
-    }
-
-    fn of_adapter(&self, adapter: u64) -> Option<u32> {
-        self.adapters.get(&adapter).copied()
-    }
-
-    #[partial]
-    fn symbols(&self) -> Vec<String> {
-        self.list.iter().map(|import| import.symbol.clone()).collect()
-    }
 }

@@ -5,9 +5,9 @@
 
 use crate::arm64::{b_rel, bl_rel, movk, movz};
 use crate::buf::FixupKind;
+use crate::bytes::{align_up, push_u64};
 use crate::canon::CanonTarget;
 use crate::piece::{Code, Data};
-use crate::{align_up, push_u64_le};
 use std::collections::HashMap;
 
 /// How far a branch instruction reaches in each direction.
@@ -15,6 +15,43 @@ pub(crate) const BRANCH_REACH: u64 = 0x0800_0000;
 
 /// The bytes that a pointer takes in the table that the program relocates itself with.
 pub(crate) const POINTER_ENTRY_SIZE: u64 = 24;
+
+/// How many bytes each part of an image has.
+#[derive(Clone, Copy)]
+pub(crate) struct Sizes {
+    pub(crate) pointers: u64,
+    pub(crate) constants: u64,
+    pub(crate) code: u64,
+    pub(crate) data: u64,
+    pub(crate) zeroed: u64,
+    pub(crate) locals: u64,
+}
+
+/// Where each part of an image starts.
+#[derive(Clone, Copy)]
+pub(crate) struct Layout {
+    pub(crate) pointers_start: u64,
+    pub(crate) pointers_end: u64,
+    pub(crate) rodata_start: u64,
+    pub(crate) text_start: u64,
+    pub(crate) imports_start: u64,
+    pub(crate) data_start: u64,
+    pub(crate) bss_start: u64,
+    pub(crate) tables_start: u64,
+    pub(crate) locals_start: u64,
+    pub(crate) end_of_image: u64,
+}
+
+/// The bytes of an image's parts.
+#[derive(Clone, Copy)]
+pub(crate) struct Contents<'a> {
+    /// Where the program starts.
+    pub(crate) entry: u64,
+    pub(crate) pointers: &'a [u8],
+    pub(crate) constants: &'a [u8],
+    pub(crate) code: &'a [u8],
+    pub(crate) data: &'a [u8],
+}
 
 /// A number for each target. The kinds that [`crate::canon`] numbers from zero have a vector.
 #[derive(Drop)]
@@ -162,9 +199,9 @@ impl SectionBytes {
         self.bytes.extend_from_slice(&data.bytes);
         for pointer in &data.pointers {
             let target = place_of(places, pointer.target)?;
-            push_u64_le(table, self.start.wrapping_add(offset).wrapping_add(pointer.at));
-            push_u64_le(table, kind);
-            push_u64_le(table, target.wrapping_add(pointer.addend));
+            push_u64(table, self.start.wrapping_add(offset).wrapping_add(pointer.at));
+            push_u64(table, kind);
+            push_u64(table, target.wrapping_add(pointer.addend));
         }
         Ok(())
     }

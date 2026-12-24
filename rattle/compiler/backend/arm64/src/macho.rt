@@ -4,8 +4,10 @@
 //! 16 KiB Apple Silicon 64-bit Mach-O executable emitter with `LC_DYLD_CHAINED_FIXUPS`,
 //! optional second `LC_LOAD_DYLIB` (e.g. `libantt_facade.dylib`), and embedded ad-hoc `LC_CODE_SIGNATURE`.
 
-use crate::darwin::DylibImport;
+use crate::bytes::*;
+use crate::image::{Contents, Layout, Sizes};
 use crate::sha256;
+use crate::target::Import;
 
 pub const PAGE_SIZE: u64 = 16384;
 pub const IMAGE_BASE: u64 = 0x1_0000_0000;
@@ -22,23 +24,6 @@ pub fn align16(n: u64) -> u64 {
     n.wrapping_add(15) & !15u64
 }
 
-fn push_u16(out: &mut Vec<u8>, v: u16) {
-    out.push((v & 0xFF) as u8);
-    out.push(((v >> 8) & 0xFF) as u8);
-}
-
-fn push_u32(out: &mut Vec<u8>, v: u32) {
-    out.push((v & 0xFF) as u8);
-    out.push(((v >> 8) & 0xFF) as u8);
-    out.push(((v >> 16) & 0xFF) as u8);
-    out.push(((v >> 24) & 0xFF) as u8);
-}
-
-fn push_u64(out: &mut Vec<u8>, v: u64) {
-    push_u32(out, (v & 0xFFFF_FFFF) as u32);
-    push_u32(out, ((v >> 32) & 0xFFFF_FFFF) as u32);
-}
-
 #[partial]
 fn push_fixed16(out: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
@@ -46,28 +31,6 @@ fn push_fixed16(out: &mut Vec<u8>, s: &str) {
     while i < 16 {
         out.push(*bytes.get(i).unwrap_or(&0));
         i = i.wrapping_add(1);
-    }
-}
-
-const ZERO_PAGE: [u8; 4096] = [0u8; 4096];
-
-#[partial]
-fn push_zeros(out: &mut Vec<u8>, mut count: usize) {
-    while count > 0 {
-        let chunk = count.min(ZERO_PAGE.len());
-        if let Some(slice) = ZERO_PAGE.get(0..chunk) {
-            out.extend_from_slice(slice);
-        } else {
-            break;
-        }
-        count = count.wrapping_sub(chunk);
-    }
-}
-
-#[partial]
-fn pad_to(out: &mut Vec<u8>, target: usize) {
-    if target > out.len() {
-        push_zeros(out, target.wrapping_sub(out.len()));
     }
 }
 
@@ -82,13 +45,13 @@ fn build_imports_page(import_count: usize) -> Vec<u8> {
         push_u64(&mut out, entry);
         i = i.wrapping_add(1);
     }
-    pad_to(&mut out, PAGE_SIZE as usize);
+    pad_to(&mut out, PAGE_SIZE);
     out
 }
 
 /// Build the `LC_DYLD_CHAINED_FIXUPS` blob binding all imports across `libSystem` (ord 1) and optional foreign dylib (ord 2).
 #[partial]
-fn build_fixups(imports: &[DylibImport], data_seg_off: u64) -> Vec<u8> {
+fn build_fixups(imports: &[Import], data_seg_off: u64) -> Vec<u8> {
     // Build symbol string table (starts with NUL byte so symbol 0 starts at offset 1)
     let mut symtab = Vec::new();
     let mut offsets: Vec<u32> = Vec::with_capacity(imports.len());
@@ -333,67 +296,41 @@ fn lc_load_dylib(path: &str) -> Vec<u8> {
     out
 }
 
-/// Section layout offsets (all 16 KiB aligned).
-#[derive(Clone, Copy)]
-pub struct LayoutOffsets {
-    pub pointers_start: u64,
-    pub pointers_end: u64,
-    pub rodata_start: u64,
-    pub text_start: u64,
-    pub imports_start: u64,
-    pub data_start: u64,
-    pub bss_start: u64,
-    pub tables_start: u64,
-    pub locals_start: u64,
-    pub end_of_image: u64,
-}
-
-impl LayoutOffsets {
-    pub fn compute(
-        pointers_bytes: u64,
-        rodata_bytes: u64,
-        text_bytes: u64,
-        data_bytes: u64,
-        bss_bytes: u64,
-        locals_bytes: u64,
-    ) -> Self {
-        let pointers_start = PAGE_SIZE;
-        let pointers_end = pointers_start.wrapping_add(pointers_bytes);
-        let rodata_start = pointers_start.wrapping_add(align_page(pointers_bytes));
-        let text_start = rodata_start.wrapping_add(align_page(rodata_bytes));
-        let imports_start = text_start.wrapping_add(align_page(text_bytes));
-        let data_start = imports_start.wrapping_add(PAGE_SIZE);
-        let bss_start = data_start.wrapping_add(align_page(data_bytes));
-        let tables_start = bss_start.wrapping_add(align_page(bss_bytes));
-        let locals_start = tables_start.wrapping_add(PAGE_SIZE);
-        let end_of_image = locals_start.wrapping_add(align_page(locals_bytes));
-        LayoutOffsets {
-            pointers_start,
-            pointers_end,
-            rodata_start,
-            text_start,
-            imports_start,
-            data_start,
-            bss_start,
-            tables_start,
-            locals_start,
-            end_of_image,
-        }
+/// Lays out a file. Every part starts on a page of 16 KiB.
+pub(crate) fn layout(sizes: Sizes) -> Layout {
+    let pointers_start = PAGE_SIZE;
+    let pointers_end = pointers_start.wrapping_add(sizes.pointers);
+    let rodata_start = pointers_start.wrapping_add(align_page(sizes.pointers));
+    let text_start = rodata_start.wrapping_add(align_page(sizes.constants));
+    let imports_start = text_start.wrapping_add(align_page(sizes.code));
+    let data_start = imports_start.wrapping_add(PAGE_SIZE);
+    let bss_start = data_start.wrapping_add(align_page(sizes.data));
+    let tables_start = bss_start.wrapping_add(align_page(sizes.zeroed));
+    let locals_start = tables_start.wrapping_add(PAGE_SIZE);
+    let end_of_image = locals_start.wrapping_add(align_page(sizes.locals));
+    Layout {
+        pointers_start,
+        pointers_end,
+        rodata_start,
+        text_start,
+        imports_start,
+        data_start,
+        bss_start,
+        tables_start,
+        locals_start,
+        end_of_image,
     }
 }
 
 /// Assemble and self-sign a complete, immediately-executable Apple Silicon 64-bit ARM64 Mach-O binary.
 #[partial]
 pub fn emit_executable(
-    layout: LayoutOffsets,
-    entry_offset: u64,
-    pointers: &[u8],
-    rodata: &[u8],
-    text: &[u8],
-    data: &[u8],
-    imports: &[DylibImport],
+    layout: Layout,
+    contents: &Contents<'_>,
+    imports: &[Import],
     foreign_dylib: Option<&str>,
 ) -> Vec<u8> {
+    let Contents { entry: entry_offset, pointers, constants: rodata, code: text, data } = *contents;
     let imports_page = build_imports_page(imports.len());
     let fixups = build_fixups(imports, layout.imports_start);
     let exports_bytes: [u8; 8] = [0; 8];
@@ -500,32 +437,32 @@ pub fn emit_executable(
     push_u32(&mut out, 0x0020_0085); // MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
     push_u32(&mut out, 0); // reserved
     out.extend_from_slice(&lc_all);
-    pad_to(&mut out, PAGE_SIZE as usize);
+    pad_to(&mut out, PAGE_SIZE);
 
     // Pointers section (padded to rodata_start)
     out.extend_from_slice(pointers);
-    pad_to(&mut out, layout.rodata_start as usize);
+    pad_to(&mut out, layout.rodata_start);
 
     // Rodata section (padded to text_start)
     out.extend_from_slice(rodata);
-    pad_to(&mut out, layout.text_start as usize);
+    pad_to(&mut out, layout.text_start);
 
     // Text section (padded to imports_start)
     out.extend_from_slice(text);
-    pad_to(&mut out, layout.imports_start as usize);
+    pad_to(&mut out, layout.imports_start);
 
     // Imports page (__DATA __got, 16 KiB)
     out.extend_from_slice(&imports_page);
 
     // Data section (padded to bss_start = linkedit_fileoff)
     out.extend_from_slice(data);
-    pad_to(&mut out, layout.bss_start as usize);
+    pad_to(&mut out, layout.bss_start);
 
     // __LINKEDIT: fixups + exports + strtab + padding to code_sig_off
     out.extend_from_slice(&fixups);
     out.extend_from_slice(&exports_bytes);
     out.extend_from_slice(&strtab_bytes);
-    pad_to(&mut out, code_sig_off as usize);
+    pad_to(&mut out, code_sig_off);
 
     // Embedded ad-hoc Apple Silicon LC_CODE_SIGNATURE (zero external codesign needed!)
     let sig = sha256::build_code_signature(&out, code_sig_off, layout.imports_start);
