@@ -22,6 +22,13 @@ python3 -B rattle/bootstrap/macos/check_native.py build/rattle
 python3 -B rattle/bootstrap/macos/rebuild_local.py -j 8
 ```
 
+`check_programs.py` runs the repository's own tests, which Bazel runs on x86-64 Linux, with a compiler that runs on macOS: every `program_test` at the levels of its rule and in the interpreter, every `errors_test`, and every `rattle_test`. It reads the `BUILD.bazel` files, so it has no list of tests to keep. A test that can't pass on macOS is in `exceptions.json` with the reason, and it is an error if such a test passes.
+
+```sh
+python3 -B rattle/bootstrap/macos/check_programs.py --jobs 4               # everything
+python3 -B rattle/bootstrap/macos/check_programs.py tests/language/...    # or some of it
+```
+
 `rebuild_local.py` starts from the `rattle` and `libantt_facade.dylib` in `build/`, and needs `antt` (`cargo build --release --manifest-path antt/Cargo.toml`). `prepare_std.py` caches the compiled standard library crates in `build/arm64-library/`, keyed by the compiler and the library sources.
 
 ## Self-Hosted Fixed-Point Check
