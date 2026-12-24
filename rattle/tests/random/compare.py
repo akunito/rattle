@@ -243,10 +243,11 @@ def outcome(program, case):
             return "runs on", b""
     end = "status %d" % done.returncode
     if done.returncode < 0:
-        # Rattle's arithmetic traps without a word, and rustc's panics. At the end of the stack both do as much.
+        if b"has overflowed its stack" in done.stderr:
+            return "runs on", b""  # as far as the stack goes, which no language says
+        # Rattle's arithmetic traps without a word, and rustc's panics.
         trapped = -done.returncode in (signal.SIGILL, signal.SIGTRAP)
-        said = b"panicked" in done.stderr or b"has overflowed its stack" in done.stderr
-        end = "panics" if trapped or said else "signal %d" % -done.returncode
+        end = "panics" if trapped or b"panicked" in done.stderr else "signal %d" % -done.returncode
     return end, done.stdout
 
 

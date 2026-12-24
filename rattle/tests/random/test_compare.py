@@ -155,14 +155,12 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(status, 1, out)
         self.assertIn("case 1, rattle: it ends as 'status 0' with rustc, and as 'runs on'", out)
 
-    def test_the_end_of_the_stack_agrees_with_a_trap(self):
+    def test_a_case_that_fills_rustcs_stack_is_left_out(self):
         program = PROGRAM.replace("1u32 + 2", "deep(1)").replace(
             "mod case1 {", "mod case1 { fn deep(x: u32) -> u32 { if x == 0 { 0 } else { 1 + deep(x + x % 2) } }")
-        trap = {"text": "deep(1))", "do": "write",
-                "instead": "{ unsafe { core::arch::asm!(TRAP) }; 0u32 })".replace(
-                    "TRAP", '"ud2"' if os.uname().machine == "x86_64" else '"brk #1"')}
-        status, out = self.compare(trap, program=program)
+        status, out = self.compare(program=program)
         self.assertEqual(status, 0, out)
+        self.assertIn("3 cases left, 2 compared, 0 differ", out)
 
     def test_a_compiler_that_breaks_is_a_finding_at_its_case(self):
         status, out = self.compare({"text": "least(4, 5)", "do": "break"})
