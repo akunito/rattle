@@ -71,6 +71,24 @@ suffix left =
     ∣ "[" ⇒ is (Ast.index left) · expr ~ "]"
     ∣ is (Ast.call left) <· any_token · list expr ")"
 
+-- A token that goes after an expression and can't start one, as the `.` of `|| .. .clone()` or
+-- the `==` of `x = 1.. == ()`.
+abbrev pub at_infix_only : Test
+at_infix_only =
+    next "."
+    or next "?"
+    or at_operator 1
+      and non (next "-"
+        or next "*"
+        or next "&"
+        or next "&&"
+        or next "|"
+        or next "||"
+        or next "<"
+        or next "<<"
+        or next ".."
+        or next "..=")
+
 abbrev pub maybe_operand : (lowest : ℕ) (structs : Bool) → Rule (Ast (Sort.maybe Sort.expr))
 maybe_operand lowest structs =
     when
@@ -82,6 +100,7 @@ maybe_operand lowest structs =
         or at CloseFragment
         or next "=>"
         or at End
+        or at_infix_only
         or non (holds structs) and next "{")
       (is Ast.none)
     ∣ is Ast.some · operand lowest structs
