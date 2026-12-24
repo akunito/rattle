@@ -292,6 +292,7 @@ rows:
     rust: "rustc --error-format=json"
     openrattle: "No"
     issue: 127
+    reason: "Only `rattle build --diagnostic-format json` writes a report, with each error's kind, code, message, place and macro calls; the other steps, the lints and the incremental build give text only."
   - id: compiler-panic-messages
     area: compiler
     feature: "Panic messages that say what went wrong (index and length)"

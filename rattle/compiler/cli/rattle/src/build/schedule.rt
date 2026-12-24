@@ -6,8 +6,8 @@
 //! A chain of interfaces keeps few threads busy, so its steps go first, and bodies fill the rest.
 
 use super::crates::{Crate, Interfaces};
-use super::Failure;
 use super::jobs::{self, Below, Compiled, Exchange, Finish, Finished, Input, Opened, Parsed};
+use crate::failure::Failure;
 use cli::arguments::Level;
 use cli::disk;
 use driver::{Loaded, Scratches};
@@ -31,7 +31,6 @@ pub struct Schedule<'a> {
     level: Level,
     /// Whether each crate that is compiled from source gives its functions' positions, for `-g`.
     has_debug_info: bool,
-    json_diagnostics: bool,
     /// How many the pool has or is about to have, and the most that it may.
     threads: usize,
     most_threads: usize,
@@ -95,7 +94,7 @@ pub enum Step<'a> {
 
 #[derive(Drop)]
 pub enum Done<'a> {
-    Opened(&'a Crate<'a>, Result<Opened<'a>, String>),
+    Opened(&'a Crate<'a>, Result<Opened<'a>, Failure>),
     Loaded(&'a [&'a str], Option<Loaded>),
     Exchanged(
         &'a Crate<'a>,
@@ -112,7 +111,6 @@ impl<'a> Schedule<'a> {
         effort: EffortConfig,
         level: Level,
         has_debug_info: bool,
-        json_diagnostics: bool,
     ) -> Self {
         Schedule {
             limits,
@@ -120,7 +118,6 @@ impl<'a> Schedule<'a> {
             scratches: Scratches::new(),
             level,
             has_debug_info,
-            json_diagnostics,
             threads: 1,
             most_threads: 1,
             started: None,
@@ -254,7 +251,7 @@ impl<'a> Schedule<'a> {
         for (position, stem, layouts) in &self.packed {
             if layouts.is_damaged() {
                 let error = disk::damaged(&format!("{stem}.rtc"));
-                self.errors.insert(*position, Failure::from(error));
+                self.errors.insert(*position, Failure::Worded(error));
             }
         }
     }
@@ -270,7 +267,6 @@ impl<'a> Schedule<'a> {
                 input,
                 level,
                 has_debug_info,
-                json_diagnostics: self.json_diagnostics,
             }),
         );
     }
@@ -353,7 +349,7 @@ impl<'a> Schedule<'a> {
             given: Interfaces::of_each(&listed.given, &self.interfaces),
             loaded: base.and_then(|it| it.loaded.clone().flatten()),
         };
-        let exchange = Exchange { parsed, below, json_diagnostics: self.json_diagnostics };
+        let exchange = Exchange { parsed, below };
         add_step(&mut self.ready, on_chain(listed), Step::Exchange(exchange));
     }
 }
@@ -420,7 +416,7 @@ impl<'a> Agenda for Schedule<'a> {
         match done {
             Done::Opened(_, Ok(opened)) => self.opened(opened),
             Done::Opened(listed, Err(error)) => {
-                self.errors.insert(listed.position, Failure::from(error));
+                self.errors.insert(listed.position, error);
             }
             Done::Loaded(names, loaded) => self.loaded(names, loaded),
             Done::Exchanged(listed, Ok((parsed, own))) => {

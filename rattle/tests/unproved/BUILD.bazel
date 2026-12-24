@@ -160,6 +160,14 @@ logic_test(
 )
 
 logic_test(
+    name = "diagnostics_test",
+    size = "small",
+    compiler = "//bazel:rattle",
+    data = ["//library/core:core_files"],
+    program = "diagnostics.sh",
+)
+
+logic_test(
     name = "refusals_test",
     size = "small",
     compiler = "//bazel:rattle",

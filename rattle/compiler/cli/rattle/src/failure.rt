@@ -1,0 +1,42 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Why the command failed. It stays data until `run` puts it in the form that was asked for.
+
+use cli::{render, report};
+use driver::{Diagnostic, Session};
+
+#[derive(Drop)]
+pub enum Failure {
+    /// It is in words already, and has no place in a source.
+    Worded(String),
+    /// A crate's errors, and the session that has its source.
+    Found(Box<Session>, Vec<Diagnostic>),
+}
+
+impl From<String> for Failure {
+    #[never_panics]
+    fn from(text: String) -> Self {
+        Failure::Worded(text)
+    }
+}
+
+impl Failure {
+    /// For a person to read.
+    #[never_panics]
+    pub fn text(&self) -> String {
+        match self {
+            Failure::Worded(text) => text.clone(),
+            Failure::Found(session, errors) => render::errors(session, errors),
+        }
+    }
+
+    /// For a program to read. See [`report`].
+    #[never_panics]
+    pub fn report(&self) -> String {
+        match self {
+            Failure::Worded(text) => report::of_text(text),
+            Failure::Found(session, errors) => report::of_errors(session, errors),
+        }
+    }
+}

@@ -1,0 +1,117 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! What came of a build, as JSON for a program to read.
+//!
+//! It is one object: its `version`, which changes when a reader has to, the `error_count`, and the
+//! `diagnostics`, of which there are at most `limits::MAX_PRINTED_ERRORS`. Each has these:
+//!
+//! - `severity`, which is `error`;
+//! - `kind`, which says what found it. It is `build` if no source is wrong, as when a file is missing;
+//! - `code`, the name that some errors have, or null;
+//! - `message`, what the text form says after its `error: `, without the source that it shows;
+//! - `location`, or null: a `file`, and its bytes from `start_byte` to before `end_byte`;
+//! - `macro_expansion`, the locations in the crate's macros, if they wrote what is wrong. It starts there, and
+//!   each call on the way to `location` follows.
+//!
+//! What the text form notes besides, such as where a borrow is, has no field yet.
+
+use crate::messages;
+use base::{ItemId, Span};
+use driver::{Diagnostic, Error, Session};
+
+pub fn of_success() -> String {
+    whole(0, "")
+}
+
+/// For an error that has no place in a source.
+pub fn of_text(text: &str) -> String {
+    let message = text.strip_prefix("error: ").unwrap_or(text);
+    whole(1, &entry("build", None, message, "null", ""))
+}
+
+pub fn of_errors(session: &Session, errors: &[Diagnostic]) -> String {
+    let mut entries = String::new();
+    for found in errors.iter().take(limits::MAX_PRINTED_ERRORS) {
+        add(&mut entries, &entry_of(session, found));
+    }
+    whole(errors.len(), &entries)
+}
+
+fn whole(count: usize, entries: &str) -> String {
+    format!("{{\"version\":1,\"error_count\":{count},\"diagnostics\":[{entries}]}}")
+}
+
+fn entry_of(session: &Session, found: &Diagnostic) -> String {
+    let mut calls = String::new();
+    for &(module, span) in found.in_macros() {
+        add(&mut calls, &location(session, module, span));
+    }
+    let error = found.error();
+    entry(
+        kind(error),
+        error.code(),
+        &messages::error_about(error, found.name()),
+        &location(session, found.module(), found.span()),
+        &calls,
+    )
+}
+
+/// The last two are JSON already.
+fn entry(kind: &str, code: Option<&str>, message: &str, location: &str, calls: &str) -> String {
+    let code = match code {
+        Some(code) => quoted(code),
+        None => String::from("null"),
+    };
+    let message = quoted(message);
+    format!(
+        "{{\"severity\":\"error\",\"kind\":\"{kind}\",\"code\":{code},\"message\":{message},\
+         \"location\":{location},\"macro_expansion\":[{calls}]}}"
+    )
+}
+
+/// Adds an element to those of an array.
+fn add(elements: &mut String, element: &str) {
+    if !elements.is_empty() {
+        elements.push(',');
+    }
+    elements.push_str(element);
+}
+
+fn kind(error: &Error) -> &'static str {
+    match error {
+        Error::Syntax(_) => "syntax",
+        Error::Resolve(_) => "resolve",
+        Error::Types(_) => "type",
+        Error::Traits(..) => "trait",
+        Error::Borrows(_) => "borrow",
+        Error::Elaborate(..) => "elaboration",
+        Error::Lower(_) => "lowering",
+        Error::Internal(_) => "internal",
+        _ => "compile",
+    }
+}
+
+fn location(session: &Session, id: ItemId, span: Span) -> String {
+    let Some(module) = session.modules().iter().find(|it| it.id() == id) else {
+        return String::from("null");
+    };
+    let (file, start) = (quoted(module.path()), span.start());
+    let end = start.saturating_add(span.len());
+    format!("{{\"file\":{file},\"start_byte\":{start},\"end_byte\":{end}}}")
+}
+
+/// The text as a JSON string. JSON takes every other character as it is.
+fn quoted(text: &str) -> String {
+    let mut quoted = String::from("\"");
+    for it in text.chars() {
+        match it {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\u{0}'..='\u{1f}' => quoted.push_str(&format!("\\u{:04x}", it as u32)),
+            _ => quoted.push(it),
+        }
+    }
+    quoted.push('"');
+    quoted
+}

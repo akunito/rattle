@@ -14,6 +14,7 @@ mod bodies;
 mod build;
 mod config;
 mod expand;
+mod failure;
 mod foreign;
 mod hosted;
 mod ids;
@@ -26,8 +27,9 @@ mod proved;
 mod sources;
 mod testing;
 
-use cli::arguments::{Arguments, Level, Step, USAGE};
-use cli::{disk, outputs, queries};
+use cli::arguments::{Arguments, Format, Level, Step, USAGE};
+use cli::{disk, outputs, queries, report};
+use failure::Failure;
 use pool::{Pool, Started};
 use std::io::Write;
 use std::process::ExitCode;
@@ -74,13 +76,32 @@ fn run() -> Result<(), String>
     // A Windows program gets paths with `\`, and the loader reads only `/`.
     let words = Arguments::for_this_host(words)?;
     let arguments = Arguments::parse(&words)?;
-    let prepared = outputs::begin(&arguments);
-    if arguments.json_diagnostics && prepared.is_err() {
-        return finish_build(prepared.map_err(build::Failure::from), true);
+    let outcome = perform(&arguments);
+    match arguments.diagnostics {
+        Format::Text => outcome.map_err(|failure| failure.text()),
+        Format::Json => print_report(outcome),
     }
-    prepared?;
+}
+
+/// The report goes to the standard output, so the standard error only says that there is one.
+#[never_panics]
+#[unconfined]
+fn print_report(outcome: Result<(), Failure>) -> Result<(), String> {
+    let report = match &outcome {
+        Ok(()) => report::of_success(),
+        Err(failure) => failure.report(),
+    };
+    print(&format!("{report}\n"))?;
+    outcome.map_err(|_| String::from("error: the build failed, and its report says why"))
+}
+
+#[unconfined]
+fn perform(arguments: &Arguments<'_>) -> Result<(), Failure>
+    panics_only_if { AnttMayPanic }
+{
+    outputs::begin(arguments)?;
     if !arguments.if_io_tests.is_empty() && !testing::has_io_test(&arguments.if_io_tests)? {
-        return disk::write(arguments.output, &[]);
+        return disk::write(arguments.output, &[]).map_err(Failure::from);
     }
 
     // The other steps run side by side, so they don't assume that they have the machine.
@@ -102,29 +123,27 @@ fn run() -> Result<(), String>
     let started = Started::new();
     let pool = Pool::noting(first, &started);
 
-    match arguments.step {
-        Step::Expand => expand::run(&arguments, &pool),
-        Step::Lint => lint::run(&arguments, &pool),
-        Step::Logic => proofs::logic(&arguments),
-        Step::Contracts => proofs::contracts(&arguments, &pool),
-        Step::Theorem => proofs::theorem(&arguments, &pool),
-        Step::Typing => proofs::typing(&arguments),
+    let outcome: Result<(), String> = match arguments.step {
+        Step::Expand => expand::run(arguments, &pool),
+        Step::Lint => lint::run(arguments, &pool),
+        Step::Logic => proofs::logic(arguments),
+        Step::Contracts => proofs::contracts(arguments, &pool),
+        Step::Theorem => proofs::theorem(arguments, &pool),
+        Step::Typing => proofs::typing(arguments),
         Step::Verdict if arguments.image.is_some() => {
-            proofs::conditional_verdict(&arguments, &pool)
+            proofs::conditional_verdict(arguments, &pool)
         }
-        Step::Verdict => proofs::verdict(&arguments, &pool),
-        Step::Interpret => interpret::run(&arguments),
+        Step::Verdict => proofs::verdict(arguments, &pool),
+        Step::Interpret => interpret::run(arguments),
         Step::Build => {
-            let outcome = build::build(&arguments, &pool, &started, most);
-            if outcome.is_ok() {
-                pool.end(started);
-            }
-            finish_build(outcome, arguments.json_diagnostics)
+            build::build(arguments, &pool, &started, most)?;
+            pool.end(started);
+            Ok(())
         }
-        Step::Bodies => bodies::bodies(&arguments, &pool),
-        Step::Export => bodies::export(&arguments),
+        Step::Bodies => bodies::bodies(arguments, &pool),
+        Step::Export => bodies::export(arguments),
         Step::Object if !matches!(arguments.level(), Level::Baseline) => {
-            bodies::object(&arguments, &pool)
+            bodies::object(arguments, &pool)
         }
         Step::Interface
         | Step::CodegenInterface
@@ -134,23 +153,10 @@ fn run() -> Result<(), String>
         | Step::Imports
         | Step::Link
         | Step::Archive
-        | Step::Arm64Link => { cli::compile(&arguments, &pool) }
-        Step::TestList => testing::list(&arguments, &pool),
-    }
-}
-
-#[never_panics]
-#[unconfined]
-fn finish_build(outcome: Result<(), build::Failure>, json: bool) -> Result<(), String> {
-    if json {
-        let report = match &outcome {
-            Ok(()) => String::from("{\"version\":1,\"error_count\":0,\"diagnostics\":[]}"),
-            Err(failure) => failure.json(),
-        };
-        std::io::stdout().write_all(format!("{report}\n").as_bytes())
-            .map_err(|error| format!("error: can't print the diagnostic report: {error}"))?;
-    }
-    outcome.map_err(|failure| failure.into_text())
+        | Step::Arm64Link => { cli::compile(arguments, &pool) }
+        Step::TestList => testing::list(arguments, &pool),
+    };
+    outcome.map_err(Failure::from)
 }
 
 /// A later word may be an option's value.

@@ -269,7 +269,10 @@ impl Kept {
     #[unconfined]
     fn export(&mut self, pool: &Pool) -> Result<Interfaces, String> {
         match &mut self.origin {
-            Origin::Source(session) => jobs::export(session, pool),
+            Origin::Source(session) => {
+                let outcome = jobs::export(session, pool);
+                jobs::worded(session, outcome)
+            }
             Origin::Built(files) => Interfaces::open(&files.stem),
         }
     }

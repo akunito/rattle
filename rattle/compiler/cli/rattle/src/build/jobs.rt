@@ -4,8 +4,8 @@
 //! What a build does with each crate.
 
 use super::crates::{Crate, Interfaces};
-use super::Failure;
 use crate::bodies::read_own;
+use crate::failure::Failure;
 use base::ItemId;
 use cli::arguments::Level;
 use cli::exports::Export;
@@ -64,6 +64,12 @@ pub struct Parsed<'a> {
 }
 
 impl Parsed<'_> {
+    #[never_panics]
+    fn failed(self, errors: Vec<Diagnostic>) -> Failure {
+        let Parsed { session, .. } = self;
+        Failure::Found(session, errors)
+    }
+
     /// The bytes of its files.
     #[never_panics]
     pub fn size(&self) -> usize {
@@ -95,7 +101,7 @@ pub fn open<'a>(
     effort: EffortConfig,
     scratches: Scratches,
     pool: &Pool,
-) -> Result<Opened<'a>, String> {
+) -> Result<Opened<'a>, Failure> {
     if let Some(stem) = listed.built() {
         let interfaces = if listed.is_wanted {
             Some(Interfaces::open(stem)?)
@@ -154,7 +160,6 @@ pub fn load_asked(session: &mut Session, listed: &Crate<'_>, pool: &Pool) -> Res
 pub struct Exchange<'a> {
     pub parsed: Parsed<'a>,
     pub below: Below,
-    pub json_diagnostics: bool,
 }
 
 /// The interfaces of a crate's dependencies.
@@ -171,12 +176,15 @@ impl<'a> Exchange<'a> {
     #[never_panics]
     #[unconfined]
     pub fn run(self, pool: &Pool) -> Result<(Parsed<'a>, Option<Interfaces>), Failure> {
-        let Exchange { mut parsed, below, json_diagnostics } = self;
+        let Exchange { mut parsed, below } = self;
         import(&mut parsed.session, &below);
         parsed.session.share_object_with(&parsed.listed.partners);
         load_asked(&mut parsed.session, parsed.listed, pool)?;
         let own = if parsed.listed.is_wanted {
-            Some(export_reported(&mut parsed.session, pool, json_diagnostics)?)
+            match export(&mut parsed.session, pool) {
+                Ok(own) => Some(own),
+                Err(errors) => return Err(parsed.failed(errors)),
+            }
         } else {
             None
         };
@@ -221,23 +229,12 @@ fn by_kind(all: &[Interfaces]) -> (Vec<Interface>, Vec<Layouts>) {
 }
 
 #[never_panics]
-pub fn export(session: &mut Session, pool: &Pool) -> Result<Interfaces, String> {
-    export_reported(session, pool, false).map_err(|failure| failure.into_text())
-}
-
-#[never_panics]
-fn export_reported(
-    session: &mut Session,
-    pool: &Pool,
-    json: bool,
-) -> Result<Interfaces, Failure> {
-    let outcome = session.interface(pool);
-    let types = reported(session, outcome, json)?;
+pub fn export(session: &mut Session, pool: &Pool) -> Result<Interfaces, Vec<Diagnostic>> {
+    let types = session.interface(pool)?;
 
     let alone = pool.alone();
-    let outcome = session.codegen_interface(if session.is_small() { &alone } else { pool });
-    let layouts = Layouts::Made(reported(session, outcome, json)?);
-    Ok(Interfaces::made(types, layouts))
+    let layouts = session.codegen_interface(if session.is_small() { &alone } else { pool })?;
+    Ok(Interfaces::made(types, Layouts::Made(layouts)))
 }
 
 /// Checks a crate's bodies, or reads its code.
@@ -246,7 +243,6 @@ pub struct Finish<'a> {
     pub input: Input<'a>,
     pub level: Level,
     pub has_debug_info: bool,
-    pub json_diagnostics: bool,
 }
 
 #[derive(Drop)]
@@ -280,12 +276,12 @@ impl Finish<'_> {
             input,
             level,
             has_debug_info,
-            json_diagnostics,
         } = self;
         let mut parsed = match input {
             Input::Source(parsed) => parsed,
             Input::Built(position, stem, limits, wanted) => {
-                return (position, read(stem, limits, &wanted, level, pool).map_err(Failure::from));
+                let read = read(stem, limits, &wanted, level, pool);
+                return (position, read.map_err(Failure::from));
             }
         };
 
@@ -296,10 +292,10 @@ impl Finish<'_> {
         } else {
             pool
         };
-        (
-            position,
-            compile(&mut parsed.session, level, has_debug_info, pool, json_diagnostics),
-        )
+        match compile(&mut parsed.session, level, has_debug_info, pool) {
+            Ok(compiled) => (position, Ok(compiled)),
+            Err(errors) => (position, Err(parsed.failed(errors))),
+        }
     }
 }
 
@@ -353,15 +349,12 @@ fn compile(
     level: Level,
     has_debug_info: bool,
     pool: &Pool,
-    json: bool,
-) -> Result<Compiled, Failure> {
+) -> Result<Compiled, Vec<Diagnostic>> {
     if let Level::Baseline = level {
-        let outcome = session.object(pool);
-        let object = reported(session, outcome, json)?;
+        let object = session.object(pool)?;
         return Ok(Compiled::Code(object, positions_of(session, has_debug_info)));
     }
-    let outcome = session.bodies_in_program(pool);
-    let (bodies, wanted) = reported(session, outcome, json)?;
+    let (bodies, wanted) = session.bodies_in_program(pool)?;
     Ok(Compiled::ToOptimize(bodies, wanted, positions_of(session, has_debug_info)))
 }
 
@@ -380,15 +373,6 @@ fn positions_of(session: &Session, has_debug_info: bool) -> Vec<Position> {
         });
     }
     positions
-}
-
-#[never_panics]
-fn reported<T>(
-    session: &Session,
-    outcome: Result<T, Vec<Diagnostic>>,
-    json: bool,
-) -> Result<T, Failure> {
-    outcome.map_err(|errors| Failure::from_diagnostics(session, &errors, json))
 }
 
 #[never_panics]

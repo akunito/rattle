@@ -1,0 +1,11 @@
+files:
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--diagnostic-format` (#127)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "Module `report` (#127)"}
+  - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "What copying a `Format` may do (#127)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "`run` puts what came of a step into the form asked for, and `perform` does the step (#127)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build.rt", "change": "edited", "why": "A failure stays data until `run` words it (#127)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/jobs.rt", "change": "edited", "why": "A crate's errors go up with the session that has its source (#127)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/kept.rt", "change": "edited", "why": "Words the errors of an interface itself, for the incremental build (#127)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/schedule.rt", "change": "edited", "why": "Keeps a crate's failure as data (#127)"}
+  - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `perform` and `print_report` may do (#127)"}
+  - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "`diagnostics_test` (#127)"}

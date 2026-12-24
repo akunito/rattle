@@ -59,7 +59,11 @@ options:
                             instruction to the line of its `fn`, for addr2line, gdb and perf; the
                             lines inside a function have none yet, and no segment loads them; the
                             ARM64 targets have none at all yet, and refuse it
-  --diagnostic-format json  write one JSON report to stdout for a single build
+  --diagnostic-format FORMAT
+                            how build tells its errors: `text`, for a person (default), or `json`,
+                            one report for a program on standard output, also if there are none. It
+                            has each error's kind, message and place in bytes. It doesn't go with
+                            --incremental or --watch, and wrong options are still told as text
   --incremental             make build run again for each line of its standard input, redoing only
                             what has changed; it prints `ok` or `failed` after each build
   --watch                   the same, but each time that one of its files changes
@@ -224,6 +228,13 @@ pub enum Step {
     TestList,
 }
 
+/// How a build tells its errors.
+#[derive(Clone, Copy)]
+pub enum Format {
+    Text,
+    Json,
+}
+
 #[derive(Clone, Copy)]
 pub enum Target {
     Arm64Macos,
@@ -273,7 +284,7 @@ pub struct Arguments<'a> {
     pub logic: Vec<&'a str>,
     pub logic_hashes: Option<&'a str>,
     pub is_incremental: bool,
-    pub json_diagnostics: bool,
+    pub diagnostics: Format,
     pub watches: bool,
     /// `-g`: line tables for the functions of the crates that build compiles from source.
     pub has_debug_info: bool,
@@ -348,7 +359,7 @@ impl<'a> Arguments<'a> {
             logic_hashes: None,
             is_incremental: false,
             has_debug_info: false,
-            json_diagnostics: false,
+            diagnostics: Format::Text,
             watches: false,
             is_untracked: false,
             is_sliced: false,
@@ -451,11 +462,7 @@ impl<'a> Arguments<'a> {
         }
         arguments.check_incremental()?;
         arguments.check_debug_info()?;
-        if arguments.json_diagnostics
-            && (!matches!(arguments.step, Step::Build) || arguments.is_incremental)
-        {
-            return Err(String::from("error: --diagnostic-format needs a single build"));
-        }
+        arguments.check_diagnostics()?;
         arguments.check_level()?;
         if arguments.export_output.is_some() && !matches!(arguments.step, Step::Bodies) {
             return Err(String::from("error: only `bodies` takes `--export-output`"));
@@ -555,6 +562,18 @@ impl<'a> Arguments<'a> {
     fn check_incremental(&self) -> Result<(), String> {
         if self.is_incremental && !matches!(self.step, Step::Build) {
             return Err(String::from("error: only `build` takes `--incremental` or `--watch`"));
+        }
+        Ok(())
+    }
+
+    /// The other steps give their errors as text only, and a build that runs again has many reports.
+    fn check_diagnostics(&self) -> Result<(), String> {
+        if let Format::Json = self.diagnostics
+            && (self.is_incremental || !matches!(self.step, Step::Build))
+        {
+            return Err(String::from(
+                "error: only `build` takes `--diagnostic-format json`, without `--incremental` or `--watch`",
+            ));
         }
         Ok(())
     }
@@ -922,13 +941,7 @@ impl<'a> Arguments<'a> {
 
     fn set(&mut self, option: &str, value: &'a str) -> Result<(), String> {
         match option {
-            "--diagnostic-format" => {
-                self.json_diagnostics = match value {
-                    "json" => true,
-                    "text" => false,
-                    _ => return Err(String::from("error: --diagnostic-format takes text or json")),
-                };
-            }
+            "--diagnostic-format" => self.diagnostics = parse_format(value)?,
             "--crate-name" => self.crate_name = parse_name(value)?,
             "--library-crates" => self.library_crates = parse_names(value)?,
             "--feature" => self.features.push(parse_feature(value)?),
@@ -1126,6 +1139,16 @@ fn parse_variable(word: &str) -> Result<(&str, &str), String> {
         Some((krate, setting)) if setting.contains('=') => Ok((parse_name(krate)?, setting)),
         _ => Err(format!(
             "error: expected CRATE/NAME=VALUE, and found `{word}`"
+        )),
+    }
+}
+
+fn parse_format(word: &str) -> Result<Format, String> {
+    match word {
+        "text" => Ok(Format::Text),
+        "json" => Ok(Format::Json),
+        _ => Err(format!(
+            "error: `--diagnostic-format` takes `text` or `json`, and not `{word}`"
         )),
     }
 }

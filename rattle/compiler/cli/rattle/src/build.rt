@@ -8,7 +8,6 @@
 
 mod crates;
 mod executable;
-mod failure;
 mod fresh;
 mod incremental;
 mod jobs;
@@ -20,6 +19,7 @@ mod specialized;
 mod stamp;
 mod whole;
 
+use crate::failure::Failure;
 use crate::{bodies, config};
 use backend::Generator;
 use base::ItemId;
@@ -27,7 +27,6 @@ use cli::arguments::Arguments;
 use cli::exports::Export;
 use cli::{disk, messages, steps, stored};
 use crates::Crate;
-pub use failure::Failure;
 use jobs::Compiled;
 use limits::CRATES_PER_OPENING_THREAD;
 use link::elf::lines::Position;
@@ -84,7 +83,6 @@ fn build_listed<'a>(
         arguments.effort(),
         config::level_of_build(arguments),
         arguments.has_debug_info,
-        arguments.json_diagnostics,
     );
     let mut build = Build::new();
     if pool.threads() == 1 {
