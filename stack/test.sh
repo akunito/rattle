@@ -78,7 +78,7 @@ CRATES=(
   "google-storage:google_storage:base64,json,client,crypto,tls,session,no_panic"
   "secret-store:secret_store:base64,json,datetime,crypto,tls,client,object_store,google_storage"
   "postgres:postgres:base64,crypto,tls,x509"
-  "db-token:db_token:datetime,object_store,postgres"
+  "db-token:db_token:object_store,postgres"
   "redis:redis:"
   "mail:mail:base64"
   "db:db:"
