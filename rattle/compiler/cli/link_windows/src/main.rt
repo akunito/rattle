@@ -59,8 +59,12 @@ fn link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     let objects = stored::load_whole(inputs, pool)?;
 
     let (limits, config) = (arguments.limits, arguments.runtime());
-    let program = windows::link_imports(objects, arguments.crate_name, limits, config, image.as_ref(), pool)
+    let linked = windows::link_imports(objects, arguments.crate_name, limits, config, image.as_ref(), pool)
         .map_err(|error| failed(arguments, &error))?;
+    if let Some(text) = linked.note() {
+        disk::note(&text)?;
+    }
+    let program = linked.program;
 
     let outcome = disk::write_executable(arguments.output, &program);
     parallel::leave(pool, program.into_runs());

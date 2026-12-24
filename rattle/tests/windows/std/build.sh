@@ -21,7 +21,7 @@ failed=0
 while IFS=' ' read -r key root table; do
   # `table_space` of the program's BUILD.bazel: the tables of generic code, which Linux maps without committing them.
   extra=(); [ "$table" = - ] || extra=(--table-space "$table")
-  if "$compiler" object --library-crates $libs --crate-name app --output "$out/exe/$key.object" --baseline "${options[@]}" "$tests/$root" &&
+  if "$compiler" object --target x86_64-windows --library-crates $libs --crate-name app --output "$out/exe/$key.object" --baseline "${options[@]}" "$tests/$root" &&
     "$linker" link --unproved --target x86_64-windows "${extra[@]}" --library-crates $libs --crate-name app --output "$out/exe/$key.exe" "$out/exe/$key.object" "$lib"/*.object; then
     echo "OK   $key"
   else

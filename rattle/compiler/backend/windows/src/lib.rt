@@ -14,6 +14,10 @@
 //!   that Windows made, or a call back on one that the runtime made), and the three functions of Windows that it needs.
 //! - `program`: `link_windows`, which is `codegen::link_program` with those two, and `link_imports`, which also imports
 //!   the functions that the program calls through `extern "win64"` declarations.
+//! - `frames`: what each function of the program does to the stack, gathered from the objects, and the table that tells
+//!   Windows of it.
+//! - `codes`: one frame in the format of that table.
+//! - `stack`: the instructions that the frames of `routines` and `enter` are made of, each with what it states.
 //! - `dll`: the DLL of `--image`, which a program calls in C's convention (a reader of its export table).
 //! - `imports` and `known_imports`: the import table of a program, over a closed list that
 //!   `check/windows_imports.py` generates from `std`'s own declarations.
@@ -23,12 +27,17 @@
 
 #![targets("x86_64-linux", "x86_64-windows")]
 
+pub mod codes;
 pub mod dll;
 pub mod enter;
+pub mod frames;
 pub mod image;
 pub mod imports;
 pub mod known_imports;
 pub mod program;
 pub mod routines;
+pub mod stack;
+#[cfg(test)]
+mod tests;
 
-pub use program::{Error, link_imports, link_windows};
+pub use program::{Error, Linked, link_imports, link_windows};

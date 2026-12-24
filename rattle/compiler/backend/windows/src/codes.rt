@@ -1,0 +1,157 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A frame as Windows wants it told: the `UNWIND_INFO` of each stretch of a function's code.
+//!
+//! The format is Microsoft's (cpp/build/exception-handling-x64, "struct UNWIND_INFO"): a version, the size of the
+//! prologue, the number of codes, the frame register, and then a code of two bytes for each step of the prologue, the last
+//! step first, some with a number after it. Windows walks past a function by undoing the codes of the steps that the
+//! function has taken. It knows an epilogue (`add rsp`, `pop`, `ret`) by its instructions, so no code tells it of one.
+//!
+//! The format has only prologues. Code that moves `rsp` later on, or gives the room back and goes on, is told as several
+//! stretches, each with the room that it has from its first instruction to its last.
+
+use unwind::{Action, Step};
+
+/// Code that one entry of the table describes: from `start`, counted from the start of the function's code, to the next
+/// region's start or the end of the code. Code with nothing on the stack but its return address has no information, and
+/// no entry either: Windows takes a function without an entry for such a leaf.
+#[derive(Drop)]
+pub struct Region {
+    pub start: u32,
+    pub info: Vec<u8>,
+}
+
+const VERSION: u8 = 1;
+const RBP: u8 = 5;
+
+const PUSH_NONVOL: u8 = 0;
+const ALLOC_LARGE: u8 = 1;
+const ALLOC_SMALL: u8 = 2;
+const SET_FPREG: u8 = 3;
+const SAVE_NONVOL: u8 = 4;
+const SAVE_XMM128: u8 = 8;
+
+/// The regions of a function's code, in order, or nothing if the format can't tell these steps.
+pub fn regions(steps: &[Step]) -> Option<Vec<Region>> {
+    let mut regions = Vec::new();
+    let mut start = 0;
+    let mut rest = steps;
+    loop {
+        let entered = rest.iter().position(|step| matches!(step.action, Action::Enter));
+        let part = &rest[..entered.unwrap_or(rest.len())];
+        if part.is_empty() {
+            regions.push(Region { start, info: Vec::new() });
+        } else if let Some(info) = prologue(start, part) {
+            regions.push(Region { start, info });
+        } else {
+            add_levels(&mut regions, start, part)?;
+        }
+        let Some(at) = entered else {
+            return Some(regions);
+        };
+        start = rest[at].end;
+        rest = &rest[at + 1..];
+    }
+}
+
+/// The information of code whose steps are all in its first 255 bytes, and are a prologue's: room is made, then
+/// registers are saved in it, then `rbp` is set. A save is told by its distance from the `rsp` of the whole frame, so
+/// `rsp` has to be there already.
+fn prologue(start: u32, steps: &[Step]) -> Option<Vec<u8>> {
+    let mut codes = Vec::new();
+    let (mut has_saved, mut has_base) = (false, false);
+    let mut size = 0;
+    for step in steps {
+        let moves = matches!(step.action, Action::Push(_) | Action::Lower(_));
+        if has_base || (has_saved && moves) {
+            return None;
+        }
+        has_saved = has_saved || matches!(step.action, Action::Save(_, _) | Action::SaveVector(_, _));
+        has_base = matches!(step.action, Action::SetBase);
+        size = u8::try_from(step.end.checked_sub(start)?).ok()?;
+        codes.push((size, slots(step.action)?));
+    }
+    let base = if has_base { RBP } else { 0 };
+    info(size, base, &codes)
+}
+
+/// Code that only moves `rsp`, anywhere: a region for each stretch between two steps, whose whole room is there from its
+/// first instruction (a prologue of no bytes).
+fn add_levels(regions: &mut Vec<Region>, start: u32, steps: &[Step]) -> Option<()> {
+    let mut room: u32 = 0;
+    regions.push(Region { start, info: Vec::new() });
+    for step in steps {
+        room = match step.action {
+            Action::Lower(bytes) => room.checked_add(bytes)?,
+            Action::Raise(bytes) => room.checked_sub(bytes)?,
+            _ => return None,
+        };
+        let info = if room == 0 {
+            Vec::new()
+        } else {
+            info(0, 0, &[(0, slots(Action::Lower(room))?)])?
+        };
+        regions.push(Region { start: step.end, info });
+    }
+    Some(())
+}
+
+/// `codes` are the steps in the order of the code, each with where its instruction ends.
+fn info(prologue: u8, base: u8, codes: &[(u8, Vec<u16>)]) -> Option<Vec<u8>> {
+    let count: usize = codes.iter().map(|code| code.1.len()).sum();
+    let mut out = vec![VERSION, prologue, u8::try_from(count).ok()?, base];
+    for (end, slots) in codes.iter().rev() {
+        for (index, slot) in slots.iter().enumerate() {
+            let slot = if index == 0 { *slot | *end as u16 } else { *slot };
+            out.extend_from_slice(&slot.to_le_bytes());
+        }
+    }
+    // The array of codes has an even length, whatever the count says.
+    if count % 2 == 1 {
+        out.extend_from_slice(&[0, 0]);
+    }
+    Some(out)
+}
+
+/// The slots of a step's code: the operation, whose low byte is for the step's place, and the numbers after it.
+fn slots(action: Action) -> Option<Vec<u16>> {
+    match action {
+        Action::Push(register) => Some(vec![operation(PUSH_NONVOL, register)]),
+        Action::Lower(bytes) => room(bytes),
+        Action::Save(register, offset) => saved(SAVE_NONVOL, register, offset, 8),
+        Action::SaveVector(register, offset) => saved(SAVE_XMM128, register, offset, 16),
+        Action::SetBase => Some(vec![operation(SET_FPREG, 0)]),
+        Action::Raise(_) | Action::Enter => None,
+    }
+}
+
+fn operation(code: u8, number: u8) -> u16 {
+    ((number << 4 | code) as u16) << 8
+}
+
+fn room(bytes: u32) -> Option<Vec<u16>> {
+    if bytes == 0 || bytes % 8 != 0 {
+        return None;
+    }
+    let eighths = bytes / 8;
+    if eighths <= 16 {
+        return Some(vec![operation(ALLOC_SMALL, (eighths - 1) as u8)]);
+    }
+    if eighths <= 0xffff {
+        return Some(vec![operation(ALLOC_LARGE, 0), eighths as u16]);
+    }
+    Some(vec![operation(ALLOC_LARGE, 1), bytes as u16, (bytes >> 16) as u16])
+}
+
+/// A save whose distance is told in units, or, if that is too far for one slot, in bytes by the next operation.
+fn saved(code: u8, register: u8, offset: u32, unit: u32) -> Option<Vec<u16>> {
+    if offset % unit != 0 {
+        return None;
+    }
+    let units = offset / unit;
+    if units <= 0xffff {
+        return Some(vec![operation(code, register), units as u16]);
+    }
+    Some(vec![operation(code + 1, register), offset as u16, (offset >> 16) as u16])
+}

@@ -96,7 +96,7 @@ Step 3 'the eight first programs run and print what expected.txt says' {
     if ($programs.Count -ne 8) { return "the reference has $($programs.Count) programs, not 8" }
     foreach ($p in $programs) {
         $n = $p.Name
-        $r = Run (@('object', '--library-crates', $libraries, '--crate-name', 'app', '--output', "$out\$n.object", '--baseline') + $options + @("$($p.FullName)\main.rt"))
+        $r = Run (@('object', '--target', 'x86_64-windows', '--library-crates', $libraries, '--crate-name', 'app', '--output', "$out\$n.object", '--baseline') + $options + @("$($p.FullName)\main.rt"))
         if ($r.Code -ne 0) { $bad += "$n object exit $($r.Code)"; continue }
         $r = Run (@('link', '--unproved', '--target', 'x86_64-windows', '--library-crates', $libraries, '--crate-name', 'app', '--output', "$out\$n.exe", "$out\$n.object") + $objects)
         if ($r.Code -ne 0) { $bad += "$n link exit $($r.Code)"; continue }

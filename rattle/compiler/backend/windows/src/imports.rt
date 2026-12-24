@@ -18,7 +18,7 @@
 //! No theorem covers this module: this crate is not proved (see `lib.rt`).
 
 use crate::known_imports::KNOWN_IMPORTS;
-use crate::routines;
+use crate::routines::{self, Routines};
 use assembler::Instruction::{JumpIndirect, Mov};
 use assembler::Register::Rax;
 use assembler::RelativeOp::LoadAddress;
@@ -26,8 +26,9 @@ use assembler::Source::Mem;
 use assembler::{Address, Assembler};
 use base::{ItemId, Name};
 use foreign::{Abi, Crossing, Role};
-use object::{Code, Contents, Declaration, Definition, Marker, Object, Symbol};
+use object::{Code, Contents, Declaration, Marker, Object, Symbol};
 use std::collections::HashSet;
+use unwind::Frame;
 
 /// The functions of each DLL, in the order of the table.
 pub type Lists = Vec<(String, Vec<String>)>;
@@ -331,16 +332,16 @@ fn jump(slot: usize) -> Option<Code> {
     Some(asm.finish_short())
 }
 
-/// An object with a routine for each of the functions, named as the adapters call them.
+/// An object with a routine for each of the functions, named as the adapters call them. A routine only jumps, so it is a leaf.
 pub fn routines(lists: &Lists, used: &[Name]) -> Object {
-    let mut definitions = Vec::new();
+    let mut routines = Routines::new();
     for name in used {
         if let Some(number) = slot(lists, name.as_str())
             && let Some(code) = jump(number)
         {
             let declaration = Declaration::foreign(name.as_str());
-            definitions.push(Definition::new(declaration, Contents::Code(code)));
+            routines.define(declaration, (code, Frame::leaf()));
         }
     }
-    Object::new(definitions, Vec::new())
+    routines.into_object(Vec::new())
 }

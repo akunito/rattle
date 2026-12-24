@@ -13,25 +13,35 @@ ghost {
 ghost { from Rattle.tables.specs.Listings use AreListed, IsListed, IsListing, limit_value };
 ghost { from native.List use get_elem? as slice_get };
 
-use assembler::{Assembler, Instruction, Label, RelativeOp, Unbound};
+use assembler::{AluOp, Assembler, Instruction, Label, Register, RelativeOp, Source, Unbound};
 use limits::CompilationConfig;
 use object::{Code, Runtime, Symbol};
 use table_listings::{Limit, Line};
+use unwind::{Action, Step};
 
 /// One for each number that a line can name.
 const MAX_LABELS: usize = 256;
 
-pub fn assemble(lines: &[Line], config: CompilationConfig) -> Code
+/// A listing's code, and what it does to the stack.
+#[derive(Drop)]
+pub struct Assembled {
+    pub code: Code,
+    pub steps: Vec<Step>,
+}
+
+pub fn assemble(lines: &[Line], config: CompilationConfig) -> Assembled
     requires { IsLabeled lines.now }
-    ensures { Meets result (IsListing config lines.now) }
+    ensures { Meets result.code (IsListing config lines.now) }
 {
     let mut asm = Assembler::new();
     let mut named = vec![None; MAX_LABELS];
     let mut unbound = Vec::new();
+    let mut steps = Vec::new();
 
     name_all(&mut asm, &mut named, &mut unbound, lines);
-    add_all(&mut asm, &named, &mut unbound, lines, config);
-    asm.finish_short()
+    add_all(&mut asm, &named, &mut unbound, &mut steps, lines, config);
+    let code = asm.finish_short();
+    Assembled { code, steps }
 }
 
 /// Makes a label for each number that is bound. The first to be bound ends on top of `unbound`.
@@ -76,6 +86,7 @@ fn add_all(
     asm: &mut Assembler,
     named: &[Option<Label>],
     unbound: &mut Vec<Unbound>,
+    steps: &mut Vec<Step>,
     lines: &[Line],
     config: CompilationConfig,
 )
@@ -87,6 +98,22 @@ fn add_all(
 {
     for line in lines {
         add(asm, named, unbound, *line, config);
+        if let Some(action) = action_of(*line) {
+            let end = asm.position();
+            steps.push(Step { end, action });
+        }
+    }
+}
+
+/// How the line moves `rsp`. A listing makes room and gives it back in the order of its lines.
+fn action_of(line: Line) -> Option<Action> {
+    let Line::Emit(Instruction::Alu(op, Register::Rsp, Source::Imm(bytes))) = line else {
+        return None;
+    };
+    match op {
+        AluOp::Sub => Some(Action::Lower(bytes as u32)),
+        AluOp::Add => Some(Action::Raise(bytes as u32)),
+        _ => None,
     }
 }
 

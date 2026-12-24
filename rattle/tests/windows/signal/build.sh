@@ -35,7 +35,7 @@ declare -A table=(
 for source in "$here"/src/*.rt; do
   name=$(basename "$source" .rt)
   [ -n "${table[$name]+set}" ] || { echo "FAIL: build.sh has no table for $name"; exit 1; }
-  "$compiler" object --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$source"
+  "$compiler" object --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$source"
   "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.exe" "$out/$name.object" "$lib"/*.object
   python3 -B "$checker" "$out/$name.exe" --uses "${table[$name]}" --entry "$entry"
 done

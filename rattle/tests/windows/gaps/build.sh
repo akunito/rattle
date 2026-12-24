@@ -14,7 +14,7 @@ options=(); for name in ${libs//,/ }; do options+=(--interface "$lib/$name.inter
 mkdir -p "$out"
 for source in "$here"/src/*.rt; do
   name=$(basename "$source" .rt)
-  "$compiler" object --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$source"
+  "$compiler" object --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$source"
   "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.exe" "$out/$name.object" "$lib"/*.object
   echo "OK   $name"
 done

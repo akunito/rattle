@@ -26,7 +26,7 @@ pub use batch::Batch;
 pub use code::Code;
 pub use contents::{Contents, Data, Pointer};
 pub use file::BlockTooLarge;
-pub use framed::Framed;
+pub use framed::{Framed, row_of};
 pub use group::{Group, Kinds, groups};
 pub use item::{Declaration, Definition, Object, foreign_id};
 pub use relocation::{Field, Relocation, has_near};

@@ -2,10 +2,10 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# build.sh COMPILER LIBDIR OUT LINKER: links each program of src/ for Windows into OUT/NAME.exe, and reads each file back with check_mapped.py.
+# build.sh COMPILER LIBDIR OUT LINKER: links each program of src/ for Windows into OUT/NAME.exe, and reads each file back with check_mapped.py and check_unwind.py.
 # COMPILER is a `rattle` (or `bootstrap`) that makes the objects, LINKER is the program `link_windows` (`bazel build //compiler/cli/link_windows`,
 # or with the bootstrap's `compile` and `link` steps on compiler/cli/link_windows), and LIBDIR holds the standard library that it built (core, os, access,
-# heap, global, alloc and std, each with .object, .interface and .codegen-interface). Run the files on Windows with run.cmd.
+# heap, global, alloc and std, each made with `--target x86_64-windows` and with .object, .interface and .codegen-interface). Run the files on Windows with run.cmd.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 compiler=$(realpath "$1"); lib=$(realpath "$2"); out=$(realpath -m "$3"); linker=$(realpath "$4")
@@ -23,7 +23,7 @@ entry=4883e4f0
 mkdir -p "$out"
 for source in "$here"/src/*.rt; do
   name=$(basename "$source" .rt)
-  "$compiler" object --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$source"
+  "$compiler" object --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$source"
   "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.exe" "$out/$name.object" "$lib"/*.object
   case $name in
     exit_code|main_threads) uses="";;
@@ -32,6 +32,7 @@ for source in "$here"/src/*.rt; do
     *) uses=$printing;;
   esac
   python3 -B "$here/check_mapped.py" "$out/$name.exe" --uses "$uses" --entry "$entry"
+  python3 -B "$here/check_unwind.py" "$out/$name.exe"
   if [ "$name" = threads ]; then python3 -B "$here/check_shim.py" "$out/$name.exe"; fi
 done
 
@@ -41,7 +42,7 @@ done
 exact="$out/exact"; mkdir -p "$exact"
 probe() {
   sed "s/@N@/$1/g" "$here/exact/main.rt.in" > "$exact/main.rt"
-  "$compiler" object --library-crates $libs --crate-name app --output "$exact/main.object" --baseline "${options[@]}" "$exact/main.rt"
+  "$compiler" object --target x86_64-windows --library-crates $libs --crate-name app --output "$exact/main.object" --baseline "${options[@]}" "$exact/main.rt"
   "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$exact/main.exe" "$exact/main.object" "$lib"/*.object
   python3 -B "$here/check_mapped.py" --size .rdata "$exact/main.exe"
 }
@@ -83,7 +84,7 @@ refused "$compiler" "is done by the program \`link_windows\`" "${link_args[@]}" 
 # a program of 64 MiB of statics has an image of 320 MiB): `under` is 1500 MiB of statics and links, `over` is 2048 MiB and does not.
 limit="$out/limit"; mkdir -p "$limit"
 for name in under over; do
-  "$compiler" object --library-crates $libs --crate-name app --output "$limit/$name.object" --baseline "${options[@]}" "$here/limit/$name.rt"
+  "$compiler" object --target x86_64-windows --library-crates $libs --crate-name app --output "$limit/$name.object" --baseline "${options[@]}" "$here/limit/$name.rt"
 done
 "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$limit/under.exe" "$limit/under.object" "$lib"/*.object
 python3 -B "$here/check_mapped.py" "$limit/under.exe" --uses "$printing" --entry "$entry"

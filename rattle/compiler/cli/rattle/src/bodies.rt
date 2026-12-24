@@ -11,7 +11,7 @@ use cli::arguments::{Arguments, Level};
 use cli::exports::{self, Export};
 use cli::header::Kind;
 use cli::steps::{add_own_versions, check_layouts, check_versions, open_for_linking};
-use cli::{disk, messages, render};
+use cli::{disk, frames, messages, render};
 use codegen::BuildError;
 use limits::CompilationConfig;
 use link_versions::Versions;
@@ -99,7 +99,7 @@ pub fn object(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
     } else {
         with_reached(own, rest, &mut versions, arguments.limits, pool)?
     };
-    let object = compile(arguments, crates, pool)?;
+    let object = frames::kept(arguments, compile(arguments, crates, pool)?);
 
     if arguments.wants_notes() {
         disk::note("this code is specialized, so no theorem covers it")?;

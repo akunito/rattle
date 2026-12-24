@@ -1,0 +1,183 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The frames of a program's functions, and the table that tells Windows of them (the image's exception directory).
+//!
+//! The code that writes a prologue also states its frame (`unwind::Frame`). The frames come here in three ways: beside the
+//! definitions of an object that was just made, as constants of an object that was read from a file
+//! (`object::Framed::row`), and from the runtime's routines. This module gathers them, keeps those of the functions that
+//! the program has, and refuses a function of which none came: Windows would take it for a leaf, and a walk through it would
+//! go wrong without a word. A function whose generator says that it doesn't state its frames is counted instead.
+
+use crate::codes;
+use crate::program::Error;
+use link::layout::Layout;
+use object::{Contents, Framed, Object, Symbol, row_of};
+use std::collections::HashMap;
+use unwind::Frame;
+
+/// What is known of each symbol's code, by the symbol's key.
+#[derive(Drop)]
+pub struct Frames {
+    known: HashMap<u128, Frame>,
+}
+
+impl Frames {
+    /// Those that the objects hold, in memory or as constants. No code refers to such a constant, so this comes before
+    /// the link leaves out what `main` doesn't reach.
+    pub fn of(objects: &[Object]) -> Self {
+        let mut frames = Frames { known: HashMap::new() };
+        let mut rows = HashMap::new();
+        for object in objects {
+            frames.add_stated(object);
+            for symbol in code_of(object) {
+                if let Some(row) = row_of(symbol) {
+                    rows.insert(row.key(), symbol);
+                }
+            }
+        }
+        for object in objects {
+            for batch in object.batches() {
+                for definition in batch.definitions() {
+                    if let Some(symbol) = rows.get(&definition.symbol().key())
+                        && let Some(framed) = Framed::from_row(*symbol, definition.contents())
+                    {
+                        frames.add(framed);
+                    }
+                }
+            }
+        }
+        frames
+    }
+
+    pub fn add(&mut self, framed: Framed) {
+        self.known.insert(framed.symbol.key(), framed.frame);
+    }
+
+    /// Those that came beside the object's definitions.
+    pub fn add_stated(&mut self, object: &Object) {
+        for batch in object.batches() {
+            for framed in batch.frames() {
+                self.add(framed.clone());
+            }
+        }
+    }
+
+    /// The object's code never moves `rsp` and saves nothing.
+    pub fn add_leaves(&mut self, object: &Object) {
+        for symbol in code_of(object) {
+            self.add(Framed { symbol, frame: Frame::leaf() });
+        }
+    }
+
+    /// What the table says of the code of these objects, which are all that the program has.
+    pub fn rows(&self, objects: &[Object]) -> Result<Rows, Error> {
+        let mut rows = Rows { pieces: Vec::new(), unstated: 0 };
+        for object in objects {
+            for batch in object.batches() {
+                for definition in batch.definitions() {
+                    let Contents::Code(code) = definition.contents() else {
+                        continue;
+                    };
+                    let symbol = definition.symbol();
+                    let name = definition.declaration().name();
+                    match self.known.get(&symbol.key()) {
+                        None => return Err(Error::Unframed(name.clone())),
+                        Some(Frame::Unstated) => rows.unstated += 1,
+                        Some(Frame::Stated(steps)) => {
+                            let regions = codes::regions(steps).ok_or(Error::Frame(name.clone()))?;
+                            rows.add(symbol, code.bytes().len() as u32, regions);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(rows)
+    }
+}
+
+/// The symbols of the object's code.
+fn code_of(object: &Object) -> Vec<Symbol> {
+    let mut symbols = Vec::new();
+    for batch in object.batches() {
+        for definition in batch.definitions() {
+            if let Contents::Code(_) = definition.contents() {
+                symbols.push(definition.symbol());
+            }
+        }
+    }
+    symbols
+}
+
+/// Code that has an entry of its own: these bytes of the symbol's code, and their `UNWIND_INFO`.
+#[derive(Drop)]
+struct Piece {
+    symbol: Symbol,
+    start: u32,
+    end: u32,
+    info: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub struct Rows {
+    pieces: Vec<Piece>,
+    /// How many functions of the program have a generator that doesn't state its frames.
+    pub unstated: usize,
+}
+
+/// The size of a `RUNTIME_FUNCTION`: the addresses of its code's start and end and of its `UNWIND_INFO`.
+const ENTRY_BYTES: usize = 12;
+
+impl Rows {
+    /// How many entries the table has.
+    pub fn len(&self) -> usize {
+        self.pieces.len()
+    }
+
+    fn add(&mut self, symbol: Symbol, size: u32, regions: Vec<codes::Region>) {
+        let mut end = size;
+        // From the last one, since each ends where the next one starts.
+        for region in regions.into_iter().rev() {
+            let start = region.start;
+            if !region.info.is_empty() && start < end {
+                self.pieces.push(Piece { symbol, start, end, info: region.info });
+            }
+            end = start;
+        }
+    }
+
+    /// The table that is put at the address `at`, a multiple of 4, and the size of its first part, the entries in the
+    /// order of their addresses, which the exception directory names. The information follows, each different one once.
+    ///
+    /// The addresses are cut to 32 bits: the caller refuses an image that has larger ones.
+    pub fn table(&self, layout: &Layout<'_>, at: u64) -> (Vec<u8>, u64) {
+        let mut placed: Vec<(u32, &Piece)> = Vec::new();
+        for piece in &self.pieces {
+            placed.push((layout.address(piece.symbol) as u32 + piece.start, piece));
+        }
+        placed.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let entries = placed.len() * ENTRY_BYTES;
+        let first = at as u32 + entries as u32;
+        let mut out = Vec::with_capacity(entries);
+        let mut infos: Vec<u8> = Vec::new();
+        let mut shared: HashMap<&[u8], u32> = HashMap::new();
+        for (address, piece) in placed {
+            let info = match shared.get(&piece.info.as_slice()) {
+                Some(info) => *info,
+                None => {
+                    // Each has a whole number of 4-byte words.
+                    let info = first + infos.len() as u32;
+                    infos.extend_from_slice(&piece.info);
+                    shared.insert(piece.info.as_slice(), info);
+                    info
+                }
+            };
+            for word in [address, address + (piece.end - piece.start), info] {
+                out.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+        out.append(&mut infos);
+        (out, entries as u64)
+    }
+}

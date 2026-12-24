@@ -14,12 +14,13 @@ ghost { from RattleTableAssembly.Listings use listings };
 ghost { use RattleTables.BuiltIn as spec };
 ghost { from std.List use map };
 
-use crate::line::assemble;
+use crate::line::{Assembled, assemble};
 use crate::stubs;
 use base::Name;
 use limits::CompilationConfig;
-use object::{Contents, Data, Declaration, Definition, Object, Runtime, Symbol};
+use object::{Contents, Data, Declaration, Definition, Framed, Object, Runtime, Symbol};
 use table_listings::{BUILT_IN, BUILT_IN_BYTES, COUNT, GROUP_0, GROUP_1, GROUP_2, GROUP_3, Line};
+use unwind::Frame;
 
 /// What compiled code calls. A routine takes `rdi`, `rsi`, `rdx` and `rcx` and gives `rax`. It may
 /// change those, `r8` to `r11` and the flags.
@@ -70,6 +71,37 @@ pub fn object(config: CompilationConfig) -> Object
         config,
     ));
     Object::new(definitions, Vec::new())
+}
+
+/// What the code of each routine does to the stack, for a system that asks.
+pub fn frames(config: CompilationConfig) -> Vec<Framed> {
+    let mut frames = Vec::new();
+    for index in 0..COUNT {
+        frames.push(procedure_frame(index, config));
+    }
+    frames.push(framed(
+        Routine::ReadVariant as u8,
+        stubs::READ_VARIANT,
+        config,
+    ));
+    frames.push(framed(Routine::WriteTag as u8, stubs::WRITE_TAG, config));
+    frames
+}
+
+fn procedure_frame(index: u8, config: CompilationConfig) -> Framed
+    requires { index < length listings }
+{
+    framed(index, listing(index), config)
+}
+
+fn framed(index: u8, lines: &[Line], config: CompilationConfig) -> Framed
+    requires { IsLabeled lines.now }
+{
+    let Assembled { steps, .. } = assemble(lines, config);
+    Framed {
+        symbol: Symbol::Runtime(Runtime::Table(index)),
+        frame: Frame::Stated(steps),
+    }
 }
 
 fn built_in() -> Definition
@@ -158,11 +190,8 @@ fn routine(index: u8, name: &str, lines: &[Line], config: CompilationConfig) -> 
     requires { IsLabeled lines.now }
     ensures { IsRoutine config result index lines.now }
 {
-    define(
-        Runtime::Table(index),
-        name,
-        Contents::Code(assemble(lines, config)),
-    )
+    let Assembled { code, .. } = assemble(lines, config);
+    define(Runtime::Table(index), name, Contents::Code(code))
 }
 
 fn define(symbol: Runtime, name: &str, contents: Contents) -> Definition

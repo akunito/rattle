@@ -28,9 +28,9 @@ for crate in "${crates[@]}"; do
     for dependency in ${below[$crate]}; do
         options+=(--interface "$work/std/$dependency.interface" --codegen-interface "$work/std/$dependency.codegen-interface")
     done
-    # `std` is built for Windows, which declares the Windows functions that a program imports; the crates below it are
-    # the same.
-    target=(); [[ $crate == std ]] && target=(--target x86_64-windows)
+    # The target says that `std` declares the Windows functions that a program imports, and that each object states the
+    # frames of its functions, which a Windows program needs.
+    target=(--target x86_64-windows)
     for step in interface codegen-interface; do
         "$rattle" "$step" --library-crates "$list" --crate-name "$crate" --output "std/$crate.$step" "${target[@]}" "${options[@]}" "$library/$crate/src/lib.rt"
     done
@@ -41,5 +41,6 @@ bash "$here/build.sh" "$rattle" std win "$link_windows"
 bash "$here/imports/build.sh" "$rattle" std imports "$link_windows"
 bash "$here/callbacks/build.sh" "$rattle" std callbacks "$link_windows"
 bash "$here/gaps/build.sh" "$rattle" std gaps "$link_windows"
+bash "$here/unwind/build.sh" "$rattle" std unwind "$link_windows"
 bash "$here/signal/build.sh" "$rattle" std signal "$link_windows"
 bash "$here/image/build.sh" "$rattle" std image "$link_windows" "${RUSTC:-rustc}"

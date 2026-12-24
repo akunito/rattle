@@ -1,7 +1,8 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::Symbol;
+use crate::{Contents, Data, Declaration, Definition, Symbol};
+use base::Name;
 use unwind::Frame;
 
 /// The frame of the code that defines a symbol.
@@ -9,4 +10,32 @@ use unwind::Frame;
 pub struct Framed {
     pub symbol: Symbol,
     pub frame: Frame,
+}
+
+impl Framed {
+    /// The constant that keeps the frame in an object file. Only functions and thunks have one,
+    /// because a program's runtime is made as it is linked.
+    pub fn row(&self) -> Option<Definition> {
+        let declaration = Declaration::new(row_of(self.symbol)?, Name::new("_frame"), Vec::new());
+        let data = Data::new(self.frame.to_bytes(), Vec::new(), 4);
+        Some(Definition::new(declaration, Contents::Constant(data)))
+    }
+
+    /// Reads the row of the symbol's code.
+    pub fn from_row(symbol: Symbol, row: &Contents) -> Option<Self> {
+        let Contents::Constant(data) = row else {
+            return None;
+        };
+        let frame = Frame::from_bytes(&data.bytes().to_vec())?;
+        Some(Framed { symbol, frame })
+    }
+}
+
+/// The symbol of the constant that keeps the frame of a symbol's code.
+pub fn row_of(symbol: Symbol) -> Option<Symbol> {
+    match symbol {
+        Symbol::Function(id) => Some(Symbol::Static(id.child("its frame"))),
+        Symbol::Thunk(id) => Some(Symbol::Static(id.child("its thunk's frame"))),
+        _ => None,
+    }
 }

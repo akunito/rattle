@@ -1,0 +1,160 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Frames in Windows' format, against bytes worked out by hand from Microsoft's description of it, and what the link says
+//! of a function without one.
+
+use crate::codes;
+use crate::frames::Frames;
+use crate::program::{Error, Linked};
+use base::{ItemId, Name};
+use link::Rope;
+use object::{Batch, Code, Contents, Declaration, Definition, Framed, Object, Symbol};
+use unwind::{Action, Frame, Step};
+
+const RBX: u8 = 3;
+const RBP: u8 = 5;
+const R12: u8 = 12;
+
+/// Each region's start and information.
+fn told(steps: &[(u32, Action)]) -> Option<Vec<(u32, Vec<u8>)>> {
+    let mut stated = Vec::new();
+    for (end, action) in steps {
+        stated.push(Step { end: *end, action: *action });
+    }
+    let mut regions = Vec::new();
+    for region in codes::regions(&stated)? {
+        regions.push((region.start, region.info));
+    }
+    Some(regions)
+}
+
+#[test]
+fn a_leaf_has_no_information() {
+    assert_eq!(told(&[]), Some(vec![(0, vec![])]));
+}
+
+#[test]
+fn a_prologue_is_told_from_its_last_step_to_its_first() {
+    let steps = [
+        (1, Action::Push(RBP)),
+        (3, Action::Push(R12)),
+        (7, Action::Lower(40)),
+        (12, Action::Save(RBX, 32)),
+        (15, Action::SetBase),
+    ];
+    let info = vec![
+        1, 15, 6, 5, // version, size of the prologue, slots, rbp
+        15, 0x03, // the frame register is set
+        12, 0x34, 4, 0, // rbx is at 4 * 8
+        7, 0x42, // (4 + 1) * 8 bytes
+        3, 0xC0, 1, 0x50, // r12 and rbp are pushed
+    ];
+    assert_eq!(told(&steps), Some(vec![(0, info)]));
+}
+
+#[test]
+fn room_has_three_forms_by_its_size() {
+    let small = vec![1, 7, 1, 0, 7, 0xF2, 0, 0];
+    assert_eq!(told(&[(7, Action::Lower(128))]), Some(vec![(0, small)]));
+    let large = vec![1, 7, 2, 0, 7, 0x01, 17, 0];
+    assert_eq!(told(&[(7, Action::Lower(136))]), Some(vec![(0, large)]));
+    let most = vec![1, 7, 2, 0, 7, 0x01, 0xFF, 0xFF];
+    assert_eq!(told(&[(7, Action::Lower(0x7_FFF8))]), Some(vec![(0, most)]));
+    let huge = vec![1, 7, 3, 0, 7, 0x11, 0, 0, 8, 0, 0, 0];
+    assert_eq!(told(&[(7, Action::Lower(0x8_0000))]), Some(vec![(0, huge)]));
+}
+
+#[test]
+fn a_vector_register_is_saved_in_units_of_16() {
+    let steps = [(7, Action::Lower(8)), (16, Action::SaveVector(6, 32))];
+    let info = vec![1, 16, 3, 0, 16, 0x68, 2, 0, 7, 0x02, 0, 0];
+    assert_eq!(told(&steps), Some(vec![(0, info)]));
+}
+
+#[test]
+fn room_that_is_given_back_makes_a_region_for_each_level() {
+    let steps = [(4, Action::Lower(32)), (300, Action::Raise(32)), (310, Action::Lower(8))];
+    let with = |slot: u8| vec![1, 0, 1, 0, 0, slot, 0, 0];
+    let regions = vec![(0, vec![]), (4, with(0x32)), (300, vec![]), (310, with(0x02))];
+    assert_eq!(told(&steps), Some(regions));
+}
+
+#[test]
+fn code_after_another_entry_starts_with_nothing_on_the_stack() {
+    let steps = [(4, Action::Lower(8)), (100, Action::Enter), (104, Action::Lower(16))];
+    let regions = vec![
+        (0, vec![1, 4, 1, 0, 4, 0x02, 0, 0]),
+        (100, vec![1, 4, 1, 0, 4, 0x12, 0, 0]),
+    ];
+    assert_eq!(told(&steps), Some(regions));
+}
+
+#[test]
+fn what_the_format_has_no_code_for_is_refused() {
+    // Room that is no multiple of 8, a save before the room is whole, a step after the base, and a late save.
+    assert_eq!(told(&[(4, Action::Lower(12))]), None);
+    assert_eq!(told(&[(4, Action::Lower(8)), (8, Action::Save(RBX, 0)), (12, Action::Lower(8))]), None);
+    assert_eq!(told(&[(4, Action::Lower(8)), (8, Action::SetBase), (12, Action::Push(RBX))]), None);
+    assert_eq!(told(&[(4, Action::Lower(8)), (300, Action::Save(RBX, 0))]), None);
+    assert_eq!(told(&[(4, Action::Raise(8))]), None);
+}
+
+/// An object with a function of each name, which only returns.
+fn returning(names: &[&str]) -> Object {
+    let mut definitions = Vec::new();
+    for name in names {
+        let declaration = Declaration::new(symbol(name), Name::new(name), Vec::new());
+        definitions.push(Definition::new(declaration, Contents::Code(Code::new(vec![0xC3], Vec::new()))));
+    }
+    Object::from_batches(vec![Batch::new(definitions)], Vec::new())
+}
+
+fn symbol(name: &str) -> Symbol {
+    Symbol::Function(ItemId::root(name))
+}
+
+#[test]
+fn a_function_that_says_it_states_no_frame_is_counted() {
+    let objects = [returning(&["stated", "unstated"])];
+    let mut frames = Frames::of(&objects);
+    frames.add(Framed { symbol: symbol("stated"), frame: Frame::leaf() });
+    frames.add(Framed { symbol: symbol("unstated"), frame: Frame::Unstated });
+    let rows = frames.rows(&objects).ok().expect("each has a frame, or says that it has none");
+    assert_eq!(rows.unstated, 1);
+
+    let linked = Linked { program: Rope::from_vec(Vec::new()), unstated: rows.unstated };
+    let note = linked.note().expect("there is something to say");
+    assert!(note.starts_with("1 functions of this program don't state their frames"), "{note}");
+    assert!(Linked { program: Rope::from_vec(Vec::new()), unstated: 0 }.note().is_none());
+}
+
+#[test]
+fn a_function_without_a_frame_fails_the_link_by_name() {
+    let objects = [returning(&["stated", "forgotten"])];
+    let mut frames = Frames::of(&objects);
+    frames.add(Framed { symbol: symbol("stated"), frame: Frame::leaf() });
+    match frames.rows(&objects) {
+        Err(Error::Unframed(name)) => assert_eq!(name.as_str(), "forgotten"),
+        _ => panic!("the link has to name the function"),
+    }
+}
+
+#[test]
+fn a_frame_is_read_back_from_the_constant_that_keeps_it() {
+    let steps = vec![
+        Step { end: 4, action: Action::Lower(8) },
+        Step { end: 8, action: Action::Save(RBP, 0) },
+        Step { end: 11, action: Action::SetBase },
+    ];
+    let (mut kept, plain) = (Vec::new(), ["stated", "unstated"]);
+    for (name, frame) in [("stated", Frame::Stated(steps)), ("unstated", Frame::Unstated)] {
+        kept.push(Framed { symbol: symbol(name), frame }.row().expect("a function has a row"));
+    }
+    let mut batches = returning(&plain).into_batches();
+    batches.push(Batch::new(kept));
+    let objects = [Object::from_batches(batches, Vec::new())];
+    let rows = Frames::of(&objects).rows(&objects).ok().expect("each function has its row");
+    assert_eq!(rows.unstated, 1);
+    assert_eq!(rows.len(), 1);
+}

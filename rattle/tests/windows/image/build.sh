@@ -25,7 +25,7 @@ else
 fi
 
 compile() { # NAME SOURCE
-  "$compiler" object --library-crates $libs --crate-name app --output "$out/$1.object" --baseline "${options[@]}" "$2"
+  "$compiler" object --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$1.object" --baseline "${options[@]}" "$2"
 }
 link() { # NAME OUTPUT [OPTION...]: links NAME.object with the standard library
   local name=$1 output=$2; shift 2

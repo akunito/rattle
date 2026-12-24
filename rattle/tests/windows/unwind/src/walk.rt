@@ -1,0 +1,32 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Two threads that wait deep in a recursion, one that Windows started the program on and one that the program made, for
+// walk.py to walk their stacks. Each says so first. The program ends when its input does.
+use std::io::Read;
+use std::thread;
+
+/// Goes down `n` calls, each second one with a frame of more than a page, and waits there.
+fn deep(n: u64, wait: &mut dyn FnMut()) -> u64 {
+    if n == 0 {
+        println!("waiting");
+        wait();
+        return 0;
+    }
+    if n % 2 == 0 { wide(n, wait) } else { deep(n - 1, wait) + std::hint::black_box(1) }
+}
+
+fn wide(n: u64, wait: &mut dyn FnMut()) -> u64 {
+    let words = std::hint::black_box([n; 700]);
+    deep(n - 1, wait) + words[n as usize] / n
+}
+
+fn main() {
+    let other = thread::spawn(|| deep(20, &mut thread::park));
+    deep(20, &mut || {
+        std::io::stdin().read_to_end(&mut Vec::new()).ok();
+    });
+    other.thread().unpark();
+    other.join().ok();
+    println!("ended");
+}

@@ -47,18 +47,15 @@ declare -A table=(
 for source in "$here"/src/*.rt; do
   name=$(basename "$source" .rt)
   [ -n "${table[$name]+set}" ] || { echo "FAIL: build.sh has no table for $name"; exit 1; }
-  # `extern "system"` is Microsoft's convention only if the crate is compiled for Windows.
-  target=(); grep -q 'extern "system"' "$source" && target=(--target x86_64-windows)
-  "$compiler" object --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${target[@]}" "${options[@]}" "$source"
+  "$compiler" object --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$source"
   "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.exe" "$out/$name.object" "$lib"/*.object
   python3 -B "$checker" "$out/$name.exe" --uses "${table[$name]}" --entry "$entry"
 done
 
 # A program that the link refuses, with the message that names the cause.
 refused() {
-  local message=$1 name=$2 target=()
-  grep -q 'extern "system"' "$here/errors/$name.rt" && target=(--target x86_64-windows)
-  "$compiler" object --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${target[@]}" "${options[@]}" "$here/errors/$name.rt"
+  local message=$1 name=$2
+  "$compiler" object --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$here/errors/$name.rt"
   if "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.exe" "$out/$name.object" "$lib"/*.object 2> "$out/$name.stderr"; then
     echo "FAIL: the link of errors/$name.rt should have been refused"; exit 1
   fi

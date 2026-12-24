@@ -22,4 +22,4 @@ pub use recipes::format::{
 };
 pub use recipes::{Error, Slots, format};
 pub use reserve::stack_reserve;
-pub use routine::{Routine, object};
+pub use routine::{Routine, frames, object};

@@ -391,6 +391,9 @@ fn a_program_without_data_or_imports_has_a_build_id_too() {
 
 const PAGE: u64 = 4096;
 
+/// Where the sample says that its table of functions is, and its size.
+const EXCEPTIONS: (u64, u64) = (0x3000, 24);
+
 /// Four sections as the linker lays them out, then the import tables after the last. Returns the headers and the
 /// tables.
 fn mapped_sample() -> (Vec<u8>, Vec<u8>, u64, u64) {
@@ -403,7 +406,7 @@ fn mapped_sample() -> (Vec<u8>, Vec<u8>, u64, u64) {
         Section { name: *b".data\0\0\0", rva: 0x3000, memory: tables_at - 0x3000, offset: 0x3000, raw: 0x1000, flags: FLAGS_VARIABLES },
         Section { name: *b".idata\0\0", rva: tables_at, memory: tables.len() as u64, offset: 0x4000, raw: tables.len() as u64, flags: FLAGS_CONSTANTS },
     ];
-    let headers = mapped::write_headers(&sections, 0x2010, tables_at + tables.len() as u64, &imports, tables_at, relocations);
+    let headers = mapped::write_headers(&sections, 0x2010, tables_at + tables.len() as u64, &imports, tables_at, relocations, EXCEPTIONS);
     (headers, tables, tables_at, relocations)
 }
 
@@ -417,6 +420,13 @@ fn mapped_headers_are_one_page_with_equal_alignments() {
     assert!(u32_at(&file, at + 32) == PAGE && u32_at(&file, at + 36) == PAGE); // SectionAlignment, FileAlignment
     assert!(u32_at(&file, at + 56) == tables_at + 0x1000); // SizeOfImage
     assert!(u32_at(&file, at + 60) == PAGE); // SizeOfHeaders
+}
+
+#[test]
+fn mapped_headers_name_the_table_of_functions() {
+    let (file, _, _, _) = mapped_sample();
+    let directory = optional(&file) + 112 + 8 * 3;
+    assert!((u32_at(&file, directory), u32_at(&file, directory + 4)) == EXCEPTIONS);
 }
 
 #[test]

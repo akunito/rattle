@@ -21,13 +21,21 @@ use foreign::{Abi, Crossing, Role};
 use layout::{ItemMap, Types};
 use limits::CompilationConfig;
 use mir::PackedDeclaration;
-use object::{Contents, Declaration, Definition, Object, Symbol, foreign_id};
+use object::{Batch, Contents, Declaration, Definition, Framed, Object, Symbol, foreign_id};
 use plan::Plan;
 use std::collections::HashSet;
+use unwind::Frame;
 
 /// This function's values take more than `MAX_TYPE_BYTES` together, or C can't pass one.
 #[derive(Debug, Drop)]
 pub struct Error(pub Name);
+
+/// An adapter, and what its code does to the stack, which one of C's convention doesn't say.
+#[derive(Drop)]
+pub struct Adapter {
+    pub definition: Definition,
+    pub frame: Option<Frame>,
+}
 
 /// The routine that readies a thread for Rattle code. It leaves the red zone alone, and calls `r11`
 /// with `r10` at C's stack arguments.
@@ -123,11 +131,11 @@ fn add_for(objects: Vec<Object>, limits: CompilationConfig, windows: bool) -> Re
     let items = declared_items(&objects, limits);
     let mut types = Types::new(&items);
 
-    let (mut adapters, mut imports) = (Vec::new(), vec![enter()]);
+    let (mut adapters, mut frames, mut imports) = (Vec::new(), Vec::new(), vec![enter()]);
     for crossing in &all {
-        adapters.push(define(&mut types, crossing)?);
+        add_adapter(&mut adapters, &mut frames, define(&mut types, crossing)?);
         if let Some(body) = define_body(&mut types, crossing)? {
-            adapters.push(body);
+            add_adapter(&mut adapters, &mut frames, body);
         }
         if let Some(name) = imported_name(crossing) {
             imports.push(match crossing.role() {
@@ -145,8 +153,17 @@ fn add_for(objects: Vec<Object>, limits: CompilationConfig, windows: bool) -> Re
     let mut linked = pointers::redirect(&objects, &all, &shared);
 
     imports.append(&mut declare_functions(&objects, &all));
-    linked.push(Object::new(adapters, imports));
+    linked.push(Object::from_batches(vec![Batch::with_frames(adapters, frames)], imports));
     Ok(linked)
+}
+
+fn add_adapter(definitions: &mut Vec<Definition>, frames: &mut Vec<Framed>, adapter: Adapter) {
+    let Adapter { definition, frame } = adapter;
+    if let Some(frame) = frame {
+        let symbol = definition.symbol();
+        frames.push(Framed { symbol, frame });
+    }
+    definitions.push(definition);
 }
 
 fn declare_functions(objects: &[Object], crossings: &[Crossing]) -> Vec<Declaration> {
@@ -165,7 +182,7 @@ fn declare_functions(objects: &[Object], crossings: &[Crossing]) -> Vec<Declarat
 }
 
 #[partial]
-pub fn define(types: &mut Types<'_>, crossing: &Crossing) -> Result<Definition, Error> {
+pub fn define(types: &mut Types<'_>, crossing: &Crossing) -> Result<Adapter, Error> {
     adapter(types, crossing).ok_or(Error(crossing.name().clone()))
 }
 
@@ -175,28 +192,27 @@ pub fn define(types: &mut Types<'_>, crossing: &Crossing) -> Result<Definition, 
 pub fn define_body(
     types: &mut Types<'_>,
     crossing: &Crossing,
-) -> Result<Option<Definition>, Error> {
+) -> Result<Option<Adapter>, Error> {
     if !has_body(crossing) {
         return Ok(None);
     }
     match body(types, crossing) {
-        Some(definition) => Ok(Some(definition)),
+        Some(adapter) => Ok(Some(adapter)),
         None => Err(Error(crossing.name().clone())),
     }
 }
 
 #[partial]
-fn body(types: &mut Types<'_>, crossing: &Crossing) -> Option<Definition> {
+fn body(types: &mut Types<'_>, crossing: &Crossing) -> Option<Adapter> {
     let plan = Plan::new(types, crossing)?;
-    let code = code::entry(&plan, crossing.function())?;
-    let name = body_name(crossing);
-    Some(Definition::new(Declaration::foreign(name.as_str()), Contents::Code(code)))
+    let routine = code::entry(&plan, crossing.function())?;
+    Some(named(&body_name(crossing), routine))
 }
 
 #[partial]
-fn adapter(types: &mut Types<'_>, crossing: &Crossing) -> Option<Definition> {
+fn adapter(types: &mut Types<'_>, crossing: &Crossing) -> Option<Adapter> {
     let plan = Plan::new(types, crossing)?;
-    let code = match crossing.role() {
+    let routine = match crossing.role() {
         Role::Address => code::address(address_routine(crossing.symbol()?.as_str()).symbol()),
         Role::Import | Role::ShimImport => {
             code::call(&plan, Some(foreign_id(crossing.symbol()?.as_str())))?
@@ -207,7 +223,15 @@ fn adapter(types: &mut Types<'_>, crossing: &Crossing) -> Option<Definition> {
     };
 
     let name = foreign::adapter_name(crossing.name().as_str());
-    Some(Definition::new(Declaration::foreign(name.as_str()), Contents::Code(code)))
+    Some(named(&name, routine))
+}
+
+fn named(name: &Name, routine: code::Routine) -> Adapter {
+    let code::Routine { code, frame } = routine;
+    Adapter {
+        definition: Definition::new(Declaration::foreign(name.as_str()), Contents::Code(code)),
+        frame,
+    }
 }
 
 /// Whether foreign code calls the function by Microsoft's convention.

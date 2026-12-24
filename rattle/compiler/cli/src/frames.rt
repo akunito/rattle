@@ -1,0 +1,32 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Keeps the frames of an object's code in its file, for a target whose link wants them.
+
+use crate::arguments::Arguments;
+use object::{Batch, Object};
+use std::collections::HashSet;
+
+/// The object as its file is to have it: for Windows, with a constant for the frame of each
+/// function and thunk. Other targets have no use for frames, so their files say nothing of them.
+pub fn kept(arguments: &Arguments<'_>, object: Object) -> Object {
+    if !arguments.is_windows {
+        return object;
+    }
+    let mut rows = Vec::new();
+    // The parts of one batch share their frames.
+    let mut seen = HashSet::new();
+    for batch in object.batches() {
+        for framed in batch.frames() {
+            if seen.insert(framed.symbol.key())
+                && let Some(row) = framed.row()
+            {
+                rows.push(row);
+            }
+        }
+    }
+    let imports = object.imports().to_vec();
+    let mut batches = object.into_batches();
+    batches.push(Batch::new(rows));
+    Object::from_batches(batches, imports)
+}
