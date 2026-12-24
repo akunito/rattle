@@ -217,7 +217,19 @@ pub fn event(mut input: &[u8]) -> Option<(Vec<usize>, Event<'_>)> {
     Some((path, event))
 }
 
-type Dispatch = dyn FnMut(&[usize], Event<'_>) -> EventResult;
+/// The frame kind of the answer to an awaited page call (`js::Reply`). The
+/// call's number takes the place of the path length; the answer's JSON follows.
+const ANSWER: u32 = 255;
+
+fn answer(mut input: &[u8]) -> Option<(u32, &str)> {
+    if word(&mut input)? != ANSWER {
+        return None;
+    }
+    Some((word(&mut input)?, std::str::from_utf8(input).ok()?))
+}
+
+// Delivers an event or, with none, goes on with the woken futures.
+type Dispatch = dyn FnMut(Option<(&[usize], Event<'_>)>) -> EventResult;
 
 struct Page {
     dispatch: Box<Dispatch>,
@@ -242,7 +254,10 @@ pub fn start<A: App + 'static>(state: A::State) -> usize {
     tree(app.shown(), &mut frame);
     let len = frame.len();
     PAGE.set(Some(Page {
-        dispatch: Box::new(move |path, event| app.event_at(path, event)),
+        dispatch: Box::new(move |event| match event {
+            Some((path, event)) => app.event_at(path, event),
+            None => EventResult { control: Control::default(), patches: app.resume() },
+        }),
         bytes: frame.into_bytes(),
         gestures: Gestures::default(),
     }));
@@ -302,19 +317,24 @@ pub extern "C" fn ui_event() -> usize {
     PAGE.with_borrow_mut(|slot| {
         let Some(page) = slot else { return 0 };
         let Page { dispatch, bytes, gestures } = page;
-        let mut run = |path: &[usize], event: Event<'_>| {
-            if let Event::Custom { name, detail } = event {
+        let mut run = |event: Option<(&[usize], Event<'_>)>| {
+            if let Some((_, Event::Custom { name, detail })) = event {
                 workers::arrived(name, detail);
             }
-            script::in_page_event(|| dispatch(path, event))
+            script::in_page_event(|| dispatch(event))
         };
-        let result = match touch::read(bytes) {
-            // Most contacts complete no gesture, and nothing runs.
-            Some((path, contact)) => Some(match gestures.contact(contact) {
-                Some(event) => run(&path, event),
-                None => EventResult { control: Control::default(), patches: Ok(Vec::new()) },
-            }),
-            None => read(bytes, run),
+        let result = if let Some((id, detail)) = answer(bytes) {
+            js::settle(id, detail);
+            Some(run(None))
+        } else {
+            match touch::read(bytes) {
+                // Most contacts complete no gesture, and nothing runs.
+                Some((path, contact)) => Some(match gestures.contact(contact) {
+                    Some(event) => run(Some((&path, event))),
+                    None => EventResult { control: Control::default(), patches: Ok(Vec::new()) },
+                }),
+                None => read(bytes, |path, event| run(Some((path, event)))),
+            }
         };
         let Some(result) = result else { return 0 };
         let flag = |on: bool| if on { "true," } else { "false," };
