@@ -861,6 +861,67 @@ class Build(Base):
         write(folder / "Rattle.json", json.dumps(manifest))
         return folder
 
+    def test_archives_holds_the_archive_of_an_https_package_and_offline_then_asks_no_server(self):
+        entry = self.packed("1.2.3", "pub fn good() {}\n")
+        entry["url"] = "https://example.com/extra-1.2.3.zip"
+        folder = self.with_package(entry)
+        shelf = self.work / "shelf"
+        with mock.patch.object(cargo_rattle.urllib.request, "urlopen", side_effect=AssertionError("network")):
+            code, _, err = self.build(folder, "--offline")
+            self.assertEqual(code, 1)
+            self.assertIn("its archive is not here", err)
+            # other bytes under the archive's name are refused, and nothing is built
+            write(shelf / "extra-1.2.3.zip", "not the archive")
+            code, _, err = self.build(folder, "--offline", "--archives", str(shelf))
+            self.assertEqual(code, 1)
+            self.assertIn("sha256", err)
+            self.assertEqual(self.fake.calls, [])
+            shutil.copy(self.tmp / "extra-1.2.3.zip", shelf / "extra-1.2.3.zip")
+            code, _, err = self.build(folder, "--offline", "--archives", str(shelf))
+            self.assertEqual(code, 0, err)
+            self.assertEqual((folder / "target/packages/extra-1.2.3/src/lib.rt").read_text(), "pub fn good() {}\n")
+            command, = self.fake.commands("build")
+            self.assertIn("extra=target/packages/extra-1.2.3/src/lib.rt,core,alloc,std", command)
+            self.assertIn("Unpacking extra v1.2.3", err)
+            self.assertNotIn("Downloading", err)
+            # `test` has no such option: it uses what that build left in `target`, and asks no server
+            write(folder / "tests/api.rt", "fn main() {}\n")
+            code, out, err = self.run_in(folder, "test", "--no-run", "--compiler", str(self.compiler))
+            self.assertEqual(code, 0, out + err)
+
+    def test_check_run_and_coverage_take_archives_too_and_a_path_from_the_folder_you_are_in(self):
+        entry = self.packed("1.2.3", "pub fn good() {}\n")
+        entry["url"] = "https://example.com/extra-1.2.3.zip"
+        folder = self.with_package(entry)
+        with mock.patch.object(cargo_rattle.urllib.request, "urlopen", side_effect=AssertionError("network")):
+            # the stand-in's program is a shell script, which Windows cannot start
+            for command in ("check",) + (("run", "coverage") if os.name != "nt" else ()):
+                shutil.rmtree(folder / "target", ignore_errors=True)
+                code, out, err = self.run_in(folder, command, "--compiler", str(self.compiler), "--offline",
+                                             "--archives", os.path.relpath(self.tmp, folder))
+                self.assertEqual(code, 0, out + err)
+                self.assertTrue((folder / "target/packages/extra-1.2.3/src/lib.rt").is_file())
+
+    def test_an_archive_from_archives_has_to_pass_the_checks_of_a_downloaded_one(self):
+        entry = self.packed("1.2.3", "pub fn good() {}\n")
+        entry["url"] = "https://example.com/extra-1.2.3.zip"
+        shelf = self.work / "shelf"
+        # its sha256 is the entry's, and inside is another version
+        other = self.packed("1.2.4", "pub fn other() {}\n")
+        shelf.mkdir()
+        shutil.copy(self.tmp / "extra-1.2.4.zip", shelf / "extra-1.2.3.zip")
+        folder = self.with_package({**entry, "sha256": other["sha256"]})
+        code, _, err = self.build(folder, "--offline", "--archives", str(shelf))
+        self.assertEqual(code, 1)
+        self.assertIn("its manifest says", err)
+        self.assertFalse((folder / "target/packages").exists())
+        # a folder that is not there, and a file in its place, hold no archive
+        for nothing in (self.work / "missing", write(self.work / "file")):
+            code, _, err = self.build(folder, "--offline", "--archives", str(nothing))
+            self.assertEqual(code, 1)
+            self.assertIn("its archive is not here", err)
+        self.assertEqual(self.fake.calls, [])
+
     def test_a_package_folder_in_target_is_never_trusted(self):
         # As a cloned project could ship it: the right name and version, and other code.
         folder = self.with_package(self.packed("1.2.3", "pub fn good() {}\n"))

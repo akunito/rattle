@@ -6226,10 +6226,14 @@ def _unpacked_package(name, entry, folder, args):
         return
     with tempfile.TemporaryDirectory(prefix="cargo-rattle-") as tmp:
         if fresh:
-            data, why = _vendor_fetch(name, entry, None, getattr(args, "offline", False))
+            given = getattr(args, "archives", None)
+            archives = Path(given) if given else None
+            data, why = _vendor_fetch(name, entry, archives, getattr(args, "offline", False))
             if data is None:
                 die("the package `%s`: %s" % (name, why))
-            say("Downloading", "%s v%s" % (name, entry["version"]), getattr(args, "quiet", False))
+            here = archives is not None and (archives / archive.name).is_file()
+            say("Unpacking" if here else "Downloading", "%s v%s" % (name, entry["version"]),
+                getattr(args, "quiet", False))
         stage = Path(tmp) / "stage"
         why = _vendor_unpack(data, name, entry["version"], stage)
         if why:
@@ -9028,7 +9032,11 @@ def main():
                        "(`rattle` and `std/`), or its `rattle` (default: $RATTLE_COMPILER, the "
                        "`rattle` on PATH, then a package in ~/Downloads, ~/.rattle or beside "
                        "this script)")
-        p.add_argument("--offline", action="store_true", help="download no package")
+        p.add_argument("--archives", metavar="DIR", help="a folder that may hold the archives "
+                       "of https:// and git packages, as NAME-VERSION.zip; one is used before "
+                       "any download, and only if its sha256 is the one in the entry")
+        p.add_argument("--offline", action="store_true", help="download no package: take "
+                       "every archive from a file:/// url, --archives, or target/packages")
         p.add_argument("-q", "--quiet", action="store_true", help="print only errors and the "
                        "note that nothing was proved")
         p.add_argument("-v", "--verbose", action="store_true", help="print each compiler command")

@@ -137,6 +137,14 @@ unpacks again what differs (`--offline` forbids to fetch). Bazel
 refuses a manifest that has both `crates` and `packages`, so a package that uses `packages` this way is
 built here and not by `rattle_binary`; Bazel and these commands do not read each other's files.
 
+**Archives from a folder.** `build`, `run`, `check` and `coverage` take `--archives DIR`, as `vendor`
+does. An archive that lies in `DIR` as `NAME-VERSION.zip` is used, and not downloaded. It has to pass the
+checks of a downloaded one, and one that fails them stops the build: no download replaces it. So with
+`--offline --archives DIR` you can build with a package before its archive is uploaded. An archive that
+`DIR` lacks is downloaded, or refused with `--offline`. `test` has neither option: the programs of `tests/`
+use what a build left in `target/packages`, and what is not there is downloaded. `bench`, `fuzz` and the
+doc tests cannot use the crates of other packages at all.
+
 **Build.** `build` makes every program (`--bin NAME` one, `--lib` the libraries) in `target/debug`,
 or `target/release` with `--release`, which passes `-O3` (not on Windows: the Windows compiler has
 only its baseline generator and refuses `-O3`, so `--release` stops there before it starts). A program
@@ -1352,6 +1360,10 @@ is a folder that each test fills.
 that `--submit` is refused for another registry.
 `tests/test_remove.py` covers `remove`: both tables, the refusals (each leaves the file as it was), what is
 needed by a package that stays, the three sources of that, `--dry-run`, and workspace members.
+
+`tests/test_index_round_trip.py` takes a package the whole way through an index that is a folder: `new --lib`,
+`publish`, the validator's checks of that change (`.github/scripts/crate_index.py`), `search`, `add NAME`, and a
+build with `--offline --archives`; with `RATTLE_COMPILER` set the program also runs.
 
 `tests/test_search.py` covers `search`: what matches and in which order, the display, the
 cleaning of text, and both sources (a folder, and a `search.json` that a fake serves).

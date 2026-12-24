@@ -9,6 +9,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::Duration;
 
+mod secure;
+
 // ---------- encoding ----------
 
 #[test]
@@ -884,8 +886,9 @@ fn addresses_with_injection_characters_are_refused() {
 
 #[test]
 fn auth_plain_is_refused_to_a_non_loopback_peer() {
-    // There is no TLS: AUTH PLAIN crosses the network in clear text, so
-    // it is allowed only on loopback or with the explicit opt-in.
+    // Without TLS, AUTH PLAIN crosses the network in clear text, so it is
+    // allowed only on loopback or with the explicit opt-in. (What TLS
+    // changes about that is in `tests/secure.rs`.)
     let loopback4: std::net::IpAddr = "127.0.0.1".parse().unwrap();
     let loopback6: std::net::IpAddr = "::1".parse().unwrap();
     let remote: std::net::IpAddr = "192.0.2.1".parse().unwrap();

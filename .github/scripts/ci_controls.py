@@ -210,9 +210,23 @@ CONTROLS = [
     ("scripts/rattle_refs.py", "if link.startswith(FOLDERS) and not tree.has(link):", "if link.startswith(FOLDERS) and link not in tree.files:",
      "test_rattle_refs", ("test_antt_a_link_to_nothing", "test_bootstrap_a_link_to_nothing")),
     # A label of a package that is gone is passed over like one of Bazel's own.
-    ("scripts/rattle_refs.py", "if folder in computed:", "if folder in computed or folder not in packages:",
+    ("scripts/rattle_refs.py", "if any(p.fullmatch(name) for p in computed.get(folder, ())):",
+     "if any(p.fullmatch(name) for p in computed.get(folder, ())) or folder not in packages:",
      "test_rattle_refs", ("test_compiler_a_label_of_a_package_that_is_gone", "test_examples_a_label_of_nothing",
                           "test_manifests_a_label_in_the_top_build_file")),
+    # One computed name excuses every label in its package, including ones it could never make.
+    ("scripts/rattle_refs.py", "if any(p.fullmatch(name) for p in computed.get(folder, ())):",
+     "if folder in computed:",
+     "test_rattle_refs", ("test_a_computed_name_does_not_excuse_an_unrelated_label_in_its_package",
+                          "test_a_computed_name_does_not_excuse_a_missing_file_in_its_package",
+                          "test_only_the_names_the_computed_expression_can_make_are_skipped",
+                          "test_a_derived_target_outside_a_computed_pattern_is_refused")),
+    # A derived target of a computed name is refused, though its rule makes it.
+    ("scripts/rattle_refs.py",
+     "                    and (name[:-len(end)] in names or any(p.fullmatch(name[:-len(end)]) for p in patterns))",
+     "                    and name[:-len(end)] in names",
+     "test_rattle_refs", ("test_a_derived_target_of_a_computed_name_is_skipped",
+                          "test_a_derived_target_outside_a_computed_pattern_is_refused")),
     # Only .rt modules are looked up, so the logic and the lemmas can lose a file.
     ("scripts/rattle_refs.py", 'if end not in (".rt", ".antt") or', 'if end not in (".rt",) or',
      "test_rattle_refs", ("test_compiler_a_lemma_module_in_neither_folder", "test_logic_a_module_whose_file_is_gone")),
@@ -882,6 +896,15 @@ CONTROLS = [
     # A push that changes antt leaves main without a compiler of its own.
     ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
      "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),
+    # A unit test of a crate that fails leaves the job green.
+    ("../rattle/tests/checks/run.py", "    if run.returncode:\n", "    if run.returncode > 1:\n",
+     "test_crate_checks", "test_a_failed_function_is_named_and_fails_the_run"),
+    # A compiler that prints more than it should passes an errors_test.
+    ("../rattle/tests/checks/run.py", "if run.stderr != expected:", "if expected not in run.stderr:",
+     "test_crate_checks", "test_a_message_with_a_line_too_many_fails_the_run"),
+    # Without the computed sources, the tests of 30 crates of the compiler are left out and nobody sees it.
+    ("../rattle/tests/checks/builder.py", 'raise Failure(f"its source', 'raise Unsupported(f"its source',
+     "test_crate_checks", "test_a_computed_source_that_is_not_there_fails_the_run"),
     # The programs are built with whatever compiler is in the cache, and fail for want of a newer one.
     ("workflows/rattle-programs.yml", "          fail-on-cache-miss: true\n", "          restore-keys: compiler-Linux-\n",
      "test_compiler_key.Workflows", "test_the_programs_run_only_with_the_compiler_of_these_sources"),
@@ -919,6 +942,13 @@ CONTROLS = [
     # The compiler that was found is built over by the last one's.
     ("workflows/last-compiler.yml", "        if: steps.source.outputs.run == ''\n", "",
      "test_source_build.Workflow", "test_the_cache_and_the_build_are_only_for_a_commit_without_one"),
+    # An error in another folder of the same name is taken for the planted file, and dropped.
+    ("scripts/model_checks.py",
+     "    found = {posixpath.normpath(f) for f in ERROR.findall(said)}\n"
+     "    return sorted(f for f in found if f != planted)",
+     "    found = {posixpath.basename(f) for f in ERROR.findall(said)}\n"
+     "    return sorted(f for f in found if not f.endswith(planted) and not planted.endswith(f))",
+     "test_model_checks", "test_an_error_in_another_folder_with_the_same_name_is_seen"),
 ]
 
 
@@ -955,6 +985,8 @@ def run(control):
         example = "stack/ui-web/examples/settings.rs"  # test_stack_browser.py plants its bug there
         (base / example).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / example, base / example)
+        shutil.copytree(ROOT / "rattle/tests/checks", base / "rattle/tests/checks",
+                        ignore=shutil.ignore_patterns("__pycache__"))  # test_crate_checks.py runs it
         shutil.copytree(ROOT / "tools/maintainer", base / "tools/maintainer",
                         ignore=shutil.ignore_patterns("__pycache__"))  # test_land_pr.py runs the landing script
         shutil.copy2(ROOT / "tools/check.py", base / "tools/check.py")

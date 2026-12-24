@@ -96,11 +96,12 @@ let errors = schema.validate(&json::decode(r#"{"age":3}"#).expect("instance text
 | `minLength`, `maxLength` | string length, counted in characters |
 | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` | number bounds |
 | `allOf`, `anyOf`, `oneOf`, `not` | combinations |
-| `$ref` | only the local `#` and `#/$defs/name`, the name one pointer segment (`~0`/`~1` escapes) |
+| `$ref` | only the local `#` and `#/$defs/name`; the fragment is percent-decoded as UTF-8 first (RFC 6901 section 6), then the name is one pointer segment (`~0`/`~1` escapes) |
 
 | Rule | Why |
 |---|---|
 | A keyword the module does not know is refused when the schema is read | A constraint like `pattern` or `format` is never silently dropped |
+| A broken percent escape or non-UTF-8 `$ref` fragment is refused, and a decoded `/` separates pointer segments | A reference never silently reads a different definition |
 | Annotation keywords (`title`, `description`, `$schema`, ...) are read and ignored | They constrain nothing |
 | `minLength` counts characters, not bytes | `"é"` is one character |
 | Object keywords apply only to objects, array keywords only to arrays, and so on | As the specification has it |
