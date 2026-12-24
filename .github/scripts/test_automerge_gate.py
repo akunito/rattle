@@ -344,9 +344,9 @@ class Gate(Judging):
         self.assertEqual(self.judge({"docs/a.md": "See https://openrattle.org/docs\n"}), ("auto", []))
 
     def test_a_new_link_host_written_another_way_is_held(self):
-        for link in ("HTTPS://spam.example/x", "https:///spam.example/x", "https:\\\\spam.example", "[x](//spam.example/x)",
-                     "https://openrattle.org@spam.example/", "www.spam.example", "WWW.spam.example", "https://späm.example/",
-                     "https://spam。example/", "https://sp%61m.example/", "https://spam/x"):
+        for link in ("HTTPS://spam.shop/x", "https:///spam.shop/x", "https:\\\\spam.shop", "[x](//spam.shop/x)",
+                     "https://openrattle.org@spam.shop/", "www.spam.shop", "WWW.spam.shop", "https://späm.shop/",
+                     "https://spam。shop/", "https://sp%61m.shop/", "https://spam/x"):
             with self.subTest(link):
                 verdict, reasons = self.judge({"docs/a.md": f"See {link}\n"})
                 self.assertEqual(verdict, "hold")
