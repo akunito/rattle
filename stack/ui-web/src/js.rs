@@ -107,7 +107,7 @@ pub fn fetch_snippet(url: &str, method: &str, body: Option<&str>) -> String {
     let init = Value::Object(vec![
         ("method".to_owned(), Value::String(method.to_owned())),
         ("body".to_owned(), body.map_or(Value::Null, |b| Value::String(b.to_owned()))),
-    ]);
+    ].into());
     format!(
         "const response = await fetch({}, {});\nreturn {{status: response.status, body: await response.text()}};",
         encode(&Value::String(url.to_owned())),

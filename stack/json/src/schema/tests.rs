@@ -533,6 +533,6 @@ fn deep_values_are_refused_when_the_schema_is_read() {
     for _ in 0..1000 {
         deep = Value::Array(vec![deep]);
     }
-    let doc = Value::Object(vec![("const".to_string(), deep)]);
+    let doc = Value::Object(vec![("const".to_string(), deep)].into());
     assert_eq!(Schema::read(&doc).unwrap_err().why, "value nested too deep");
 }

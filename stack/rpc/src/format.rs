@@ -188,6 +188,6 @@ impl Object {
     }
 
     pub fn finish(self) -> Value {
-        Value::Object(self.entries)
+        Value::Object(self.entries.into())
     }
 }

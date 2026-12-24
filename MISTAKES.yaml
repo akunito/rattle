@@ -2,6 +2,10 @@ schema: mistakes
 document: MISTAKES
 # key -> the checks that fail if the mistake returns (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH::STEP, RT-/OPT- id)
 enforcement:
+  a-proof-not-tried-was-called-failed:
+  - test:.github/scripts/test_prove_crates.py::test_a_program_is_proved_by_its_verdict
+  - test:.github/scripts/test_prove_crates.py::test_a_proof_that_was_not_tried_is_not_called_failed
+  - gate:.github/scripts/ci_controls.py
   a-run-on-a-mac-kept-a-test-slot:
   - test:.github/scripts/test_ci_slots.py::test_a_run_with_only_mac_jobs_left_takes_no_slot
   - test:.github/scripts/test_ci_slots.py::test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left
@@ -159,6 +163,11 @@ enforcement:
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   land-pr-ran-pr-scripts-before-sha-check:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
+  landed-before-its-proof-ran:
+  - gate:.github/scripts/landing_proofs.py
+  - test:.github/scripts/test_landing_proofs.py::test_proved_code_waits_for_every_crates_run
+  - test:.github/scripts/test_trusted_base.py::test_a_missing_proof_run_fails_the_required_check
+  - gate:.github/scripts/ci_controls.py
   landed-over-a-request-for-changes:
   - gate:.github/scripts/review_hold.py
   - test:.github/scripts/test_land_pr.py::test_standing_request_stops_the_merge_call
@@ -319,6 +328,13 @@ enforcement:
   - test:.github/scripts/test_ci_queue.py::test_a_pull_request_runs_only_the_controls_its_crates_can_break
   - test:.github/scripts/test_ci_queue.py::test_a_file_moved_out_of_a_crate_still_counts_there
   - gate:.github/scripts/stack_scope.py
+  stack-was-rattle-in-name-only:
+  - gate:.github/scripts/source_language.py
+  - test:.github/scripts/test_source_language.py::test_a_module_with_two_files_is_refused
+  - test:.github/scripts/test_source_language.py::test_one_more_test_hidden_from_rattle_is_refused
+  - test:.github/scripts/test_source_language.py::test_a_rust_file_that_only_rustc_reaches_is_refused
+  - test:.github/scripts/test_source_language.py::test_a_crate_that_rattle_would_never_build_is_refused
+  - workflow:.github/workflows/antt.yml::Build the stack with Rattle and run its tests
   stale-tree-commit-drops-files:
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   - gate:.github/scripts/md_links.py
@@ -391,6 +407,10 @@ enforcement:
   - gate:tools/hooks/pre-commit
 # key -> cause, prevention, guards; a fix commit adds or cites one with a Mistake: KEY trailer
 lessons:
+  a-proof-not-tried-was-called-failed:
+    cause: prove_crates.py gave every crate to a theorem_test, which takes only a library, so Bazel stopped at the program compiler/cli/verified before it proved anything, and the report said that its proof had failed (24 Dec 2026)
+    prevention: Call a proof failed only when a step of that crate's own proof failed, and everything else that stops the build not tried, with Bazel's reason; prove a program by its verdict
+    guards: [.github/scripts/test_prove_crates.py, its planted bugs in ci_controls.py]
   a-run-on-a-mac-kept-a-test-slot:
     cause: 'A run gave its test slot back while its last job waited for a Mac and took it again when the Mac started, and it kept the slot while only ci-ok was left; so on 24 Dec 2026 three runs that held no Linux machine took three of the four slots, and 15 runs waited'
     prevention: 'A run takes a slot only while a job other than ci-ok that runs on no Mac is unfinished; the admit step, the pump and the cancelling of the sweep all count with in_the_way of ci_slots.py, which reads the labels of the jobs'
@@ -567,6 +587,10 @@ lessons:
     cause: land-pr.sh merged main into the PR and ran the repo checks, which are the PR's own copies of .github/scripts, before it checked that the head was the reviewed commit, so a push after the review ran unread code on the maintainer's machine
     prevention: Check the reviewed head right after fetching the PR, before any step runs a file from it
     guards: [.github/scripts/test_land_pr.py in the repo checks job]
+  landed-before-its-proof-ran:
+    cause: 'No check of a pull request runs the long proofs, and no check said so. #1288 landed while the proofs of the crate it changed were still queued, and #1618 changed the solver of antt with every check green and nobody asked for a proof. Both broke a proof on main: compiler/cli, and library/std (24 Dec 2026)'
+    prevention: landing_proofs.py names the crates whose proofs a change needs, with the users of a changed contract; trusted-base, a required check, fails until prove-crates.yml has passed them at that commit, or at one since which nothing that a proof reads changed but by a merge of main, and prints the command that starts the run. prove-main.yml proves the rest on main at night
+    guards: [.github/scripts/test_landing_proofs.py, .github/scripts/test_trusted_base.py, .github/scripts/ci_controls.py]
   landed-over-a-request-for-changes:
     cause: The landing script waited for the checks and never read the reviews, no required check read them either, and the merge bot forgot a request once it was dismissed, whoever dismissed it. So a request for changes by a maintainer did not stop a merge (23 Dec 2026)
     prevention: review_hold.py says which requests still hold; trusted-base, a required check, fails on one, the merge bot waits for it, and land-pr.sh reads the reviews right before the merge call, with the roles from main. Only the reviewer's approval ends a request, or a dismissal or a substitute's approval by a core maintainer outside the author's side that answers each point at the exact head
@@ -719,6 +743,10 @@ lessons:
     cause: every pull request touching stack/ ran all 1484 negative controls on five runners, each also rebuilding and testing every crate (about an hour of runners), whatever one crate it changed; with only so many runners at once core could not merge (22 Dec 2026)
     prevention: stack_scope.py gives a pull request the controls of the crates it changes and every crate built on them, on one part for every 300 of them, and of the crates whose rows it changes in controls.py or test.sh; any other change to a shared stack file, the workflow or the scope script runs everything, and so does every run on main; the crate tests run once, on the first part
     guards: [.github/scripts/test_stack_scope.py in the repo checks job, test_ci_queue.py WhatAPushToMainStarts, ci_controls.py control on stack_scope.py]
+  stack-was-rattle-in-name-only:
+    cause: "stack/ was written as Rattle's Rust dialect (.rs files, which the Rattle compiler reads as Rattle), but CI built and tested it with rustc alone, and stack/rattle.sh, the build with Rattle, was run by hand. rustc accepts more than Rattle does, so the code drifted and nothing turned red: from 21 Dec 2026 stack/http had head.rt beside head.rs, which Rattle refuses, so http and the crates built on it did not build with Rattle on main; lsp did not build either, the tests of https and gpu did not, and tests were kept out of the Rattle build with #[cfg(panic = \"unwind\")]. The stack's own README called it plain Rust in one place and Rattle's dialect in another, and on 24 Dec 2026 a reader asked whether we were writing Rust at all."
+    prevention: "A crate of stack/ is Rattle only if the Rattle compiler builds it and runs its tests in a required job (stack-rattle in ci-ok). A .rs file is allowed where that job builds it; a file gets the ending .rt with its first contract. source_language.py refuses a .rs file or a Cargo crate in a new place, a crate that test.sh does not name, a module with two files, and one more test hidden from Rattle."
+    guards: [".github/scripts/source_language.py in the repo checks job, with --base on a pull request", ".github/scripts/test_source_language.py", "the job stack-rattle of antt.yml, a need of ci-ok", "ci_controls.py controls on source_language.py"]
   stale-tree-commit-drops-files:
     cause: A commit built from an old tree silently dropped the site platform table and README grid that later PRs had added, restored in PR 152
     prevention: Build each commit from the current main; CI checks that the support grid, FAQ markup and Markdown links still match their sources
