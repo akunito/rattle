@@ -151,7 +151,7 @@ fn a_file_is_put_read_listed_and_deleted() {
     assert_eq!(sent(&requests[4]), r#"{"bucketId":"b-1","prefix":"","maxFileCount":1000}"#);
     assert_eq!(sent(&requests[5]), r#"{"fileName":"a","fileId":"4_z1"}"#);
     for request in &requests {
-        assert_eq!(field(request, "user-agent").unwrap(), "openrattle-b2/1");
+        assert_eq!(field(request, "user-agent").unwrap(), "openrattle-backblaze/1");
     }
 }
 

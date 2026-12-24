@@ -8,7 +8,7 @@
 //! HMAC-SHA-1 by default, and a code is only accepted when it matches what the
 //! app computes. HMAC-SHA-1 is not broken by those collisions, but that does
 //! not make SHA-1 a choice for a new design: use `sha256`. The other use is
-//! `stack/b2`: that service takes and gives the SHA-1 of a file, to find data
+//! `stack/backblaze`: that service takes and gives the SHA-1 of a file, to find data
 //! that was damaged on its way. Nothing there trusts it against somebody who
 //! wants two files to look the same.
 //!

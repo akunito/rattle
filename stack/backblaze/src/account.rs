@@ -24,7 +24,7 @@ const MAX_ANSWER: usize = 16 * 1024 * 1024;
 const PATH: &str = "/b2api/v4/";
 
 /// The product that asks. The service wants a name on each request.
-const AGENT: &str = "openrattle-b2/1";
+const AGENT: &str = "openrattle-backblaze/1";
 
 /// An application key: its id and the key itself. `Debug` does not show it.
 #[derive(Clone)]

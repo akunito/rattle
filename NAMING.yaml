@@ -24,7 +24,7 @@ words:
   - {"word": "assets", "meaning": "Static files an app serves"}
   - {"word": "auth", "meaning": "Authentication"}
   - {"word": "aws", "meaning": "Amazon Web Services"}
-  - {"word": "b2", "meaning": "Backblaze B2, a storage service, as its maker writes it"}
+  - {"word": "backblaze", "meaning": "Backblaze, the maker of the storage service B2"}
   - {"word": "base", "meaning": "Base64, bytes written as letters (RFC 4648); the folder is `base64`, and the script drops the digits at a name's end"}
   - {"word": "bindgen", "meaning": "Rust declarations from a C header, as Rust's bindgen makes"}
   - {"word": "cargo", "meaning": "Rust's package tool; ours is run through it"}

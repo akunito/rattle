@@ -1,4 +1,4 @@
-# b2
+# backblaze
 
 Backblaze B2 from a server, over its native API: put, get, list and delete the files of one bucket, with an application key. Tracking: [#70](https://github.com/openrattleorg/rattle/issues/70).
 
@@ -54,4 +54,4 @@ Nothing else is tried again but a token that has ended. `Busy` says how long to 
 
 ## Tests
 
-`stack/test.sh b2`. All calls run against a scripted server on this machine, which records what it was sent. Further tests give it ended and refused tokens, busy and closed upload addresses, changed data, hostile names, addresses and answers, and a secret sent back in an error. Bugs are planted by `stack/controls.py b2`.
+`stack/test.sh backblaze`. All calls run against a scripted server on this machine, which records what it was sent. Further tests give it ended and refused tokens, busy and closed upload addresses, changed data, hostile names, addresses and answers, and a secret sent back in an error. Bugs are planted by `stack/controls.py backblaze`.

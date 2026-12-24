@@ -76,7 +76,7 @@ CRATES=(
   "lsp:lsp:json"
   "session:session:base64,http,crypto,server,no_panic"
   "google-storage:google_storage:base64,json,client,crypto,tls,session,no_panic"
-  "b2:b2:base64,json,client,crypto,tls,no_panic"
+  "backblaze:backblaze:base64,json,client,crypto,tls,no_panic"
   "secret-store:secret_store:base64,json,datetime,crypto,tls,client,object_store,google_storage"
   "postgres:postgres:base64,crypto,tls,x509"
   "redis:redis:"
