@@ -1,4 +1,5 @@
 """tools/maintainer/land-pr.sh checks the reviewed commit before it runs anything from the PR."""
+import json
 import os
 import re
 import shutil
@@ -8,7 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-MAINTAINER = Path(__file__).resolve().parents[2] / "tools/maintainer"
+ROOT = Path(__file__).resolve().parents[2]
+MAINTAINER = ROOT / "tools/maintainer"
 LAND = MAINTAINER / "land-pr.sh"
 sys.path.insert(0, str(MAINTAINER))
 import ci_ok  # noqa: E402
@@ -38,6 +40,23 @@ class Order(unittest.TestCase):
         # Keeping both sides of a rewritten row leaves its old reasons twice; --tidy says each once.
         self.assertLess(block.index("def keep_both"), block.index("fork_changes.py --tidy"))
         self.assertLess(block.index("fork_changes.py --tidy"), block.index("git add FORK-CHANGES.yaml"))
+
+    def test_the_site_paths_are_the_same_set_as_the_pages_workflow(self):
+        """Every input pages.yml builds the page from must also make land-pr.sh publish it."""
+        text = LAND.read_text(encoding="utf-8")
+        found = re.search(r"^page_paths='([^']+)'$", text, re.M)
+        self.assertIsNotNone(found, "land-pr.sh has no page_paths pattern")
+        pattern = found.group(1)
+        self.assertIn('git diff --name-only "$main_before" HEAD | grep -qE "$page_paths"', text)
+        workflow = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8")
+        paths = json.loads(re.search(r"^    paths: (\[.*\])$", workflow, re.M).group(1))
+        for glob in paths:
+            with self.subTest(glob=glob):
+                self.assertIsNotNone(re.search(pattern, glob.replace("**", "x/y")), glob)
+        for other in ("README.md", ".github/scripts/other.py", ".github/workflows/check.yml",
+                      "tools/site-stats/other.json", "FUNCTIONALITY-CHECKLIST.yaml.bak", "sitewide/x"):
+            with self.subTest(other=other):
+                self.assertIsNone(re.search(pattern, other), other)
 
 
 def check(conclusion, status="completed", number=1, app=ci_ok.ACTIONS, name="ci-ok"):

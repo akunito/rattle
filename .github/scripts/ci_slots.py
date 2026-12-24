@@ -622,13 +622,17 @@ def usage(rows: list[tuple[dict, list[dict]]], limits: dict, total_runs: int) ->
 def broken(runs: list[dict], limits: dict) -> list[tuple[str, str, int]]:
     """Workflows that failed every time they ran, by the event that started them.
 
-    A pull request's run fails when the change is wrong, so those say nothing
-    about the workflow. A run on a schedule, an issue, a push or by hand has
-    only the workflow itself to blame: failing each time, with not one run
-    that passed, means it is broken and nobody is looking."""
+    A pull request's run fails when the change is wrong, and so does a run of
+    any other branch, pushed or started by hand: a trial is there to fail until
+    the change is right. Those say nothing about the workflow. A run of main,
+    on a schedule, an issue, a push or by hand, has only the workflow or main
+    itself to blame: failing each time, with not one run that passed, means it
+    is broken and nobody is looking."""
     counts: dict[tuple[str, str], collections.Counter] = {}
     for run in runs:
         if run.get("event") in ("pull_request", "pull_request_target", "dynamic"):
+            continue
+        if run.get("head_branch") != "main":
             continue
         key = (str(run.get("path") or run.get("name")), str(run.get("event")))
         counts.setdefault(key, collections.Counter())[run.get("conclusion")] += 1
@@ -639,19 +643,19 @@ def broken(runs: list[dict], limits: dict) -> list[tuple[str, str, int]]:
 def broken_text(found: list[tuple[str, str, int]]) -> str | None:
     if not found:
         return None
-    return ("In the last 24 hours each of these failed every time it ran, and not once passed:\n\n"
+    return ("In the last 24 hours each of these failed every time it ran on main, and not once passed:\n\n"
             + "\n".join(f"- `{path}` on `{event}`: {n} failed runs" for path, event, n in found)
             + "\n\nOpen one failed run of each, fix the cause, and this issue closes itself with the next report.")
 
 
 def always_failing(repo: str, since: str, limits: dict, api) -> list[tuple[str, str, int]]:
-    """broken(), fed with the failed runs since then and, for each workflow
+    """broken(), fed with main's failed runs since then and, for each workflow
     they name, one run that passed if there is one. The day's first thousand
     runs are nearly all pull requests' on a busy day, so the failed ones are
     asked for by themselves."""
     failed = []
     for page in range(1, 4):
-        got = (api(f"repos/{repo}/actions/runs?status=failure&created=%3E%3D{since}&per_page=100&page={page}",
+        got = (api(f"repos/{repo}/actions/runs?status=failure&branch=main&created=%3E%3D{since}&per_page=100&page={page}",
                    check=False) or {}).get("workflow_runs", [])
         failed += got
         if len(got) < 100:
@@ -660,7 +664,7 @@ def always_failing(repo: str, since: str, limits: dict, api) -> list[tuple[str, 
     for path, event, _ in broken(failed, limits):
         name = path.rsplit("/", 1)[-1]
         passed += (api(f"repos/{repo}/actions/workflows/{name}/runs?status=success&event={event}"
-                       f"&created=%3E%3D{since}&per_page=1", check=False) or {}).get("workflow_runs", [])
+                       f"&branch=main&created=%3E%3D{since}&per_page=1", check=False) or {}).get("workflow_runs", [])
     return broken(failed + passed, limits)
 
 
