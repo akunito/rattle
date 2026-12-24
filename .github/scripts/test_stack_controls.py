@@ -7,10 +7,12 @@ rustc that only writes down what it was asked to build.
 import importlib.util
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -345,6 +347,32 @@ class StopsTestsThatRunAway(unittest.TestCase):
             self.assertEqual(self.stopped_by(code, most_seconds=2), "TimeoutExpired")
             # A child that lives on holds the pipes open, so output_of comes back only after it.
             self.assertFalse(ended.exists())
+
+    def test_a_run_that_is_killed_takes_its_tests_with_it(self):
+        def lives(pid):
+            state = subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True).stdout.strip()
+            return bool(state) and not state.startswith("Z")
+
+        def seen(what):
+            end = time.monotonic() + 20
+            while not what() and time.monotonic() < end:
+                time.sleep(0.05)
+            return what()
+
+        run = ("import os, runpy, sys; "
+               "runpy.run_path(sys.argv[1])['output_of'](['sh', '-c', 'sleep 60 & echo $! > \"$0\"; wait', sys.argv[2]], dict(os.environ))")
+        # A closed terminal, a job that is cancelled, and the kill that no program can answer; each to the whole group.
+        for sent in (signal.SIGHUP, signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(sent.name), tempfile.TemporaryDirectory() as work:
+                written = Path(work, "pid")
+                runner = subprocess.Popen([sys.executable, "-c", run, str(STACK / "controls.py"), str(written)],
+                                          start_new_session=True)
+                self.assertTrue(seen(lambda: written.exists() and written.read_text().endswith("\n")))
+                test = written.read_text().strip()
+                self.assertTrue(lives(test))
+                os.killpg(runner.pid, sent)
+                runner.wait()
+                self.assertTrue(seen(lambda: not lives(test)), "the test program lives on")
 
     def test_the_control_that_ran_away_is_named_and_its_change_undone(self):
         module = load_controls()

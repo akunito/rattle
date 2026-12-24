@@ -35,7 +35,6 @@ import posixpath
 import queue
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -176,12 +175,20 @@ def largest_in(group):
     return max([int(rss) * 1024 for pgid, rss in rows if int(pgid) == group], default=0)
 
 
+# Ends the process group $1 when its input ends before a line came. The system closes that input when this program
+# ends, whatever ended it, so a run that is killed leaves no test program behind.
+GUARD = 'read -r ended || kill -KILL "-$1"'
+
+
 def output_of(command, env, most_memory=MOST_MEMORY, most_seconds=MOST_SECONDS):
     """What a command prints. It is stopped, with every program it started,
-    when one of them takes too much memory or the whole takes too long."""
+    when one of them takes too much memory, the whole takes too long, or this program ends."""
     started = time.monotonic()
     process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, start_new_session=True)
+    # (a session of its own, so that what kills this program's group leaves the guard)
+    guard = subprocess.Popen(["sh", "-c", GUARD, "sh", str(process.pid)], stdin=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, start_new_session=True)
     try:
         while True:
             try:
@@ -193,11 +200,9 @@ def output_of(command, env, most_memory=MOST_MEMORY, most_seconds=MOST_SECONDS):
                 if time.monotonic() - started > most_seconds:
                     raise
     finally:
-        if process.returncode is None:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        ended = process.returncode is not None
+        guard.communicate("ended\n" if ended else "")
+        if not ended:
             process.communicate()
 
 

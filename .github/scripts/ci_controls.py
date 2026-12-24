@@ -48,8 +48,12 @@ CONTROLS = [
     # A control whose bug fills the memory took the CI machine with it, and its log (HTTP/3, 23 Dec 2026).
     ("../stack/controls.py", "int(rss) * 1024 for", "int(rss) for",
      "test_stack_controls", "test_a_program_that_fills_the_memory_is_stopped"),
-    ("../stack/controls.py", "os.killpg(process.pid, signal.SIGKILL)", "process.kill()",
-     "test_stack_controls", "test_a_program_that_takes_too_long_is_stopped_with_what_it_started"),
+    ("../stack/controls.py", 'kill -KILL "-$1"', 'kill -KILL "$1"',
+     "test_stack_controls", ("test_a_program_that_takes_too_long_is_stopped_with_what_it_started",
+                             "test_a_run_that_is_killed_takes_its_tests_with_it")),
+    # What kills the run kills the guard too, and the test programs of the run live on for hours (24 Dec 2026).
+    ("../stack/controls.py", "stderr=subprocess.DEVNULL, text=True, start_new_session=True)", "stderr=subprocess.DEVNULL, text=True)",
+     "test_stack_controls", "test_a_run_that_is_killed_takes_its_tests_with_it"),
     # The controls of one crate are never run, and nothing says so.
     ("../stack/controls.py", "for crate in sorted(os.listdir(stack)):", "for crate in sorted(os.listdir(stack))[1:]:",
      "test_stack_controls", "test_every_crate_file_is_loaded"),
