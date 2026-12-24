@@ -6,7 +6,6 @@
 use super::{serve_next, Got};
 use crate::cosmos::{sign, version, Container, Page, Query};
 use crate::{Error, When};
-use aws::base64;
 use client::Roots;
 use json::Value;
 use std::net::TcpListener;

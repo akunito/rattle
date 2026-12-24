@@ -26,7 +26,6 @@
 //! or a compatibility form) is not normalized, so the proof differs from the
 //! server's and the sign-in fails with `28P01`, never with a wrong success.
 
-use crate::base64;
 use crate::error::Error;
 use crypto::{ct, hmac_sha256, sha256};
 
@@ -102,7 +101,7 @@ impl Scram {
         if iterations > max_iterations {
             return Err(Error::Auth("the server asks for more iterations than the limit"));
         }
-        let salt = base64::decode(salt).filter(|s| !s.is_empty() && s.len() <= MAX_SALT).ok_or(Error::Auth("the salt is not valid"))?;
+        let salt = base64::decode(salt).ok().filter(|s| !s.is_empty() && s.len() <= MAX_SALT).ok_or(Error::Auth("the salt is not valid"))?;
 
         let salted = pbkdf2_sha256(password, &salt, iterations);
         let client_key = hmac_sha256(&salted, b"Client Key");
@@ -131,7 +130,7 @@ impl Awaiting {
         let given = server_final.strip_prefix("v=").ok_or(Error::Auth("the server's last message has no signature"))?;
         // An extension may follow after a comma (RFC 5802 section 7); it is not ours to read.
         let given = given.split(',').next().unwrap_or("");
-        let given = base64::decode(given).ok_or(Error::Auth("the server's signature is not valid base64"))?;
+        let given = base64::decode(given).map_err(|_| Error::Auth("the server's signature is not valid base64"))?;
         if ct::eq(&given, &self.signature) {
             Ok(())
         } else {
