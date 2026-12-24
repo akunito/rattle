@@ -55,6 +55,7 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | A removed item's handles read nothing, even after a new item takes its key | `stores::a_removed_item_never_comes_back_through_an_old_handle` |
 | A child reads its nearest provider, and switching scopes moves the signal subscription | `descendants_read_the_nearest_provider_of_each_type`, `changing_context_moves_the_effect_subscription` |
 | A locale change wakes only the signal readers that subscribed; numeric-reader wake/reread is tested | `i18n::locale_reads_subscribe_and_wake_only_their_readers`, `i18n::locale_is_normalized_at_entry` |
+| A message with values, counted or not, follows the locale and wakes only the readers that subscribed | `i18n::filled_messages_follow_the_locale_and_wake_their_readers` |
 | An app runtime renders translated text after locale messages using untracked reads, not component subscriptions | `i18n::an_app_renders_translations_and_fallbacks_when_locale_changes` |
 | A write wakes every reader of that signal once, in the order they first read it, and no one else | `signals_wake_exactly_their_readers_in_order`, against a plain model over 400 generated runs |
 | A handle to a dropped signal never reads the value that took its slot | `a_dropped_handle_never_reads_the_value_that_reused_its_slot` |
@@ -260,14 +261,33 @@ browser host does this for any app that listens for a gesture.
 
 ### Async event handlers
 
-Use `Runtime::event_at_async` when a listener needs to await. Override
-`App::on_event_async` and return an `EventHandler<'a>` with
-`Box::pin(async move { ... })`. Its default implementation calls
-`App::on_event`, so `event_at_async` also works for existing synchronous
-apps. A caller that supports async dispatch must poll the returned future
-with its task context. No renderer currently polls it; `ui-web` and `ui-live`
-still use `event_at`. This is therefore a partial API slice, not an
-end-to-end async handler feature.
+A handler or an `update` that has to wait spawns a future, which ends in a
+message:
+
+```rust
+Msg::Load => {
+    state.status = "loading".to_owned();
+    send.spawn(async { Msg::Loaded(load().await) });
+}
+```
+
+The change to the state is drawn at once, and other events run during the
+wait. The future owns what it needs (it is `Send + 'static`) and never
+borrows the state. The dispatch that spawns it polls it once; later, the
+renderer calls `Runtime::resume` when something may have woken it, and any
+other dispatch goes on with it too. One that only wakes itself counts
+towards the dispatch budget and ends as `Runaway`. That drops every future
+of the app, since it is not known which one it was, and the app goes on with
+its next message. Dropping the runtime drops its futures too.
+
+`ui-web` resumes them when the page answers an awaited call
+([`js::call_async`, `js::fetch_async`](../ui-web/README.md#call-javascript-with-typed-answers)).
+`ui-live` does not push a frame when one completes: its message waits for
+the next event of that session that a listener handles.
+
+`App::on_event_async` with `Runtime::event_at_async` is the other form, for
+a caller that polls the dispatch itself. Its handler borrows the state, so
+nothing can be drawn or handled until it completes, and no renderer uses it.
 
 When driven by a caller, bubbling, cancellation, follow-up messages, the
 `MAX_MESSAGES` budget and the single final diff are the same as for
@@ -584,7 +604,9 @@ covers only that Runtime/HTML path. The tests
 level, not component integration.
 
 `plural` and `read_plural` give the form of a counted message that the current
-locale uses, and `choose_locale` changes to the first of the user's languages
+locale uses. `format` and `format_plural` also fill the message's
+placeholders, and `read_format` and `read_format_plural` subscribe as well.
+`choose_locale` changes to the first of the user's languages
 that the catalog has, and `direction` says which way it is written, for the
 page's `dir`; [ui's README](../ui/README.md#plural-forms-and-the-users-languages)
 has the rules. In a browser, [`ui_web::languages()`](../ui-web/README.md#the-users-languages)

@@ -574,6 +574,18 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.outputs("pull_request", "7/merge", base=control, head=runner)
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
 
+    def test_a_pull_request_opens_a_browser_only_for_the_crates_it_reaches(self):
+        page = "from chrome import Chrome\n"
+        base = self.commit({"stack/b/test.py": page, "stack/c/test.py": page})
+        self.git("checkout", "-q", "-b", "topic")
+        for files, wanted in (({"stack/a/x.rs": "2"}, "b/test.py"), ({"docs/d.md": "3"}, ""),
+                              ({"stack/test.sh": STACK_TEST_SH + "\n"}, "b/test.py c/test.py"),
+                              ({".github/scripts/stack_browser.py": "2"}, "b/test.py c/test.py")):
+            head = self.commit(files)
+            stack = self.outputs("pull_request", "7/merge", base=base, head=head)["stack"]
+            self.assertEqual((self.all["stack_browser"], stack), (wanted, "true" if wanted else "false"), files)
+            base = head
+
     def move(self, old, new, **files):
         (self.dir / old).unlink()
         return self.commit({new: "// the same text\n", **files})

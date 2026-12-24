@@ -7,7 +7,7 @@
 //! | which packets are dropped without an answer (9000 sections 5.2, 7.2, 14.1) | `is_for_us` |
 //! | a level's keys are thrown away once it is over (9001 section 4.9) | `discard` |
 //! | the handshake is confirmed (9001 section 4.1.2) | `confirm` |
-//! | limits on the use of a key (9001 section 6.6) | `MAX_FORGED`, `MAX_INITIAL` |
+//! | limits on the use of a key (9001 section 6.6) | `MAX_FORGED`, `is_used_up` |
 //! | several packets in a datagram, and full datagrams (9000 sections 12.2, 14.1) | `send` |
 //! | a datagram from another address counts only once the handshake is confirmed (9000 section 9) | `receive` |
 //! | another network has another round-trip time and window (9000 section 9.4) | `on_moved` |
@@ -52,14 +52,14 @@ use tls::connection::{Random, ServerConfig};
 use tls::quic::{Level, Output, QuicHandshake, Refusal};
 
 /// How many packets may fail to open, over all keys of a connection: the integrity
-/// limit of ChaCha20-Poly1305 (RFC 9001 section 6.6). That of AES-128-GCM, which
-/// protects only Initial packets, is higher.
+/// limit of ChaCha20-Poly1305 (RFC 9001 section 6.6). That of AES-GCM is higher, 2^52,
+/// so this one holds for every suite.
 pub const MAX_FORGED: u64 = 1 << 36;
 
-/// How many Initial packets this side seals. The confidentiality limit of AES-128-GCM
-/// is 2^23 (RFC 9001 section 6.6); a few are left for CONNECTION_CLOSE. The other
-/// packets have ChaCha20-Poly1305, whose limit is above the highest packet number.
-pub const MAX_INITIAL: u64 = (1 << 23) - 64;
+/// How many packets less than `protect::most_sealed` a key seals before the connection
+/// ends: they are left for CONNECTION_CLOSE. Only 1-RTT keys can be updated before that,
+/// and this side starts to try at half of the limit.
+pub const KEPT_FOR_CLOSE: u64 = 64;
 
 /// Once so many packets wait in a space that asked for no acknowledgment, the next
 /// ones ask (RFC 9000 section 13.2.4). Otherwise this side would never forget them.
@@ -216,7 +216,8 @@ pub struct Connection {
     pairs: [Pair; 2],
     phases: Phases,
     pub(crate) forged: u64,
-    pub(crate) max_initial: u64,
+    /// `most_sealed`, but in tests.
+    pub(crate) most_sealed: fn(Suite) -> u64,
     recovery: Recovery,
     acks: Acks,
     ids: Ids,
@@ -349,7 +350,7 @@ impl Connection {
             pairs: [Pair { reading: Some(reading), writing: Some(writing) }, Pair::default()],
             phases: Phases::default(),
             forged: 0,
-            max_initial: MAX_INITIAL,
+            most_sealed: protect::most_sealed,
             recovery: Recovery::new(side, max_datagram as u64, INITIAL_RTT),
             acks: Acks::new(&ours),
             // The client writes to an ID of its own making until it has the server's.
@@ -408,6 +409,11 @@ impl Connection {
     /// This side knows that the peer is done too (RFC 9001 section 4.1.2).
     pub fn is_confirmed(&self) -> bool {
         self.is_confirmed
+    }
+
+    /// The cipher suite of the 1-RTT packets that this side sends, once it has their keys.
+    pub fn suite(&self) -> Option<Suite> {
+        self.phases.sealing().map(|it| it.0.suite())
     }
 
     /// The protocol of the application that both sides chose.
@@ -865,14 +871,14 @@ impl Connection {
             match output {
                 Output::Crypto { level, bytes } => self.levels[level as usize].write(&bytes),
                 Output::ReadSecret { level, secret } => {
-                    let keys = Keys::new(Suite::ChaCha20Poly1305, secret.as_bytes());
+                    let keys = Keys::new(&secret);
                     match self.pairs.get_mut(level as usize) {
                         Some(pair) => pair.reading = Some(keys),
                         None => self.phases.set_reading(keys),
                     }
                 }
                 Output::WriteSecret { level, secret } => {
-                    let keys = Keys::new(Suite::ChaCha20Poly1305, secret.as_bytes());
+                    let keys = Keys::new(&secret);
                     match self.pairs.get_mut(level as usize) {
                         Some(pair) => {
                             pair.writing = Some(keys);
@@ -918,8 +924,8 @@ impl Connection {
 impl Connection {
     /// The next datagram to send now, if there is one, and where to.
     pub fn send(&mut self, now: u64) -> Option<(SocketAddr, Vec<u8>)> {
-        if self.pairs[0].writing.is_some() && self.recovery.next_number(Space::Initial) >= self.max_initial {
-            self.fail(error(ErrorCode::AEAD_LIMIT_REACHED, 0), "too many Initial packets", now);
+        if self.is_used_up() {
+            self.fail(error(ErrorCode::AEAD_LIMIT_REACHED, 0), "a key sealed as many packets as it may", now);
         }
         while self.phase() == Phase::Open
             && let Some(probe) = self.places.next_probe(&mut self.ids, now)
@@ -934,6 +940,27 @@ impl Connection {
         }
         let datagram = if self.lifetime.is_close_due() { self.send_close(now) } else { self.send_next(now) };
         datagram.map(|it| (self.places.address(), it))
+    }
+
+    /// How many packets each of these keys may seal before the connection ends.
+    fn limit(&self, keys: &Keys) -> u64 {
+        (self.most_sealed)(keys.suite()).saturating_sub(KEPT_FOR_CLOSE)
+    }
+
+    /// Whether a key that this side seals with has come to its limit. Initial and
+    /// Handshake packets each have one key, so there the packet number counts them.
+    fn is_used_up(&self) -> bool {
+        let is_over = |keys: Option<&Keys>, sealed| keys.is_some_and(|it| sealed >= self.limit(it));
+        let mut pairs = SPACES.into_iter().zip(&self.pairs);
+        pairs.any(|(space, pair)| is_over(pair.writing.as_ref(), self.recovery.next_number(space)))
+            || is_over(self.phases.sealing().map(|it| it.0), self.phases.sealed())
+    }
+
+    /// Whether the 1-RTT keys are to be updated: as often as the program wants, and
+    /// early enough that an update which has to wait still comes before the limit.
+    fn wants_update(&self) -> bool {
+        let half = self.phases.sealing().map_or(u64::MAX, |it| self.limit(it.0) / 2);
+        self.phases.sealed() >= self.update_after.min(half)
     }
 
     /// A packet that asks whether the peer is at an address, or that answers there. It
@@ -958,7 +985,7 @@ impl Connection {
         if self.phase() != Phase::Open {
             return None;
         }
-        if self.phases.sealed() >= self.update_after {
+        if self.wants_update() {
             // It does nothing while it can't, and is tried again.
             self.update_keys();
         }

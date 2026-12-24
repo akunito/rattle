@@ -90,7 +90,7 @@ It has never run on ECS or EKS: the tests ask a server on the same machine.
 
 | Module | What it owns |
 |---|---|
-| `sigv4` | AWS Signature Version 4: `sign` (header signing) and `presign` (presigned URLs). Pure: the date is given by the caller, never read from the clock. The `Debug` of `Credentials` hides the secret key and the token. |
+| `sigv4` | AWS Signature Version 4: `sign` (header signing), `presign` (presigned URLs) and `presign_payload` (the same with another payload hash, for the sign-in tokens of databases). Pure: the date is given by the caller, never read from the clock. The `Debug` of `Credentials` hides the secret key and the token. |
 | `role` | `Credentials::of_task_role` and `Credentials::current`: the keys of a container's role on AWS, found, shared and renewed. |
 | `encode` | Percent-encoding of object keys (each `/`-separated segment encoded on its own) and query parameters (sorted by encoded key then value), as SigV4 requires. |
 | `error` | `Error` and `ServerError`: errors carry the HTTP status and the XML `Code` element (such as `NoSuchKey` or `AccessDenied`). |
