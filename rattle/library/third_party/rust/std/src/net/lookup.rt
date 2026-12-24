@@ -1,4 +1,5 @@
 // Modified by Anthropic, 2026-12-14
+// Modified by the Open Rattle contributors, 2026.
 
 //! What can be passed as an address. A host's name is looked up in `/etc/hosts`, and then by DNS.
 
