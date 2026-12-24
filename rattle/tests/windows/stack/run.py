@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """run.py [--jobs N] FOLDER [KNOWN]: runs, on a Windows machine, the tests that build.py built into FOLDER, each in a process of its own,
-in the folder stack/ as rattle.sh runs them, with an empty folder as its temporary one, and at most 60 seconds.
+in the folder stack/ as rattle.sh runs them, with an empty folder as its temporary one, and at most LIMIT seconds.
 
 KNOWN (default: known.txt beside this file) lists what does not work on Windows yet. It has to stay true in both directions: what fails
 and is not listed is an error, and what is listed and works is an error, so that whoever fixes it also deletes its line. The exit
@@ -15,6 +15,8 @@ from pathlib import Path
 # How a Windows process that Rattle built ends (../programs/differences.py): `ud2` for a panic, `int3` for a full stack or heap.
 PANICKED, FULL = 0xC000001D, 0x80000003
 PASSED = 50
+# Only for a test that hangs. The baseline generator's code is slow here: the longest test, of http3, took 158 seconds.
+LIMIT = 300
 STACK = Path(__file__).resolve().parents[4] / "stack"
 SAID = {PANICKED: "panicked", FULL: "ran out of room", 51: "returned an error", 0xC0000005: "read or wrote memory that isn't its own"}
 
@@ -29,7 +31,7 @@ def run_test(folder, name, line):
         environment = {**os.environ, "TMP": scratch, "TEMP": scratch, "TMPDIR": scratch}
         try:
             done = subprocess.run([str(folder / f"{name}_tests.exe"), number], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, timeout=60, env=environment, cwd=STACK)
+                                  stderr=subprocess.STDOUT, timeout=LIMIT, env=environment, cwd=STACK)
         except subprocess.TimeoutExpired:
             return path, "timed out"
     status = done.returncode & 0xFFFFFFFF

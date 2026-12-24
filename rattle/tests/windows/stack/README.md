@@ -18,4 +18,5 @@ proved, since nothing models Windows yet, and the baseline generator builds ever
 `build.py` copies them beside the programs. A failure that is in neither list ends `run.py` with an error, and so does a line of `known.txt`
 whose test works: whoever repairs it deletes the line in the same change.
 
-Each test is a process of its own, in the folder `stack/` as on Linux, with an empty folder as its temporary one and 60 seconds of time.
+Each test is a process of its own, in the folder `stack/` as on Linux, with an empty folder as its temporary one. It has 300 seconds, not the
+60 of Linux: the baseline generator makes slow code, and `run.py` runs four at a time on a small machine.
