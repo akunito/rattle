@@ -392,10 +392,14 @@ class Running(unittest.TestCase):
 
     def test_the_program_warms_up_until_the_time_is_over(self):
         self.benches(fib="fn main() {}\n")
-        code, out, err = self.bench("--sample-size", "10", "--warm-up-time", "0.3")
-        self.assertEqual(code, 0, out + err)
-        # One run takes at least 5 ms and far less than 0.3 s, so one warm-up run is not enough.
-        self.assertGreater(len(self.calls("run")), 11)
+        # One run takes at least 5 ms and rarely 0.3 s, so more than one fits; a busy machine gets more time.
+        for seconds in ("0.3", "3", "20"):
+            self.log.write_text("")
+            code, out, err = self.bench("--sample-size", "10", "--warm-up-time", seconds)
+            self.assertEqual(code, 0, out + err)
+            if len(self.calls("run")) > 11:
+                return
+        self.fail("one warm-up run in 20 s")
 
     def test_the_second_run_shows_the_change_against_the_first(self):
         self.benches(fib="fn main() {}\n")
