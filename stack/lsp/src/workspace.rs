@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use json::Value;
 
 use crate::lookup::Found;
-use crate::source::{Decl, Source};
+use crate::source::{Decl, Source, What};
 
 /// The most source files that are looked for, and the longest that is read.
 const MAX_FILES: usize = 20_000;
@@ -240,13 +240,16 @@ impl Workspace {
         below
     }
 
-    /// The file of a `mod NAME;` in the file `path`.
-    pub fn module_file(&self, path: &Path, decl: &Decl) -> Option<Found> {
+    /// The file of a `mod NAME;` in the file `path`. The modules around it, whose braces are
+    /// in that file, are folders.
+    pub fn module_file(&self, path: &Path, source: &Source, decl: &Decl) -> Option<Found> {
         if !decl.elsewhere {
             return None;
         }
         let (folder, stem) = (path.parent()?, path.file_stem()?.to_str()?);
-        let inside = if matches!(stem, "lib" | "main" | "mod") { folder.to_owned() } else { folder.join(stem) };
+        let mut inside = if matches!(stem, "lib" | "main" | "mod") { folder.to_owned() } else { folder.join(stem) };
+        let is_around = |d: &&Decl| d.what == What::Mod && d.at != decl.at && d.whole.contains(&decl.at.start);
+        inside.extend(source.decls.iter().filter(is_around).map(|d| &d.name));
         let name = &decl.name;
         let names = [format!("{name}.rt"), format!("{name}.rs"), format!("{name}/mod.rt"), format!("{name}/mod.rs")];
         let file = names.iter().map(|n| inside.join(n)).find(|p| self.has(p))?;

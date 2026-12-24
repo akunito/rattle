@@ -247,6 +247,8 @@ fn a_rename_changes_each_place_and_no_other() {
         ("fn f(<|>x: u8) requires { x.now } { x; let x = x; x }", "fn f(n: u8) requires { n.now } { n; let x = n; x }"),
         ("fn f(x: u8) { P { x: <|>x }; a.x; x::y; }", "fn f(n: u8) { P { x: n }; a.x; x::y; }"),
         ("fn f(<|>b: u8) { b == b'b' && b != b'\\''; b }", "fn f(n: u8) { n == b'b' && n != b'\\''; n }"),
+        // None of these strings prints the variable.
+        ("fn f(<|>x: u8) { p!(\"x {y:?} x$ {:ax$} {y:x} {xy}\", x); }", "fn f(n: u8) { p!(\"x {y:?} x$ {:ax$} {y:x} {xy}\", n); }"),
         ("struct <|>P; use std::a::{P as Q}; fn f(p: std::a::P) { P; }", "struct n; use std::a::{P as Q}; fn f(p: std::a::P) { n; }"),
         ("struct P; impl P { fn <|>go() { std::a::P::go(); P::go(); } }", "struct P; impl P { fn n() { std::a::P::go(); P::n(); } }"),
         ("mod std { pub fn <|>go() {} } fn f() { std::go(); }", "mod std { pub fn n() {} } fn f() { std::n(); }"),
@@ -273,6 +275,10 @@ fn a_rename_that_is_not_sure_is_refused() {
         ("struct P { <|>x: u8 } fn f(p: P) { p.x; }", "only the types"),
         ("fn f(<|>x: u8) { p!(\"{x:?}\"); }", "a string"),
         ("const <|>X: u8 = 1; fn f() { p!(\"{X}\"); }", "a string"),
+        ("fn f(<|>x: u8) { p!(\"{x }\"); }", "a string"),
+        ("fn f(<|>x: u8) { p!(\"{:x$}\", 1); }", "a string"),
+        ("fn f(<|>x: u8) { p!(\"{0:>2$.x$}\", 1); }", "a string"),
+        ("fn f(<|>x: u8) { p!(\"{a:0x$}\"); }", "a string"),
         ("fn f() { match a { A(<|>x) | B(x) => x } }", "a second pattern"),
         ("fn f(<|>x: u8) ensures { (x : Nat) } {}", "of its own"),
         ("fn f(<|>x: u8) ensures { x-new } {}", "a contract"),
@@ -293,7 +299,7 @@ fn a_rename_that_is_not_sure_is_refused() {
         let error = renamed(&[("src/lib.rt", text)], "n").expect_err(text);
         assert!(error.contains(why), "{text}: {error}");
     }
-    for new in ["", "_", "1a", "a b", "a-b", "fn", "Self"] {
+    for new in ["", "_", "1a", "a b", "a-b", "fn", "Self", "try", "yield"] {
         assert!(renamed(&[("src/lib.rt", "fn <|>f() {}")], new).unwrap_err().contains("can't be a name"), "{new}");
     }
 
@@ -391,6 +397,18 @@ fn a_crate_comes_before_the_rest_of_the_workspace() {
 }
 
 #[test]
+fn a_module_in_braces_is_a_folder_of_the_files_below_it() {
+    for (first, inside) in [("src/lib.rt", "src/a/b/c.rt"), ("src/part.rt", "src/part/a/b/c.rt")] {
+        let files = [(first, "mod a { mod b { mod <|>c; } }\nmod other {}"), (inside, ""), ("src/c.rt", ""), ("src/part/c.rt", "")];
+        let found = at_cursor(&files, |workspace, path, offset| {
+            let found = definitions(workspace, path, offset);
+            found.iter().map(|f| f.path.strip_prefix(&workspace.root).unwrap().to_owned()).collect::<Vec<_>>()
+        });
+        assert_eq!(found, [Path::new(inside)], "{first}");
+    }
+}
+
+#[test]
 fn hover_has_the_declaration_and_its_docs() {
     let text = "/// Not this.\nfn a() {}\n\n/// Adds.\n#[inline]\n/// Twice.\npub fn add(\n    x: u8,\n) -> u8 { <|>add(x) }";
     let found = found(&[("src/lib.rt", text)]);
@@ -402,6 +420,9 @@ fn hover_has_the_declaration_and_its_docs() {
     assert_eq!((found[0].code.as_str(), found[0].docs.as_str()), ("x: Map<u8, u8>", "Both."));
     let nested = "mod m {\n    struct P {\n        x: u8,\n    }\n    fn f() { <|>P; }\n}";
     assert_eq!(self::found(&[("src/lib.rt", nested)])[0].code, "struct P {\n    x: u8,\n}");
+    // A blank of two bytes counts as one, as the tab of the first line does.
+    let wide = "mod m {\n\tstruct P {\n\u{a0}\u{a0}x: u8,\n\t}\n\tfn f() { <|>P; }\n}";
+    assert_eq!(self::found(&[("src/lib.rt", wide)])[0].code, "struct P {\n\u{a0}x: u8,\n}");
 }
 
 #[test]

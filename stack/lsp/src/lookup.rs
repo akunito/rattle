@@ -209,7 +209,7 @@ pub fn choose(declared: &[Declared], path: &Path, key: &Key) -> Vec<Found> {
 
 /// What to show for a declaration: of a `mod NAME;`, the file.
 pub fn shown(workspace: &Workspace, path: &Path, source: &Source, decl: &Decl) -> Found {
-    workspace.module_file(path, decl).unwrap_or_else(|| found(path, source, decl))
+    workspace.module_file(path, source, decl).unwrap_or_else(|| found(path, source, decl))
 }
 
 /// The declarations of the name at a place, the likeliest kind only.
@@ -279,14 +279,19 @@ fn found(path: &Path, source: &Source, decl: &Decl) -> Found {
 fn code(source: &Source, decl: &Decl) -> String {
     let text = source.text[decl.shown.clone()].trim_end().trim_end_matches(',');
     let line = source.lines.line(&source.text, source.lines.place(&source.text, decl.shown.start).0);
-    let indent = line.len() - line.trim_start().len();
+    // In characters, since a blank can take several bytes.
+    let indent = line.chars().take_while(|c| c.is_whitespace()).count();
     let mut out = String::new();
     for (i, line) in text.lines().enumerate() {
         if i > 0 {
             out.push('\n');
         }
-        let blank = line.len() - line.trim_start().len();
-        out.push_str(if i == 0 { line } else { &line[blank.min(indent)..] });
+        let mut left = line.chars();
+        if i > 0 {
+            let blank = line.chars().take_while(|c| c.is_whitespace()).count();
+            left.by_ref().take(blank.min(indent)).for_each(drop);
+        }
+        out.push_str(left.as_str());
     }
     out
 }
