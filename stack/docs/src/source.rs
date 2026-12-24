@@ -115,8 +115,8 @@ fn blank(line: &[char], mut open: Open) -> (Vec<char>, Open) {
                 } else if c == '\'' {
                     // A char literal is 'x' or '\..'; anything else is a lifetime.
                     if next == Some('\\') {
-                        let end = line[i + 2..].iter().position(|&q| q == '\'').map_or(line.len(), |p| i + 3 + p);
-                        i = end;
+                        // The char after the backslash may itself be a quote.
+                        i = line.iter().skip(i + 3).position(|&q| q == '\'').map_or(line.len(), |p| i + 4 + p);
                     } else if line.get(i + 2) == Some(&'\'') {
                         i += 3;
                     } else {
@@ -150,13 +150,19 @@ fn item_head(code: &str) -> Option<(String, String)> {
     let rest = code.strip_prefix("pub ")?;
     let mut words = rest.split_whitespace().peekable();
     let mut kind = words.next()?;
-    while matches!(kind, "async" | "unsafe" | "extern") || (kind == "const" && words.peek() == Some(&"fn")) {
+    while matches!(kind, "async" | "unsafe" | "extern")
+        || (kind == "const" && matches!(words.peek(), Some(&("fn" | "async" | "unsafe" | "extern"))))
+    {
         kind = words.next()?;
     }
     if !KINDS.contains(&kind) {
         return None;
     }
-    let word = words.next()?;
+    let mut word = words.next()?;
+    if kind == "static" && word == "mut" {
+        word = words.next()?;
+    }
+    let word = word.strip_prefix("r#").unwrap_or(word);
     let name: String = word.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
     if name.is_empty() {
         return None;
@@ -165,8 +171,8 @@ fn item_head(code: &str) -> Option<(String, String)> {
 }
 
 /// Where the declaration on `code` ends: the `{` of a body, the `;` of an
-/// item without one, or the `=` of a const, static or type value, outside
-/// any brackets. `None` when it goes on past this line.
+/// item without one, or the `=` of a const or static value, outside any
+/// brackets. A `type` keeps its value: that is what it says. `None` when it goes on past this line.
 fn declaration_end(code: &[char], kind: &str, depth: &mut i32) -> Option<usize> {
     for (i, &c) in code.iter().enumerate() {
         match c {
@@ -197,16 +203,19 @@ fn inherent_impl(code: &str) -> Option<String> {
     // Skip the impl's own generics, then take the type's name.
     let mut angle = 0;
     let mut start = None;
+    let mut before = ' ';
     for (i, c) in rest.char_indices() {
         match c {
             '<' => angle += 1,
-            '>' => angle -= 1,
+            // The arrow of a closure's or function's type closes nothing.
+            '>' if before != '-' => angle -= 1,
             c if angle == 0 && (c.is_alphanumeric() || c == '_') => {
                 start = Some(i);
                 break;
             }
             _ => {}
         }
+        before = c;
     }
     let name: String = rest[start?..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
     Some(name)
@@ -232,6 +241,10 @@ pub fn parse(text: &str) -> Module {
     let mut module_doc: Vec<String> = Vec::new();
     let mut pending: Option<Pending> = None;
     let mut impl_type: Option<String> = None;
+    // An `impl` whose `{` is on a later line, after its `where`.
+    let mut impl_head = false;
+    // The brackets that an attribute has open: it may take several lines.
+    let mut attribute: i32 = 0;
     for raw in text.lines() {
         let chars: Vec<char> = raw.chars().collect();
         let starts_in_code = open == Open::Code;
@@ -247,13 +260,23 @@ pub fn parse(text: &str) -> Module {
             module_doc.push(doc_text(trimmed, "//!").unwrap_or("").to_string());
         } else if starts_in_code && doc_text(trimmed, "///").is_some() {
             doc.push(doc_text(trimmed, "///").unwrap_or("").to_string());
-        } else if trimmed.starts_with("#[") || code_text.trim().is_empty() {
+        } else if attribute > 0 || trimmed.starts_with("#[") || code_text.trim().is_empty() {
             // Attributes, blank lines and plain comments keep the doc above them.
+            for c in &code {
+                match c {
+                    '[' => attribute += 1,
+                    ']' => attribute -= 1,
+                    _ => {}
+                }
+            }
         } else {
             let code_trim = code_text.trim();
             let in_impl = at == 1 && impl_type.is_some();
             if at == 0 {
-                impl_type = inherent_impl(code_trim);
+                if !impl_head {
+                    impl_type = inherent_impl(code_trim);
+                }
+                impl_head = impl_type.is_some() && !code.contains(&'{');
             }
             if let Some((kind, name)) = item_head(code_trim).filter(|(kind, _)| at == 0 || (in_impl && kind == "fn")) {
                 let method_of = if at == 0 { None } else { impl_type.clone() };
@@ -271,7 +294,9 @@ pub fn parse(text: &str) -> Module {
         }
         if depth <= 0 {
             depth = 0;
-            impl_type = None;
+            if !impl_head {
+                impl_type = None;
+            }
         }
     }
     if let Some(item) = pending {
