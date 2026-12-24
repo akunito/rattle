@@ -1,0 +1,41 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a build says holds is what `cfg` finds to hold.
+
+use expansion::{Conditions, Configuration, Tests, erase_in_file};
+use syntax::Input;
+
+fn holds(configuration: &Configuration, condition: &str) -> bool {
+    let conditions = Conditions {
+        configuration,
+        allows_any: true,
+    };
+    let source = format!("#[cfg({condition})] fn f() {{}}");
+    let file = erase_in_file(conditions, Input::source(&source)).unwrap().unwrap();
+    file.text.contains("fn f")
+}
+
+#[test]
+fn each_setting_holds() {
+    let mut configuration = Configuration::without_features(Tests::Kept);
+    configuration.features.push(String::from("fast"));
+    let settings = configuration.settings();
+    assert_eq!(settings.len(), 18);
+    for setting in &settings {
+        assert!(holds(&configuration, setting.as_str()));
+    }
+    assert!(settings.contains(&String::from("feature=\"fast\"")));
+    assert!(settings.contains(&String::from("target_os=\"linux\"")));
+}
+
+#[test]
+fn a_setting_that_is_off_is_left_out() {
+    let mut configuration = Configuration::without_features(Tests::Erased);
+    configuration.has_debug_assertions = false;
+    let settings = configuration.settings();
+    for off in ["test", "debug_assertions", "feature=\"fast\"", "target_os=\"windows\""] {
+        assert!(!holds(&configuration, off));
+        assert!(!settings.contains(&String::from(off)));
+    }
+}
