@@ -986,6 +986,143 @@ fn redirect_does_not_follow_a_link_that_leads_out() {
     assert_eq!(get(&files, "/out/").status, 404);
 }
 
+#[test]
+fn each_extension_of_the_table_has_its_own_type() {
+    let known = [
+        ("html htm", "text/html; charset=utf-8"),
+        ("css", "text/css; charset=utf-8"),
+        ("js mjs", "text/javascript; charset=utf-8"),
+        ("json map", "application/json"),
+        ("txt", "text/plain; charset=utf-8"),
+        ("md", "text/markdown; charset=utf-8"),
+        ("csv", "text/csv; charset=utf-8"),
+        ("xml", "application/xml"),
+        ("svg", "image/svg+xml"),
+        ("png", "image/png"),
+        ("jpg jpeg", "image/jpeg"),
+        ("gif", "image/gif"),
+        ("webp", "image/webp"),
+        ("avif", "image/avif"),
+        ("ico", "image/x-icon"),
+        ("woff", "font/woff"),
+        ("woff2", "font/woff2"),
+        ("ttf", "font/ttf"),
+        ("otf", "font/otf"),
+        ("pdf", "application/pdf"),
+        ("wasm", "application/wasm"),
+        ("zip", "application/zip"),
+        ("gz", "application/gzip"),
+        ("mp3", "audio/mpeg"),
+        ("wav", "audio/wav"),
+        ("ogg", "audio/ogg"),
+        ("mp4", "video/mp4"),
+        ("webm", "video/webm"),
+    ];
+    for (extensions, want) in known {
+        for extension in extensions.split(' ') {
+            assert_eq!(content_type(&format!("a.{extension}")), want, "{extension}");
+        }
+    }
+}
+
+#[test]
+fn a_path_of_4096_bytes_is_the_longest() {
+    let longest = "/a".repeat(2048);
+    assert_eq!(names(&longest).map(|names| names.len()), Ok(2048));
+    assert_eq!(names(&format!("{longest}b")), Err(Refusal::Outside));
+    // The length is that of the decoded path.
+    assert_eq!(names(&"/%61".repeat(2048)).map(|names| names.len()), Ok(2048));
+}
+
+#[test]
+fn several_lines_of_one_field_are_one_list() {
+    let etag = settled().etag();
+    assert_eq!(planned("GET", &[("If-None-Match", "\"x\""), ("if-none-match", &etag)]).status, 304);
+    assert_eq!(planned("GET", &[("If-Match", &etag), ("IF-MATCH", "\"x\"")]).status, 200);
+    assert_eq!(planned("GET", &[("Range", "bytes=0-1"), ("Range", "5-6")]).status, 200);
+}
+
+#[test]
+fn a_plan_heeds_the_date_after_which_the_file_must_not_have_changed() {
+    let changed = planned("GET", &[("If-Unmodified-Since", &when(NOV94 - 1))]);
+    assert_eq!(changed, Plan { status: 412, headers: Vec::new(), body: None });
+    assert_eq!(planned("GET", &[("If-Unmodified-Since", &when(NOV94))]).status, 200);
+}
+
+#[test]
+fn a_tag_may_hold_letters_beyond_ascii() {
+    assert_eq!(tags("\"é\", W/\"ü\""), Some(vec![Tag { weak: false, opaque: "é" }, Tag { weak: true, opaque: "ü" }]));
+}
+
+#[test]
+fn a_tab_beside_a_range_is_a_blank() {
+    assert_eq!(select("bytes=\t0-1\t,", 10), part(0, 1));
+}
+
+#[test]
+fn if_range_takes_one_tag_and_not_a_list() {
+    let v = settled();
+    let e = v.etag();
+    assert!(if_range_holds(&e, &v, NOW));
+    assert!(!if_range_holds(&format!("{e}, \"x\""), &v, NOW));
+}
+
+#[test]
+fn an_immutable_file_may_be_kept_for_a_year_without_asking() {
+    assert_eq!(serve::IMMUTABLE, "public, max-age=31536000, immutable");
+}
+
+#[test]
+fn an_answer_without_the_file_has_only_the_fields_that_belong_to_it() {
+    let date = "Sun, 06 Nov 1994 08:49:37 GMT".to_string();
+    let etag = settled().etag();
+    let unchanged = planned("GET", &[("If-None-Match", &etag)]);
+    assert_eq!(unchanged, Plan { status: 304, headers: vec![("ETag", etag.clone()), ("Last-Modified", date)], body: None });
+    assert_eq!(planned("GET", &[("If-Match", "\"x\"")]), Plan { status: 412, headers: Vec::new(), body: None });
+    let none = Plan { status: 416, headers: vec![("Content-Range", "bytes */10000".to_string())], body: None };
+    assert_eq!(planned("GET", &[("Range", "bytes=10000-")]), none);
+}
+
+#[test]
+fn an_answer_without_the_file_says_why_in_words_and_when() {
+    let dir = Dir::new();
+    dir.write("site/a.txt", b"0123456789");
+    dir.write("site/d/index.html", b"d");
+    let files = dir.site().redirect(true);
+    let cases = [
+        ("GET", "/d", ("", ""), 301, "moved permanently"),
+        ("GET", "/%ff", ("", ""), 400, "bad request"),
+        ("GET", "/none", ("", ""), 404, "not found"),
+        ("PUT", "/a.txt", ("", ""), 405, "method not allowed"),
+        ("GET", "/a.txt", ("If-Match", "\"x\""), 412, "precondition failed"),
+        ("GET", "/a.txt", ("Range", "bytes=10-"), 416, "range not satisfiable"),
+        ("GET", "/a.txt", ("", ""), 200, "0123456789"),
+        ("GET", "/a.txt", ("Range", "bytes=3-4"), 206, "34"),
+        ("GET", "/a.txt", ("If-None-Match", "*"), 304, ""),
+    ];
+    for (method, path, header, status, text) in cases {
+        let response = files.respond_at(&request(method, path, &[header]), NOV94);
+        assert_eq!(response.status, status, "{method} {path} {header:?}");
+        assert_eq!(field_of(&response, "Date"), Some("Sun, 06 Nov 1994 08:49:37 GMT"), "{status}");
+        let got = if matches!(status, 200 | 206) { body(&response) } else { response.body.clone() };
+        assert_eq!(String::from_utf8_lossy(&got), text, "{status}");
+    }
+}
+
+#[test]
+fn a_router_reaches_files_down_to_sixteen_names() {
+    let dir = Dir::new();
+    let deep = "/a".repeat(serve::MAX_DEPTH - 1);
+    dir.write(&format!("site{deep}/last.txt"), b"the last");
+    dir.write(&format!("site{deep}/b/past.txt"), b"past it");
+    dir.write("site/index.html", b"home");
+    let address = start(dir.site());
+    assert_eq!(fetch(address, "GET", "/", "").1, b"home");
+    assert_eq!(fetch(address, "GET", &format!("{deep}/last.txt"), "").1, b"the last");
+    let (head, _) = fetch(address, "GET", &format!("{deep}/b/past.txt"), "");
+    assert!(head.starts_with("HTTP/1.1 404 "), "{head}");
+}
+
 /// The value of the field `name` of `response`.
 fn field_of<'a>(response: &'a Response, name: &str) -> Option<&'a str> {
     response.headers().iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
