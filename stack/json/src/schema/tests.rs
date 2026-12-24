@@ -1,8 +1,8 @@
 //! The keywords, the refusal of what is not supported, and the limits,
 //! checked here until they are contracts.
 
-use super::{Issue, Refused, Schema, MAX_ERRORS, MAX_SCHEMA_DEPTH, MAX_WORK};
-use crate::{decode, Value};
+use super::{Issue, Refused, Schema, MAX_ERRORS, MAX_REF_DEPTH, MAX_SCHEMA_DEPTH, MAX_WORK};
+use crate::{decode, Value, MAX_DEPTH};
 
 fn read(text: &str) -> Result<Schema, Refused> {
     Schema::read(&decode(text).unwrap())
@@ -535,4 +535,103 @@ fn deep_values_are_refused_when_the_schema_is_read() {
     }
     let doc = Value::Object(vec![("const".to_string(), deep)]);
     assert_eq!(Schema::read(&doc).unwrap_err().why, "value nested too deep");
+}
+
+#[test]
+fn a_type_is_named_and_told_from_every_other() {
+    let values = [("null", "null"), ("boolean", "true"), ("number", "1.5"), ("string", r#""a""#), ("array", "[]"), ("object", "{}")];
+    for (wanted, _) in values {
+        let s = schema(&format!(r#"{{"type":"{wanted}"}}"#));
+        for (found, value) in values {
+            let expected = if wanted == found { vec![] } else { vec![issue("", "type", &format!("expected {wanted}, found {found}"))] };
+            assert_eq!(validate(&s, value), expected, "{wanted}: {value}");
+        }
+    }
+}
+
+#[test]
+fn const_compares_every_kind_of_value() {
+    for value in ["null", "true", "1", r#""a""#, "[1,2]", r#"{"a":1,"b":[]}"#] {
+        assert_eq!(validate(&schema(&format!(r#"{{"const":{value}}}"#)), value), vec![], "{value}");
+    }
+    for (a, b) in [
+        ("true", "false"),
+        ("1", "2"),
+        (r#""a""#, r#""b""#),
+        ("[1,2]", "[1]"),
+        ("[1,2]", "[1,3]"),
+        (r#"{"a":1}"#, r#"{"a":1,"b":2}"#),
+        (r#"{"a":1}"#, r#"{"a":2}"#),
+    ] {
+        let wrong = vec![issue("", "const", "value is not equal to const")];
+        assert_eq!(validate(&schema(&format!(r#"{{"const":{a}}}"#)), b), wrong, "{a} {b}");
+    }
+}
+
+#[test]
+fn a_length_may_be_the_one_that_is_named() {
+    let s = schema(r#"{"minItems":2,"maxItems":2,"minLength":2,"maxLength":2}"#);
+    assert_eq!(validate(&s, "[1,2]"), vec![]);
+    assert_eq!(validate(&s, r#""ab""#), vec![]);
+    assert_eq!(validate(&schema(r#"{"minItems":0}"#), "[]"), vec![]);
+}
+
+#[test]
+fn a_wrong_item_of_prefix_items_is_named_by_its_index() {
+    let s = schema(r#"{"prefixItems":[true,{"type":"string"}]}"#);
+    assert_eq!(validate(&s, "[1,2]"), vec![issue("/1", "type", "expected string, found number")]);
+}
+
+#[test]
+fn a_ref_names_a_key_with_a_tilde_or_a_boolean_schema() {
+    let s = schema(r##"{"$defs":{"a~b":false},"$ref":"#/$defs/a~0b"}"##);
+    assert_eq!(validate(&s, "1"), vec![issue("", "$ref", "false schema")]);
+    assert!(read(r##"{"$defs":{"a~b":{},"a~":{}},"$ref":"#/$defs/a~"}"##).is_err());
+    assert!(read(r##"{"$defs":{"a~b":{},"a~":{}},"$ref":"#/$defs/a~2"}"##).is_err());
+}
+
+#[test]
+fn refs_beside_each_other_do_not_add_up_to_a_chain() {
+    let refs = vec![r##"{"$ref":"#/$defs/a"}"##; MAX_REF_DEPTH + 8].join(",");
+    let s = schema(&format!(r#"{{"$defs":{{"a":{{"type":"number"}}}},"allOf":[{refs}]}}"#));
+    assert_eq!(validate(&s, "1"), vec![]);
+}
+
+#[test]
+fn a_schema_value_may_be_as_deep_as_decode_allows() {
+    let array: fn(Value) -> Value = |inner| Value::Array(vec![inner]);
+    let object: fn(Value) -> Value = |inner| Value::Object(vec![("a".into(), inner)]);
+    for wrap in [array, object] {
+        // The schema document is one level itself.
+        let nested = |levels| Value::Object(vec![("const".into(), (1..levels).fold(Value::Null, |inner, _| wrap(inner)))]);
+        assert!(Schema::read(&nested(MAX_DEPTH)).is_ok());
+        assert_eq!(Schema::read(&nested(MAX_DEPTH + 1)).unwrap_err().why, "value nested too deep");
+    }
+}
+
+#[test]
+fn every_keyword_that_runs_out_of_work_says_so() {
+    let names = |letter: char| (0..500).map(|i| format!("\"{letter}{i}\"")).collect::<Vec<_>>();
+    let object = |letter| format!("{{{}}}", names(letter).iter().map(|name| format!("{name}:1")).collect::<Vec<_>>().join(","));
+    let properties = object('p').replace(":1", ":true");
+    let long = format!("[{}]", vec!["0"; MAX_WORK].join(","));
+    let budget = "validation work limit reached";
+    let compared = "limit reached while comparing";
+    for (keyword, text, instance, why) in [
+        ("properties", format!(r#"{{"properties":{properties}}}"#), object('i'), budget),
+        ("required", format!(r#"{{"required":[{}]}}"#, names('p').join(",")), object('p'), budget),
+        ("additionalProperties", format!(r#"{{"additionalProperties":true,"properties":{properties}}}"#), object('i'), budget),
+        ("const", format!(r#"{{"const":{long}}}"#), long.clone(), compared),
+        ("enum", format!(r#"{{"enum":[{long}]}}"#), long.clone(), compared),
+    ] {
+        let errors = validate(&schema(&text), &instance);
+        assert_eq!(errors.first(), Some(&issue("", keyword, why)));
+        assert!(errors.len() <= MAX_ERRORS);
+    }
+}
+
+#[test]
+fn one_keyword_reports_no_more_than_the_most_issues() {
+    let names = (0..MAX_ERRORS + 10).map(|i| format!("\"p{i}\"")).collect::<Vec<_>>().join(",");
+    assert_eq!(validate(&schema(&format!(r#"{{"required":[{names}]}}"#)), "{}").len(), MAX_ERRORS);
 }

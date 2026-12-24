@@ -814,3 +814,35 @@ fn a_copy_is_measured_before_anything_else_of_it_is_done() {
     let small = [Operation::Copy { from: "/n".into(), path: "/n/x".into() }];
     assert_eq!(apply(&doc, &small), Err(PatchError { at: 0, why: "cannot add a child to a scalar" }));
 }
+
+#[test]
+fn an_index_one_past_the_end_is_refused_or_appends() {
+    let why = |patch: &str| patched("[1,2]", patch).unwrap_err().why;
+    assert_eq!(why(r#"[{"op":"add","path":"/3","value":9}]"#), "array index out of bounds");
+    assert_eq!(why(r#"[{"op":"remove","path":"/2"}]"#), "array index out of bounds");
+    assert_eq!(why(r#"[{"op":"remove","path":"/-"}]"#), "'-' does not name an array element");
+    assert_eq!(patched("[1,2]", r#"[{"op":"add","path":"/2","value":9}]"#), Ok(decoded("[1,2,9]")));
+}
+
+#[test]
+fn a_value_moves_to_a_key_that_only_begins_like_its_own() {
+    assert_eq!(patched(r#"{"a":1}"#, r#"[{"op":"move","from":"/a","path":"/ab"}]"#), Ok(decoded(r#"{"ab":1}"#)));
+}
+
+#[test]
+fn test_compares_every_kind_of_value() {
+    let same = |a: &str, b: &str| patched(a, &format!(r#"[{{"op":"test","path":"","value":{b}}}]"#)).is_ok();
+    for value in ["null", "true", "1", r#""a""#, "[1,2]", r#"{"a":1,"b":[]}"#] {
+        assert!(same(value, value), "{value}");
+    }
+    for (a, b) in [
+        ("true", "false"),
+        ("null", "false"),
+        ("[1,2]", "[1]"),
+        ("[1]", "[1,2]"),
+        (r#"{"a":1}"#, r#"{"a":1,"b":2}"#),
+        (r#"{"a":1,"b":2}"#, r#"{"a":1}"#),
+    ] {
+        assert!(!same(a, b), "{a} was taken for {b}");
+    }
+}

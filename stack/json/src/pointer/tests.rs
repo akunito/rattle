@@ -147,3 +147,9 @@ fn resolve_mut_walks_a_deep_document_as_a_loop() {
     // Dropping a value this deep would recurse as well; leak it instead.
     std::mem::forget(doc);
 }
+
+#[test]
+fn an_array_index_has_no_sign() {
+    assert_eq!(index("+1"), Err(PointerError("array index is not a number")));
+    assert_eq!(index("-1"), Err(PointerError("array index is not a number")));
+}

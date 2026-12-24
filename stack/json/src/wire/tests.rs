@@ -119,3 +119,23 @@ fn missing_keys_are_not_explicit_null() {
         Ok(OptionalValue { value: Some(Value::Number(1.0)) }),
     );
 }
+
+#[test]
+fn a_type_reads_only_its_own_kind_of_value() {
+    fn why<T: Wire>(value: Value) -> Option<&'static str> {
+        T::from_value(&value).err().map(|Mismatch(why)| why)
+    }
+    assert_eq!(why::<bool>(Value::Null), Some("expected a boolean"));
+    assert_eq!(why::<f64>(Value::Null), Some("expected a number"));
+    assert_eq!(why::<String>(Value::Null), Some("expected a string"));
+    assert_eq!(why::<Vec<u8>>(Value::Null), Some("expected an array"));
+    assert_eq!(why::<Option<u8>>(Value::Bool(false)), Some("expected a number"));
+}
+
+#[test]
+fn booleans_and_tuples_of_two_to_four_are_read_back() {
+    let all = ((true, false), (1u8, 2u8, 3u8), (4i64, "five".to_string(), 6.5, None::<bool>));
+    let text = to_string(&all);
+    assert_eq!(text, r#"[[true,false],[1,2,3],[4,"five",6.5,null]]"#);
+    assert_eq!(from_str(&text), Ok(all));
+}

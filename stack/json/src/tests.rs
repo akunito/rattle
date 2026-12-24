@@ -104,3 +104,45 @@ fn nesting_stops_at_the_limit() {
     let objects = format!("{}1{}", "{\"a\":".repeat(MAX_DEPTH + 1), "}".repeat(MAX_DEPTH + 1));
     assert_eq!(decode(&objects).unwrap_err().why, "nested too deep");
 }
+
+#[test]
+fn each_part_of_the_grammar_is_needed() {
+    // (text, where it is refused, why)
+    for (text, at, why) in [
+        (r#"{"a":1 "b":2}"#, 7, "expected , or }"),
+        (r#"{"a" 1}"#, 5, "expected :"),
+        (r#"{a":1}"#, 1, "expected a key"),
+        (r#"{"a":1,"a":2}"#, 7, "repeated key"),
+        ("\u{c}1", 0, "not a value"),
+        ("-01", 1, "leading zero"),
+        ("[1e400]", 1, "number too large"),
+        (r#""\u1""#, 3, "short \\u escape"),
+        (r#""\u00g0""#, 3, "bad \\u escape"),
+        (r#""\u+123""#, 3, "bad \\u escape"),
+    ] {
+        assert_eq!(decode(text), Err(crate::Refused { at, why }), "{text:?}");
+    }
+}
+
+#[test]
+fn every_escape_blank_and_exponent_is_read() {
+    assert_eq!(decode("\r\n\t 1\r"), Ok(Value::Number(1.0)));
+    assert_eq!(decode(r#""\"\\\/\b\f\n\r\t\u0041""#), Ok(Value::String("\"\\/\u{8}\u{c}\n\r\tA".into())));
+    for (text, number) in [("2E3", 2000.0), ("2e3", 2000.0), ("2e+3", 2000.0), ("5e-1", 0.5)] {
+        assert_eq!(decode(text), Ok(Value::Number(number)), "{text}");
+    }
+}
+
+#[test]
+fn control_characters_are_written_as_escapes() {
+    assert_eq!(encode(&Value::String("\\\n\r\t\u{1f} ".into())), r#""\\\n\r\t\u001f ""#);
+}
+
+#[test]
+fn a_value_is_only_what_it_is() {
+    let object = decode(r#"{"ab":1,"cd":"x"}"#).unwrap();
+    assert_eq!(object.get("cd"), Some(&Value::String("x".into())));
+    assert_eq!(object.get("ef"), None);
+    assert_eq!(object.get("cd").and_then(Value::as_f64), None);
+    assert_eq!(object.get("ab").and_then(Value::as_str), None);
+}
