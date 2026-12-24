@@ -34,7 +34,7 @@ for crate in "${crates[@]}"; do
     for step in interface codegen-interface; do
         "$rattle" "$step" --library-crates "$list" --crate-name "$crate" --output "std/$crate.$step" "${target[@]}" "${options[@]}" "$library/$crate/src/lib.rt"
     done
-    # What unwind/build.sh gives `-O3`, which may inline any function of a crate below.
+    # What unwind/build.sh gives `-O3`, for the whole program.
     "$rattle" bodies --library-crates "$list" --crate-name "$crate" --output "std/$crate.bodies" "${target[@]}" "${options[@]}" "$library/$crate/src/lib.rt"
     "$rattle" object --library-crates "$list" --crate-name "$crate" --output "std/$crate.object" --baseline "${target[@]}" "${options[@]}" "$library/$crate/src/lib.rt"
 done
