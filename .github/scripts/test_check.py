@@ -37,8 +37,8 @@ class SameAsCi(unittest.TestCase):
 
     def test_every_command_of_the_build_job_runs_here(self):
         here = words(C.antt_steps([]))
-        for cmd in ("cargo build --release -p antt -p antt-core", "check lib", "first_proof.py"):
-            self.assertIn(cmd, self.jobs["macos"])
+        for cmd in ("cargo build --release -p antt -p antt-core", "antt_std_check.py", "first_proof.py"):
+            self.assertIn(cmd, self.jobs["antt"])
             self.assertIn(cmd, here)
 
     def test_every_stack_test_of_ci_runs_here(self):

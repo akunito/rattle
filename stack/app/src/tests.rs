@@ -80,6 +80,16 @@ fn only_plain_lowercase_names_are_valid() {
     }
 }
 
+/// The page shows its button while the scripts still load: a click then would be lost.
+#[test]
+fn the_starter_button_can_be_pressed_only_once_its_script_listens() {
+    let files = template::files("shop").unwrap();
+    let text = |name: &str| files.iter().find(|(path, _)| *path == name).unwrap().1.as_str();
+    assert!(text("index.html").contains("<button id=\"count\" type=\"button\" disabled>"));
+    let script = text("assets/app.js");
+    assert!(script.find("button.addEventListener(\"click\"").unwrap() < script.find("button.disabled = false;").unwrap());
+}
+
 #[test]
 fn new_refuses_a_bad_name_or_an_existing_folder_and_writes_nothing() {
     let parent = folder("new-refuses");

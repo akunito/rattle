@@ -19,7 +19,8 @@ holds every number and lists every workflow with the way it takes machines.
            landing gate only for a pull request whose ci-ok passed, starts a
            run on main when its newest commit has no verdict, and cancels a
            pusher's runs beyond their share when a pull request took the
-           admit step out of its own copy of the workflow.
+           admit step out of its own copy of the workflow (one that holds a
+           machine only when a contributor waits for one).
   watch    the alarm: keeps one issue open while nothing has merged for
            stall_hours though pull requests have been green that long.
   report   who and what used the machines in the last day, as one issue, and
@@ -38,6 +39,7 @@ from __future__ import annotations
 
 import collections
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -158,8 +160,7 @@ def admit_main(env=os.environ, api=None) -> int:
         ok, why = admit(int(env["GITHUB_RUN_ID"]), env.get("GITHUB_ACTOR", "?"), core,
                         runs["workflow_runs"], limits)
         if not ok:
-            def jobs_of(run_id):
-                return api(f"repos/{env['GH_REPO']}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+            jobs_of = jobs_reader(api, env["GH_REPO"])
             ok, why = admit(int(env["GITHUB_RUN_ID"]), env.get("GITHUB_ACTOR", "?"), core,
                             in_the_way(runs["workflow_runs"], jobs_of), limits)
     except Exception as e:  # noqa: BLE001  a slot check that cannot read never blocks a run
@@ -176,8 +177,8 @@ def admit_main(env=os.environ, api=None) -> int:
 
 # ---------- pump: start the waiting runs in a fair order ----------
 
-def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[int]:
-    """Runs to cancel: a pusher's own-started runs beyond their share.
+def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[dict]:
+    """A pusher's own-started runs beyond their share; to_cancel says which of them end.
 
     The admit step keeps every pusher within author_runs, so this only finds
     runs of a pull request that changed its own copy of the workflow (or of a
@@ -192,8 +193,23 @@ def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[int]:
             continue
         seen[pusher(run)] += 1
         if seen[pusher(run)] > limits["author_runs"] and now - when(run["created_at"]) > grace:
-            out.append(run["id"])
+            out.append(run)
     return out
+
+
+def holds_a_machine(jobs: list[dict]) -> bool:
+    return any(j.get("status") == "in_progress" for j in jobs)
+
+
+def to_cancel(over: list[dict], jobs_of, contributor_waits) -> list[int]:
+    """Of the runs beyond a share, those to cancel now.
+
+    A run that holds a machine goes on while no contributor waits for one:
+    cancelling it helps nobody and throws away what it has done. One whose
+    jobs all wait still ends. contributor_waits(who): whether a person who is
+    not a maintainer, other than `who`, waits for a machine.
+    """
+    return [r["id"] for r in over if not holds_a_machine(jobs_of(r["id"])) or contributor_waits(pusher(r))]
 
 
 def why_stopped(jobs: list[dict]) -> str:
@@ -218,18 +234,29 @@ def why_stopped(jobs: list[dict]) -> str:
     return "no-machine" if cancelled and not failed else "real"
 
 
-def only_waits_for_a_mac(jobs: list[dict]) -> bool:
-    """All that is left of the run is a job in GitHub's line for a Mac: it uses
-    none of our Linux machines, however long GitHub has no Mac."""
-    left = [j for j in jobs if j.get("status") != "completed" and j.get("name") != "ci-ok"]
-    return bool(left) and all(j.get("status") == "queued" and any(x.startswith("macos") for x in j.get("labels") or [])
+def jobs_reader(api, repo: str):
+    """The function that reads the jobs of a run's newest attempt, each run once.
+    A read that fails gives no jobs, so that run counts like any other."""
+    @functools.cache
+    def jobs_of(run_id):
+        return (api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", check=False) or {}).get("jobs", [])
+    return jobs_of
+
+
+def takes_no_slot(jobs: list[dict]) -> bool:
+    """All that is left of the run is Mac jobs, waiting or running, and `ci-ok`.
+    Macs are not among our `slots`, and ci-ok, which starts after every other
+    job, holds a machine for seconds. A job's labels say what it runs on."""
+    left = [j for j in jobs if j.get("status") != "completed"]
+    return bool(left) and all(j.get("name") == "ci-ok" or any(x.startswith("macos") for x in j.get("labels") or [])
                               for j in left)
 
 
 def in_the_way(runs: list[dict], jobs_of) -> list[dict]:
-    """The runs without those that only wait for a Mac, which take no slot."""
+    """The runs that count against pr_runs, contributor_runs and author_runs:
+    admit, the pump and the sweep's cancelling all count these."""
     return [r for r in runs if not (is_active(r) and r.get("event") == "pull_request"
-                                    and only_waits_for_a_mac(jobs_of(r["id"])))]
+                                    and takes_no_slot(jobs_of(r["id"])))]
 
 
 def box_open(repo: str, number: int) -> bool:
@@ -410,13 +437,7 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         if not dry_run:
             api(path, "-X", "POST", *fields, check=False)
 
-    for run_id in over_share(tests, now, limits):
-        log(f"pump: cancelling run {run_id}: its pusher is over their share of {limits['author_runs']}")
-        post(f"repos/{repo}/actions/runs/{run_id}/cancel")
-
-    def jobs_of(run_id):
-        return (api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", check=False) or {}).get("jobs", [])
-
+    jobs_of = jobs_reader(api, repo)
     cands = waiting(prs, tests, limits)
     if len(cands) > limits["max_job_reads"]:
         turn = int(now.timestamp() // 600) % len(cands)
@@ -443,9 +464,30 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         why = why_stopped(jobs_of(run["id"]))
         return box_open(repo, number_of[run["id"]]) if why == "box" else why != "real"
 
-    starts = fair(cands, in_the_way(tests, jobs_of), core_shas, limits, may_start, limits["max_job_reads"], start)
-    log(f"pump: {sum(map(is_active, tests))} test run(s) going, {len(cands)} ended without a verdict or failed, "
-        f"started {len(starts)}")
+    going = in_the_way(tests, jobs_of)
+
+    @functools.cache
+    def contributor_waits(who):
+        if any(r.get("event") == "pull_request" and is_active(r) and r.get("status") != "in_progress"
+               and r.get("head_sha") not in core_shas and pusher(r) != who for r in going):
+            return True
+        line = [c for c in cands if not c["core"] and c["who"] != who]
+        return any(c["run"].get("conclusion") == "cancelled" or may_start(c["run"])
+                   for c in line[:limits["max_job_reads"]])
+
+    over = over_share(going, now, limits)
+    cancelled = to_cancel(over, jobs_of, contributor_waits)
+    for run in over:
+        name = f"run {run['id']}: its pusher is over their share of {limits['author_runs']}"
+        if run["id"] not in cancelled:
+            log(f"pump: leaving {name}, but it holds a machine and no contributor waits for one")
+            continue
+        log(f"pump: cancelling {name}")
+        post(f"repos/{repo}/actions/runs/{run['id']}/cancel")
+
+    starts = fair(cands, going, core_shas, limits, may_start, limits["max_job_reads"], start)
+    log(f"pump: {sum(map(is_active, tests))} test run(s) going, {sum(map(is_active, going))} of them in a slot, "
+        f"{len(cands)} ended without a verdict or failed, started {len(starts)}")
     for c in lanes(prs, tests, long_runs, len(cands) > len(starts), limits):
         log(f"pump: starting the long job of #{c['pr']} ({c['who']}), run {c['run']['id']}")
         post(f"repos/{repo}/actions/runs/{c['run']['id']}/rerun")
@@ -622,6 +664,22 @@ def always_failing(repo: str, since: str, limits: dict, api) -> list[tuple[str, 
     return broken(failed + passed, limits)
 
 
+def job_limits(text: str) -> list[tuple[str, str, int]]:
+    """(the name as written, a pattern for the names GitHub shows, the time limit) of each job that has one."""
+    out = []
+    for job, block in job_blocks(text).items():
+        shown, limit = job_key(block, "name") or job, job_minutes(block)
+        if limit is not None:
+            out.append((shown, ".*".join(map(re.escape, re.split(r"\$\{\{.*?\}\}", shown))), limit))
+    return out
+
+
+def ended_by_limit(text: str, jobs: list[dict]) -> bool:
+    """Whether one of a run's jobs used all of its time limit. text: the run's workflow file."""
+    return any(re.fullmatch(pattern, job.get("name") or "") and minutes(job)[0] >= limit
+               for _, pattern, limit in job_limits(text) for job in jobs)
+
+
 def near_limit(rows: list[tuple[dict, list[dict]]], texts: dict[str, str], limits: dict) -> list[tuple[str, str, float, int]]:
     """Required jobs whose slowest run used too much of their time limit.
 
@@ -629,14 +687,12 @@ def near_limit(rows: list[tuple[dict, list[dict]]], texts: dict[str, str], limit
     a required check goes red with nothing wrong. rows: (run, its jobs);
     texts: workflow file -> its text. A failed run may have stopped early, so
     only runs that passed count, and those the limit itself ended."""
-    rules = [(name, job_key(block, "name") or job, job_minutes(block))
-             for name, text in texts.items() for job, block in job_blocks(text).items()]
+    rules = [(name, *rule) for name, text in texts.items() for rule in job_limits(text)]
     slowest: dict[tuple[str, str, int], float] = {}
     for run, jobs in rows:
-        for name, shown, limit in rules:
-            if limit is None or str(run.get("path", "")).rsplit("/", 1)[-1] != name:
+        for name, shown, pattern, limit in rules:
+            if str(run.get("path", "")).rsplit("/", 1)[-1] != name:
                 continue
-            pattern = ".*".join(map(re.escape, re.split(r"\$\{\{.*?\}\}", shown)))
             took = [minutes(j)[0] for j in jobs if re.fullmatch(pattern, j.get("name") or "")
                     and (j.get("conclusion") == "success" or minutes(j)[0] >= limit)]
             slowest[name, shown, limit] = max([slowest.get((name, shown, limit), 0.0), *took])
