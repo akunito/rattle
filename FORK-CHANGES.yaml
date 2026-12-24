@@ -351,7 +351,6 @@ files:
   - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "For Windows, `NAME.windows.rt` takes the place of `NAME.rt` (#294); a U+FEFF at the start of a source is dropped, as in rustc (#291); `set_lossy_casts`"}
   - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "`Configuration::has_lossy_casts`, for an unproved build's `as`"}
   - {"path": "rattle/compiler/driver/src/modules/included.rt", "change": "edited", "why": "`include_str!` keeps a U+FEFF at the start of its file, as in rustc (#291)"}
-  - {"path": "rattle/compiler/driver/src/session.rt", "change": "edited", "why": "The session holds the target (#294)"}
   - {"path": "rattle/compiler/driver/src/outputs.rt", "change": "edited", "why": "A crate's `#![targets]` is checked against the session's target, not always Linux (#294)"}
   - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of the twin rule (#294), of a source's byte order mark (#291), of the Windows spelling of source roots (#291) and of `build` refusing the Windows target and of `link` taking it (#294)"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "Run the test of `--target`, the test of the Windows part of `std` (which also checks the closed list of Windows imports against it), the test of the Windows twins of `std::path` and the test of the directory calls of the Windows part (#294); run the test of `as` in unproved builds"}

@@ -3,10 +3,7 @@
 
 files:
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "What `cfg` answers for `--target x86_64-windows` (#294)"}
-  - {"path": "rattle/docs/windows.md", "change": "edited", "why": "`cfg(windows)` holds for the target (#294)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--print cfg` reads `--target` with the parser of the steps (#294)"}
   - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "`set_windows` tells the conditions too (#294)"}
-  - {"path": "rattle/compiler/driver/tests/src/windows_files.rt", "change": "edited", "why": "Test that `cfg(windows)` picks the module of a crate for Windows (#294)"}
   - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "`cfg` follows the target: the values of Windows beside those of Linux (#294)"}
-  - {"path": "rattle/compiler/syntax/expand/tests/src/settings.rt", "change": "edited", "why": "Test the conditions of a crate for Windows (#294)"}
   - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "Test `--print cfg --target` (#294)"}
