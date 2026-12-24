@@ -12,6 +12,7 @@ or no failure at all fails the control. The checkout is never touched.
     stack/controls.py http json  # only those crates' controls
     stack/controls.py --shard 2/3  # the second of three parts, which together are all
     stack/controls.py --list ws  # names the controls, one on each line, and runs none
+    stack/controls.py --count FILE  # also writes what the run found into FILE, as JSON
 
 A control rebuilds only the crates its change can reach. The clean crates
 are built once, and each control takes them from there (test.sh explains how).
@@ -33,6 +34,7 @@ order of the list.
 import ast
 import concurrent.futures
 import glob
+import json
 import os
 import posixpath
 import queue
@@ -350,21 +352,23 @@ IGNORED = {
 
 
 def report(verdicts, part=1, parts=1):
-    """Prints each (control, what run() said of it) as it comes, and the sum. How many were not caught: a
-    control that could not be judged is none of them, and is not counted as caught either."""
-    caught = bad = skipped = 0
+    """Prints each (control, what run() said of it) as it comes, and the sum. What it found: how many were
+    caught, how many were not, and the name of each one that could not be judged, which is neither."""
+    caught = bad = 0
+    skipped = []
     for control, problem in verdicts:
         mark = "ok  " if problem is None else "skip" if isinstance(problem, NotJudged) else "FAIL"
-        print("%s %s: %s -> %s" % (mark, control[1],
-                                   control[3].strip() or "(deleted)", ", ".join(tests_of(control))), flush=True)
+        name = "%s: %s -> %s" % (control[1], control[3].strip() or "(deleted)", ", ".join(tests_of(control)))
+        print("%s %s" % (mark, name), flush=True)
         caught += mark == "ok  "
         bad += mark == "FAIL"
-        skipped += mark == "skip"
+        if mark == "skip":
+            skipped.append(name)
         if problem is not None:
             print("     " + problem)
-    print("controls: %d of %d caught%s%s" % (caught, caught + bad, ", %d not judged" % skipped if skipped else "",
+    print("controls: %d of %d caught%s%s" % (caught, caught + bad, ", %d not judged" % len(skipped) if skipped else "",
                                              " (part %d of %d)" % (part, parts) if parts > 1 else ""))
-    return bad
+    return {"part": part, "parts": parts, "caught": caught, "not_caught": bad, "not_judged": skipped}
 
 
 def shard(controls, part, parts):
@@ -376,6 +380,14 @@ def shard(controls, part, parts):
 def main():
     args = sys.argv[1:]
     part, parts = 1, 1
+    count = None
+    if "--count" in args:
+        at = args.index("--count")
+        count = "".join(args[at + 1:at + 2])
+        if not count:
+            print("controls.py: --count wants the file to write", file=sys.stderr)
+            return 2
+        del args[at:at + 2]
     listing = "--list" in args
     if listing:
         args.remove("--list")
@@ -435,8 +447,11 @@ def main():
         if problem is not None:
             print("controls.py: the clean code does not build\n" + problem[-2000:], file=sys.stderr)
             return 1
-        bad = report(zip(controls, pool.map(in_a_copy, controls)), part, parts)
-    return 1 if bad else 0
+        found = report(zip(controls, pool.map(in_a_copy, controls)), part, parts)
+    if count:
+        with open(count, "w") as f:
+            json.dump(found, f, indent=1)
+    return 1 if found["not_caught"] else 0
 
 
 if __name__ == "__main__":

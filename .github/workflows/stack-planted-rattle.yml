@@ -3,10 +3,12 @@
 # stack only once the tests catch every bug under Rattle too, and this run
 # says how far that is: a bug whose test does not pass with Rattle yet
 # (stack/rattle.sh lists those tests) is named and counted, and fails nothing.
+# The last job writes that number beside the one of the run before, and is red
+# when it rose: nothing else would show that more bugs are left out.
 # It runs main only, at night, when the machines are free: each control builds
 # every crate again (stack/controls.py), so it costs more than the run with
 # rustc and is not asked of every pull request.
-name: planted stack bugs, built with Rattle
+name: stack-planted-rattle
 
 on:
   schedule:
@@ -21,9 +23,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ready:
+    name: main has a commit that no night has passed on
+    if: github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read   # the last scheduled run that passed
+      contents: read
+    outputs:
+      go: ${{ steps.new.outputs.go }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'schedule'
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: The commit is not the one the last scheduled run passed on
+        id: new
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash   # with pipefail, so a crash of the question is red
+        run: python3 -B .github/scripts/nightly.py needed stack-planted-rattle.yml | tee -a "$GITHUB_OUTPUT"
+
   parts:
     name: how many parts
-    if: github.repository == 'openrattleorg/rattle'
+    needs: ready
+    if: needs.ready.outputs.go != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -39,7 +67,8 @@ jobs:
 
   controls:
     name: planted bugs, built with Rattle (part ${{ matrix.part }})
-    needs: parts
+    needs: [ready, parts]
+    if: needs.ready.outputs.go != 'false'
     runs-on: ubuntu-latest
     # Not measured yet: the first nights say what a part takes.
     timeout-minutes: 60
@@ -64,4 +93,56 @@ jobs:
       - name: Negative controls, built with Rattle (each planted bug must be caught)
         env:
           STACK_COMPILER: ${{ runner.temp }}/rattle/package
-        run: python3 -B stack/controls.py --shard "$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}"
+        run: python3 -B stack/controls.py --shard "$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}" --count "$RUNNER_TEMP/part-${{ strategy.job-index }}.json"
+      # Also when a bug was not caught: the sum needs every part.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: planted-rattle-part-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/part-${{ strategy.job-index }}.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  count:
+    name: how many bugs could not be judged, beside the run before
+    needs: controls
+    if: ${{ !cancelled() && needs.controls.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read   # the numbers of the run before are its artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      # Without any it fails, and the summary says that there is no sum.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: planted-rattle-part-*
+          path: parts
+          merge-multiple: true
+      # A run in which a part was missing left none, so the one before it is taken.
+      - name: The numbers of the last run of main that left them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run list --workflow stack-planted-rattle.yml --branch main --status completed --limit 6 --json databaseId --jq '.[].databaseId' > runs
+          while read -r run; do
+            if [ "$run" != "$GITHUB_RUN_ID" ] && gh run download "$run" --name planted-rattle-count --dir before 2> /dev/null; then
+              echo "compared with run $run"
+              break
+            fi
+          done < runs
+      - name: Both numbers in the summary, and red when more are not judged (.github/scripts/planted_count.py)
+        shell: bash   # with pipefail, so the script's answer is the step's
+        run: python3 -B .github/scripts/planted_count.py parts planted-rattle-count.json before/planted-rattle-count.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: planted-rattle-count
+          path: planted-rattle-count.json
+          if-no-files-found: ignore

@@ -22,6 +22,10 @@ enforcement:
   - test:.github/scripts/test_stack_controls.py::test_a_control_that_is_not_judged_is_named_and_counted_apart_and_fails_nothing
   - test:.github/scripts/test_stack_controls.py::test_every_night_each_part_is_built_with_the_rattle_compiler
   - workflow:.github/workflows/stack-planted-rattle.yml::Negative controls, built with Rattle (each planted bug must be caught)
+  - test:.github/scripts/test_stack_controls.py::test_what_a_run_found_is_written_where_count_says
+  - test:.github/scripts/test_planted_count.py::test_only_a_rise_of_those_not_judged_is_red
+  - test:.github/scripts/test_planted_count.py::test_a_missing_part_is_red_and_leaves_no_sum_to_compare_with
+  - workflow:.github/workflows/stack-planted-rattle.yml::Both numbers in the summary, and red when more are not judged (.github/scripts/planted_count.py)
   changed-controls-run-with-their-crate:
   - gate:.github/scripts/stack_scope.py
   - test:.github/scripts/test_stack_scope.py::test_only_the_crates_of_changed_controls_count
@@ -105,7 +109,7 @@ body:
   every-workflow-has-a-concurrency-group: Every workflow has a concurrency group, so a new push replaces the run it makes stale.
   code-scanning-is-a-repo-workflow: Code scanning is codeql.yml in the repo, on main and weekly, never GitHub's default setup and never on a pull request.
   closed-prs-stop-their-runs: Runs for a closed pull request are cancelled; the head of an open one never is.
-  planted-bugs-are-built-with-rattle-every-night: Every night stack-planted-rattle.yml builds every planted bug of stack/ on main with the Rattle compiler; one whose test does not pass with Rattle even without the bug is named and counted apart, and every other one must be caught.
+  planted-bugs-are-built-with-rattle-every-night: Every night stack-planted-rattle.yml builds every planted bug of stack/ on main with the Rattle compiler; one whose test does not pass with Rattle even without the bug is named and counted apart, and every other one must be caught. The run's summary has the number of those not judged beside the number of the run before, and the run is red when it rose.
   changed-controls-run-with-their-crate: A pull request that changes a crate's stack/CRATE/controls.py runs that crate's planted bugs; one that changes stack/controls.py, which runs them, runs all.
   repo-check-scripts-are-tested: The repo-check scripts have unit tests, and each planted bug in ci_controls.py fails exactly its named tests.
   merge-only-the-reviewed-head: A maintainer lands a pull request at the commit they reviewed, after the full check list passes.

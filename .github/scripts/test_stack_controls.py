@@ -7,6 +7,7 @@ rustc that only writes down what it was asked to build.
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import re
 import stat
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 STACK = Path(__file__).resolve().parents[2] / "stack"
 FAKE_RUSTC = """#!/bin/sh
@@ -226,7 +228,7 @@ class Parts(unittest.TestCase):
         self.assertEqual(re.findall(r"^        (\w+):", keys, re.M), ["part"], keys)
         self.assertIn("fail-fast: false", job)
         shard = '--shard "$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}"'
-        self.assertIn("run: python3 -B stack/controls.py " + shard + "\n", job)
+        self.assertIn("run: python3 -B stack/controls.py " + shard + " --count ", job)
         self.assertIn(shard, (workflows / "antt.yml").read_text())
         # The compiler that the step before put there, and no other.
         self.assertIn('run: stack/rattle-compiler.sh "$RUNNER_TEMP/rattle"\n', job)
@@ -361,14 +363,53 @@ class TheCompilerIsOneSetting(unittest.TestCase):
         verdicts = [(self.CONTROL, None), (other, module.NotJudged("not judged: b_test does not pass"))]
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            self.assertEqual(module.report(verdicts), 0)
+            found = module.report(verdicts)
+        self.assertEqual(found, {"part": 1, "parts": 1, "caught": 1, "not_caught": 0, "not_judged": ["ws/src/b.rs: b = 2 -> b_test"]})
         self.assertIn("skip ws/src/b.rs: b = 2 -> b_test\n     not judged: b_test does not pass\n", said.getvalue())
         self.assertTrue(said.getvalue().endswith("controls: 1 of 1 caught, 1 not judged\n"), said.getvalue())
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            self.assertEqual(module.report([(self.CONTROL, None), (other, "undetected: every test passed")], 2, 3), 1)
+            found = module.report([(self.CONTROL, None), (other, "undetected: every test passed")], 2, 3)
+        self.assertEqual(found, {"part": 2, "parts": 3, "caught": 1, "not_caught": 1, "not_judged": []})
         self.assertIn("FAIL ws/src/b.rs", said.getvalue())
         self.assertTrue(said.getvalue().endswith("controls: 1 of 2 caught (part 2 of 3)\n"), said.getvalue())
+
+    def a_run(self, module, verdicts, *args):
+        """What controls.py answers and says when its controls end as VERDICTS say, one after the other."""
+        controls = [("ws", "ws/src/%s.rs" % name, "x = 1", "x = 2", name + "_test") for name in "abc"[:len(verdicts)]]
+
+        class Compiler:
+            prepare = staticmethod(lambda work: None)
+            build_clean = staticmethod(lambda work, clean: None)
+
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as stack, contextlib.redirect_stdout(said), contextlib.redirect_stderr(said), \
+                mock.patch.object(module, "CONTROLS", controls), mock.patch.object(module, "STACK", stack), \
+                mock.patch.object(module, "IGNORED", {}), mock.patch.object(module, "openssl_is_usable", lambda: True), \
+                mock.patch.object(module, "compiler_of", lambda setting: Compiler), \
+                mock.patch.object(module, "run", lambda control, work, clean, compiler: verdicts[controls.index(control)]), \
+                mock.patch.dict(os.environ, {"STACK_JOBS": "1"}), mock.patch.object(sys, "argv", ["controls.py", *args]):
+            return module.main(), said.getvalue()
+
+    def test_what_a_run_found_is_written_where_count_says(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            count = os.path.join(tmp, "count.json")
+            module = load_controls()
+            answer, said = self.a_run(module, [None, module.NotJudged("not judged: b_test does not pass"), None], "--count", count)
+            self.assertEqual(answer, 0, said)
+            with open(count) as f:
+                self.assertEqual(json.load(f), {"part": 1, "parts": 1, "caught": 2, "not_caught": 0,
+                                                "not_judged": ["ws/src/b.rs: x = 2 -> b_test"]})
+            # A run that is red leaves its numbers too: the sum of a night needs every part.
+            answer, said = self.a_run(module, [None, "undetected: every test passed", None], "--count", count, "--shard", "1/1")
+            self.assertEqual(answer, 1, said)
+            with open(count) as f:
+                self.assertEqual(json.load(f)["not_caught"], 1)
+
+    def test_count_without_a_file_is_refused(self):
+        answer, said = self.a_run(load_controls(), [None], "--count")
+        self.assertEqual(answer, 2)
+        self.assertIn("--count wants the file to write", said)
 
     def test_the_runner_reads_the_words_that_rattle_sh_says(self):
         script = (STACK / "rattle.sh").read_text()
