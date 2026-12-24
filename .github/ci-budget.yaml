@@ -15,7 +15,7 @@
 slots: 40
 
 # Test runs of pull requests (antt.yml) that may be waiting or running at
-# once. Each holds at most matrix_parallel stack parts and two more jobs.
+# once. Each holds at most matrix_parallel stack parts and three more jobs.
 pr_runs: 4
 # How many of those are kept for people who are not maintainers: a
 # maintainer's pull requests, our own agents' included, never take them.
