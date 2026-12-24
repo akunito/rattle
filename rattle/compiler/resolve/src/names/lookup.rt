@@ -158,7 +158,7 @@ impl Names {
         }
 
         let binding = self.get(self.prelude?, name, namespace)?;
-        if binding.visibility == Visibility::Public {
+        if binding.visibility == Visibility::Public && !self.is_too_new(module, name) {
             Some(self.loosened(module, None, name, namespace, binding.target))
         } else {
             None

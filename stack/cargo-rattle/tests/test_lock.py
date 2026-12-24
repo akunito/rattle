@@ -219,6 +219,20 @@ class LockTests(unittest.TestCase):
         _, err = self.run_lock("--offline", code=1)
         self.assertIn("http: its archive is not here", err)
 
+    def test_offline_reuses_the_old_lock_when_the_url_moved_and_the_sha256_is_the_same(self):
+        entry = self.https_entry("http", requires={"core": "0.1.0"})
+        core = self.file_entry("core")
+        write_program(self.prog, {"http": entry, "core": core})
+        self.run_lock("--archives", str(self.cache))
+        before = self.lock()
+        moved = dict(entry, url="https://mirror.example.org/http-0.1.0.zip")
+        write_program(self.prog, {"http": moved, "core": core})
+        self.run_lock("--offline")  # the sha256 is the same: the old lock says what it requires
+        old = {p["name"]: p for p in before["packages"]}
+        new = {p["name"]: p for p in self.lock()["packages"]}
+        self.assertEqual(new["http"]["requires"], old["http"]["requires"])
+        self.assertEqual(new["http"]["source"]["url"], moved["url"])
+
     # --locked
 
     def test_locked_passes_when_the_lock_is_current_and_changes_nothing(self):

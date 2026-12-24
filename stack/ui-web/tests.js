@@ -286,6 +286,20 @@ function hydrate_and_click(host, wasm) {
     check(rejected && broken.firstChild === old, "invalid snapshot leaves the server view visible");
 }
 
+function a_page_keeps_what_only_the_server_could_work_out(page, host, wasm) {
+    const text = at => at.querySelector("output").textContent + " " + at.querySelector("button").textContent;
+    check(text(page) === "323 cents 0", "the server's page: " + text(page));
+    const report = (_, why) => { throw new Error(why); };
+    const stop = mount(page, new WebAssembly.Instance(wasm).exports, {hydrate, report});
+    page.querySelector("button").click();
+    check(text(page) === "323 cents 1", "the app goes on with the server's price: " + text(page));
+    stop();
+    // Started without the server's page, the app has no price, since its Wasm can't work one out.
+    const detach = mount(host, new WebAssembly.Instance(wasm).exports);
+    check(text(host) === "ask us 0", "the app without a server: " + text(host));
+    detach();
+}
+
 function hydrate_joined_text(host, wasm) {
     const button = host.querySelector("button");
     const title = host.querySelector("h1");
@@ -916,4 +930,46 @@ function the_app_speaks_the_browsers_languages(wasm) {
         delete navigator.languages;
         host.remove();
     }
+}
+
+async function a_waiting_handler_leaves_the_page_live(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    let unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    const status = () => host.querySelector("output").textContent;
+    const click = n => host.querySelectorAll("button")[n].click();
+    const settled = async was => {
+        for (let i = 0; i < 200 && status() === was; i++) await new Promise(done => setTimeout(done, 5));
+    };
+    let answer, refuse;
+    globalThis.laterUrl = () => new Promise((pass, fail) => { answer = pass; refuse = fail; });
+    const asked = async () => {
+        answer = null;
+        for (let i = 0; i < 200 && !answer; i++) await new Promise(done => setTimeout(done, 5));
+        check(answer, "the page was not asked for a URL");
+    };
+    click(0);
+    check(status() === "loading", "the wait is not shown: " + status());
+    await asked();
+    click(1);
+    check(host.textContent.includes("Count 1") && status() === "loading", "an event during the wait: " + host.textContent);
+    answer("data:text/plain,hello%20later");
+    await settled("loading");
+    check(status() === "200 hello later", "two awaits in a row: " + status());
+    click(0);
+    await asked();
+    refuse(new Error("no luck"));
+    await settled("loading");
+    check(status() === 'Failed("no luck")', "a rejected promise: " + status());
+    // An answer after the app is gone reaches nothing, its successor included.
+    click(0);
+    await asked();
+    unmount();
+    unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    answer("data:text/plain,stale");
+    await new Promise(done => setTimeout(done, 20));
+    check(status() === "", "a late answer arrived: " + status());
+    unmount();
+    delete globalThis.laterUrl;
+    host.remove();
 }
