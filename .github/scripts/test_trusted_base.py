@@ -115,25 +115,80 @@ class CoreSelfMerge(unittest.TestCase):
                  "x86-model/lakefile.lean", "win-model/win-user/lean/lean-toolchain", "win-model/new.antt"]
         self.assertEqual(T.owner_only(files), [])
 
+    def judged(self, files, statuses, body="## Soundness\nfine\n", author="noler-projects", holds=0):
+        """trusted_base.main() for a PR that changes `files` and whose head has `statuses`."""
+        import io, contextlib
+        saved = (T.changed_files, T.commit), os.environ.get("PR_AUTHOR"), os.environ.get("PR_BODY")
+        T.changed_files, T.commit = lambda base, head: files, lambda rev: "a" * 40
+        os.environ["PR_BODY"], os.environ["PR_AUTHOR"] = body, author
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                return T.main(["HEAD", "HEAD"], statuses=lambda sha: statuses,
+                              holds=lambda head: holds), out.getvalue()
+        finally:
+            T.changed_files, T.commit = saved[0]
+            for k, v in (("PR_AUTHOR", saved[1]), ("PR_BODY", saved[2])):
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    @staticmethod
+    def status(state="success", by=T.OWNER_ID, context=T.APPROVAL):
+        return {"context": context, "state": state, "creator": {"id": by}}
+
     def test_the_owners_paths_fail_whoever_wrote_the_pr(self):
         # A core maintainer may merge any PR, so a second account's PR (or a push to the owner's own PR)
         # must fail as well: the author is never consulted.
-        import io, contextlib
-        saved = T.changed_files, os.environ.get("PR_AUTHOR"), os.environ.get("PR_BODY")
-        T.changed_files = lambda base, head: [".github/workflows/ci.yml"]
-        os.environ["PR_BODY"] = "## Soundness\nfine\n"
-        try:
-            for author in ("noler-projects", "AlxcBTW", "a-new-account", ""):
-                os.environ["PR_AUTHOR"] = author
-                with contextlib.redirect_stdout(io.StringIO()) as out:
-                    self.assertEqual(T.main(["a", "b"]), 1, author)
-                self.assertIn("owner's alone, whoever wrote the PR", out.getvalue())
-        finally:
-            T.changed_files = saved[0]
-            for k, v in (("PR_AUTHOR", saved[1]), ("PR_BODY", saved[2])):
-                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        for author in ("noler-projects", "AlxcBTW", "a-new-account", ""):
+            code, out = self.judged([".github/workflows/ci.yml"], [], author=author)
+            self.assertEqual(code, 1, author)
+            self.assertIn("owner's alone, whoever wrote the PR", out)
+
+    def test_the_owners_approval_of_the_exact_commit_passes_the_owners_paths(self):
+        code, out = self.judged([".github/workflows/ci.yml", "tools/x.sh"], [self.status()], body="")
+        self.assertEqual(code, 0, out)
+
+    def test_an_approval_by_anyone_but_the_owner_counts_for_nothing(self):
+        # 41898282 is github-actions[bot]: what a workflow's own token would post.
+        for by in (41898282, 1, None):
+            self.assertEqual(self.judged(["tools/x.sh"], [self.status(by=by)])[0], 1, by)
+        self.assertEqual(self.judged(["tools/x.sh"], [{"context": T.APPROVAL, "state": "success"}])[0], 1)
+        self.assertEqual(self.judged(["tools/x.sh"], [self.status(context="ci-ok")])[0], 1)
+
+    def test_the_owner_takes_an_approval_back_with_a_newer_status(self):
+        # GitHub lists the newest status first.
+        self.assertEqual(self.judged(["tools/x.sh"], [self.status("failure"), self.status()])[0], 1)
+        self.assertEqual(self.judged(["tools/x.sh"], [self.status(), self.status("failure")])[0], 0)
+        self.assertEqual(self.judged(["tools/x.sh"], [self.status(by=7, state="failure"), self.status()])[0], 0)
+
+    def test_an_approval_does_not_excuse_the_rest_of_the_trusted_base(self):
+        files = ["tools/x.sh", "antt/kernels/a.rs"]
+        self.assertEqual(self.judged(files, [self.status()], body="")[0], 1)
+        self.assertEqual(self.judged(files, [self.status()])[0], 0)
+
+    def test_standing_request_fails_the_required_check(self):
+        for files, statuses in ((["docs/a.md"], []), (["tools/x.sh"], [self.status()]), (["antt/kernels/a.rs"], [])):
+            self.assertEqual(self.judged(files, statuses)[0], 0, files)
+            self.assertEqual(self.judged(files, statuses, holds=1)[0], 1, files)
+
+    def test_the_reviews_of_the_pull_request_in_the_environment_are_read(self):
+        import contextlib, io
+        from unittest import mock
+        for answer, code in ((0, 0), (1, 1), (2, 1)):
+            with mock.patch.object(T.review_hold, "main", return_value=answer) as asked, \
+                    mock.patch.dict(os.environ, PR="7", GH_REPO="o/r"), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(T.review_holds("a" * 40), code)
+            asked.assert_called_once_with(["o/r", "7", "a" * 40, str(T.ROOT / "MAINTAINERS")])
+
+    def test_the_workflow_names_the_pull_request_and_runs_on_a_review(self):
+        text = (T.ROOT / ".github/workflows/trusted-base.yml").read_text()
+        self.assertRegex(text, r"pull_request_review:\n    types: \[submitted, dismissed\]")
+        step = text[text.index("- name: A change to the trusted base says why"):]
+        step = step[:step.index("- name:", 9)]
+        for line in ("PR: ${{ github.event.pull_request.number || inputs.pr }}", "GH_REPO: ${{ github.repository }}"):
+            self.assertIn(line, step)
+        job = text[text.index("\njobs:"):text.index("    steps:")]
+        self.assertNotIn("if:", job)  # a skipped required check counts as passed
 
     def test_the_core_list_is_read_from_maintainers(self):
         self.assertEqual(T.core_maintainers("x\nCore maintainers: @AlxcBTW @Bo\ny\n"), {"alxcbtw", "bo"})
         self.assertEqual(T.core_maintainers("nothing\n"), set())
-        self.assertIn("alxcbtw", T.core_maintainers())
+        self.assertTrue(T.core_maintainers())

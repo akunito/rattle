@@ -51,7 +51,7 @@ jobs:
                 exit 0
               fi
               # Refusal 2: a tracking issue is too big for one person — point at the sub-issues.
-              if gh issue view "$ISSUE" --json labels --jq '.labels[].name' | grep -qx 'C-tracking-issue'; then
+              if gh issue view "$ISSUE" --json labels --jq '.labels[].name' | grep -x 'C-tracking-issue' > /dev/null; then
                 gh issue comment "$ISSUE" --body "@$WHO tracking issues are too big for one person — pick one of the sub-issues linked above instead."
                 exit 0
               fi

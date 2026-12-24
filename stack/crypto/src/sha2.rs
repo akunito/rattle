@@ -5,7 +5,12 @@
 //! SHA-256 is proved: the text between the marks `BEGIN src/sha256.rt` and
 //! `END src/sha256.rt` is that of `src/sha256.rt` without its contracts, which
 //! Rattle proves equal to FIPS 180-4 (`specs/Lib.antt`). The README says what
-//! the proof covers. SHA-512 and SHA-384 are tested and not proved.
+//! the proof covers.
+//!
+//! SHA-512 and SHA-384 are proved the same way: the text between the marks
+//! `BEGIN sha512/src/sha512.rt` and `END sha512/src/sha512.rt` is that of
+//! `sha512/src/sha512.rt` without its contracts, which Rattle proves equal to
+//! FIPS 180-4 (`sha512/specs/Lib.antt`).
 
 // BEGIN src/sha256.rt, without its clauses. The test `proved::text_is_that_of_sha256_rt` checks it.
 const H256: [u32; 8] = [
@@ -30,8 +35,8 @@ fn pad(msg: &[u8], block_len: usize, bitlen: u128, len_bytes: usize) -> Vec<u8> 
     let mut out = msg.to_vec();
     out.push(0x80);
     // Pad with zeros until the length is a multiple of block_len, then
-    // append the bit length as big-endian. SHA-256 uses an 8-byte length
-    // (len_bytes = 8); SHA-512 uses 16 (len_bytes = 16).
+    // append the bit length as big-endian, on len_bytes bytes: 8 for
+    // SHA-256. SHA-512 no longer comes here: `State512` pads on its own.
     while out.len() % block_len != block_len - len_bytes {
         out.push(0);
     }
@@ -151,6 +156,7 @@ impl Default for Sha256 {
 }
 // END src/sha256.rt
 
+// BEGIN sha512/src/sha512.rt, without its clauses. The test `proved::text_is_that_of_sha512_rt` checks it.
 const H512: [u64; 8] = [
     0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b,
     0xa54ff53a5f1d36f1, 0x510e527fade682d1, 0x9b05688c2b3e6c1f,
@@ -237,20 +243,14 @@ pub fn sha384(msg: &[u8]) -> [u8; 48] {
 }
 
 fn hash512(start: [u64; 8], msg: &[u8]) -> [u8; 64] {
-    let mut h = start;
-    let padded = pad(msg, 128, (msg.len() as u128) * 8, 16);
-    for block in padded.chunks(128) {
-        compress512(&mut h, block);
-    }
-    let mut out = [0u8; 64];
-    for i in 0..8 {
-        out[8 * i..8 * i + 8].copy_from_slice(&h[i].to_be_bytes());
-    }
-    out
+    let mut state = State512::new(start);
+    state.update(msg);
+    state.finish()
 }
 
 /// The state of SHA-512 and SHA-384 while a message arrives in pieces. The one
-/// block compression `compress512` is shared with the one-shot functions.
+/// block compression `compress512` is shared with the one-shot functions, which
+/// go through `new`, one `update` and `finish`.
 #[derive(Clone)]
 struct State512 {
     state: [u64; 8],
@@ -299,8 +299,8 @@ impl State512 {
         self.buf[112..].copy_from_slice(&bitlen.to_be_bytes());
         compress512(&mut self.state, &self.buf);
         let mut out = [0u8; 64];
-        for (i, w) in self.state.iter().enumerate() {
-            out[8 * i..8 * i + 8].copy_from_slice(&w.to_be_bytes());
+        for i in 0..8 {
+            out[8 * i..8 * i + 8].copy_from_slice(&self.state[i].to_be_bytes());
         }
         out
     }
@@ -354,6 +354,7 @@ impl Sha384 {
 impl Default for Sha384 {
     fn default() -> Self { Self::new() }
 }
+// END sha512/src/sha512.rt
 
 #[cfg(test)]
 mod tests {
@@ -593,5 +594,21 @@ mod proved {
             assert_eq!(a, b, "line {} after the mark BEGIN differs from src/sha256.rt", i + 1);
         }
         assert_eq!(between.len(), proved.len(), "sha2.rs and src/sha256.rt have different lengths");
+    }
+
+    /// The same for SHA-512 and SHA-384, whose proof is of `sha512/src/sha512.rt`.
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn text_is_that_of_sha512_rt() {
+        let here = include_str!("sha2.rs");
+        let begin = here.lines().position(|l| l.starts_with("// BEGIN sha512/src/sha512.rt")).expect("the mark BEGIN");
+        let end = here.lines().position(|l| l == "// END sha512/src/sha512.rt").expect("the mark END");
+        let between: Vec<String> = here.lines().skip(begin + 1).take(end - begin - 1).map(String::from).collect();
+        let proved = without_clauses(include_str!("../sha512/src/sha512.rt"));
+        for (i, (a, b)) in between.iter().zip(&proved).enumerate() {
+            assert_eq!(a, b, "line {} after the mark BEGIN differs from sha512/src/sha512.rt", i + 1);
+        }
+        assert_eq!(between.len(), proved.len(), "sha2.rs and sha512/src/sha512.rt have different lengths");
     }
 }

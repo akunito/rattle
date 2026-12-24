@@ -10,11 +10,13 @@ import datetime as dt
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import automerge_gate as G
 import ci_queue as Q
 
 HERE = Path(__file__).resolve().parent
@@ -192,9 +194,10 @@ def ago(minutes):
     return (NOW - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def a_run(id, event="pull_request", branch="topic", sha="s1", minutes=60, status="queued", repo=REPO, workflow=1):
+def a_run(id, event="pull_request", branch="topic", sha="s1", minutes=60, status="queued", repo=REPO, workflow=1,
+          path=".github/workflows/antt.yml"):
     return {"id": id, "event": event, "head_branch": branch, "head_sha": sha, "created_at": ago(minutes),
-            "status": status, "workflow_id": workflow, "name": f"w{workflow}",
+            "status": status, "workflow_id": workflow, "name": f"w{workflow}", "path": path,
             "head_repository": {"full_name": repo}}
 
 
@@ -278,9 +281,32 @@ class Sweep(unittest.TestCase):
         runs = [a_run(1, "workflow_dispatch", "land-7", minutes=31), a_run(2, "push", "land-7", minutes=31),
                 a_run(3, "workflow_dispatch", "land-7", minutes=29),      # the PR may be opened next
                 a_run(4, "workflow_dispatch", "upstream-sync", minutes=90),
-                a_run(5, "workflow_dispatch", "land-7", minutes=90, repo="fork/r")]
+                a_run(5, "workflow_dispatch", "land-7", minutes=90, repo="fork/r"),
+                a_run(6, "workflow_dispatch", "land-7", minutes=31, path=".github/workflows/trusted-base.yml@refs/heads/land-7")]
         got = planned(runs, open_prs=[a_pr(3, ref="upstream-sync"), a_pr(4, ref="land-7", repo="fork/r")])
-        self.assertEqual(sorted(got), [1, 2])
+        self.assertEqual(sorted(got), [1, 2, 6])
+
+    def test_a_run_started_by_hand_on_a_branch_is_never_cancelled(self):
+        # They take longer than the grace period: the check of a branch hours, the compiler's build most of a day.
+        gates = {Path(gate).name for gate in Q.BRANCH_GATES}
+        by_hand = {name: text for name, text in workflow_texts().items()
+                   if "workflow_dispatch" in triggers(text) and name not in gates}
+        self.assertLessEqual({"check-branch.yml", "bootstrap.yml", "crypto-proofs.yml"}, set(by_hand))
+        paths = [f".github/workflows/{name}{ref}" for name in by_hand for ref in ("", "@refs/heads/topic")]
+        self.assertEqual(planned([a_run(i, "workflow_dispatch", "topic", minutes=200, status="in_progress", path=path)
+                                  for i, path in enumerate(paths, 1)]), {})
+        # Since the sweep leaves them alone, each of their jobs has to end by itself.
+        for name, text in by_hand.items():
+            for job, body in jobs(text).items():
+                if not re.search(r"(?m)^    uses: ", body):
+                    self.assertRegex(body, r"(?m)^    timeout-minutes: \d+$", f"{name}: {job}")
+
+    def test_the_gates_that_the_sweep_knows_are_those_our_workflows_start_on_a_branch(self):
+        texts = [*workflow_texts().values(), (HERE / "automerge_bot.py").read_text(encoding="utf-8")]
+        started = {name for text in texts for name, ref in re.findall(
+            r'gh"?,? "?workflow"?,? "?run"?,? "?([\w-]+\.yml)"?,? "?--ref"?,? "?([\w.$-]+)', re.sub(r"(?m)^ *#.*$", "", text))
+            if ref != "main"}
+        self.assertEqual(started, {Path(gate).name for gate in Q.BRANCH_GATES})
 
     def test_the_sweep_never_cancels_itself_or_a_finished_run(self):
         runs = [a_run(1, sha="gone"), a_run(2, sha="gone", status="completed")]
@@ -412,6 +438,31 @@ class GcYaml(unittest.TestCase):
         self.assertNotIn(self.rules(bad)["closed-pr-caches"], tests)
 
 
+class TheFileAlone(unittest.TestCase):
+    def test_a_sweep_needs_no_other_file(self):
+        # tools/gc/gc.py runs it from a folder that holds only this file and GC.yaml.
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp, ".github", "scripts")
+            scripts.mkdir(parents=True)
+            (scripts / "ci_queue.py").write_bytes(Path(Q.__file__).read_bytes())
+            Path(tmp, "GC.yaml").write_text(Q.GC_YAML.read_text(encoding="utf-8"), encoding="utf-8")
+            done = subprocess.run([sys.executable, "-I", "-B", str(scripts / "ci_queue.py"), "sweep"], text=True,
+                                  capture_output=True, env={k: v for k, v in os.environ.items() if k != "GH_REPO"})
+        self.assertEqual((done.returncode, done.stderr.strip()), (1, "GH_REPO is not set"))
+
+
+class Fetches(unittest.TestCase):
+    def test_the_required_checks_try_a_download_again(self):
+        # One failed download must not turn every open pull request red.
+        text = (WORKFLOWS / "antt.yml").read_text(encoding="utf-8")
+        curls = re.findall(r"^ *curl .*$", text, re.M)
+        self.assertTrue(curls)
+        for line in curls:
+            self.assertIn("--retry", line)
+        for before in re.findall(r"((?:.*\n){1})[^\n#]*git fetch[^\n]*https://", text):
+            self.assertRegex(before, r"^ *for wait in ")
+
+
 class PassedBase(unittest.TestCase):
     # The landing gate is advisory and red on main, so a run whose ci-ok
     # passed still ends `failure`: the job decides, not the run.
@@ -430,6 +481,16 @@ class PassedBase(unittest.TestCase):
     def test_cancelled_runs_tested_nothing(self):
         self.assertEqual(self.base([main_run(9, "cancelled"), main_run(1)]), "sha1")
         self.assertIsNone(self.base([main_run(1, "cancelled")]))
+
+    def test_passed_base_and_the_merge_bot_agree(self):
+        # One answer to "did main pass?": a run whose job got no machine says nothing to either.
+        jobs = {**self.JOBS, 3: [{"name": "ci-ok", "conclusion": "failure"},
+                                 {"name": "macos", "conclusion": "cancelled", "runner_name": "", "steps": []}]}
+        for ids in ([3, 1], [3, 2], [1, 2], [2, 1], [3], []):
+            runs = [main_run(i) for i in ids]
+            base = Q.passed_base(runs, REPO, lambda i: jobs[i])
+            self.assertEqual(base is None, G.main_red(runs, REPO, lambda i: jobs[i]), ids)
+        self.assertEqual(Q.passed_base([main_run(3), main_run(1)], REPO, lambda i: jobs[i]), "sha1")
 
     def test_only_runs_of_main_in_this_repo_count(self):
         for other in (main_run(1, branch="topic"), main_run(1, repo="fork/r"), main_run(1, event="pull_request")):
@@ -505,6 +566,47 @@ class WhatAPushToMainStarts(unittest.TestCase):
         shared = self.commit({"stack/test.sh": STACK_TEST_SH + "\n"})
         self.outputs("pull_request", "7/merge", base=docs, head=shared)
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+        # A change that brings its own control runs that crate's controls, not all of them.
+        control = self.commit({"stack/controls.py": STACK_CONTROLS.replace('("c", "c/x.rs")', '("a", "a/y.rs"), ("c", "c/x.rs")')})
+        self.outputs("pull_request", "7/merge", base=shared, head=control)
+        self.assertEqual(self.scope(), ("a", "true", "[1]"))
+        runner = self.commit({"stack/controls.py": STACK_CONTROLS + "PER_RUN = 1\n"})
+        self.outputs("pull_request", "7/merge", base=control, head=runner)
+        self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+
+    def test_a_pull_request_opens_a_browser_only_for_the_crates_it_reaches(self):
+        page = "from chrome import Chrome\n"
+        base = self.commit({"stack/b/test.py": page, "stack/c/test.py": page})
+        self.git("checkout", "-q", "-b", "topic")
+        for files, wanted in (({"stack/a/x.rs": "2"}, "b/test.py"), ({"docs/d.md": "3"}, ""),
+                              ({"stack/test.sh": STACK_TEST_SH + "\n"}, "b/test.py c/test.py"),
+                              ({".github/scripts/stack_browser.py": "2"}, "b/test.py c/test.py")):
+            head = self.commit(files)
+            stack = self.outputs("pull_request", "7/merge", base=base, head=head)["stack"]
+            self.assertEqual((self.all["stack_browser"], stack), (wanted, "true" if wanted else "false"), files)
+            base = head
+
+    def move(self, old, new, **files):
+        (self.dir / old).unlink()
+        return self.commit({new: "// the same text\n", **files})
+
+    def test_a_file_moved_out_of_a_crate_still_counts_there(self):
+        base = self.commit({"stack/a/x.rs": "// the same text\n"})
+        self.git("checkout", "-q", "-b", "topic")
+        head = self.move("stack/a/x.rs", "stack/cargo-rattle/x.rs")
+        self.outputs("pull_request", "7/merge", base=base, head=head)
+        self.assertEqual(self.scope(), ("a b", "true", "[1]"))
+        self.git("checkout", "-q", "-b", "other", base)
+        # a's own control goes with the file; b's still plants its bug in a/x.rs.
+        controls = STACK_CONTROLS.replace('("a", "a/x.rs"), ', "")
+        head = self.move("stack/a/x.rs", "stack/c/x.rs", **{"stack/controls.py": controls})
+        self.outputs("pull_request", "7/merge", base=base, head=head)
+        self.assertEqual(self.scope(), ("b c", "true", "[1,2,3,4]"))
+
+    def test_a_file_moved_out_of_antt_on_main_still_counts_there(self):
+        base = self.commit({"antt/a.rs": "// the same text\n"})
+        self.move("antt/a.rs", "docs/a.rs")
+        self.assertEqual(self.outputs(passed=base), {"antt": "true", "stack": "false"})
 
     def test_main_runs_every_control(self):
         self.commit({"stack/c/y.rs": "2"})
@@ -626,7 +728,20 @@ class Workflows(unittest.TestCase):
         # (a skipped required check reads as passed).
         self.assertIn("    if: always()\n", ci_ok)
         needs = re.search(r"^    needs: \[(.+)\]$", ci_ok, re.M)[1].split(", ")
-        self.assertLessEqual({"changes", "macos", "stack", "repo"}, set(needs))
+        self.assertLessEqual({"changes", "antt", "stack", "repo"}, set(needs))
+
+    def test_no_merge_waits_for_a_mac(self):
+        for name in ("antt.yml", "trusted-base.yml"):
+            for job, text in jobs(self.texts[name]).items():
+                self.assertNotRegex(text, r"(?i)runs-on:.*macos", f"{name}: {job}")
+        # The Mac build still runs, by the clock and for a release that calls it.
+        self.assertLessEqual({"schedule", "workflow_call"}, set(self.on["macos-build.yml"]))
+        mac = jobs(self.texts["macos-build.yml"])["macos"]
+        self.assertIn("    runs-on: macos-latest\n", mac)
+        linux = jobs(self.texts["antt.yml"])["antt"]
+        steps = re.compile(r"(?m)^        run: (.+)$")
+        self.assertEqual(steps.findall(mac), steps.findall(linux))
+        self.assertGreaterEqual(len(steps.findall(mac)), 4)
 
     def test_the_repo_checks_job_runs_these_tests(self):
         repo = jobs(self.texts["antt.yml"])["repo"]

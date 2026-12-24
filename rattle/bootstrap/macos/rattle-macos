@@ -8,7 +8,7 @@ Subcommands:
   rattle-macos prove <main.rt> -o <out> [--proof Lib.antt=...] [--target arm64-macos|aarch64-linux|arm64-linux|x86_64-linux]
   rattle-macos self-host [-j N]                 # Rebuild Stage 3 -> Stage 4 fixed-point native `build/rattle`
   rattle-macos check <file.antt|dir>            # Check proofs with native macOS AnTT (LC_UUID cache)
-  rattle-macos verify <module.Theorem> <dir>    # Independently verify with Aeneas-verified `proved` kernel
+  rattle-macos verify <module.Theorem> <dir>    # Independently verify with AnTT's slow `proved` kernel
   rattle-macos self-test                        # Verify self-hosted `build/rattle`, formal proving, and AnTT proofs
 """
 
@@ -352,7 +352,7 @@ def main() -> None:
     pc.add_argument("target")
     pc.set_defaults(func=cmd_check)
 
-    pv = sub.add_parser("verify", help="Independently verify a theorem with the Aeneas-verified `proved` kernel")
+    pv = sub.add_parser("verify", help="Independently verify a theorem with AnTT's slow `proved` kernel")
     pv.add_argument("theorem", help="Fully qualified theorem name (e.g. RattleMacOS.Proofs.macho_header_magic_and_cpu)")
     pv.add_argument("dir", help="Library src directory to check")
     pv.set_defaults(func=cmd_verify)

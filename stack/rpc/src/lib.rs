@@ -251,7 +251,7 @@ impl Route {
     /// A socket function: `run` gets the WebSocket once the handshake is
     /// done, on the connection's thread, and the connection ends when it
     /// returns. It is mounted at `GET /rpc/NAME`.
-    pub fn socket(name: &'static str, run: impl Fn(ws::blocking::Socket<std::net::TcpStream>) + Send + Sync + 'static) -> Route {
+    pub fn socket(name: &'static str, run: impl Fn(ws::blocking::Socket<Box<dyn http::response::Wire>>) + Send + Sync + 'static) -> Route {
         Route { name, format: Format::Json, kind: Kind::Socket(std::sync::Arc::new(run)), checks: Vec::new(), layers: Vec::new(), state: Default::default() }
     }
 

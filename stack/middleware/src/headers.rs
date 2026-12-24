@@ -9,7 +9,17 @@ use http::response::Response;
 /// `response` with its headers replaced by `edit(headers)`.
 pub fn rebuild(response: Response, edit: impl FnOnce(Vec<(String, String)>) -> Vec<(String, String)>) -> Response {
     let headers = edit(response.headers().to_vec());
-    response.with_headers(headers).expect("it was a valid header already")
+    response.with_headers(headers).unwrap_or_else(|_| failed())
+}
+
+/// `response` with one more header, or a 500 when the field is refused. A
+/// program built with Rattle aborts on a panic, so a layer never panics.
+pub fn with_field(response: Response, name: &str, value: &str) -> Response {
+    response.header(name, value).unwrap_or_else(|_| failed())
+}
+
+fn failed() -> Response {
+    Response::text(500, "internal server error")
 }
 
 /// Says the answer depends on request header `name` (RFC 9110 section 12.5.5),
@@ -20,7 +30,7 @@ pub fn vary(response: Response, name: &str) -> Response {
         .iter()
         .filter(|(n, _)| n.eq_ignore_ascii_case("vary"))
         .any(|(_, v)| v.split(',').map(str::trim).any(|item| item == "*" || item.eq_ignore_ascii_case(name)));
-    if listed { response } else { response.header("Vary", name).expect("a valid header") }
+    if listed { response } else { with_field(response, "Vary", name) }
 }
 
 /// The values of every header called `name`, ignoring case, each split at commas

@@ -134,9 +134,8 @@ impl Report {
                 Err(reason) => body.push_str(&format!("fail {}: {}\n", plain(name), plain(reason))),
             }
         }
-        let mut response = Response::text(if self.ok { 200 } else { 503 }, &body);
-        response = response.header("Cache-Control", "no-store").expect("constant header");
-        response
+        let response = Response::text(if self.ok { 200 } else { 503 }, &body);
+        response.header("Cache-Control", "no-store").unwrap_or_else(|_| Response::text(500, "internal server error"))
     }
 }
 

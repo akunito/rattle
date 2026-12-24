@@ -1,4 +1,4 @@
-# CI for AnTT on free GitHub-hosted runners (public repo: no cost).
+# CI for AnTT, stack/ and the repository's own checks, on free GitHub-hosted runners (public repo: no cost).
 # The full Rattle bootstrap needs 32 GiB and 4-6 hours on 12 cores, which a free runner cannot give, so it is not here.
 name: antt
 
@@ -35,13 +35,15 @@ jobs:
     permissions:
       contents: read
       actions: read   # a run on main asks which commit of main last passed
+      pull-requests: read   # the description, for pr_box.py
     outputs:
       antt: ${{ steps.diff.outputs.antt }}
       stack: ${{ steps.diff.outputs.stack }}
-      # Which crates' negative controls run, and on how many parts (stack_scope.py).
+      # Which crates' negative controls run, on how many parts, and which browser tests (stack_scope.py).
       stack_crates: ${{ steps.diff.outputs.stack_crates }}
       stack_controls: ${{ steps.diff.outputs.stack_controls }}
       stack_parts: ${{ steps.diff.outputs.stack_parts }}
+      stack_browser: ${{ steps.diff.outputs.stack_browser }}
     steps:
       - name: A CI slot is free for this pusher (ci_slots.py)
         # All pull requests share about seven machines (.github/ci-budget.yaml).
@@ -59,6 +61,23 @@ jobs:
             gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/.github/$f?ref=$BASE" > "$RUNNER_TEMP/slots/$f" || { echo "::notice::ci_slots.py is not on the base yet"; exit 0; }
           done
           python3 -B "$RUNNER_TEMP/slots/scripts/ci_slots.py" admit
+      - name: The base's copy of the box check, never the pull request's own
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Its author ran tools/check.py (the line in the description)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B base/.github/scripts/pr_box.py "$PR"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -86,7 +105,7 @@ jobs:
             # must still count. After a red run, or with none, run everything.
             BASE=$(python3 -B .github/scripts/ci_queue.py passed-base antt.yml) || everything
             git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null || everything
-            files=$(git diff --name-only "$BASE" HEAD)
+            files=$(git diff --name-only --no-renames "$BASE" HEAD); tree=HEAD
           else
             # A run dispatched on a branch other than main (the auto-merge bot's
             # checklist PR, upstream-sync) is judged by what it changes from main.
@@ -97,26 +116,30 @@ jobs:
             fi
             # Judge what the merge itself changes: a three-dot diff reads from one
             # merge base and, with two, can hide files. A conflict runs everything.
+            # --no-renames: a moved file counts at its old path too.
             tree=$(git merge-tree --write-tree --no-messages "$BASE" "$HEAD") || everything
-            files=$(git diff --name-only "$BASE" "$tree")
+            files=$(git diff --name-only --no-renames "$BASE" "$tree")
           fi
           {
-            echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$)')"
-            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_scope\.py$)')"
+            echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$|\.github/scripts/(antt_std_check|first_proof)\.py$)')"
+            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_(scope|browser)\.py$)')"
           } >> "$GITHUB_OUTPUT"
           # main runs every control; a pull request only those its change can break.
           all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi
-          printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py $all >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" $all >> "$GITHUB_OUTPUT"
 
   # The landing gate (devloop --landing, over an hour) is landing.yml: here
   # it kept main's one run, and the bot's verdict on main, open for hours.
 
-  macos:
-    name: release build (macOS arm64)
-    needs: changes
-    if: needs.changes.outputs.antt == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 120
+  # The macOS build is macos-build.yml, on a timer: here every merge waited
+  # for a Mac that GitHub often did not have.
+
+  antt:
+    name: release build (Linux x86-64)
+    needs: [changes, repo]
+    if: ${{ !cancelled() && needs.changes.outputs.antt == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: antt
@@ -129,49 +152,38 @@ jobs:
           workspaces: antt
       - name: Build
         run: cargo build --release -p antt -p antt-core
-      - name: Check the standard library
-        run: ./target/release/antt check lib
-      - name: Check it again from the cache
-        run: |
-          ./target/release/antt check lib > out.txt 2>&1
-          cat out.txt
-          if grep -q 'cannot tell which build it is' out.txt; then exit 1; fi
-          # A working cache is shown, not assumed: every module of std must
-          # say it was loaded from the cache on this second run.
-          python3 - out.txt <<'PY'
-          import re, sys
-          m = re.search(r"library `std`: (\d+) module\(s\) \((\d+) unchanged, loaded from the cache", open(sys.argv[1]).read())
-          sys.exit(0 if m and m[1] == m[2] else "the second check did not load every module of std from the cache")
-          PY
+      - name: Check the standard library, then again from the cache
+        run: python3 -B ../.github/scripts/antt_std_check.py target/release/antt
       - name: The first-proof tutorial shows what antt really prints
-        run: python3 ../.github/scripts/first_proof.py target/release/antt
+        run: python3 -B ../.github/scripts/first_proof.py target/release/antt
 
   stack:
     name: stack library tests (part ${{ matrix.part }})
-    needs: changes
-    if: needs.changes.outputs.stack == 'true'
+    needs: [changes, repo]
+    if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
     runs-on: ubuntu-latest
     # The first part builds and tests every crate; each part runs its share of
-    # the controls: 9 to 14 minutes in December 2026, so 15 cut off parts whose every
-    # control passed. More time costs no extra runner, unlike more parts.
-    timeout-minutes: 25
+    # the controls: 9 to 17 minutes in December 2026, and a limit of 15 cut off parts
+    # whose every control passed. More time costs no extra runner, unlike more parts.
+    # The daily report names a job over half its limit (ci_slots.py report).
+    timeout-minutes: 35
     # The negative controls are split over this many runners; each takes every
     # PARTS-th control (stack/controls.py --shard). The one key `part` only
     # makes the jobs: which part a job runs comes from strategy.job-index, so
     # no two jobs run the same part, and job-total is the number of parts.
     # One part for every 300 controls in scope: all of them on main, a pull
     # request only its crates' and their dependents' (.github/scripts/stack_scope.py).
-    # Two parts hold a machine at once (.github/ci-budget.yaml), so one push
+    # Nine parts hold a machine at once (.github/ci-budget.yaml), so one push
     # never takes every machine there is.
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 9
       matrix:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The stack crates are Rattle's Rust dialect, so rustc builds and tests
-      # them today; the proved build waits for the Rattle compiler in CI.
+      # The stack crates are Rattle's Rust dialect: rustc builds and tests them
+      # here, and the Rattle compiler in the job stack-rattle.
       # The tests run once; the other parts only run their share of the controls.
       - name: Build and run every stack crate's tests
         if: strategy.job-index == 0
@@ -188,6 +200,46 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # CRATES is split into words on purpose
           python3 -B stack/controls.py --shard "$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}" $CRATES
+      # Compile the apps of the crates in scope to WebAssembly and use them in
+      # the runner's own Chrome. In this job, so they wait for no other machine;
+      # last, and also after a red step above, so one push shows both results.
+      - name: Browser tests (the UI in headless Chrome)
+        if: ${{ !cancelled() && strategy.job-index == 0 && needs.changes.outputs.stack_browser != '' }}
+        env:
+          TESTS: ${{ needs.changes.outputs.stack_browser }}
+        run: |
+          google-chrome --version
+          rustup target add wasm32-unknown-unknown
+          # shellcheck disable=SC2086 # TESTS is split into words on purpose
+          python3 -B .github/scripts/stack_browser.py $TESTS
+
+  # rustc accepts more than Rattle does, so with its tests alone the stack
+  # drifted away from the language it is written for.
+  stack-rattle:
+    name: stack library tests, built with Rattle
+    needs: [changes, repo]
+    if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read   # the compiler is an artifact of bootstrap.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The Rattle compiler and its standard library
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: stack/rattle-compiler.sh "$RUNNER_TEMP/rattle"
+      # Nothing is proved here. What cannot pass yet is listed in the script.
+      - name: Build the stack with Rattle and run its tests
+        env:
+          # Empty means every crate; crate folder names never hold a space.
+          CRATES: ${{ needs.changes.outputs.stack_crates }}
+        run: |
+          # shellcheck disable=SC2086 # CRATES is split into words on purpose
+          stack/rattle.sh "$RUNNER_TEMP/rattle/package" $CRATES
 
   repo:
     name: repo checks (workflows, Windows paths, fork changes)
@@ -209,7 +261,7 @@ jobs:
           SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
         run: |
           f="actionlint_${VERSION}_linux_amd64.tar.gz"
-          curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/$f"
+          curl -fsSLO --retry 5 --retry-all-errors "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/$f"
           echo "$SHA256  $f" | sha256sum -c -
           tar xzf "$f" actionlint
           ./actionlint -color
@@ -217,6 +269,12 @@ jobs:
         run: python3 .github/scripts/windows_paths.py
       - name: No test picks a port by dropping its listener (MISTAKES.yaml test-port-picked-then-dropped)
         run: python3 -B .github/scripts/free_ports.py
+      - name: The reference semantics' copy of the compiler's types is up to date (MISTAKES.yaml reference-copy-stale)
+        run: bash rattle/reference/mounts/generate.sh --check
+      - name: Every file that Rattle's build files name is in the tree
+        run: python3 -B .github/scripts/rattle_refs.py
+      - name: The Windows model lists the functions that the compiler lets a program call
+        run: python3 -B win-model/win-user/docs/check_lists.py
       - name: CODEOWNERS owners match MAINTAINERS
         run: python3 -B .github/scripts/codeowners.py --check
       - name: Names follow Rust, never invented ones (NAMING.yaml)
@@ -227,6 +285,8 @@ jobs:
         run: python3 -B .github/scripts/ci_slots.py check
       - name: The project YAML templates, their samples and antt's copy agree
         run: python3 -B .github/scripts/project_yaml.py --check
+      - name: Each root YAML document is readable and in its shape, and every folder has an audit lane
+        run: python3 -B .github/scripts/root_yaml.py
       - name: The page loads each stylesheet and script by its content hash
         run: python3 -B .github/scripts/site_assets.py --check
       - name: The page's FAQ markup matches its visible questions
@@ -244,6 +304,10 @@ jobs:
           else
             python3 -B .github/scripts/functionality_checklist.py --check
           fi
+      - name: "One plan: PLAN.yaml orders the work, and nothing open is left on an issue this pull request closes"
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 -B .github/scripts/plan.py --check
       - name: Every relative Markdown link points at a file that exists
         run: python3 .github/scripts/md_links.py
       - name: Unit tests for the repo-check scripts
@@ -252,7 +316,11 @@ jobs:
         run: python3 -B .github/scripts/ci_controls.py
       - name: FORK-CHANGES.yaml lists every upstream file we change
         run: |
-          git fetch --quiet --filter=blob:none https://github.com/anthropics/rattle.git main
+          for wait in 5 20 60 0; do
+            git fetch --quiet --filter=blob:none https://github.com/anthropics/rattle.git main && break
+            [ "$wait" != 0 ] || exit 1
+            sleep "$wait"
+          done
           python3 .github/scripts/fork_changes.py FETCH_HEAD
       - name: Every rule in the floor documents names a check that exists
         run: python3 -B .github/scripts/floor_docs.py
@@ -281,13 +349,22 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, macos, stack, repo]
+    needs: [changes, antt, stack, stack-rattle, repo]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every needed job passed or skipped on purpose
+        shell: python
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          echo "$RESULTS"
-          if echo "$RESULTS" | grep -qE '"(failure|cancelled)"'; then exit 1; fi
+          import json
+          import os
+
+          results = json.loads(os.environ["RESULTS"])
+          print(results)
+          if not isinstance(results, list) or not results:
+              raise SystemExit("Expected a non-empty list of job results")
+          # GitHub can report "abandoned" when a runner never acquires a job.
+          if any(result not in ("success", "skipped") for result in results):
+              raise SystemExit("Every needed job must report success or skipped")

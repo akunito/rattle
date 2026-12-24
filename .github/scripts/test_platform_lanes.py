@@ -69,14 +69,27 @@ class Workflow(unittest.TestCase):
 
 
 class MacosWorkflow(unittest.TestCase):
-    """macos.yml's two-hour macOS job takes the same gate as the platform lanes."""
+    """macos.yml's jobs take the same gate as the platform lanes."""
     TEXT = (ROOT / ".github/workflows/macos.yml").read_text(encoding="utf-8")
 
     def test_the_macos_job_waits_for_the_gate(self):
         job = self.TEXT[self.TEXT.index("\n  macos:\n"):]
-        self.assertIn("needs: gate", job[:job.index("steps:")])
+        self.assertIn("needs: [gate, cross]", job[:job.index("steps:")])
         self.assertIn("if: needs.gate.outputs.build == 'true'", job[:job.index("steps:")])
-        self.assertIn("platform_lanes.py", self.TEXT[self.TEXT.index("\n  gate:\n"):self.TEXT.index("\n  macos:\n")])
+        self.assertIn("platform_lanes.py", self.TEXT[self.TEXT.index("\n  gate:\n"):self.TEXT.index("\n  cross:\n")])
+
+    def test_no_pull_request_and_no_push_asks_for_a_mac(self):
+        found = re.split(r"(?m)^  (\w+):\n(?=    name: )", self.TEXT[self.TEXT.index("\njobs:\n"):])
+        jobs = dict(zip(found[1::2], found[2::2]))
+        macs = {name: re.search(r"(?m)^    if: (.+)$", text)[1] for name, text in jobs.items() if "runs-on: macos" in text}
+        build = "needs.gate.outputs.build == 'true' && "
+        self.assertEqual(macs, {
+            "macos": build + "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",
+            "source": build + "(github.event.schedule == '41 3 * * 0' || inputs.from_source)"})
+        # The weekly run is told by its cron text, so the two must agree.
+        self.assertIn('    - cron: "41 3 * * 0"', self.TEXT)
+        self.assertIn("github.event.schedule != '41 3 * * 0' && !inputs.from_source", jobs["cross"])
+        self.assertEqual(self.TEXT.count("macos/compile.py"), jobs["source"].count("macos/compile.py"))
 
     def test_another_label_does_not_cancel_a_run(self):
         self.assertIn("github.event.label.name != 'platforms' && format('-{0}', github.run_id)", self.TEXT)

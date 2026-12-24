@@ -650,5 +650,47 @@ class TestCommand(Case):
         self.run_scoped(alone, "-p", "x", code=1)
 
 
+class Add(Case):
+    """`add` in a workspace root: the root holds only `workspace`, so it is refused."""
+
+    def setUp(self):
+        super().setUp()
+        self.root(["apps/*"])
+        self.write("apps/a", {"packages": {}})
+        self.before = (self.ws / "Rattle.json").read_bytes()
+
+    def assert_refused(self, *argv):
+        _, err = self.run_in(self.ws, *argv, code=1)
+        self.assertIn("workspace root", err)
+        self.assertEqual((self.ws / "Rattle.json").read_bytes(), self.before)
+
+    def package(self):
+        folder = self.dir / "pkg"
+        (folder / "src").mkdir(parents=True)
+        (folder / "Rattle.json").write_text(json.dumps(
+            {"name": "tiny", "version": "0.1.0", "crates": {"tiny": {"path": "."}}}),
+            encoding="utf-8")
+        (folder / "src" / "lib.rt").write_text("pub fn f() {}\n", encoding="utf-8")
+        return folder
+
+    def test_add_in_a_member_still_writes_to_the_member(self):
+        member = self.ws / "apps" / "a"
+        self.run_in(member, "add", "--path", str(self.package()))
+        data = json.loads((member / "Rattle.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["packages"]["tiny"]["version"], "0.1.0")
+        self.assertEqual((self.ws / "Rattle.json").read_bytes(), self.before)
+
+    def test_add_url_at_the_root_is_refused_and_changes_nothing(self):
+        self.assert_refused("add", self.file_entry("tiny")["url"])
+
+    def test_add_name_at_the_root_is_refused_and_changes_nothing(self):
+        index = FakeIndex(self.dir / "index")
+        index.add("tiny", {"0.1.0": {}})
+        self.assert_refused("add", "tiny", "--index", str(index.folder))
+
+    def test_add_path_at_the_root_is_refused_and_changes_nothing(self):
+        self.assert_refused("add", "--path", str(self.package()))
+
+
 if __name__ == "__main__":
     unittest.main()

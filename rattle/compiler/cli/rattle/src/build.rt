@@ -22,7 +22,7 @@ mod whole;
 use crate::{bodies, config};
 use backend::Generator;
 use base::ItemId;
-use cli::arguments::{Arguments, Level, Target};
+use cli::arguments::Arguments;
 use cli::exports::Export;
 use cli::{disk, messages, steps, stored};
 use crates::Crate;
@@ -77,12 +77,10 @@ fn build_listed<'a>(
     started: &'a Started,
     most_threads: usize,
 ) -> Result<(), String> {
-    let is_arm64 = matches!(arguments.target, Target::Arm64Macos | Target::Arm64Linux);
-    let level = if is_arm64 { Level::O3 } else { arguments.level() };
     let schedule = Schedule::new(
         arguments.limits,
         arguments.effort(),
-        level,
+        config::level_of_build(arguments),
         arguments.has_debug_info,
     );
     let mut build = Build::new();
@@ -93,16 +91,7 @@ fn build_listed<'a>(
     }
     steps::check_versions(&build.versions)?;
 
-    if is_arm64 {
-        if matches!(arguments.level(), Level::O3) {
-            pool.grow(most_threads, started);
-            pool.set_brief(false);
-        }
-        whole::write_executable(arguments, &build.bodies, &build.positions, pool)?;
-        return note_unproved(arguments);
-    }
-
-    match config::of(arguments).generator() {
+    match config::of_build(arguments).generator() {
         Generator::Baseline => link(arguments, joined(&build.own), build, pool)?,
         Generator::Quick(policy) => {
             let own = specialize(arguments, &build, policy, pool)?;

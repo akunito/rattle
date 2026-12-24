@@ -1,6 +1,13 @@
 use super::*;
+use json::Value;
 use ui::element::Node;
 use ui_state::runtime::Outbox;
+
+fn written<T>(item: &T, write: impl Fn(&T, &mut String)) -> String {
+    let mut out = String::new();
+    write(item, &mut out);
+    out
+}
 
 #[test]
 fn the_first_frame_keeps_text_separate_from_markup_and_keys() {
@@ -14,7 +21,7 @@ fn the_first_frame_keeps_text_separate_from_markup_and_keys() {
         .child(Element::node(child))
         .unwrap();
     assert_eq!(
-        encode(&tree(&Element::node(parent))),
+        written(&Element::node(parent), tree),
         r#"["label",{"title":"Go \"Δ\""},["<b>\n",["input",{},[]]]]"#
     );
 }
@@ -52,7 +59,7 @@ fn frames_preserve_the_paths_and_arguments_of_each_patch() {
     ];
     let actual: Vec<_> = changes
         .iter()
-        .map(|change| encode(&patch(change)))
+        .map(|change| written(change, patch))
         .collect();
     assert_eq!(
         actual,
@@ -127,15 +134,12 @@ fn event_frames_keep_signed_coordinates_and_utf8_payloads() {
 }
 
 #[test]
-fn each_frame_kind_is_the_event_it_names_and_the_rest_are_reported() {
+fn each_frame_kind_is_the_event_it_names() {
     let payloads: [&[u8]; 4] = [&[0; 8], b"v", b"", b"Enter"];
     for (kind, name) in DELIVERED.iter().enumerate() {
         let bytes = frame(&[kind as u32, 0], payloads[kind]);
         assert_eq!(event(&bytes).map(|(_, event)| event.name()), Some(*name));
     }
-    let missing = unsupported();
-    assert_eq!(missing.len() + DELIVERED.len(), ui_state::events::names().len());
-    assert!(missing.contains(&"pointerdown") && !missing.contains(&"click"));
 }
 
 fn dispatch(bytes: &[u8]) -> usize {
@@ -319,7 +323,7 @@ fn a_script_needs_a_custom_channel_and_a_page_to_run_in() {
 #[test]
 fn a_lazy_part_is_a_keyed_placeholder_from_the_apps_own_site() {
     let settings = lazy::chunk("chunks/settings.wasm").unwrap();
-    assert_eq!(encode(&tree(&settings)), r#"["ui-lazy",{"src":"chunks/settings.wasm"},[]]"#);
+    assert_eq!(written(&settings, tree), r#"["ui-lazy",{"src":"chunks/settings.wasm"},[]]"#);
     // Another part replaces the element, so the old part's app stops.
     let profile = lazy::chunk("profile.wasm").unwrap();
     assert!(matches!(ui::diff::diff(&settings, &profile)[..], [Patch::Replace { .. }]));
@@ -331,7 +335,7 @@ fn a_lazy_part_is_a_keyed_placeholder_from_the_apps_own_site() {
 
 impl hydration::Hydrate for Counter {
     fn save(value: &usize) -> Value {
-        string(&format!("<{value}>"))
+        Value::String(format!("<{value}>"))
     }
 
     fn restore(data: &Value) -> Option<usize> {
@@ -366,8 +370,17 @@ fn malformed_snapshots_do_not_start_an_app() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod frames;
+mod geo;
 mod js;
+mod notify;
+mod print;
+mod share;
 mod stream;
+mod typed;
+mod vibrate;
+mod window;
+mod workers;
 
 struct Chatty;
 impl App for Chatty {
@@ -413,7 +426,56 @@ fn what_a_component_logs_reaches_the_console_frame_once() {
 }
 
 #[test]
+fn the_browsers_languages_are_there_before_the_app_starts_and_go_with_it() {
+    assert_eq!(languages(), Vec::<String>::new());
+    languages::hand_over(b"pl-PL\nen");
+    assert_eq!(languages(), ["pl-PL", "en"]);
+    assert!(start::<Counter>(0) > 0);
+    assert_eq!(languages(), ["pl-PL", "en"]);
+    languages::hand_over(b"de");
+    assert_eq!(languages(), ["de"]);
+    ui_stop();
+    assert_eq!(languages(), Vec::<String>::new());
+    for nothing in [&b""[..], b"\n\n", b"\xff"] {
+        languages::hand_over(nothing);
+        assert_eq!(languages(), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn the_host_script_is_the_text_that_a_server_can_send() {
     assert!(UI.contains("export function mount(host, app,"));
     assert!(UI.contains("export {apply, build, childSpace, inputValue, syncField};"));
+}
+
+#[test]
+fn a_host_in_the_same_program_fills_and_reads_the_buffer_without_a_pointer() {
+    assert!(!fill(b"early"), "no app runs");
+    assert!(contents().is_empty());
+    let len = start::<Counter>(0);
+    assert_eq!(contents().len(), len);
+    let click = frame(&[0, 0, 6, 7], &[]);
+    assert!(fill(&click));
+    assert_eq!(contents(), click);
+    ui_event();
+    assert_eq!(contents(), br#"[false,false,[["text",[0],"1"]]]"#);
+    ui_stop();
+    assert!(contents().is_empty());
+}
+
+#[test]
+fn an_app_that_is_set_aside_goes_on_where_it_was() {
+    let click = frame(&[0, 0, 6, 7], &[]);
+    start::<Counter>(5);
+    let first = exchange(Aside::default());
+    assert!(contents().is_empty(), "no app runs");
+    start::<Counter>(0);
+    let second = exchange(first);
+    assert!(fill(&click));
+    ui_event();
+    assert_eq!(contents(), br#"[false,false,[["text",[0],"6"]]]"#);
+    exchange(second);
+    assert!(fill(&click));
+    ui_event();
+    assert_eq!(contents(), br#"[false,false,[["text",[0],"1"]]]"#);
 }

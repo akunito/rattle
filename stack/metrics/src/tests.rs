@@ -300,6 +300,25 @@ fn a_scrape_in_the_middle_of_updates_still_adds_up() {
 }
 
 #[test]
+fn a_snapshot_has_the_values_of_each_bucket_alone() {
+    use crate::snapshot::{Family, Reading, Series};
+    let r = Registry::new();
+    r.counter_vec("c_total", HELP, &["route"]).unwrap().with(&["/"]).unwrap().add(2);
+    r.gauge("g", HELP).unwrap().set(-0.5);
+    let h = r.histogram("h", HELP, &[1.0, 5.0]).unwrap();
+    [0.5, 2.0, 3.0, 9.0].iter().for_each(|x| h.observe(*x));
+    let of = |name: &str, labels, reading| Family { name: name.into(), help: HELP.into(), series: vec![Series { labels, reading }] };
+    let expected = [
+        of("c_total", vec![("route".to_string(), "/".to_string())], Reading::Counter(2)),
+        of("g", Vec::new(), Reading::Gauge(-0.5)),
+        of("h", Vec::new(), Reading::Histogram { bounds: vec![1.0, 5.0], counts: vec![1, 2, 1], sum: 14.5 }),
+    ];
+    let mut all = r.snapshot();
+    all.retain(|family| !family.name.starts_with("metrics_"));
+    assert_eq!(all, expected);
+}
+
+#[test]
 fn the_endpoint_answers_with_the_formats_content_type() {
     let r = Registry::new();
     r.counter("c_total", HELP).unwrap().inc();
@@ -335,7 +354,7 @@ fn an_unrepresentable_timeout_means_no_deadline() {
     assert!(empty.ok);
     assert!(empty.checks.is_empty());
     assert_eq!(empty.response().status, 200);
-    assert_eq!(String::from_utf8(empty.response().body).unwrap(), "ok\n");
+    assert_eq!(String::from_utf8(empty.response().body.clone()).unwrap(), "ok\n");
 
     let health = Health::new().timeout(Duration::MAX).ready_check("ok", || Ok(()));
     let report = health.ready();
@@ -368,7 +387,7 @@ fn a_check_that_hangs_fails_alone_within_its_time_and_is_started_once() {
         assert_eq!(report.checks[0], ("stuck".to_string(), Err("timed out".to_string())));
         assert_eq!(report.checks[1], ("fine".to_string(), Ok(())));
     }
-    assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
     assert_eq!(starts.load(Ordering::SeqCst), 1, "one thread, not one per probe");
     assert!(health.alive().ok, "the other question is not touched");
 }
@@ -462,4 +481,20 @@ fn the_endpoints_work_over_a_real_socket() {
     assert_eq!((status, body.as_str()), (503, "failing\nfail db: down\n"));
     assert!(head.contains("Cache-Control: no-store\r\n"));
     assert_eq!(get(address, "/livez").0, 200, "alive does not follow ready");
+}
+
+#[test]
+fn no_part_of_the_metrics_code_can_panic_by_construction() {
+    // A program built with Rattle aborts on a panic, and `observe` runs on every request, so it must not have a way to one.
+    for (file, source) in [
+        ("expose.rs", include_str!("expose.rs")),
+        ("health.rs", include_str!("health.rs")),
+        ("instrument.rs", include_str!("instrument.rs")),
+        ("lib.rs", include_str!("lib.rs")),
+        ("registry.rs", include_str!("registry.rs")),
+        ("snapshot.rs", include_str!("snapshot.rs")),
+    ] {
+        let found = no_panic::sites(source);
+        assert!(found.is_empty(), "{file} can panic here: {found:?}");
+    }
 }

@@ -1,0 +1,274 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Code that depends on the type behind a `dyn` value: it compares the value's table with each table of the
+//! trait, and has a copy for each.
+//!
+//! The tables of `dyn Trait<u8>` and `dyn Trait<u32>` are both of `Trait`, and MIR doesn't say which one is
+//! opened. So a copy can be for a type that is never there, and then its types may not fit together. Such a
+//! copy is a trap: no program gets there, because the table that it is for can't be in the value.
+
+use super::{FnCtx, Home, Stop, is_word_type, no_value};
+use crate::arm64::*;
+use crate::behind::Behind;
+use crate::buf::*;
+use crate::bytes::align_up;
+use crate::handles;
+use base::ItemId;
+use layout::{Concrete, Environment, Types};
+use mir::{Body, GenericArg, Generics, List, Operand, Statement, Term, Ty};
+use std::mem::replace;
+
+/// How many types behind one trait a program can open.
+const MAX_WITNESSES: usize = 4096;
+
+/// How many copies the openings of one function can have. Those inside one another multiply.
+const MAX_ARMS: u64 = 1 << 16;
+
+/// Gives a function's locals their homes below `cursor`, and the depth below them.
+#[partial]
+pub(super) fn add_homes(
+    types: &mut Types<'_>,
+    env: &Environment,
+    locals: &List<'_, Ty>,
+    homes: &mut Vec<Home>,
+    mut cursor: u64,
+) -> Result<u64, Stop> {
+    for local in locals.clone() {
+        let ty = env.resolve(local).map_err(no_value)?;
+        let layout = handles::layout_of(types, ty).map_err(no_value)?;
+        let size = layout.size();
+        let align = layout.align().max(8).min(16);
+        cursor = align_up(cursor.saturating_add(size.max(8)), align);
+        let is_word = is_word_type(types, ty).map_err(no_value)?;
+        homes.push(Home { depth: cursor, size, align, ty, is_word });
+    }
+    Ok(cursor)
+}
+
+/// The terms inside an opening: those around it, then the witness, then its own. If one around it has no
+/// value because it nests too deeply, the opening has none either, even if it doesn't use that one.
+#[partial]
+pub(super) fn open_environment(
+    types: &mut Types<'_>,
+    env: &Environment,
+    witness: Concrete,
+    terms: &List<'_, Term<'_>>,
+) -> Result<Environment, Stop> {
+    let mut values = Vec::with_capacity(env.len() as usize);
+    for index in 0..env.len() {
+        values.push(env.lookup(index).map_err(no_value)?);
+    }
+    values.push(witness);
+    let Ok(parameter_count) = u32::try_from(values.len()) else {
+        return Err(Stop::Failed(Refusal::TooComplex));
+    };
+    let generics = Generics { parameter_count, terms: terms.clone() };
+    handles::instantiate(types, &generics, &values).map_err(no_value)
+}
+
+/// How many copies the openings in a body have.
+#[partial]
+fn arms_in(behind: &Behind, body: &Body<'_>) -> u64 {
+    let mut arms: u64 = 0;
+    for statement in body.clone() {
+        let more = match statement {
+            Statement::WithWitness(_, trait_id, _, _, inner) => {
+                let each = arms_in(behind, &inner).saturating_add(1);
+                each.saturating_mul(behind.witnesses(trait_id).len() as u64)
+            }
+            Statement::Cond(_, then, otherwise) => {
+                arms_in(behind, &then).saturating_add(arms_in(behind, &otherwise))
+            }
+            Statement::Switch(_, choices, otherwise) => {
+                let mut all = arms_in(behind, &otherwise);
+                for choice in choices.clone() {
+                    all = all.saturating_add(arms_in(behind, &choice.body));
+                }
+                all
+            }
+            Statement::WithStorage(_, _, inner) | Statement::Block(inner) | Statement::Loop(inner) => {
+                arms_in(behind, &inner)
+            }
+            _ => 0,
+        };
+        arms = arms.saturating_add(more);
+    }
+    arms
+}
+
+/// Refuses a function whose openings would need more copies than are reasonable.
+#[partial]
+pub(super) fn check_arms(behind: &Behind, body: &Body<'_>) -> Result<(), Stop> {
+    if arms_in(behind, body) > MAX_ARMS {
+        return Err(Stop::Failed(Refusal::ManyCopies { most: MAX_ARMS }));
+    }
+    Ok(())
+}
+
+impl<'a, 'b> FnCtx<'a, 'b> {
+    /// The tables that a `dyn` value of this trait can have.
+    #[partial]
+    fn witnesses_of(&mut self, trait_id: ItemId) -> Result<&'a [Concrete], Stop> {
+        self.interner.note_opened(trait_id);
+        let behind: &'a Behind = self.behind;
+        let witnesses = behind.witnesses(trait_id);
+        if witnesses.len() > MAX_WITNESSES {
+            return Err(Stop::Failed(Refusal::ManyTypes { most: MAX_WITNESSES }));
+        }
+        Ok(witnesses)
+    }
+
+    /// Goes to `next` if the table in `held` isn't this one.
+    #[partial]
+    fn unless_table(&mut self, held: u32, witness: Concrete, scratch: u32, next: usize) {
+        let key = self.table_key(witness);
+        self.b.load_item_addr(scratch, key, 0);
+        self.b.emit(cmp_reg(held, scratch));
+        self.b.b_cond(Cond::Ne, next);
+    }
+
+    /// Ends the copy for one table, whose code began at `start`. `before` is what was refused before it.
+    #[partial]
+    fn end_arm(
+        &mut self,
+        start: usize,
+        before: Option<Refusal>,
+        made: Result<(), Stop>,
+        done: usize,
+    ) -> Result<(), Stop> {
+        let fits = before.is_some() || !matches!(self.b.refused(), Some(Refusal::Malformed(_)));
+        match made {
+            Ok(()) if fits => self.b.b(done),
+            Ok(()) | Err(Stop::Failed(Refusal::Malformed(_))) => {
+                self.b.take_back(start);
+                self.b.set_refused(before);
+                self.b.emit(brk(3));
+            }
+            Err(Stop::TypeOverflow) => {
+                self.b.take_back(start);
+                self.b.set_refused(before);
+                self.b.jump_item(rt_key(RT_OVERFLOW));
+            }
+            Err(failed) => return Err(failed),
+        }
+        Ok(())
+    }
+
+    /// Ends the copies. The value has one of the tables, so nothing gets past the last comparison.
+    #[partial]
+    fn end_arms(&mut self, done: usize) {
+        self.b.emit(brk(3));
+        self.b.bind(done);
+    }
+
+    /// Runs a body that knows the type behind a `dyn` value.
+    #[partial]
+    #[inline(never)]
+    pub(super) fn emit_opening(
+        &mut self,
+        table: Operand,
+        trait_id: ItemId,
+        terms: &List<'_, Term<'_>>,
+        variables: &List<'_, Ty>,
+        body: &Body<'_>,
+        depth: u64,
+    ) -> Result<(), Stop> {
+        let done = self.b.new_label();
+        self.load_word(table, X9);
+        for &witness in self.witnesses_of(trait_id)? {
+            let next = self.b.new_label();
+            self.unless_table(X9, witness, X10, next);
+            let (start, before) = (self.b.words.len(), self.b.refused());
+            let made = self.emit_opened(witness, terms, variables, body, depth);
+            self.end_arm(start, before, made, done)?;
+            self.b.bind(next);
+        }
+        self.end_arms(done);
+        Ok(())
+    }
+
+    #[partial]
+    fn emit_opened(
+        &mut self,
+        witness: Concrete,
+        terms: &List<'_, Term<'_>>,
+        variables: &List<'_, Ty>,
+        body: &Body<'_>,
+        depth: u64,
+    ) -> Result<(), Stop> {
+        let env = open_environment(self.types, &self.env, witness, terms)?;
+        let (homes, exits) = (self.homes.len(), self.exits.len());
+        let made = match add_homes(self.types, &env, variables, &mut self.homes, depth) {
+            Ok(depth) => {
+                let outer = replace(&mut self.env, env);
+                let around = replace(&mut self.in_opening, true);
+                let made = self.emit_body(body, depth);
+                self.in_opening = around;
+                self.env = outer;
+                made
+            }
+            Err(stop) => Err(stop),
+        };
+        self.homes.truncate(homes);
+        self.exits.truncate(exits);
+        made
+    }
+
+    /// Calls a generic method of the `dyn` value whose table is in X16. The arguments are in place.
+    #[partial]
+    #[inline(never)]
+    pub(super) fn call_generic_method(
+        &mut self,
+        trait_id: ItemId,
+        index: u32,
+        arguments: &List<'_, GenericArg>,
+    ) -> Result<(), Stop> {
+        let done = self.b.new_label();
+        for &witness in self.witnesses_of(trait_id)? {
+            let next = self.b.new_label();
+            self.unless_table(X16, witness, X9, next);
+            let (start, before) = (self.b.words.len(), self.b.refused());
+            let made = match self.method_of(witness, trait_id, index, arguments) {
+                Ok((id, arguments)) => {
+                    let key = self.function_key(id, arguments);
+                    self.b.call_item(key);
+                    Ok(())
+                }
+                Err(stop) => Err(stop),
+            };
+            self.end_arm(start, before, made, done)?;
+            self.b.bind(next);
+        }
+        self.end_arms(done);
+        Ok(())
+    }
+
+    /// Loads into X0 a function pointer to a generic method of the `dyn` value whose table is in X9.
+    #[partial]
+    #[inline(never)]
+    pub(super) fn point_to_generic_method(
+        &mut self,
+        trait_id: ItemId,
+        index: u32,
+        arguments: &List<'_, GenericArg>,
+    ) -> Result<(), Stop> {
+        let done = self.b.new_label();
+        for &witness in self.witnesses_of(trait_id)? {
+            let next = self.b.new_label();
+            self.unless_table(X9, witness, X10, next);
+            let (start, before) = (self.b.words.len(), self.b.refused());
+            let made = match self.method_of(witness, trait_id, index, arguments) {
+                Ok((id, arguments)) => {
+                    self.load_function_pointer(id, arguments);
+                    Ok(())
+                }
+                Err(stop) => Err(stop),
+            };
+            self.end_arm(start, before, made, done)?;
+            self.b.bind(next);
+        }
+        self.end_arms(done);
+        Ok(())
+    }
+}

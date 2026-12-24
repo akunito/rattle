@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The macOS port builds only in a two-hour job, so these cheap tests hold what a merge has broken before."""
+"""The macOS port builds only in long jobs, so these cheap tests hold what a merge has broken before."""
 from pathlib import Path
 import re
 import sys
@@ -36,9 +36,11 @@ class Port(unittest.TestCase):
     def test_every_arm64_verdict_says_that_its_code_is_not_proved(self):
         for name in ("proved.rt", "hosted.rt"):
             text = (ROOT / "rattle/compiler/cli/rattle/src" / name).read_text(encoding="utf-8")
-            branch = text[text.index("if let Some(os) = arm64_os {"):]
-            branch = branch[:branch.index("\n    }\n")]
-            self.assertRegex(branch, r"note_unproved_code\(\)\?;[\s\S]*disk::write_executable_bytes", name)
+            write = text[text.index("arguments.arm64()"):]
+            write = write[:write.index("\n}\n")]
+            # Two crates with the same id are refused before anything is written, as on x86-64.
+            self.assertRegex(write, r"arm64_(image|executable)\([\s\S]*ids\.with_own\(\)\?;[\s\S]*"
+                                    r"note_unproved_code\(\)\?;[\s\S]*disk::write_executable\(", name)
 
     def test_arm64_linux_knows_every_linux_call(self):
         """An unknown call compiles, and then the program gets ENOSYS."""
@@ -56,6 +58,33 @@ class Port(unittest.TestCase):
                          (ROOT / "rattle/compiler/cli/rattle/src/proved.rt").read_text(encoding="utf-8"))
         script = (ROOT / "rattle/bootstrap/macos/rattle-macos").read_text(encoding="utf-8")
         self.assertIn(f'ARM64_NOTE = "{note[1]}"', script)
+
+    def test_every_system_call_has_one_fate_on_a_mac(self):
+        """`lookup_syscall` maps a call, lets it return ENOSYS, or refuses the program that reaches it."""
+        read = lambda path: (ROOT / "rattle" / path).read_text(encoding="utf-8")  # noqa: E731
+        calls = re.findall(r'^    \("([a-z0-9_]+)", *\d+, *\d+\),', read("compiler/backend/runtime/src/calls.rt"), re.M)
+        lookup = read("compiler/backend/arm64/src/darwin.rt").split("pub fn lookup_syscall", 1)[1]
+        fates = {"mapped": [], "Absent": [], "Refused": []}
+        for names, kind in re.findall(r'((?:"[a-z0-9_]+"[\s|]*)+)=>[\s{]*CallKind::(\w+)', lookup):
+            fates[kind if kind in fates else "mapped"] += re.findall(r"\w+", names)
+        named = sum(fates.values(), [])
+        # `report` is the runtime's own call.
+        self.assertEqual(sorted(named), sorted([*calls, "report"]))
+        mapped, absent, refused = len(fates["mapped"]) - 1, len(fates["Absent"]), len(fates["Refused"])
+        self.assertGreaterEqual(mapped, 141, "a call that worked on a Mac no longer does")
+        readme = read("bootstrap/macos/README.md")
+        for text in (f"names {len(calls)} Linux system calls", f"**Mapped**: {mapped} of them",
+                     f"**Absent**: {absent} of them", f"one of the other {refused} isn't built"):
+            self.assertIn(text, readme)
+
+    def test_the_given_compiler_is_asked_for_by_the_name_it_is_left_under(self):
+        workflow = lambda name: (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")  # noqa: E731
+        left = re.findall(r"uses: actions/upload-artifact@.*\n +with:\n +name: (\S+)\n", workflow("last-compiler.yml"))
+        asked = re.findall(r'gh run download "\$run" --name (\S+) ', workflow("macos.yml"))
+        self.assertEqual(len(left), 1)
+        self.assertEqual(asked, left)
+        # Only a push to main builds through last-compiler.yml; a build from source leaves another name.
+        self.assertIn("gh run list --workflow bootstrap.yml --branch main --event push --status success", workflow("macos.yml"))
 
 
 if __name__ == "__main__":

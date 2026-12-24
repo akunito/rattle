@@ -1,0 +1,95 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The sizes and places that a function's code is made with, at their ends.
+
+use super::*;
+
+const END: u64 = 1 << 63;
+
+#[test]
+fn distances_within_a_value() {
+    assert!(matches!(signed(END - 1), Ok(i64::MAX)));
+    assert!(matches!(signed(END), Err(Stop::TypeOverflow)));
+    assert!(neg_off(END - 1) == -i64::MAX);
+    assert!(neg_off(END) == i64::MIN);
+    assert!(neg_off(u64::MAX) == i64::MIN);
+}
+
+#[test]
+fn arguments_on_the_stack() {
+    assert!(matches!(stack_argument(6), Ok(0)));
+    assert!(matches!(stack_argument(9), Ok(24)));
+}
+
+#[test]
+fn numbers_in_registers() {
+    for (size, bits) in [(1, 8), (2, 16), (4, 32), (8, 64)] {
+        assert!(matches!(bit_count(size), Ok(it) if it == bits));
+    }
+    for size in [0, 3, 16, u64::MAX] {
+        assert!(matches!(bit_count(size), Err(Stop::Failed(Refusal::Malformed(_)))));
+    }
+}
+
+#[test]
+fn bits_of_masks() {
+    assert!(matches!(mask_bit(0), Ok(0)));
+    assert!(matches!(mask_bit(63), Ok(63)));
+    for lane in [64, 1 << 32, u64::MAX] {
+        assert!(matches!(mask_bit(lane), Err(Stop::Failed(Refusal::Malformed(_)))));
+    }
+}
+
+/// Storage that no stack holds must not seem small.
+#[test]
+fn depths_of_storage() {
+    assert!(storage_depth(64, 1, 1) == 72);
+    assert!(storage_depth(64, 24, 16) == 96);
+    assert!(storage_depth(64, 64, 64) == 192);
+    assert!(constant_depth(64, 16) == 80);
+    for depth in [64, u64::MAX] {
+        assert!(storage_depth(depth, u64::MAX, 64) == u64::MAX);
+        assert!(constant_depth(depth, u64::MAX) == u64::MAX);
+    }
+}
+
+fn lanes(size: u64) -> Lanes {
+    Lanes { ty: Concrete::scalar(Ty::Usize), count: 16 / size, size }
+}
+
+/// Each lane of a constant has its own number, and not that of the first.
+#[test]
+fn lanes_of_constants() {
+    let vector = 0x0F0E_0D0C_0B0A_0908_0706_0504_0302_0100u128;
+    for lane in 0..16u64 {
+        assert!(matches!(lanes(1).pick(vector, lane), Ok(it) if it == lane));
+    }
+    assert!(matches!(lanes(2).pick(vector, 7), Ok(0x0F0E)));
+    assert!(matches!(lanes(4).pick(vector, 2), Ok(0x0B0A_0908)));
+    assert!(matches!(lanes(8).pick(vector, 0), Ok(0x0706_0504_0302_0100)));
+    assert!(matches!(lanes(8).pick(vector, 1), Ok(0x0F0E_0D0C_0B0A_0908)));
+    assert!(matches!(lanes(8).pick(vector, 2), Ok(0)));
+    assert!(matches!(lanes(8).pick(vector, u64::MAX), Ok(0)));
+}
+
+/// A constant of an odd size is stored in parts, and none reaches past its end.
+#[test]
+fn parts_of_constants() {
+    for size in 1..40u64 {
+        let mut left = size;
+        while left > 0 {
+            let (width, bits) = widest(left);
+            assert!(width.bytes() <= left);
+            assert!(bits as u64 == width.bytes() * 8);
+            left -= width.bytes();
+        }
+    }
+}
+
+#[test]
+fn missing_operands() {
+    let given = [Operand::Copy(3)];
+    assert!(matches!(operand(&given, 0), Ok(Operand::Copy(3))));
+    assert!(matches!(operand(&given, 1), Err(Stop::Failed(Refusal::Malformed(_)))));
+}

@@ -108,6 +108,9 @@
 //!                            it takes -j and --goals as `antt check DIR` does; with --declared it also lists the names that each module under DIR declares
 //! antt interface DIR FILE
 //!                            check the modules at DIR, and write what they show into FILE (docs/tooling.md)
+//! antt init --project-notes [DIR]
+//!                            write the project notes (TODO.yaml, MISTAKES.yaml and the rest) that the Git repository holding DIR,
+//!                            or the working directory, lacks at its root, as `antt check` of a project does
 //! antt print --json FILE.oantt…|FILE.iantt…|DIR…
 //!                            modules' checked files, out of the cache, as JSON: one line for each file, or for each part of an interface (docs/tooling.md); it takes -j
 //! antt help                  this text, with the native extensions this build offers listed
@@ -145,7 +148,7 @@ fn usage_text(registry: NativeRegistry) -> String {
         "usage: antt check [--timings] [--step-limit N] [--memory-limit SIZE] [--arena-nodes N] [-j N] [--allow-holes] [--goals] [--no-advice] [--allow-axioms NAME,…] [--interfaces] [--recheck-links DIR] [--no-cache] [--allow-native-ext EXT,…] FILE|DIR | antt print [--standalone] [--step-limit N] [--memory-limit SIZE] [--arena-nodes N] [-j N] [--interfaces] [--recheck-links DIR] [--no-cache] [--allow-native-ext EXT,…] FILE [NAME] | antt print FILE.oantt | antt print --json [-j N] FILE.oantt…|FILE.iantt…|DIR… | antt print FILE.decls.oantt\n       \
          antt nf [--shared] [--whole] [--proofs] [--step-limit N] [--memory-limit SIZE] [--arena-nodes N] [-j N] [--interfaces] [--recheck-links DIR] [--no-cache] [--allow-native-ext EXT,…] FILE NAME | antt type [--step-limit N] [--memory-limit SIZE] [--arena-nodes N] [-j N] [--interfaces] [--recheck-links DIR] [--no-cache] [--allow-native-ext EXT,…] FILE NAME\n       \
          antt fmt [--check | --stdout] [--turn-imports] FILE… | antt lsp [--stdio] | antt info [--json] [--no-cache] [--step-limit N] [--allow-native-ext EXT,…] FILE[:LINE:COL[-LINE:COL]] | antt tokens [--no-cache] [--step-limit N] [--type-limit BYTES] [--allow-native-ext EXT,…] FILE | antt report [--step-limit N] [--memory-limit SIZE] [--arena-nodes N] [--allow-holes] [--goals] [--no-advice] [--allow-axioms NAME,…] [--interfaces] [--recheck-links DIR] [--no-cache] [--allow-native-ext EXT,…] FILE.antt | antt report [--step-limit N] [--memory-limit SIZE] [--arena-nodes N] [-j N] [--declared] [--allow-holes] [--goals] [--allow-axioms NAME,…] [--interfaces] [--recheck-links DIR] [--no-cache] [--allow-native-ext EXT,…] DIR\n       \
-         antt interface [--step-limit N] [--memory-limit SIZE] [--arena-nodes N] [-j N] [--allow-axioms NAME,…] [--allow-native-ext EXT,…] DIR FILE\n       \
+         antt interface [--step-limit N] [--memory-limit SIZE] [--arena-nodes N] [-j N] [--allow-axioms NAME,…] [--allow-native-ext EXT,…] DIR FILE | antt init --project-notes [DIR]\n       \
          antt help [COMMAND] | antt COMMAND --help | antt --version\n\
          Except for lsp, a command's flags may stand anywhere among its arguments, each at most once.\n\
          progress: while check, print, nf, type, info, report or interface runs, a terminal on standard error shows one line with the step's seconds, what antt is doing and any count of modules done. antt erases it before the results. TERM=dumb turns it off.\n\
@@ -195,7 +198,7 @@ fn usage(registry: NativeRegistry) -> ExitCode {
 }
 
 /// What each command does, in a line, for its own help ([`help_for`]).
-const COMMANDS: [(&str, &str); 10] = [
+const COMMANDS: [(&str, &str); 11] = [
     (
         "check",
         "checks every declaration of FILE, or of the project or library at DIR; prints each one that is not admitted, and FILE's holes with their goals (of DIR it counts them)",
@@ -236,10 +239,14 @@ const COMMANDS: [(&str, &str); 10] = [
         "interface",
         "checks the modules at DIR, then writes into FILE what they show, and into FILE.record what it read, checked and wrote; it takes interfaces on trust (docs/tooling.md)",
     ),
+    (
+        "init",
+        "writes files into the Git repository that holds DIR (the working directory, if none is given), never over a file that is there; it checks nothing",
+    ),
 ];
 
 /// What each flag does, in a line, for a command's own help ([`help_for`]). The usage text has the defaults, and more on some of them.
-const FLAGS: [(&str, &str); 25] = [
+const FLAGS: [(&str, &str); 26] = [
     (
         "--interfaces",
         "takes the project's interfaces on trust: interfaces that are not of one build can prove ⊥ together",
@@ -328,6 +335,10 @@ const FLAGS: [(&str, &str); 25] = [
         "--stdio",
         "accepted, and means nothing: standard input and output are the only transport",
     ),
+    (
+        "--project-notes",
+        "writes at the repository's root each of the project notes (TODO.yaml, MISTAKES.yaml and the rest) that is missing there",
+    ),
     ("--json", "the answer as JSON, for a program"),
     (
         "--type-limit",
@@ -362,7 +373,9 @@ fn flags_of(synopsis: &str) -> Vec<String> {
         }
         flags.push(match (flag.strip_suffix(']'), words.get(n + 1)) {
             (Some(alone), _) => alone.to_string(),
-            (None, Some(argument)) if argument.ends_with(']') && !argument.starts_with('-') => {
+            (None, Some(argument))
+                if argument.ends_with(']') && !argument.starts_with(['-', '[']) =>
+            {
                 format!("{flag} {}", argument.trim_end_matches(']'))
             }
             (None, _) => flag.to_string(),
@@ -452,6 +465,7 @@ fn miscalled(cmd: &str, given: &[String]) -> ExitCode {
         ),
         "report" => ("one FILE or DIR", REPORT_TAKES),
         "interface" => ("a DIR and the FILE to write", "[flags] DIR FILE"),
+        "init" => ("--project-notes and perhaps a DIR", "--project-notes [DIR]"),
         "fmt" => (
             "one or more FILEs, or exactly one with --stdout",
             "[--check | --stdout] FILE…",
@@ -487,6 +501,49 @@ fn miscalled(cmd: &str, given: &[String]) -> ExitCode {
         "usage: antt {cmd} {line} (`antt {cmd} --help` says what each flag does)"
     ));
     ExitCode::from(2)
+}
+
+/// `antt init --project-notes [DIR]`: write the project notes that the Git repository of DIR lacks at its root ([`project_yaml`]).
+/// Exit 2 where there is no such folder or repository, or a note could not be written.
+fn init(args: &[String], mut out: Out) -> ExitCode {
+    let (flags, dirs): (Vec<_>, Vec<_>) = args.iter().partition(|arg| arg.starts_with('-'));
+    let dir = match (&flags[..], &dirs[..]) {
+        ([flag], []) if *flag == "--project-notes" => ".",
+        ([flag], [dir]) if *flag == "--project-notes" => dir.as_str(),
+        ([flag], _) if *flag == "--project-notes" => {
+            return miscalled("init", &dirs.into_iter().cloned().collect::<Vec<_>>());
+        }
+        _ => return miscalled("init", args),
+    };
+    let path = std::path::Path::new(dir);
+    if !path.is_dir() {
+        say(format_args!("antt: {dir} is not a folder"));
+        return ExitCode::from(2);
+    }
+    let Some(root) = project_yaml::repository_root(path) else {
+        say(format_args!(
+            "antt: {dir} is in no Git repository, and the project notes stand at a repository's root: run `git init` first"
+        ));
+        return ExitCode::from(2);
+    };
+    let project_yaml::Notes { written, failed } = project_yaml::write_missing(&root);
+    let at = root.display();
+    if !written.is_empty() {
+        out.line(format_args!(
+            "antt: wrote {} project notes at {at}: {}",
+            written.len(),
+            written.join(", ")
+        ));
+        out.line(format_args!(
+            "antt: how to fill them in: https://github.com/openrattleorg/rattle/tree/main/docs/templates/project-yaml"
+        ));
+    } else if failed.is_empty() {
+        out.line(format_args!("antt: every project note is already at {at}"));
+    }
+    for (name, why) in &failed {
+        say(format_args!("antt: cannot write {name} at {at}: {why}"));
+    }
+    out.ends(ExitCode::from(if failed.is_empty() { 0 } else { 2 }))
 }
 
 /// What `antt fmt` does with each file's canonical form.
@@ -1875,6 +1932,7 @@ fn run_project(
             return Err(ExitCode::from(2));
         }
     };
+    let outside_before = project.outside_dependencies();
     say_unread_keys(&project);
     // (first remove temporaries left in the cache by interrupted checks)
     if let Some(cache) = &opts.cache {
@@ -1923,8 +1981,9 @@ fn run_project(
             });
             tell_where_names_are(|| Some(project.clone()), stack, modules);
             // (a library that is checked by its own folder is held in full, whoever wrote it)
-            for lib in project.outside_dependencies() {
-                if only != Some(lib) {
+            let outside_after = project.outside_dependencies();
+            for lib in outside_before {
+                if only != Some(lib) && outside_after.contains(&lib) {
                     (checked.session).count_by_use(&project.libraries[lib].name);
                 }
             }
@@ -2016,6 +2075,20 @@ fn is_a_record(at: &str) -> std::io::Result<bool> {
 
 /// `antt interface DIR FILE`: checks the modules at DIR, and writes what they show into FILE ([`antt_elab::interface`]).
 fn interface(dir: &str, to: &str, opts: CheckOptions, jobs: &Jobs) -> ExitCode {
+    // (else the check would run for nothing, and leave a record in the working folder or beside the folder. A link
+    // to a folder is replaced, not written through.)
+    if to.is_empty() {
+        say(format_args!(
+            "antt: FILE is empty, so no interface is written. Choose a name like `lib.iantt`."
+        ));
+        return ExitCode::from(CALLED_INCORRECTLY);
+    }
+    if to.ends_with('/') || std::fs::symlink_metadata(to).is_ok_and(|it| it.is_dir()) {
+        say(format_args!(
+            "antt: {to} names a folder, so no interface is written there. Choose a name like `lib.iantt`."
+        ));
+        return ExitCode::from(CALLED_INCORRECTLY);
+    }
     // (a file system may ignore case)
     let name = to.to_ascii_lowercase();
     if name.ends_with(".antt") || name.ends_with("antt-project.json") {
@@ -6216,6 +6289,9 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
             }
         };
     }
+    if args.first().is_some_and(|c| c == "init") {
+        return init(&args[1..], out);
+    }
     // the commands that check: their flags first, from anywhere among the arguments, then FILE,
     // then NAME for nf and type
     let Some((cmd, mut rest)) = args.split_first().map(|(c, r)| (c.clone(), r.to_vec())) else {
@@ -7237,8 +7313,9 @@ mod help_tests {
             let named: Vec<String> = synopses.iter().flat_map(|one| flags_of(one)).collect();
             for (flag, _) in FLAGS {
                 let value = match flag {
-                    // (`fmt` and `lsp` read their own arguments, and `run` takes the last for every command)
-                    "--check" | "--stdout" | "--turn-imports" | "--stdio" | "--process-memory" => {
+                    // (`fmt`, `lsp` and `init` read their own arguments, and `run` takes the last for every command)
+                    "--check" | "--stdout" | "--turn-imports" | "--stdio" | "--project-notes"
+                    | "--process-memory" => {
                         continue;
                     }
                     "--memory-limit" => Some("16GiB"),
@@ -7274,6 +7351,7 @@ mod help_tests {
             flags_of("fmt [--check | --stdout] FILE…"),
             ["--check", "--stdout"]
         );
+        assert_eq!(flags_of("init --project-notes [DIR]"), ["--project-notes"]);
         let usage = usage_text(NativeRegistry::new(antt_native::ALL));
         assert_eq!(
             synopses(&usage, "fmt"),

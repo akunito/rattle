@@ -85,6 +85,8 @@ fn the_plain_method_is_never_offered() {
             state: &state(),
             verifier: &v,
             resource: None,
+            nonce: None,
+            extra: &[],
         },
     )
     .unwrap();
@@ -105,6 +107,8 @@ fn the_authorization_url_encodes_every_value() {
             state: &s,
             verifier: &v,
             resource: Some("https://api.example.com/v1?key=a b"),
+            nonce: None,
+            extra: &[],
         },
     )
     .unwrap();
@@ -134,6 +138,8 @@ fn the_authorization_url_refuses_a_bad_endpoint() {
                 state: &s,
                 verifier: &v,
                 resource: None,
+                nonce: None,
+                extra: &[],
             },
         )
     };
@@ -350,6 +356,16 @@ fn the_code_request_body_carries_the_verifier() {
 }
 
 #[test]
+fn the_revocation_request_body() {
+    assert_eq!(revocation_request_body("a&b", "9001", None).unwrap(), "token=a%26b&client_id=9001");
+    assert_eq!(revocation_request_body("token", "id", Some("s=1")).unwrap(), "token=token&client_id=id&client_secret=s%3D1");
+    let long = "a".repeat(MAX_VALUE + 1);
+    for (token, id, secret) in [(long.as_str(), "id", None), ("token", long.as_str(), None), ("token", "id", Some(long.as_str()))] {
+        assert_eq!(revocation_request_body(token, id, secret), Err(Refused::TooLong));
+    }
+}
+
+#[test]
 fn the_refresh_request_body() {
     let body = refresh_request_body("a-refresh-token", "9001", None).unwrap();
     assert_eq!(
@@ -367,7 +383,8 @@ fn a_token_response_is_read_with_its_optional_members() {
         "token_type": "example",
         "expires_in": 3600,
         "refresh_token": "a-refresh-token",
-        "scope": "read"
+        "scope": "read",
+        "id_token": "header.claims.signature"
     }"#;
     let token = parse_token_response(body).unwrap();
     assert_eq!(token.access_token, "an-access-token");
@@ -375,6 +392,7 @@ fn a_token_response_is_read_with_its_optional_members() {
     assert_eq!(token.expires_in, Some(3600));
     assert_eq!(token.refresh_token.as_deref(), Some("a-refresh-token"));
     assert_eq!(token.scope.as_deref(), Some("read"));
+    assert_eq!(token.id_token.as_deref(), Some("header.claims.signature"));
 }
 
 #[test]
@@ -385,6 +403,7 @@ fn a_token_response_with_only_the_required_members() {
     assert_eq!(token.expires_in, None);
     assert_eq!(token.refresh_token, None);
     assert_eq!(token.scope, None);
+    assert_eq!(token.id_token, None);
 }
 
 #[test]
@@ -405,6 +424,7 @@ fn a_token_response_refuses_missing_and_wrongly_typed_members() {
         r#"{"access_token":"a","token_type":"b","expires_in":null}"#,
         r#"{"access_token":"a","token_type":"b","refresh_token":123}"#,
         r#"{"access_token":"a","token_type":"b","scope":true}"#,
+        r#"{"access_token":"a","token_type":"b","id_token":{}}"#,
     ] {
         assert_eq!(parse_token_response(body), Err(ReadRefused::Member), "{body}");
     }
@@ -513,6 +533,8 @@ fn reusing_one_random_buffer_makes_the_state_the_verifier() {
             state: &s,
             verifier: &v,
             resource: None,
+            nonce: None,
+            extra: &[],
         },
     )
     .unwrap();
@@ -548,6 +570,8 @@ fn a_request_refuses_an_over_long_value() {
                 state: &s,
                 verifier: &v,
                 resource: None,
+                nonce: None,
+                extra: &[],
             },
         )
     };
@@ -565,4 +589,96 @@ fn a_request_refuses_an_over_long_value() {
     // The refresh request body.
     assert_eq!(refresh_request_body(&long, "id", None), Err(Refused::TooLong));
     assert_eq!(refresh_request_body("token", &long, None), Err(Refused::TooLong));
+}
+
+#[test]
+fn a_nonce_is_sent_only_when_given() {
+    let (v, s) = (verifier(), state());
+    let nonce = Nonce::new(&[9; 32]).unwrap();
+    let url = |nonce| {
+        let request = AuthorizationRequest {
+            client_id: "client",
+            redirect_uri: "https://client.example.com/cb",
+            scope: Some("openid email"),
+            state: &s,
+            verifier: &v,
+            resource: None,
+            nonce,
+            extra: &[],
+        };
+        authorization_url("https://server.example.com/authorize", &request).unwrap()
+    };
+    assert!(url(Some(&nonce)).ends_with(&format!("&nonce={}", nonce.as_str())));
+    assert!(!url(None).contains("nonce"));
+}
+
+#[test]
+fn a_nonce_refuses_short_and_long_random() {
+    for length in [0, MIN_RANDOM - 1, MAX_RANDOM + 1] {
+        assert!(matches!(Nonce::new(&vec![1; length]), Err(Refused::Random)), "{length}");
+    }
+    assert!(Nonce::new(&[1; MIN_RANDOM]).is_ok());
+    assert!(Nonce::new(&[1; MAX_RANDOM]).is_ok());
+}
+
+#[test]
+fn debug_prints_neither_the_nonce_nor_the_id_token() {
+    let nonce = Nonce::new(&[9; 32]).unwrap();
+    assert_eq!(format!("{nonce:?}"), "Nonce(hidden)");
+    let token =
+        parse_token_response(r#"{"access_token":"a","token_type":"b","id_token":"SEEN.id.token"}"#).unwrap();
+    let shown = format!("{token:?}");
+    assert!(!shown.contains("SEEN") && shown.contains("id_token: \"hidden\""), "{shown}");
+}
+
+#[test]
+fn basic_authorization_encodes_both_parts_and_then_the_pair() {
+    // RFC 6749 section 2.3.1.
+    assert_eq!(basic_authorization("s6BhdRkqt3", "gX1fBat3bV").unwrap(), "Basic czZCaGRSa3F0MzpnWDFmQmF0M2JW");
+    // "a%3Ab:c%20d", "a:%3E" and "a:%3F%3F": each length of padding.
+    assert_eq!(basic_authorization("a:b", "c d").unwrap(), "Basic YSUzQWI6YyUyMGQ=");
+    assert_eq!(basic_authorization("a", ">").unwrap(), "Basic YTolM0U=");
+    assert_eq!(basic_authorization("a", "??").unwrap(), "Basic YTolM0YlM0Y=");
+    assert_eq!(basic_authorization("", "").unwrap(), "Basic Og==");
+    // The standard alphabet of base64, not the one for addresses.
+    assert_eq!(basic_authorization("a", "~~~").unwrap(), "Basic YTp+fn4=");
+    let long = "x".repeat(MAX_VALUE + 1);
+    assert_eq!(basic_authorization(&long, "s"), Err(Refused::TooLong));
+    assert_eq!(basic_authorization("a", &long), Err(Refused::TooLong));
+}
+
+#[test]
+fn an_extra_parameter_is_encoded_and_takes_no_name_of_the_request() {
+    let (v, s) = (verifier(), state());
+    let url = |extra: &[(&str, &str)]| {
+        let request = AuthorizationRequest {
+            client_id: "client",
+            redirect_uri: "https://client.example.com/cb",
+            scope: None,
+            state: &s,
+            verifier: &v,
+            resource: None,
+            nonce: None,
+            extra,
+        };
+        authorization_url("https://server.example.com/authorize", &request)
+    };
+    let two = url(&[("response_mode", "form_post"), ("a&b", "c=d&state=e")]).unwrap();
+    assert!(two.ends_with("&response_mode=form_post&a%26b=c%3Dd%26state%3De"), "{two}");
+    for name in ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource", "nonce"] {
+        assert_eq!(url(&[(name, "x")]), Err(Refused::Parameter), "{name}");
+    }
+    assert_eq!(url(&[("prompt", "a"), ("prompt", "b")]), Err(Refused::Parameter));
+    let long = "x".repeat(MAX_VALUE + 1);
+    assert_eq!(url(&[("prompt", &long)]), Err(Refused::TooLong));
+    assert_eq!(url(&[(&long, "x")]), Err(Refused::TooLong));
+}
+
+#[test]
+fn another_parameter_of_the_redirect_is_read_like_the_rest() {
+    let read = |query| redirect_parameter(query, "user");
+    assert_eq!(read("code=a&user=%7B%22b%22%3A+1%7D").as_deref(), Some(r#"{"b": 1}"#));
+    for none in ["code=a", "", "user=a&user=b", "user=%zz", "other=user"] {
+        assert_eq!(read(none), None, "{none}");
+    }
 }

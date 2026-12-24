@@ -575,10 +575,11 @@ def scenario_files(S):
             elif not copy.is_file() or copy.read_bytes() != data:
                 problems.append("index/%s is not the index file, byte for byte" % path)
         extra = sorted(set(tree_bytes(out)) - {"index/" + p for p in files})
-        expect = {"index.html", "404.html", "p/ascii/index.html", "p/http/index.html", "search.json", "search.js", "style.css", "logo.svg", ".nojekyll", "_headers"}
+        expect = {"index.html", "404.html", "p/ascii/index.html", "p/http/index.html", "search.json", "search.js", "style.css", "fonts.css", "logo.svg", ".nojekyll", "_headers"}
+        expect |= {"fonts/" + name for name in S.FONT_FILES}
         if set(extra) != expect:
             problems.append("the files of the site are %r" % extra)
-        if counts["files"] != 10 + 2 * counts["packages"] or counts["files"] != len(tree_bytes(out)):
+        if counts["files"] != 11 + len(S.FONT_FILES) + 2 * counts["packages"] or counts["files"] != len(tree_bytes(out)):
             problems.append("the file count is wrong")
         if not (out / ".nojekyll").is_file() or (out / ".nojekyll").read_bytes() != b"":
             problems.append(".nojekyll is missing or not empty")
@@ -623,6 +624,10 @@ def scenario_files(S):
             problems.append("style.css is not this site's own style sheet")
         if "@import" in css_text or "url(http" in css_text or "url(//" in css_text:
             problems.append("the style sheet fetches something")
+        faces = (out / "fonts.css").read_text(encoding="utf-8")
+        asked = set(re.findall(r"url\(([^)]*)\)", faces))
+        if asked != {"fonts/" + name for name in S.FONT_FILES if name.endswith(".woff2")}:
+            problems.append("fonts.css asks for %r, which are not the font files of the site" % sorted(asked))
         markup = {"name": "esc", "versions": [version("esc", "0.1.0", description='<b>&"x"</b> </script>')]}
         spec = index_files({"esc": [owners(), markup["versions"][0]]})
         folder2, out2, _, _ = build_tree(S, spec)
@@ -1030,8 +1035,8 @@ def scenario_collisions(S):
         with folder:
             found = set(tree_bytes(out))
             top = "" if index_at == "." else index_at + "/"
-            expect = {"index.html", "404.html", "search.json", "search.js", "style.css", "logo.svg", ".nojekyll", "_headers",
-                      top + "config.json", top + "reserved.txt"}
+            expect = {"index.html", "404.html", "search.json", "search.js", "style.css", "fonts.css", "logo.svg", ".nojekyll", "_headers",
+                      top + "config.json", top + "reserved.txt"} | {"fonts/" + font for font in S.FONT_FILES}
             for name in names:
                 expect |= {"p/%s/index.html" % name, "%spackages/%s/%s.json" % (top, name[:2], name)}
             if found != expect:
@@ -1450,7 +1455,7 @@ class TestSite(unittest.TestCase):
         folder, out, counts, log = build_tree(SITE, dict(VALID))
         with folder:
             out = Path(out)
-            self.assertEqual((counts["packages"], counts["versions"], counts["files"]), (2, 3, 14))
+            self.assertEqual((counts["packages"], counts["versions"], counts["files"]), (2, 3, 22))
             page = (out / "p" / "http" / "index.html").read_text(encoding="utf-8")
             text = html_lib.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page)))
             for expected in ["cargo rattle add https://github.com/someone/http/releases/download/v0.1.1/http-0.1.1.zip",
@@ -1548,7 +1553,7 @@ class TestSite(unittest.TestCase):
         folder, out, counts, _ = build_tree(SITE, index_files({}))
         with folder:
             home = (Path(out) / "index.html").read_text(encoding="utf-8")
-            self.assertEqual(counts["files"], 10)
+            self.assertEqual(counts["files"], 18)
             self.assertIn("No packages yet", home)
             self.assertIn(">0 packages<", home)
             self.assertNotIn('id="packages"', home)
@@ -1601,7 +1606,7 @@ class TestSite(unittest.TestCase):
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
                 self.assertEqual(SITE.main([str(index), str(out2)]), 0)
-            self.assertEqual(stdout.getvalue(), "built 2 packages, 3 versions, 14 files\n")
+            self.assertEqual(stdout.getvalue(), "built 2 packages, 3 versions, 22 files\n")
 
     def test_the_style_sheet_and_the_script_match_the_pages(self):
         folder, out, _, _ = build_tree(SITE, dict(VALID))
@@ -1759,7 +1764,7 @@ class TestScale(unittest.TestCase):
             seconds = time.perf_counter() - started
             sys.stderr.write("\n10,000 packages: %.1f s, %d files, search.json %d bytes\n" % (
                 seconds, counts["files"], os.path.getsize(os.path.join(out, "search.json"))))
-            self.assertEqual(counts["files"], 10 + 2 * 10_000)
+            self.assertEqual(counts["files"], 18 + 2 * 10_000)
             sys.stderr.write("the site is %s bytes (GitHub Pages: no more than 1 GB)\n" % format(counts["bytes"], ","))
             self.assertLess(counts["bytes"], 1 << 30)
             self.assertEqual(len(log), 1)

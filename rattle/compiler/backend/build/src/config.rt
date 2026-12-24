@@ -159,11 +159,19 @@ impl Config {
         self
     }
 
+    /// The same, for a generator that makes its own copies of the functions that a pointer or a table leads to.
+    pub fn keeping_generic_pointers(mut self) -> Config {
+        if let Some(optimizer) = &mut self.optimizer {
+            optimizer.budget.specializes_pointers = false;
+        }
+        self
+    }
+
     pub fn optimizer(&self) -> Option<Optimizer> {
         self.optimizer
     }
 
-    pub(crate) fn optimizer_mut(&mut self) -> Option<&mut Optimizer> {
+    pub fn optimizer_mut(&mut self) -> Option<&mut Optimizer> {
         self.optimizer.as_mut()
     }
 

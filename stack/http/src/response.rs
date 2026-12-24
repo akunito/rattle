@@ -21,13 +21,34 @@
 //! may carry a `Takeover` (`switching`): what serves the connection after
 //! the head, run at most once however often the response is cloned.
 
-use std::io;
+use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-/// What serves a connection once a `101` is written: the socket, and the
+/// What a connection that a `101` switched is: a stream to read and write, and the two timeouts of the socket
+/// under it. A plain socket is one, and so is a TLS stream (its timeouts are those of its socket): the new
+/// protocol (WebSocket, say) does not know which.
+pub trait Wire: Read + Write + Send {
+    /// How long a read waits for the peer, as `TcpStream::set_read_timeout`: `None` is for ever.
+    fn set_read_timeout(&self, wait: Option<Duration>) -> io::Result<()>;
+    /// How long a write waits, as `TcpStream::set_write_timeout`.
+    fn set_write_timeout(&self, wait: Option<Duration>) -> io::Result<()>;
+}
+
+impl Wire for TcpStream {
+    fn set_read_timeout(&self, wait: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_read_timeout(self, wait)
+    }
+
+    fn set_write_timeout(&self, wait: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_write_timeout(self, wait)
+    }
+}
+
+/// What serves a connection once a `101` is written: its stream, and the
 /// bytes the server had read past the request (the first frames, say).
-pub type Takeover = Box<dyn FnOnce(TcpStream, Vec<u8>) + Send>;
+pub type Takeover = Box<dyn FnOnce(Box<dyn Wire>, Vec<u8>) + Send>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Response {
@@ -138,7 +159,7 @@ impl Response {
     /// (RFC 9110 section 15.2.2). The server closes the connection when
     /// `then` returns. A server that cannot hand over its connection
     /// answers 501 instead; any other status keeps no takeover.
-    pub fn switching(mut self, then: impl FnOnce(TcpStream, Vec<u8>) + Send + 'static) -> Response {
+    pub fn switching(mut self, then: impl FnOnce(Box<dyn Wire>, Vec<u8>) + Send + 'static) -> Response {
         if self.status == 101 {
             self.takeover = Some(Taker(Arc::new(Mutex::new(Some(Box::new(then))))));
         }

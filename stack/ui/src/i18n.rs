@@ -6,9 +6,19 @@
 //! `_` are equivalent; message keys are case-sensitive.
 //!
 //! This is a small pure helper, not a complete internationalization system:
-//! it does not negotiate browser locales, choose plural forms or interpolate
-//! values. `translate` reports a missing message; `text` uses the message key
-//! as the last resort so a view can always display something.
+//! `plural` chooses the plural form that goes with a number, and `choose` the
+//! locale for a user's list of languages. `translate`
+//! reports a missing message; `text` uses the message key as the last resort
+//! so a view can always display something; `format` looks up a message as
+//! `text` does and fills `{name}` placeholders in a single pass, and
+//! `format_plural` does that with the plural form. Write `{{` and `}}` for
+//! literal `{` and `}`.
+
+mod choose;
+mod direction;
+pub mod plural;
+
+pub use direction::TextDirection;
 
 use std::collections::BTreeMap;
 
@@ -72,6 +82,76 @@ impl Catalog {
     pub fn text<'a>(&'a self, locale: &str, key: &'a str) -> &'a str {
         self.translate(locale, key).unwrap_or(key)
     }
+
+    /// Look up `key` as [`Self::text`] does and replace `{name}` placeholders
+    /// from `values`.
+    ///
+    /// Placeholders without a match in `values` stay as written, inserted
+    /// values are never scanned for further placeholders, and `{{` / `}}`
+    /// produce literal `{` and `}`. The result is plain text; the renderer
+    /// escapes it.
+    pub fn format(&self, locale: &str, key: &str, values: &[(&str, &str)]) -> String {
+        interpolate(self.text(locale, key), values)
+    }
+}
+
+fn interpolate(template: &str, values: &[(&str, &str)]) -> String {
+    let bytes = template.as_bytes();
+    let mut out = String::with_capacity(template.len());
+    let mut pos = 0;
+    let mut text_start = 0;
+
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'{' => {
+                out.push_str(&template[text_start..pos]);
+                if bytes.get(pos + 1) == Some(&b'{') {
+                    out.push('{');
+                    pos += 2;
+                    text_start = pos;
+                    continue;
+                }
+                if let Some((close, name)) = find_placeholder(template, pos + 1) {
+                    if let Some(&(_, value)) = values.iter().find(|&&(k, _)| k == name) {
+                        out.push_str(value);
+                    } else {
+                        out.push_str(&template[pos..=close]);
+                    }
+                    pos = close + 1;
+                    text_start = pos;
+                } else {
+                    out.push('{');
+                    pos += 1;
+                    text_start = pos;
+                }
+            }
+            b'}' if bytes.get(pos + 1) == Some(&b'}') => {
+                out.push_str(&template[text_start..pos]);
+                out.push('}');
+                pos += 2;
+                text_start = pos;
+            }
+            _ => pos += 1,
+        }
+    }
+    out.push_str(&template[text_start..]);
+    out
+}
+
+fn find_placeholder(template: &str, start: usize) -> Option<(usize, &str)> {
+    let bytes = template.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => return None,
+            b'}' => {
+                let name = &template[start..i];
+                return (!name.is_empty()).then_some((i, name));
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 /// Normalize a locale for catalog keys and reactive locale signals.

@@ -280,7 +280,10 @@ fn finish(plan: Plan, file: Option<File>, now: i64) -> Response {
     // `Date` on every answer (RFC 9110 section 6.6.1).
     let date = crate::date::format(now);
     for (name, value) in plan.headers.iter().map(|(n, v)| (*n, v.as_str())).chain([("Date", date.as_str())]) {
-        response = response.header(name, value).expect("these names and values are valid");
+        response = match response.header(name, value) {
+            Ok(with) => with,
+            Err(_) => return Response::text(500, "internal server error"),
+        };
     }
     response
 }

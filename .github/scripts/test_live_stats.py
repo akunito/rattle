@@ -499,12 +499,23 @@ class Page(unittest.TestCase):
         text = (SITE / "_headers").read_text(encoding="utf-8")
         policies = re.findall(r"^\s*Content-Security-Policy:\s*(.*)$", text, re.M)
         self.assertEqual(policies, [
-            "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
-            "font-src https://fonts.gstatic.com; img-src 'self' data:; "
+            "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; "
             "connect-src 'self' https://raw.githubusercontent.com https://api.github.com; frame-ancestors 'none'; base-uri 'self'; "
             "form-action 'none'; object-src 'none'"])
         # GitHub's API may be read by a script (connect-src) and is named nowhere else in the policy
         self.assertEqual(policies[0].count("github"), 2)
+
+    def test_the_fonts_are_our_own_files(self):
+        page = (SITE / "index.html").read_text(encoding="utf-8")
+        style = (SITE / "style.css").read_text(encoding="utf-8")
+        for text in (page, style):
+            self.assertNotRegex(text, r"fonts\.(googleapis|gstatic)\.com")
+        used = set(re.findall(r'"?/fonts/([a-z0-9-]+\.woff2)"?', page + style))
+        self.assertEqual(used, {f.name for f in (SITE / "fonts").glob("*.woff2")})
+        for name in used:
+            self.assertEqual((SITE / "fonts" / name).read_bytes()[:4], b"wOF2", name)
+        # the licence asks that its text travel with the fonts
+        self.assertEqual(len(list((SITE / "fonts").glob("OFL-*.txt"))), 3)
 
     def test_no_visitor_path_runs_a_worker(self):
         # A functions/ folder or a _worker.js would run on page views and spend the shared free quota.

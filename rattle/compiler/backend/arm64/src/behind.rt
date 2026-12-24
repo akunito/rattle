@@ -1,0 +1,87 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which types are behind the program's `dyn` values.
+//!
+//! x86-64 hands tables of types to generic code while the program runs. This backend makes a copy of the
+//! code for each type instead, so code that opens a `dyn` value needs to know every type that can be there.
+//! Each has a table, and a `dyn` value can only have a table that the image has.
+
+use crate::handles;
+use base::ItemId;
+use layout::{Concrete, Types, View};
+use mir::Declaration;
+use std::collections::HashMap;
+
+/// The tables of one trait, in the order that they were reached.
+#[derive(Drop)]
+struct Tables {
+    /// Their names in the `Canon`.
+    names: Vec<u32>,
+    witnesses: Vec<Concrete>,
+}
+
+/// The tables of impls that one link has reached so far.
+#[derive(Drop)]
+pub(crate) struct Behind {
+    traits: HashMap<u64, Tables>,
+}
+
+/// The tables that a piece of code has a copy for: the bits of each trait's id, and its tables' names.
+pub(crate) type Opened = Vec<(u64, Vec<u32>)>;
+
+impl Behind {
+    pub(crate) fn new() -> Self {
+        Behind { traits: HashMap::new() }
+    }
+
+    /// Adds a reached table. One that isn't of an impl, or of one without all its arguments, is in no
+    /// `dyn` value.
+    #[partial]
+    pub(crate) fn add(&mut self, types: &Types<'_>, name: u32, table: Concrete) {
+        let Ok(View::Witness(id)) = handles::view(types, table) else {
+            return;
+        };
+        let Some(Declaration::Impl(found)) = types.declaration(id) else {
+            return;
+        };
+        if !matches!(handles::arguments_of(types, table), Ok(given) if given.len() == found.generics.parameter_count as usize) {
+            return;
+        }
+        let tables = self
+            .traits
+            .entry(found.trait_id.to_bits())
+            .or_insert_with(|| Tables { names: Vec::new(), witnesses: Vec::new() });
+        tables.names.push(name);
+        tables.witnesses.push(table);
+    }
+
+    pub(crate) fn witnesses(&self, trait_id: ItemId) -> &[Concrete] {
+        match self.traits.get(&trait_id.to_bits()) {
+            Some(tables) => &tables.witnesses,
+            None => &[],
+        }
+    }
+
+    fn names(&self, trait_bits: u64) -> &[u32] {
+        match self.traits.get(&trait_bits) {
+            Some(tables) => &tables.names,
+            None => &[],
+        }
+    }
+
+    /// What code that opens these traits has copies for if it is made now.
+    #[partial]
+    pub(crate) fn opened(&self, traits: &[u64]) -> Opened {
+        let mut opened = Vec::with_capacity(traits.len());
+        for &bits in traits {
+            opened.push((bits, self.names(bits).to_vec()));
+        }
+        opened
+    }
+
+    /// Whether code has a copy for every table that is known now, and for no other.
+    pub(crate) fn is_current(&self, opened: &Opened) -> bool {
+        opened.iter().all(|(bits, names)| self.names(*bits) == names.as_slice())
+    }
+}

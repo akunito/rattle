@@ -1,6 +1,6 @@
 //! `https`: HTTPS for `server`. It joins three crates that know nothing of each other: `tls` (the protocol, as
 //! bytes in and bytes out), `server` (HTTP over a stream, with its limits and its stop) and the operating system's
-//! socket. See [the plan](../../rfcs/0000-https.md), step 8.
+//! socket. See [the plan](../../rfcs/0398-https.md), step 8.
 //!
 //! ```text
 //!   let tls = https::Tls::from_pem_files(chain_path, key_path)?;      // read once, at start
@@ -32,14 +32,23 @@
 //!   `flush`.
 //! * Dropping a stream that was set up says `close_notify` (best effort, with one second to write it), after what is
 //!   still unsent.
-//! * The ALPN list is `http/1.1`. A client that offers ALPN without it is refused (RFC 7301 section 3.2); one
-//!   that offers none is served.
+//! * The ALPN list is `h2`, then `http/1.1`: the server picks, and it prefers `h2` (RFC 7301 section 3.2). A
+//!   client that offers `h2` gets HTTP/2 from `server` on the decrypted stream, with no look for the preface
+//!   (RFC 9113 sections 3.2 and 3.4); one that offers `http/1.1` and not `h2` gets HTTP/1.1. A client that offers
+//!   ALPN with neither is refused (`no_application_protocol`); one that offers none is served HTTP/1.1.
+//!   HTTP/3 is not chosen here: it has a socket of its own, in [`h3`].
+//! * The rules of RFC 9113 section 9.2 that the code can see. TLS 1.3 only (`tls` refuses an older hello with
+//!   `protocol_version`), so the TLS 1.2 rules (9.2.1: no renegotiation; 9.2.2: the cipher suite blocklist) have
+//!   nothing to apply to, and TLS 1.3 has no renegotiation and no compression (`tls` takes the one null method).
+//!   Section 9.2.3: the server never sends a post-handshake `CertificateRequest`; it asks for no client
+//!   certificate at all.
 //! * The certificate and the key are checked together at start: a key that is not the one in the first
 //!   certificate is `ConfigError::KeyDoesNotMatch`, not a failed handshake in every browser.
 //!
-//! Not here: HTTP/2, the `101` of a WebSocket (`server` gives such a request the 501 that `handle` gives),
-//! reloading a certificate (restart), client certificates, resumption, SNI-based choice of certificate (one is
-//! served), OCSP stapling, keys that are not P-256. `tls` is plain Rust, tested and not proved, and has had no
+//! A `101` hands over the `TlsStream` itself (a `Wire`), so a WebSocket route works over TLS as over plain HTTP.
+//!
+//! Not here: a TLS client (`wss://` from `client`), reloading a certificate (restart), client
+//! certificates, resumption, SNI-based choice of certificate (one is served), OCSP stapling, keys that are not P-256. `tls` is plain Rust, tested and not proved, and has had no
 //! outside review: put a proxy in front of a public server until it has.
 
 use std::fmt;
@@ -49,7 +58,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub mod h3;
+
 use crypto::p256::SigningKey;
+use http::response::Wire;
 use http::router::Router;
 use server::{Handler, Server, Transport};
 use tls::connection::{EcdsaP256, Failed, Limits, ServerConfig, ServerConnection, Status, SystemRandom};
@@ -101,6 +113,8 @@ impl From<PemError> for ConfigError {
 #[derive(Clone)]
 pub struct Tls {
     config: Arc<ServerConfig>,
+    /// The same for HTTP/3.
+    quic: Arc<ServerConfig>,
 }
 
 impl Tls {
@@ -113,14 +127,18 @@ impl Tls {
         if pem::certificate_p256_key(first)? != key.public_key() {
             return Err(ConfigError::KeyDoesNotMatch);
         }
-        let config = ServerConfig {
+        let config = |chain, alpn, key| ServerConfig {
             chain,
-            alpn: vec![b"http/1.1".to_vec()],
+            alpn,
             signer: Box::new(EcdsaP256(key)),
             // (a hello is a few kilobytes; nothing else that is read before the handshake is done is larger)
             limits: Limits { max_message: 16 * 1024, ..Limits::default() },
         };
-        Ok(Tls { config: Arc::new(config) })
+        // (HTTP/3 has a list of its own, since it is spoken over QUIC and nowhere else: RFC 9114 section 3.1)
+        let quic = config(chain.clone(), vec![b"h3".to_vec()], key.clone());
+        // (in the order of our preference: RFC 7301 section 3.2 lets the server choose)
+        let config = config(chain, vec![b"h2".to_vec(), b"http/1.1".to_vec()], key);
+        Ok(Tls { config: Arc::new(config), quic: Arc::new(quic) })
     }
 
     /// From the text of a chain file (`fullchain.pem`) and of a key file (`privkey.pem`).
@@ -152,7 +170,7 @@ impl Transport for Tls {
 
     fn accept(&self, socket: &Arc<TcpStream>, deadline: Instant) -> io::Result<TlsStream> {
         let connection = ServerConnection::new(Arc::clone(&self.config), Box::new(SystemRandom));
-        let mut stream = TlsStream { socket: Arc::clone(socket), connection, unread: Vec::new(), unsent: Vec::new(), early: Vec::new(), eof: false };
+        let mut stream = TlsStream { socket: Arc::clone(socket), connection, unread: Vec::new(), unsent: Vec::new(), early: Vec::new(), eof: false, http2: false };
         // The handshake sets the socket's timeouts to the time left; the socket goes back as it was found.
         let before = (socket.read_timeout().ok().flatten(), socket.write_timeout().ok().flatten());
         let done = stream.handshake(deadline);
@@ -168,6 +186,10 @@ impl Transport for Tls {
 
     fn is_secure(&self) -> bool {
         true
+    }
+
+    fn speaks_http2(&self, stream: &TlsStream) -> bool {
+        stream.http2
     }
 }
 
@@ -193,6 +215,8 @@ pub struct TlsStream {
     early: Vec<u8>,
     /// The socket has ended.
     eof: bool,
+    /// ALPN chose `h2`.
+    http2: bool,
 }
 
 /// The time left until `deadline`, or `TimedOut`.
@@ -277,13 +301,17 @@ impl TlsStream {
     fn handshake(&mut self, deadline: Instant) -> io::Result<()> {
         loop {
             match self.connection.status() {
-                Status::Connected { .. } => return self.send(Some(deadline)),
+                Status::Connected { .. } => {
+                    self.http2 = self.connection.alpn() == Some(b"h2".as_slice());
+                    return self.send(Some(deadline));
+                }
                 // (`Closing`: the client's `close_notify` came with its `Finished`, or before it. With data before
                 // it, the handshake was done and the client closed its side at once: the data is served, and
                 // reading ends with `Ok(0)` after it. Without, a client that leaves while it sets the connection up
                 // is not a connection to serve. Either way the stream's drop answers the `close_notify`.)
                 Status::Closing => {
                     self.early = self.connection.read(usize::MAX);
+                    self.http2 = self.connection.alpn() == Some(b"h2".as_slice());
                     if self.early.is_empty() {
                         return Err(io::Error::new(ErrorKind::UnexpectedEof, "tls: the client closed the connection during the handshake"));
                     }
@@ -336,6 +364,18 @@ impl Read for TlsStream {
                 self.fill(None)?;
             }
         }
+    }
+}
+
+/// What a `101` hands over: the stream, and the timeouts of the socket under it, which the stream's reads and
+/// writes already obey (a timed-out call loses nothing).
+impl Wire for TlsStream {
+    fn set_read_timeout(&self, wait: Option<Duration>) -> io::Result<()> {
+        self.socket.set_read_timeout(wait)
+    }
+
+    fn set_write_timeout(&self, wait: Option<Duration>) -> io::Result<()> {
+        self.socket.set_write_timeout(wait)
     }
 }
 

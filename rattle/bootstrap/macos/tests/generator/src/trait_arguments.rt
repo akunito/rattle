@@ -1,0 +1,86 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+//! Opens `dyn` values of one trait with different arguments. ARM64 has a copy of the code for each type
+//! behind the trait, and here most of those copies are for types that don't fit the value, so they never run.
+//! The exit code is 55.
+
+trait Source<T> {
+    fn get(&self) -> T;
+
+    fn with<U>(&self, other: U) -> (T, U);
+}
+
+trait Counted<T>: Source<T> {
+    fn count(&self) -> usize;
+}
+
+struct Number(u8);
+
+struct Text(&'static str);
+
+struct Words([u64; 5]);
+
+impl Source<u8> for Number {
+    fn get(&self) -> u8 { self.0 }
+
+    fn with<U>(&self, other: U) -> (u8, U) { (self.0, other) }
+}
+
+impl Source<&'static str> for Text {
+    fn get(&self) -> &'static str { self.0 }
+
+    fn with<U>(&self, other: U) -> (&'static str, U) { (self.0, other) }
+}
+
+impl Source<[u64; 5]> for Words {
+    fn get(&self) -> [u64; 5] { self.0 }
+
+    fn with<U>(&self, other: U) -> ([u64; 5], U) { (self.0, other) }
+}
+
+impl Counted<u8> for Number {
+    fn count(&self) -> usize { 1 }
+}
+
+impl Counted<&'static str> for Text {
+    fn count(&self) -> usize { self.0.len() }
+}
+
+impl Counted<[u64; 5]> for Words {
+    fn count(&self) -> usize { 5 }
+}
+
+/// This opens the type that `counted` hides, to find its `Source`.
+#[inline(never)]
+fn source<T>(counted: &dyn Counted<T>) -> &dyn Source<T> {
+    counted
+}
+
+#[inline(never)]
+fn number(counted: &dyn Counted<u8>) -> usize {
+    let (own, other) = source(counted).with(3u32);
+    counted.count().wrapping_add(own as usize).wrapping_add(other as usize)
+}
+
+#[inline(never)]
+fn text(counted: &dyn Counted<&'static str>) -> usize {
+    let (own, other) = source(counted).with([1u8; 7]);
+    counted.count().wrapping_add(own.len()).wrapping_add(other.len())
+}
+
+#[inline(never)]
+fn words(counted: &dyn Counted<[u64; 5]>) -> usize {
+    let (own, _) = source(counted).with(());
+    let mut sum = counted.count();
+    for word in own {
+        sum = sum.wrapping_add(word as usize);
+    }
+    sum
+}
+
+fn main() -> u8 {
+    let sums = [number(&Number(6)), text(&Text("four")), words(&Words([1, 2, 3, 4, 15]))];
+    println!("{} {} {}", sums[0], sums[1], sums[2]);
+    sums[0].wrapping_add(sums[1]).wrapping_add(sums[2]) as u8
+}

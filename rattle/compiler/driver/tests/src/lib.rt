@@ -5,6 +5,8 @@
 #![dialect(Rust)]
 
 #[cfg(test)]
+mod arm64_target;
+#[cfg(test)]
 mod bom;
 #[cfg(test)]
 mod damaged;

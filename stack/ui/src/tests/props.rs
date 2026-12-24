@@ -75,8 +75,8 @@ fn compile(source_text: &str) -> (bool, String) {
     let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     let rlib = dir.join("libui.rlib");
     assert!(rlib.exists(), "no {}: run through stack/test.sh", rlib.display());
-    let work = std::env::temp_dir().join(format!("ui-props-{}", std::process::id()));
-    std::fs::create_dir_all(&work).unwrap();
+    let scratch = super::Scratch::new("props");
+    let work = &scratch.0;
     let source = work.join("card.rs");
     std::fs::write(&source, source_text).unwrap();
     let output = std::process::Command::new("rustc")
@@ -84,12 +84,11 @@ fn compile(source_text: &str) -> (bool, String) {
         .arg("--extern")
         .arg(format!("ui={}", rlib.display()))
         .arg("--out-dir")
-        .arg(&work)
+        .arg(work)
         .arg(&source)
-        .current_dir(&work)
+        .current_dir(work)
         .output()
         .unwrap();
-    std::fs::remove_dir_all(&work).unwrap();
     (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
 }
 

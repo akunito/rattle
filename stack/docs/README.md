@@ -15,12 +15,26 @@ docs stack/http site/api     # or to a folder you name
   of a file (fn, struct, enum, trait, const, static, type, mod), and each
   `pub fn` of an inherent `impl`, is listed with its `///` lines and its
   declaration.
-- Doc text keeps paragraphs, `- ` lists, fenced code and `code` spans.
-  Everything else is shown as text: a doc comment can't put markup or a
-  script on the page.
+- Doc text keeps paragraphs, `- ` lists, fenced code, `code` spans and
+  links. Everything else is shown as text: a doc comment can't put markup
+  or a script on the page.
+- `` [`Request`] ``, `[the parser](crate::parse)` and
+  `[a maker][Self::new]` link to an item of the crate. The path is read
+  from the module that the comment is in, as rustdoc reads it: `crate`,
+  `self`, `super` and `Self` work, and `f()`, `fn@f` or `mod@f` chooses
+  between two items of one name. A path that names nothing, or two things,
+  stays text.
+- `[text](https://...)` and `http://` are links. No other scheme is.
+- Every page has a search box (press `/`). It finds the modules and items
+  whose path has every word you type, the best name first. It works on
+  pages opened as files. `search-index.js` is the list and `search.js` the
+  script; without scripts the pages have no box and are otherwise the same.
 - A `pub mod` with no file stops the run before any page is written.
 
 Not read yet: `#[path]`, `/** */` comments, `pub use`, and fields and
-variants on their own.
+variants on their own. So a path to a private item, a variant, a name from
+`use` or another crate is no link yet, and neither is `[text]: address`.
 
-Build and test: `stack/test.sh docs`. Negative controls: `stack/controls.py docs`.
+Build and test: `stack/test.sh docs`. One test runs the search script in
+Node; without Node it is left out, except in CI. `docs/test.py` tries the
+pages in Chrome. Negative controls: `stack/controls.py docs`.

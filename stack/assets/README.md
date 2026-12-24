@@ -1,12 +1,14 @@
 # assets
 
-A site's static files with the hash of their content in their names, so a browser may keep each one for good, and a new build never shows a stale one. Tracking: [#323](https://github.com/openrattleorg/rattle/issues/323). This is its build-time half: the compile-time check that a referenced file exists waits for build scripts ([#232](https://github.com/openrattleorg/rattle/issues/232)), and images come in a later step.
+A site's static files with the hash of their content in their names, so a browser may keep each one for good, and a new build never shows a stale one. Tracking: [#323](https://github.com/openrattleorg/rattle/issues/323). This is its build-time half: the compile-time check that a referenced file exists waits for build scripts ([#232](https://github.com/openrattleorg/rattle/issues/232)), and AVIF comes in a later step.
 
 ```sh
 stack/test.sh assets                        # builds $STACK_OUT/assets too
 $STACK_OUT/assets public site/assets        # public/css/app.css -> site/assets/css/app.3f2a9c1e5b7d0a42.css
 $STACK_OUT/assets --minify-css --minify-js public site/assets   # the same, with sheets and scripts minified
+$STACK_OUT/assets --image-widths 480,960,1920 public site/assets   # each PNG and JPEG at those widths too
 $STACK_OUT/assets --import-map /assets site/assets/assets.json
+$STACK_OUT/assets --srcset /assets img/photo.jpg site/assets/assets.json
 ```
 
 Serve the folder, which never changes under a name, and link to the hashed names from the pages:
@@ -70,6 +72,30 @@ Names are not shortened and nothing is rewritten: that needs scopes, and is a jo
 
 `test.py` checks the promise with acorn, the parser inside Node: every script of this repository (27) and a script of awkward cases minify to the same syntax trees, and the awkward one prints the same when it runs. The site's modules run minified in Chrome. Once, by hand, the 1,075 scripts that ship with Node's global packages (npm, TypeScript, Prettier, ESLint and others, 6.0 MB) gave the same syntax trees too, at 3.7 MB, and none was left as it was for want of certainty.
 
+## Pictures at several widths
+
+With `--image-widths 480,960,1920` (`Options { image_widths: vec![480, 960, 1920], .. }`), each PNG and JPEG is also written at every one of those widths that is less than its own, by [`image`](../image/README.md), and each copy is hashed like any file. A 1200 pixel `img/photo.jpg` gives `img/photo.480w.jpg` and `img/photo.960w.jpg`; the name at its own width, `img/photo.1200w.jpg`, names the picture itself in the manifest, so nothing is written twice. `manifest.srcset("/assets", "img/photo.jpg")` (or `assets --srcset`) lists them all, smallest first, for an `<img>`:
+
+```rust
+let img = format!(
+    r#"<img src="{}" srcset="{}" sizes="(min-width: 60em) 50vw, 100vw" alt="...">"#,
+    manifest.url("/assets", "img/photo.jpg").unwrap(),
+    manifest.srcset("/assets", "img/photo.jpg").unwrap(),
+);
+```
+
+| What it does | Why |
+|---|---|
+| Makes a picture smaller in linear light, with colour weighted by alpha | A smaller copy looks like the original: averaging the sRGB numbers darkens fine detail, and a transparent pixel's colour would show at the edges |
+| Keeps a picture's format: a PNG copy is a PNG, a JPEG copy a JPEG at `--jpeg-quality` (82 unless given) | The copy shows where the original did. AVIF and WebP come later |
+| Keeps the ICC profile, and turns a JPEG upright by its EXIF orientation | A Display P3 photo stays P3, and a photo taken on its side is shown upright, as browsers show the original |
+| Never makes a picture larger, and leaves the original as it is | The original is the largest width, byte for byte |
+| Leaves as it is a picture it cannot read as a browser does: an animated PNG, a PNG with a gamma or primaries other than sRGB's and no `sRGB` or `iCCP` chunk, a CMYK or arithmetic-coded JPEG, a file whose content is not what its name says | A copy would look different, or lose frames: such a picture gets no copies and no `srcset` |
+
+A sheet may name a copy, `url(img/photo.480w.jpg)`, and it is rewritten like any reference.
+
+`test.py` builds a photo and a PNG with alpha from this repository at 160, 320 and 640 pixels: an `<img>` with their `srcset` and `sizes="320px"` makes Chrome pick and load the 320 pixel copy (18 KB of the 506 KB photo), which looks like Chrome's own smaller drawing of the original.
+
 ## What is refused
 
 Nothing is written when any of these holds:
@@ -78,17 +104,19 @@ Nothing is written when any of these holds:
 - Sheets that name each other in a circle, a sheet that names itself included (`Circle`): no order of hashing exists.
 - A name that needs escaping in a URL (`BadPath`: anything but letters, digits and `-._~`), and a folder reached through a link (`LinkedFolder`), which could lead in a circle.
 - An output folder that is the source folder, or inside it, or holds it (`Overlap`).
+- With `image_widths`, a PNG or JPEG that is damaged (`Image`), and a file whose name a copy would take (`Clash`: `photo.480w.jpg` beside `photo.jpg` when 480 is asked for).
 
 Names that start with a dot, and everything below them, are left out: `.git` and `.env` are not assets.
 
 ## Not here yet
 
-Shortening names in scripts, resizing images and AVIF, and the compile-time check. Workers (`new Worker("./w.js")`) and `fetch` do not go through an import map: give them `manifest.url(...)`.
+Shortening names in scripts, AVIF and WebP copies, and the compile-time check. Workers (`new Worker("./w.js")`) and `fetch` do not go through an import map: give them `manifest.url(...)`.
 
 ## Run the tests
 
 ```sh
-stack/test.sh assets files app
-python3 stack/assets/test.py     # loads a built site in headless Chrome, compares minified sheets there and minified scripts with Node
-stack/controls.py assets files app
+stack/test.sh image assets files app
+python3 stack/assets/test.py     # loads a built site in headless Chrome, compares minified sheets there and minified scripts with Node, picks a picture from its srcset
+python3 -B stack/image/test.py   # reads random PNGs and JPEGs as Pillow and ImageMagick do
+stack/controls.py compress image assets files app
 ```

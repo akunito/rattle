@@ -3,14 +3,14 @@
 // Keep frequently used, non-addressed frame locations in registers. This works
 // on the emitter's own instructions before local and image relocations are set.
 use crate::arm64::*;
-use super::CodeBuf;
+use super::{CUT, CodeBuf};
 
 #[derive(Clone, Copy)]
 struct Slot {
     owner: usize,
     escapes: bool,
     ineligible: bool,
-    width: u32,
+    width: Width,
     first: usize,
     last: usize,
     reads: usize,
@@ -19,20 +19,20 @@ struct Slot {
 }
 
 fn empty() -> Slot {
-    Slot { owner: 0, escapes: false, ineligible: false, width: 0,
+    Slot { owner: 0, escapes: false, ineligible: false, width: Width::B8,
            first: usize::MAX, last: 0, reads: 0, local: true, reg: 0 }
 }
 
 /// Only decode the two addressing modes emitted directly by load_at/store_at.
-fn access(word: u32, frame: u64) -> Option<(u64, bool, u32)> {
+fn access(word: u32, frame: u64) -> Option<(u64, bool, Width)> {
     let base = (word >> 5) & 31;
-    let width = word >> 30;
+    let width = Width::of_access(word);
     let depth = if base == FP && (word & 0x3fA0_0c00) == 0x3800_0000 {
         let raw = ((word >> 12) & 511) as u64;
         if raw < 256 { return None; }
         512u64.wrapping_sub(raw)
     } else if base == SP && (word & 0x3f80_0000) == 0x3900_0000 {
-        frame.wrapping_sub((((word >> 10) & 4095) as u64) << width)
+        frame.wrapping_sub((((word >> 10) & 4095) as u64).wrapping_mul(width.bytes()))
     } else {
         return None;
     };
@@ -166,7 +166,9 @@ fn assign(
     used
 }
 
-fn preserve(words: &mut Vec<u32>, count: u32, restore: bool) {
+/// The instructions that save the first `count` registers from X19 on, or that restore them.
+fn preserve(count: u32, restore: bool) -> Option<Vec<u32>> {
+    let mut words = Vec::new();
     // The 56 bytes below the return buffer pointer are free after assigning
     // arguments directly from X0..X5. The last single register lives at -64.
     for i in 0u32..3 {
@@ -175,15 +177,16 @@ fn preserve(words: &mut Vec<u32>, count: u32, restore: bool) {
             let r = X19.wrapping_add(delta);
             let off = (-3i64).wrapping_sub(delta as i64);
             words.push(if restore {
-                ldp_off(r, r.wrapping_add(1), FP, off)
+                ldp_off(r, r.wrapping_add(1), FP, off)?
             } else {
-                stp_off(r, r.wrapping_add(1), FP, off)
+                stp_off(r, r.wrapping_add(1), FP, off)?
             });
         }
     }
     if count == 7 {
-        words.push(if restore { ldur(Width::B64, X25, FP, -64) } else { stur(Width::B64, X25, FP, -64) });
+        words.push(if restore { ldur(Width::B64, X25, FP, -64)? } else { stur(Width::B64, X25, FP, -64)? });
     }
+    Some(words)
 }
 
 impl CodeBuf {
@@ -254,12 +257,16 @@ impl CodeBuf {
         }
         if !joined.is_empty() { incoming.sort_unstable_by_key(|edge| edge.0); }
         let used = assign(&mut slots, &joined, &incoming, wide);
+        let (Some(saves), Some(restores)) = (preserve(used, false), preserve(used, true)) else {
+            self.malformed(CUT);
+            return;
+        };
         let mut now = Vec::with_capacity(self.words.len().wrapping_add(1));
         let mut out = Vec::with_capacity(self.words.len());
         for (pc, &word) in self.words.iter().enumerate() {
-            if pc == entry { preserve(&mut out, used, false); }
+            if pc == entry { out.extend_from_slice(&saves); }
             now.push(out.len());
-            if word == mov_sp(SP, FP) { preserve(&mut out, used, true); }
+            if word == mov_sp(SP, FP) { out.extend_from_slice(&restores); }
             if let Some((depth, load, width)) = access(word, self.frame) {
                 let reg = slots.get(index(depth)).map(|s| s.reg).unwrap_or(0);
                 if reg == XZR { continue; }
@@ -268,7 +275,7 @@ impl CodeBuf {
                     if load {
                         out.push(mov_reg(rt, reg));
                     } else {
-                        out.push(uxt(Width::from_bytes(1u64 << width), reg, rt));
+                        out.push(uxt(width, reg, rt));
                     }
                     continue;
                 }

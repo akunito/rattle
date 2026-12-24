@@ -35,6 +35,8 @@ pub enum Event<'a> {
     Scroll(ScrollKind, ScrollPosition),
     Selection(SelectionKind, Selection<'a>),
     Form(FormKind, Form<'a>),
+    /// What fingers did, as told by `gestures`; no native event has it.
+    Gesture(GestureKind, Gesture),
     /// Any other event a listener names, such as a custom element's own
     /// `data-on-color-change`. `detail` is the event's detail as JSON
     /// (`null` when it has none), for the handler to decode.
@@ -58,6 +60,7 @@ pub fn names() -> Vec<&'static str> {
     all.extend(ScrollKind::ALL.iter().map(|kind| kind.name()));
     all.extend(SelectionKind::ALL.iter().map(|kind| kind.name()));
     all.extend(FormKind::ALL.iter().map(|kind| kind.name()));
+    all.extend(GestureKind::ALL.iter().map(|kind| kind.name()));
     all
 }
 
@@ -89,8 +92,23 @@ impl<'a> Event<'a> {
             Self::Scroll(kind, _) => kind.name(),
             Self::Selection(kind, _) => kind.name(),
             Self::Form(kind, _) => kind.name(),
+            Self::Gesture(kind, _) => kind.name(),
             Self::Custom { name, .. } => name,
         }
+    }
+
+    /// Whether the ancestors of the target hear the event too, as in a web
+    /// page. The others run only the target's own handler.
+    pub fn bubbles(&self) -> bool {
+        !matches!(
+            self,
+            Self::Pointer(PointerKind::Enter | PointerKind::Leave, _)
+                | Self::Mouse(MouseKind::Enter | MouseKind::Leave, _)
+                | Self::Focus(FocusKind::Focus | FocusKind::Blur)
+                | Self::Media(..)
+                | Self::Scroll(..)
+                | Self::Form(FormKind::Invalid, _)
+        )
     }
 
     /// Find the whole route before invoking a handler. A missing child or
@@ -100,7 +118,8 @@ impl<'a> Event<'a> {
         let mut names = Vec::new();
         let mut steps = path.iter();
         while let Element::Node(node) = tree {
-            if let Some((_, name)) = node.attrs().iter().find(|(key, _)| *key == attribute) {
+            let hears = steps.as_slice().is_empty() || self.bubbles();
+            if let Some((_, name)) = node.attrs().iter().find(|(key, _)| *key == attribute && hears) {
                 names.push(name.as_str());
             }
             let Some(&index) = steps.next() else {

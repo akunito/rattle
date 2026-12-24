@@ -55,6 +55,15 @@ pub fn startup(params: &[(&str, &str)]) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
+/// `SSLRequest`: eight bytes, a length of 8 and the code 80877103. It has no type byte and no version; the server
+/// answers with one byte.
+pub fn ssl_request() -> [u8; 8] {
+    let mut out = [0u8; 8];
+    out[..4].copy_from_slice(&8i32.to_be_bytes());
+    out[4..].copy_from_slice(&crate::upgrade::SSL_REQUEST_CODE.to_be_bytes());
+    out
+}
+
 /// `SASLInitialResponse`: the mechanism and the first message.
 pub fn sasl_initial(mechanism: &str, data: &[u8]) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();

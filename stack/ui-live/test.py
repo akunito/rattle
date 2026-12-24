@@ -15,7 +15,8 @@ from test import browser  # noqa: E402
 
 # (folder, crate name), each built on the ones before it.
 CRATES = [("ui", "ui"), ("ui-state", "ui_state"), ("json", "json"), ("ui-web", "ui_web"), ("http", "http"),
-          ("http2", "http2"), ("runtime", "runtime"), ("ws", "ws"), ("server", "server"), ("client", "client"),
+          ("http2", "http2"), ("runtime", "runtime"), ("compress", "compress"), ("ws", "ws"), ("server", "server"),
+          ("foreign", "foreign"), ("crypto", "crypto"), ("tls", "tls"), ("x509", "x509"), ("client", "client"),
           ("ui-live", "ui_live")]
 
 PAGE = """<!doctype html><meta charset="utf-8"><main></main>
@@ -125,5 +126,6 @@ def run(directory):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as work:
+    # Chrome's children may still write to its profile for a moment after it was killed.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         run(Path(work))

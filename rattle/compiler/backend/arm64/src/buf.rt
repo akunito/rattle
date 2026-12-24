@@ -4,6 +4,7 @@
 //! Fast single-pass ARM64 instruction buffer with O(1) labels, link-time fixups, and memory helpers.
 
 use crate::arm64::*;
+use crate::bytes::distance;
 
 mod copies;
 mod promote;
@@ -14,6 +15,15 @@ pub struct ItemKey {
     pub kind: u8,
     pub id: u64,
     pub extra: u64,
+}
+
+/// The runtime item `id`, one of the `RT_` and `MARKER_` numbers.
+pub fn rt_key(id: u64) -> ItemKey {
+    ItemKey {
+        kind: KIND_RUNTIME,
+        id,
+        extra: 0,
+    }
 }
 
 pub const KIND_FUNCTION: u8 = 1;
@@ -36,8 +46,7 @@ pub const RT_WAIT: u64 = 7;
 pub const RT_WAKE: u64 = 8;
 pub const RT_SPAWN: u64 = 9;
 pub const RT_SETTINGS: u64 = 10;
-pub const RT_IGNORE_ACTION: u64 = 11;
-pub const RT_BOUNDS: u64 = 12; // static_item 2001 (argv/envp bounds, 48 bytes)
+pub const RT_BOUNDS: u64 = 12; // static_item 2001 (argv/envp bounds, and more: see `runtime::cell`)
 
 /// Markers resolved directly from Mach-O section directory offsets.
 pub const MARKER_POINTERS_START: u64 = 100;
@@ -81,12 +90,66 @@ struct BranchPatch {
     kind: BranchKind,
 }
 
-/// A place in a `CodeBuf`.
+/// `off` as the field of an instruction that counts in units of `w`, or `None` if the field can't hold it.
+fn scaled(w: Width, off: i64) -> Option<u32> {
+    let off = u64::try_from(off).ok()?;
+    let units = u32::try_from(off.checked_shr(w.bits())?).ok()?;
+    if units < 4096 && u64::from(units).wrapping_mul(w.bytes()) == off {
+        Some(units)
+    } else {
+        None
+    }
+}
+
+/// Only a mistake in the generator can ask for one of these.
+const CUT: &str = "a distance that its instruction can't hold";
+const NOWHERE: &str = "a branch to a label that has no place";
+const NO_BRANCH: &str = "a branch that is outside its function's code";
+
+/// Why a function has no code.
 #[derive(Clone, Copy)]
-pub struct Mark {
-    words: usize,
-    fixups: usize,
-    patches: usize,
+pub enum Refusal {
+    /// The program is right, and the generator can't make this yet.
+    NotYet(&'static str),
+    /// No program that was checked has this.
+    Malformed(&'static str),
+    /// A type holds so many others that finding its layout takes too long.
+    TooComplex,
+    /// A branch inside the function's own code is too long for its instruction.
+    TooFar,
+    /// More types are behind one trait than code that opens a `dyn` value can have copies for.
+    ManyTypes { most: usize },
+    /// `dyn` values that are opened inside one another need too many copies of the code in them.
+    ManyCopies { most: u64 },
+}
+
+impl Refusal {
+    /// The error for a program that has this in `function`.
+    pub fn message(self, function: &str) -> String {
+        match self {
+            Refusal::NotYet(what) => format!(
+                "error: the program needs {what}, which the compiler can't make for ARM64 yet",
+            ),
+            Refusal::Malformed(what) => format!(
+                "internal error: the ARM64 generator was given {what}, which no checked program has",
+            ),
+            Refusal::TooComplex => String::from(
+                "error: a type of the program holds more types than the compiler can lay out",
+            ),
+            Refusal::TooFar => format!(
+                "error: the machine code of `{function}` is too large for ARM64, where some branches inside \
+                 a function reach no further than 1 MiB; split the function into smaller ones",
+            ),
+            Refusal::ManyTypes { most } => format!(
+                "error: the program has more than {most} types behind one `dyn` trait, and on ARM64 the code \
+                 that opens it has a copy for each",
+            ),
+            Refusal::ManyCopies { most } => format!(
+                "error: a function opens `dyn` values inside one another, and on ARM64 it would need more than \
+                 {most} copies of its code for the types that can be behind them",
+            ),
+        }
+    }
 }
 
 /// Resizable 32-bit ARM64 instruction stream with labels and link-time relocations.
@@ -104,6 +167,7 @@ pub struct CodeBuf {
     // Frame addresses materialized by the emitter may be used indirectly.
     escaped: Vec<u64>,
     variable_sp: bool,
+    refused: Option<Refusal>,
 }
 
 impl CodeBuf {
@@ -118,15 +182,60 @@ impl CodeBuf {
             after_label: 0,
             escaped: Vec::new(),
             variable_sp: false,
+            refused: None,
         }
+    }
+
+    /// Notes something that the generator can't make yet. No program gets the code of this buffer then:
+    /// `emit::compile_function` gives an error instead.
+    pub fn refuse(&mut self, what: &'static str) {
+        self.note(Refusal::NotYet(what));
+    }
+
+    /// The same for something that no checked program has.
+    pub fn malformed(&mut self, what: &'static str) {
+        self.note(Refusal::Malformed(what));
+    }
+
+    /// The first refusal is the one to report.
+    fn note(&mut self, refusal: Refusal) {
+        if self.refused.is_none() {
+            self.refused = Some(refusal);
+        }
+    }
+
+    pub fn refused(&self) -> Option<Refusal> {
+        self.refused
+    }
+
+    /// For what takes back the code that something was refused in.
+    pub fn set_refused(&mut self, refused: Option<Refusal>) {
+        self.refused = refused;
+    }
+
+    /// Takes back the instructions from `start` on. Nothing before them may branch to a label among them.
+    #[partial]
+    pub fn take_back(&mut self, start: usize) {
+        self.words.truncate(start);
+        while matches!(self.fixups.last(), Some(fixup) if fixup.word_idx >= start) {
+            let _ = self.fixups.pop();
+        }
+        while matches!(self.patches.last(), Some(patch) if patch.word_idx >= start) {
+            let _ = self.patches.pop();
+        }
+        self.after_label = start;
     }
 
     pub fn emit(&mut self, insn: u32) {
         self.words.push(insn);
     }
 
-    pub fn byte_len(&self) -> u64 {
-        (self.words.len() as u64).wrapping_mul(4)
+    /// Emits an instruction with a distance that the generator chose itself, so that it always fits.
+    pub fn emit_fit(&mut self, insn: Option<u32>) {
+        match insn {
+            Some(insn) => self.emit(insn),
+            None => self.malformed(CUT),
+        }
     }
 
     pub fn new_label(&mut self) -> usize {
@@ -135,35 +244,12 @@ impl CodeBuf {
         id
     }
 
+    /// Puts the label here. If it had a place already, it moves.
     pub fn bind(&mut self, label: usize) {
         self.after_label = self.words.len();
         if let Some(slot) = self.labels.get_mut(label) {
             *slot = Some(self.words.len());
         }
-    }
-
-    pub fn is_bound(&self, label: usize) -> bool {
-        matches!(self.labels.get(label), Some(Some(_)))
-    }
-
-    /// Where the code stands now, for `undo`.
-    pub fn mark(&self) -> Mark {
-        Mark { words: self.words.len(), fixups: self.fixups.len(), patches: self.patches.len() }
-    }
-
-    /// Drops the code written since `mark`. A label bound in it is where the code goes on.
-    pub fn undo(&mut self, mark: Mark) {
-        self.words.truncate(mark.words);
-        self.fixups.truncate(mark.fixups);
-        self.patches.truncate(mark.patches);
-        for label in self.labels.iter_mut() {
-            if let Some(at) = label {
-                if *at > mark.words {
-                    *at = mark.words;
-                }
-            }
-        }
-        self.after_label = mark.words;
     }
 
     pub fn b(&mut self, label: usize) {
@@ -222,30 +308,43 @@ impl CodeBuf {
         });
     }
 
-    /// Resolve all internal label branches inside this function/routine.
+    /// Resolve all internal label branches inside this function/routine. A function can be so large that one
+    /// doesn't reach its label, and then it is refused. So is one whose label has no place, and one that is
+    /// outside the code.
     #[partial]
     pub fn resolve_labels(&mut self) {
         let mut i: usize = 0;
         while i < self.patches.len() {
             if let Some(patch) = self.patches.get(i).copied() {
-                if let Some(Some(target_idx)) = self.labels.get(patch.label).copied() {
-                    let delta_words = (target_idx as i64).wrapping_sub(patch.word_idx as i64);
-                    let encoded = match patch.kind {
-                        BranchKind::B => b_rel(delta_words),
-                        BranchKind::Cond(c) => b_cond(c, delta_words),
-                        BranchKind::Cbz(rt) => cbz(rt, delta_words),
-                        BranchKind::Cbnz(rt) => cbnz(rt, delta_words),
-                        BranchKind::Test(true) => cbnz(X0, delta_words),
-                        BranchKind::Test(false) => cbz(X0, delta_words),
-                        BranchKind::Flags(bits) => b_cond(Cond::Eq, delta_words) | bits,
-                        BranchKind::Adr(rd) => adr(rd, delta_words.wrapping_mul(4)),
-                    };
-                    if let Some(slot) = self.words.get_mut(patch.word_idx) {
-                        *slot = encoded;
-                    }
-                }
+                self.resolve(patch);
             }
             i = i.wrapping_add(1);
+        }
+    }
+
+    fn resolve(&mut self, patch: BranchPatch) {
+        let Some(target_idx) = self.labels.get(patch.label).copied().flatten() else {
+            self.malformed(NOWHERE);
+            return;
+        };
+        let Some(delta_words) = distance(patch.word_idx as u64, target_idx as u64) else {
+            self.note(Refusal::TooFar);
+            return;
+        };
+        let encoded = match patch.kind {
+            BranchKind::B => b_rel(delta_words),
+            BranchKind::Cond(c) => b_cond(c, delta_words),
+            BranchKind::Cbz(rt) => cbz(rt, delta_words),
+            BranchKind::Cbnz(rt) => cbnz(rt, delta_words),
+            BranchKind::Test(true) => cbnz(X0, delta_words),
+            BranchKind::Test(false) => cbz(X0, delta_words),
+            BranchKind::Flags(bits) => b_cond(Cond::Eq, delta_words).map(|word| word | bits),
+            BranchKind::Adr(rd) => adr(rd, delta_words.wrapping_mul(4)),
+        };
+        match (encoded, self.words.get_mut(patch.word_idx)) {
+            (Some(word), Some(slot)) => *slot = word,
+            (None, _) => self.note(Refusal::TooFar),
+            (Some(_), None) => self.malformed(NO_BRANCH),
         }
     }
 
@@ -328,6 +427,18 @@ impl CodeBuf {
         self.emit(blr(X16));
     }
 
+    /// Goes to the trap for a full stack unless the stack has room for `reach` more bytes, which an `i64` can
+    /// hold. Uses X9 and X15 as scratch.
+    pub fn check_stack(&mut self, reach: u64) {
+        let has_room = self.new_label();
+        // As signed numbers, because a frame larger than the address in SP ends below zero.
+        self.sub_const(X9, SP, reach);
+        self.emit(cmp_reg(X9, LIMIT_REG));
+        self.b_cond(Cond::Ge, has_room);
+        self.jump_item(rt_key(RT_OVERFLOW));
+        self.bind(has_room);
+    }
+
     /// `rd = rn + n` (safe when `rd` or `rn` is SP; uses X15 as scratch if `n >= 4096`).
     pub fn add_const(&mut self, rd: u32, rn: u32, n: u64) {
         if n == 0 {
@@ -394,11 +505,15 @@ impl CodeBuf {
         if base != FP || off >= -256 || self.frame == 0 {
             return None;
         }
-        let from_sp = self.frame.wrapping_add(off as u64);
-        if (from_sp & w.bytes().wrapping_sub(1)) == 0 && (from_sp >> w.bits()) < 4096 {
-            Some((from_sp >> w.bits()) as u32)
+        scaled(w, i64::try_from(self.frame).ok()?.checked_add(off)?)
+    }
+
+    /// Puts the address `off` bytes from `base` into `rd`.
+    fn address(&mut self, rd: u32, base: u32, off: i64) {
+        if off >= 0 {
+            self.add_const(rd, base, off.unsigned_abs());
         } else {
-            None
+            self.sub_const(rd, base, off.unsigned_abs());
         }
     }
 
@@ -427,21 +542,19 @@ impl CodeBuf {
             }
             return;
         }
-        if self.frame != 0 && base == FP && off >= -256 && off < 0
-            && self.forwarded(stur(w, 0, FP, off), w, rt) {
-            return;
+        if self.frame != 0 && base == FP && off < 0 {
+            if let Some(store) = stur(w, 0, FP, off) {
+                if self.forwarded(store, w, rt) {
+                    return;
+                }
+            }
         }
-        let mask = w.bytes().wrapping_sub(1);
-        let shift = w.bits();
-        if off >= 0 && ((off as u64) & mask) == 0 && ((off as u64) >> shift) < 4096 {
-            self.emit(ldr_uoff(w, rt, base, ((off as u64) >> shift) as u32));
-        } else if off >= -256 && off <= 255 {
-            self.emit(ldur(w, rt, base, off));
-        } else if off >= 0 {
-            self.add_const(X15, base, off as u64);
-            self.emit(ldr_uoff(w, rt, X15, 0));
+        if let Some(offset) = scaled(w, off) {
+            self.emit(ldr_uoff(w, rt, base, offset));
+        } else if let Some(load) = ldur(w, rt, base, off) {
+            self.emit(load);
         } else {
-            self.sub_const(X15, base, (0i64.wrapping_sub(off)) as u64);
+            self.address(X15, base, off);
             self.emit(ldr_uoff(w, rt, X15, 0));
         }
     }
@@ -452,17 +565,12 @@ impl CodeBuf {
             self.emit(str_uoff(w, rt, SP, offset));
             return;
         }
-        let mask = w.bytes().wrapping_sub(1);
-        let shift = w.bits();
-        if off >= 0 && ((off as u64) & mask) == 0 && ((off as u64) >> shift) < 4096 {
-            self.emit(str_uoff(w, rt, base, ((off as u64) >> shift) as u32));
-        } else if off >= -256 && off <= 255 {
-            self.emit(stur(w, rt, base, off));
-        } else if off >= 0 {
-            self.add_const(X15, base, off as u64);
-            self.emit(str_uoff(w, rt, X15, 0));
+        if let Some(offset) = scaled(w, off) {
+            self.emit(str_uoff(w, rt, base, offset));
+        } else if let Some(store) = stur(w, rt, base, off) {
+            self.emit(store);
         } else {
-            self.sub_const(X15, base, (0i64.wrapping_sub(off)) as u64);
+            self.address(X15, base, off);
             self.emit(str_uoff(w, rt, X15, 0));
         }
     }
@@ -500,16 +608,8 @@ impl CodeBuf {
         } else {
             src
         };
-        if dst_off >= 0 {
-            self.add_const(X10, dst, dst_off as u64);
-        } else {
-            self.sub_const(X10, dst, (0i64.wrapping_sub(dst_off)) as u64);
-        }
-        if src_off >= 0 {
-            self.add_const(X11, src_reg, src_off as u64);
-        } else {
-            self.sub_const(X11, src_reg, (0i64.wrapping_sub(src_off)) as u64);
-        }
+        self.address(X10, dst, dst_off);
+        self.address(X11, src_reg, src_off);
         self.load_imm(X12, size);
         self.emit_memcpy_up(X10, X11, X12);
     }

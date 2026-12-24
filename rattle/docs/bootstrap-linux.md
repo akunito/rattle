@@ -50,10 +50,56 @@ observed during the run. GNU time measured the whole script.
 
 The run ended at 22:19:27 UTC. Both O3 stages used the same checked-in
 profile and shared the image built in stage 2. Equality shows that this
-bootstrap reached a fixed point on this host. Reproduction on a second
-machine remains untested. **The compiler itself is unverified.** The
+bootstrap reached a fixed point on this host. [A second
+machine](#the-same-bytes-on-a-second-machine) got the same bytes.
+**The compiler itself is unverified.** The
 [bootstrap](../bootstrap/README.md#what-is-trusted) builds it without
 checking its proofs and links AnTT and musl into it.
+
+## The same bytes on a second machine
+
+On 22 December 2026, the same commit was bootstrapped from source on
+GitHub's free `ubuntu-24.04` runners, again with no seed compiler.
+[The run](https://github.com/mitre88/rattle/actions/runs/50952266120)
+is public. Stages 4 and 5 were equal, and the compiler has the SHA-256
+recorded above. The hosts differ in processor and in distribution
+(Ubuntu 24.04.5 here, 26.04.1 above).
+
+A runner has 4 vCPUs of an AMD EPYC (7763 for the first job, 9V74 for
+the second) and 16 GB of RAM, and no job may pass six hours. So the
+statements of `bootstrap.sh` ran in two jobs, cut after stage 1, with
+`JOBS=4 JOB_MEMORY=2`. The second job started from the first one's
+`build/` folder, without stage 1's work folder and AnTT's cache.
+
+| Start (UTC) | Stage | Output                                       |
+| ----------- | ----- | -------------------------------------------- |
+| 02:17:12    | 0     | AnTT and generated sources                   |
+| 02:33:07    | 1     | First compiler, built by AnTT                |
+| 06:53:40    | 2     | Full compiler with the prover                |
+| 07:30:37    | 3     | Development build                            |
+| 07:38:34    | 4     | First O3 build                               |
+| 07:42:48    | 5     | Second O3 build, comparison and installation |
+
+The jobs' scripts took 4 h 34 min 33 s and 51 min 48 s by GNU time. The
+largest process had a resident set of 7.3 GiB in the first and 6.0 GiB
+in the second. So this commit does not need the 32 GiB that the
+[README](../README.md#building-from-source) asks for.
+
+Since then the weekly workflow
+[`bootstrap.yml`](../../.github/workflows/bootstrap.yml) builds each
+commit twice, on runners and in folders of their own. Its last job
+prints both SHA-256 sums and fails if they differ.
+
+After a push to `main` that changes the compiler's sources, the same
+workflow lets the last compiler build the next one, as in
+`./bootstrap.sh build/rattle`, and caches it for the proof workflows.
+The weekly run compares that one with its own two.
+
+[`prove-crates.yml`](../../.github/workflows/prove-crates.yml) checks the
+proofs of the crates you name at the commit you name, with that commit's
+own compiler, and says for each crate whether they passed. If the last
+compiler is too old to build that commit, let `bootstrap.yml` build it
+from source first: `prove-crates.yml` takes the compiler of a passed run.
 
 ## Run two programs with proofs
 

@@ -112,3 +112,5 @@ Compression and pre-compressed files, `Cache-Control` for an ordinary folder (se
 ```sh
 stack/test.sh files
 ```
+
+A path or a conditional field that a client sent never makes the server panic: a program built with Rattle aborts on a panic, so it would end the whole server. `no_part_of_the_file_server_can_panic_by_construction` scans `src/` with [`no-panic`](../no-panic/README.md).

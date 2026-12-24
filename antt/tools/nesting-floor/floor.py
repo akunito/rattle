@@ -308,8 +308,16 @@ def cases():
                 "not",
             ),
         ]:
+            if name == "killed-namelessly" and 40 not in signal.valid_signals():
+                print(
+                    f"{HERE}: the case {name} is left out: this system has no signal 40"
+                )
+                continue
             made[name] = stand_in(d, name, body)
-            got, said = verdict(made[name], 2_000, seconds=1)
+            # (only never-ends tests the time limit; a stand-in that a signal kills may wait for a core dump handler)
+            got, said = verdict(
+                made[name], 2_000, seconds=1 if name == "never-ends" else SECONDS
+            )
             if (
                 got != want
                 or any(w not in said for w in words)

@@ -1,6 +1,7 @@
 //! Writing a request: request line, fields and body, as bytes.
 //!
-//! Owns: `Request` and `to_bytes`.
+//! Owns: `Request`, `to_bytes`, `to_bytes_keep_alive`, `head_bytes`,
+//! `head_bytes_keep_alive` and `body_bytes`.
 //! Never absorbs: writing to the socket, which is `lib.rs`.
 //! The properties it keeps, tested in `tests.rs`: nothing the caller gives
 //! can split or add a request: a method or field name that is not a token,
@@ -9,7 +10,10 @@
 //! `Connection` are written by this module and never taken from the caller;
 //! `Content-Length` is the body's real length; `to_bytes` says
 //! `Connection: close`, while `to_bytes_keep_alive` leaves the connection
-//! open (HTTP/1.1 defaults to persistent, RFC 9112 section 9.3).
+//! open (HTTP/1.1 defaults to persistent, RFC 9112 section 9.3). A request
+//! that opts into `Expect: 100-continue` (RFC 9110 section 10.1.1) writes the
+//! field and can give its head and body separately, so `lib.rs` can send the
+//! head first and wait for the interim answer before the body.
 
 use crate::url::Url;
 use crate::Error;
@@ -20,6 +24,9 @@ pub struct Request {
     url: Url,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// `Expect: 100-continue` (RFC 9110 section 10.1.1): the head is sent
+    /// first and the body only after a `100 Continue` or a short wait.
+    expect_continue: bool,
 }
 
 impl Request {
@@ -28,7 +35,7 @@ impl Request {
         if !is_token(method) || method == "CONNECT" {
             return Err(Error::BadRequest("the method is not a token, or is CONNECT"));
         }
-        Ok(Request { method: method.to_string(), url: Url::parse(url)?, headers: Vec::new(), body: Vec::new() })
+        Ok(Request { method: method.to_string(), url: Url::parse(url)?, headers: Vec::new(), body: Vec::new(), expect_continue: false })
     }
 
     /// Adds a field, refusing one that would break the request.
@@ -49,6 +56,20 @@ impl Request {
         self
     }
 
+    /// Opts into `Expect: 100-continue` (RFC 9110 section 10.1.1): `send`
+    /// writes the head first, waits for a `100 Continue` with a short
+    /// deadline, and sends the body only then. A final status instead of
+    /// `100` is returned without the body being sent.
+    pub fn expect_continue(mut self) -> Request {
+        self.expect_continue = true;
+        self
+    }
+
+    /// Whether this request opts into `Expect: 100-continue`.
+    pub fn expects_continue(&self) -> bool {
+        self.expect_continue
+    }
+
     pub fn method(&self) -> &str {
         &self.method
     }
@@ -62,6 +83,23 @@ impl Request {
         &self.url
     }
 
+    /// The body as given, for `lib.rs` to write after the head.
+    pub fn body_bytes(&self) -> &[u8] {
+        &self.body
+    }
+
+    /// The request line, fields and blank line, without the body. A request
+    /// that opted into `Expect: 100-continue` says so here.
+    pub fn head_bytes(&self) -> Vec<u8> {
+        self.write_head(true)
+    }
+
+    /// Like `head_bytes`, without `Connection: close`, for a connection the
+    /// pool keeps open.
+    pub fn head_bytes_keep_alive(&self) -> Vec<u8> {
+        self.write_head(false)
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         self.write(true)
     }
@@ -73,10 +111,14 @@ impl Request {
         self.write(false)
     }
 
-    fn write(&self, close: bool) -> Vec<u8> {
+    fn write_head(&self, close: bool) -> Vec<u8> {
         let mut out = format!("{} {} HTTP/1.1\r\nHost: {}\r\n", self.method, self.url.target, self.url.authority());
         for (name, value) in &self.headers {
             out.push_str(&format!("{name}: {value}\r\n"));
+        }
+        // RFC 9110 section 10.1.1: never for a request without content.
+        if self.expect_continue && !self.body.is_empty() {
+            out.push_str("Expect: 100-continue\r\n");
         }
         // RFC 9110 section 8.6: POST and PUT say so even when the body is empty.
         if !self.body.is_empty() || self.method == "POST" || self.method == "PUT" {
@@ -86,7 +128,11 @@ impl Request {
             out.push_str("Connection: close\r\n");
         }
         out.push_str("\r\n");
-        let mut bytes = out.into_bytes();
+        out.into_bytes()
+    }
+
+    fn write(&self, close: bool) -> Vec<u8> {
+        let mut bytes = self.write_head(close);
         bytes.extend_from_slice(&self.body);
         bytes
     }

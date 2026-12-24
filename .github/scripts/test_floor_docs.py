@@ -56,6 +56,11 @@ class FloorDocs(unittest.TestCase):
         p = floor_docs.check(d, required=("FIXLOG",))
         self.assertEqual(p, ["FIXLOG.yaml: has no 'document: FIXLOG' line"])
 
+    def test_a_retired_document_that_comes_back_is_refused(self):
+        d = tree(GOOD)
+        (d / "AUDIT-LOCK.yaml").write_text("schema: audit-lock\ndocument: AUDIT-LOCK\n")
+        self.assertEqual(floor_docs.check(d, required=()), ["AUDIT-LOCK.yaml: retired; AUDIT.yaml holds its subject"])
+
     def scripts_tree(self, listed):
         d = tree(GOOD)
         (d / ".github" / "scripts").mkdir(parents=True)
@@ -75,6 +80,26 @@ class FloorDocs(unittest.TestCase):
     def test_a_listed_script_that_is_gone_is_refused(self):
         self.assertEqual(self.scripts_tree(["gate.py", "build.sh", "gone.py"]),
                          ["DEVELOPMENT-CHECKS.yaml: gone.py is listed but is not in .github/scripts"])
+
+    def documents_tree(self, listed, files=("A.yaml", "B.md", "LICENSE")):
+        d = tree(GOOD)
+        for n in files:
+            (d / n).write_text("")
+        rows = "".join(f"    {n}: Words.\n" for n in listed)
+        (d / "DOCUMENTATION.yaml").write_text(f"document: DOCUMENTATION\nbody:\n  ownership:\n{rows}  other:\n    X.yaml: not a row\n")
+        return floor_docs.check(d, required=())
+
+    def test_every_root_document_listed_once_passes(self):
+        self.assertEqual(self.documents_tree(["A.yaml", "B.md", "CICD.yaml", "DOCUMENTATION.yaml", "LICENSE"]), [])
+
+    def test_a_root_document_missing_from_the_list_is_refused(self):
+        self.assertEqual(self.documents_tree(["A.yaml", "CICD.yaml", "DOCUMENTATION.yaml"]),
+                         ["DOCUMENTATION.yaml: the root document B.md is not listed"])
+
+    def test_a_document_listed_twice_or_gone_is_refused(self):
+        self.assertEqual(self.documents_tree(["A.yaml", "A.yaml", "B.md", "CICD.yaml", "DOCUMENTATION.yaml", "gone/"]),
+                         ["DOCUMENTATION.yaml: A.yaml is listed twice",
+                          "DOCUMENTATION.yaml: gone/ is listed but does not exist"])
 
 
 if __name__ == "__main__":

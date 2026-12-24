@@ -25,8 +25,8 @@ fn render_compiled(exprs: &[String]) -> Vec<String> {
     let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     let rlib = dir.join("libui.rlib");
     assert!(rlib.exists(), "no {}: run through stack/test.sh", rlib.display());
-    let work = std::env::temp_dir().join(format!("ui-html-{}", std::process::id()));
-    std::fs::create_dir_all(&work).unwrap();
+    let scratch = super::Scratch::new("html");
+    let work = &scratch.0;
     let mut program = String::from("#![recursion_limit = \"512\"]\nuse ui::markup;\nfn main() {\n");
     for expr in exprs {
         program.push_str(&format!("    let page = {expr};\n"));
@@ -44,7 +44,6 @@ fn render_compiled(exprs: &[String]) -> Vec<String> {
         .unwrap();
     assert!(built.status.success(), "{program}\n{}", String::from_utf8_lossy(&built.stderr));
     let ran = std::process::Command::new(work.join("pages")).output().unwrap();
-    std::fs::remove_dir_all(&work).unwrap();
     assert!(ran.status.success());
     String::from_utf8(ran.stdout).unwrap().lines().map(str::to_string).collect()
 }

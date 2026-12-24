@@ -50,13 +50,25 @@ before replacing a draft. Ordinary inputs keep their existing behavior.
 - The app exports `ui_start` and calls `ui_web::start::<MyApp>(initial_state)`.
   The [Rust side](src/lib.rs) sends the initial tree as JSON. Text is a string.
   An element is `[tag, attributes, children]`. Keys stay in the runtime.
-- The [host](src/ui.js) delegates click, input, submit and keydown events
-  (`DELIVERED`); `unsupported()` names the other standard events, which
-  it does not send yet.
-  The first two little-endian u32 words give the event kind (0 to 3 in
-  that order) and the number of child indices. Each index is a u32.
+- The [host](src/ui.js) delivers every event in `ui_state::events::names()`
+  that an element listens for, and `unsupported()` is empty.
+  The first two little-endian u32 words give the event kind and the number
+  of child indices. Each index is a u32. Kinds 0 to 3 are click, input,
+  submit and keydown (`DELIVERED`).
   A click adds two signed 32-bit coordinates. Input and keydown append
-  the value or key as UTF-8. Submit adds nothing. `Runtime::event_at`
+  the value or key as UTF-8. Submit adds nothing. Kind 4 is a
+  [custom event](#custom-elements-and-web-components). From 5 (`TYPED`) on,
+  the kind is 5 plus the event's place in `names()`, and its
+  [data](src/typed.rs) follows: a count of numbers and one of texts, the
+  numbers as f64, then each text after its length. Kind 65,536 (`CONTACT`)
+  is one finger going down, moving or lifting, with its time. The host sends
+  it from the first touch on an element with a gesture listener to the last
+  finger lifted; Rust answers with the patches of the
+  [gesture](../ui-state/README.md#touch-gestures) it made, if any. Give an
+  element that hears `swipe` or `pinch` the style `touch-action: none` (or
+  `pan-y` to keep scrolling), or the browser takes the touch for a scroll or
+  a zoom and no gesture comes. A tap is still followed by the browser's
+  `click`. `Runtime::event_at`
   bubbles the event through the tree. The host honors stop and
   prevent-default flags before applying the returned patches. Input
   from a custom element during a patch could target the wrong row.
@@ -85,6 +97,10 @@ stack/test.sh ui-web
 python3 -B stack/controls.py ui-web
 python3 -B stack/ui-web/test.py
 python3 -B stack/ui-web/test_lazy.py
+python3 -B stack/ui-web/test_work.py
+python3 -B stack/ui-web/test_motion.py
+python3 -B stack/ui-web/test_print.py
+python3 -B stack/ui-web/test_theme.py
 ```
 
 The [native tests](src/tests.rs) check both frame shapes, dispatch and teardown.
@@ -97,7 +113,8 @@ camelCase attributes in effect, and a bar's height updated in place. HTML
 in an SVG `title` or `desc` is HTML, and `xml:lang` on an HTML node is a
 plain name, as the parser has them.
 The size check requires the sum of the separately gzipped HTML, JS and Wasm
-files of the counter to stay below 50,000 bytes. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. [The interop example](examples/interop.rs) fetches a `data:` URL, hears a page timer call back three times, and calls `Math.max`. No server or package install is needed for
+files of the counter to stay below 50,000 bytes. An app that sends out no
+value of its own (`emit`, `script::post`) carries no floating-point formatting. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. [The interop example](examples/interop.rs) fetches a `data:` URL, hears a page timer call back three times, and calls `Math.max`. [The every example](examples/every.rs) listens for all 83 standard events on a field and its form, and prints each with its data. [The gestures example](examples/gestures.rs) is touched by one finger, two and a pen, all sent by the test's own script. [The later example](examples/later.rs) counts clicks while its handler awaits a promise and a fetch, shows a rejection, and a second app hears nothing of the first one's late answer. No server or package install is needed for
 the test.
 
 ## Custom elements and web components
@@ -105,8 +122,10 @@ the test.
 Markup can use any custom element, with its own attributes, and listen to
 its own events: `data-on-dial-change="turn"` on an `<x-dial>` delivers that
 element's `dial-change` event as `Event::Custom { name, detail }`, with
-`detail` as JSON (`null` if JSON cannot carry it). Every listener name other
-than the delivered four arrives this way, on frame kind 4 (`CUSTOM`). The
+`detail` as JSON (`null` if JSON cannot carry it). Every listener name that is not
+a standard event's arrives this way, on frame kind 4 (`CUSTOM`), and so does
+a `CustomEvent` that has a standard name, such as a component's own
+`change`; the four in `DELIVERED` are always the standard event. The
 host listens while the event captures, so an event that does not bubble
 still reaches the app. Event names are lowercase letters, digits and `-`.
 
@@ -134,6 +153,54 @@ define("rattle-dial", () => new WebAssembly.Instance(module).exports, {attribute
 | Dispatches each emitted event from itself, bubbling and composed | A page or another app listens as it would to any element |
 | Keeps its app when moved, stops it when removed | A move is a disconnect and a connect in one task |
 
+## The user's languages
+
+`ui_web::languages()` gives the browser's list, `navigator.languages`, with
+the best first. The host hands it over before `ui_start` or `ui_hydrate`, so
+the first frame can already be in the right language:
+
+```rust
+let mut messages = Translations::new(catalog, "en");
+messages.choose_locale(languages().iter().map(String::as_str));
+```
+
+When the user changes the list while the app runs, its root element gets a
+`languagechange` event: listen with `data-on-languagechange` and choose again.
+[The languages example](examples/languages.rs) does both. A page that starts
+from server HTML should keep the locale the server chose, in its snapshot,
+so that both render the same text. The list is empty outside a browser.
+
+## Follow the window's size, dark mode and less motion
+
+`ui_web::environment()` gives the window's size in CSS pixels, its color
+scheme and whether the user asked for less motion, and `ui_web::report`
+passes them to a `ui_state::window::Window`
+([`ui-state`](../ui-state/README.md)), which wakes only the readers of what
+changed:
+
+```rust
+fn first() -> State {
+    let mut window = Window::new(Size { width: 0.0, height: 0.0 });
+    ui_web::report(&mut window); // the first frame is already right
+    let dark = window.watch(Query::all([Condition::ColorScheme(ColorScheme::Dark)]));
+    window.read_query(dark, 1);
+    State { window, dark }
+}
+// in `view`, on the app's root element: data-on-window-change="changed"
+// in `on_event`:
+"changed" => ui_web::report(&mut state.window),
+```
+
+The host hands the size, color scheme and motion preference over before
+`ui_start` or `ui_hydrate`, so the first frame already follows them. When the
+window resizes or either media query changes while the app runs, its root
+element gets a `window-change` event: listen with `data-on-window-change`,
+report again and read again each query whose reader woke. A woken reader is
+not subscribed until it reads again. `environment()` is `None` outside a
+browser and on a page that sent nothing valid. [The theme example](examples/theme.rs)
+follows all three. `test_theme.py` checks in Chrome or Chromium that dark and
+light, less motion and resizing change the app and its styles while it runs.
+
 ## Run JavaScript and talk to it
 
 A handler runs a snippet of JavaScript with
@@ -153,6 +220,8 @@ Until the snippet ends, a handler can answer it with
 `ui_web::script::post(channel, value)`, which calls `channel.onmessage(value)`.
 Posts wait until the snippet sets `onmessage`, as with a message port. A new
 run on a channel takes it over, so later posts reach only the new snippet.
+`channel.signal`, an `AbortSignal`, then aborts for the old one, as it does
+when the app stops: a snippet that holds on to something lets go of it there.
 [The scripts example](examples/scripts.rs) returns `6 * 7`, and counts to
 three, replies, then returns the reply.
 
@@ -182,6 +251,138 @@ made on its owner, so `document.getElementById` keeps its `this`. The rules
 of `script` apply: a custom channel, and only during an event `ui-web`
 delivered. There are no handles to live JavaScript objects yet: values cross
 as JSON.
+
+A handler that waits needs no channel: `js::call_async(function, args)` and
+`js::fetch_async(url, method, body)` are futures that give the value or a
+`CallError`. Spawn them with
+[`Outbox::spawn`](../ui-state/README.md#async-event-handlers), and the page
+stays live during the wait. The call is made when the future is first polled.
+`ui.js` returns its answer under the call's own number in an event frame of
+kind 255, and the futures it woke go on in that dispatch. An answer whose
+future is gone, or whose app has stopped, is dropped.
+[The later example](examples/later.rs) awaits a promise of the page and then
+a fetch while its counter keeps counting.
+
+## Notifications and location
+
+[`notify`](src/notify.rs) and [`geo`](src/geo.rs) use the same channels.
+Listen with `data-on-<channel>` and read each detail with the module's own
+`Update::read(detail)`:
+
+| Call | Updates on the channel |
+|---|---|
+| `notify::request(channel)` | `Permission(Granted)`, `Denied`, `NotAsked` or `Unsupported` |
+| `notify::show(channel, &notification)` | `Shown`, `Clicked`, then `Closed`; without permission, only `Permission(…)` |
+| `notify::close(channel)` | Takes away the last one shown there |
+| `geo::locate(channel, &options)` | One of `At(position)`, `Denied`, `Unavailable` or `TimedOut` |
+| `geo::watch(channel, &options)` | `At(position)` for each new place, until `Denied` |
+| `geo::stop(channel)` | `Stopped`, the end of the watch |
+
+Browsers ask the person during a click or a key press, and only on HTTPS or
+loopback pages. A watch ends with its app; a notification stays. Chrome on
+Android shows notifications only through a service worker, which this does not
+have, so `show` answers `Failed` there. [The device example](examples/device.rs)
+has a button for each call. `test.py` runs it against stand-ins for the two
+browser objects.
+
+## Print
+
+`print::page("printed")` opens the browser's print dialog after the event, so
+the paper has what the handler changed. `print::part("printed", "bill")`
+prints only the element with the id `bill`: from its place in the page, with
+its styles, on as many sheets as it needs, also if it scrolls in a frame on
+the screen. `js::Answer::read` gives `Done` when the dialog is closed; a
+browser does not say whether the person printed. It gives `Failed` if the
+page has no such part.
+
+How the paper looks stays with your `@media print` styles. A frame that
+scrolls inside the part is not opened. Text that stands directly in an
+element around the part leaves an empty line. A page in a sandboxed frame
+without `allow-modals` cannot print, and gets no answer.
+[The print example](examples/print.rs) does both. `test_print.py` checks the
+sheets that Chrome or Chromium makes.
+
+## Share and vibrate
+
+```rust
+use ui_web::share::{self, Shared};
+use ui_web::vibrate;
+
+share::share("shared", &Shared { title: Some("News"), url: Some("/news"), ..Shared::default() })?;
+vibrate::pattern("shaken", &[200, 100, 200])?; // moves, rests, moves; in milliseconds
+```
+
+`share` opens the system's share sheet; call it from a click, or the browser
+refuses. `share::Outcome::read` says what became of it: `Shared`,
+`Dismissed`, `Refused`, `Failed` with a reason, or `Unsupported` in a
+browser with no share sheet, where a button that copies the link does the
+job. Files cannot be shared yet.
+
+`vibrate::Outcome::read` gives `Accepted`, `Refused` (until the person has
+touched the page) or `Unsupported`. A computer with no motor may well say
+`Accepted`, so never tell something by vibration alone.
+`vibrate::stop("shaken")` ends a pattern.
+[The share example](examples/share.rs) does both; `test_share.py` tries each
+answer in Chrome or Chromium.
+
+## Heavy work in a browser worker
+
+A handler that computes for a second holds up typing, scrolling and
+animations for that second. [`workers`](src/workers.rs) runs a function off the
+page's thread instead. Listen with `data-on-<channel>`:
+
+```rust,ignore
+fn count_words(text: &str) -> String { /* ... */ }
+
+workers::start("words", count_words, &text)?;
+// Later, in on_event for the channel:
+match Outcome::read(detail) {
+    Some(Outcome::Done(count)) => state.count = count,
+    Some(Outcome::Cancelled | Outcome::Failed(_)) | None => {}
+}
+```
+
+The page hands its compiled module to [`work.js`](work.js):
+
+```js
+import {mount} from "./ui.js";
+import {workers} from "./work.js";
+const module = await WebAssembly.compileStreaming(fetch("app.wasm"));
+mount(host, new WebAssembly.Instance(module).exports, {work: workers(module)});
+```
+
+The function takes text and gives text, JSON for instance. It runs in an
+instance of its own with its own memory: it sees no signal, no DOM and no
+`static` the page has set. A panic there is a `Failed` answer and the page goes on.
+`cancel` ends the work at any point. New work on the same channel, or the end of the
+app, ends it without an answer. Each start makes a worker and an instance, which takes
+some milliseconds, so keep short work on the page. A Content Security
+Policy needs `worker-src blob:`. [The heavy example](examples/heavy.rs) runs the
+same function both ways. `test_work.py` checks in Chrome or Chromium that the page
+draws a frame at least every 50 ms during two seconds of work.
+
+## Move things from code
+
+`frames::start("frame")` sends one event before each time the browser
+draws, and `frames::read` turns it into the `Frame` that a
+`ui_state::motion::Motion` takes. What the app shows for it is on the screen
+in that same frame. Stop the frames when nothing moves:
+
+```rust
+if let Some(frame) = frames::read(detail)
+    && !state.place.advance(frame)
+{
+    frames::stop("frame")?;
+}
+```
+
+Each frame also says whether the person asks for less motion
+(`prefers-reduced-motion`), and then the motion ends at once, also in the
+middle of its way. Each frame runs the handler and draws the view again, so
+a change that needs no code, such as a fade on hover, is better a CSS
+transition. [The motion example](examples/motion.rs) moves a box by a spring
+and shakes it by keyframes. `test_motion.py` checks in Chrome or Chromium
+what is drawn in each frame.
 
 ## Log to the console
 
@@ -280,6 +481,12 @@ from HTML or infer arbitrary reorders.
 its actual HTML in Chrome and checks that the first click updates the same
 text node. It covers pre-existing edits, selection, merged text, malformed
 snapshots and local repairs.
+
+What only the server may have, such as the rule behind a price, goes into
+[`ui::server_only!`](../ui/README.md#code-that-only-the-server-has).
+[`server_only.rs`](examples/server_only.rs) starts with a price from there, and
+the test checks that its Wasm stays the same, byte for byte, when that rule
+changes.
 
 ## Stream independent regions
 

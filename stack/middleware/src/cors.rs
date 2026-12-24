@@ -35,7 +35,7 @@
 //! - two `Origin` headers are not an origin: none is allowed, also when
 //!   `*` is configured, and a preflight with them gets 403.
 
-use crate::headers::{list, rebuild, vary};
+use crate::headers::{list, rebuild, vary, with_field};
 use http::request::Request;
 use http::response::Response;
 use server::{Call, Handler};
@@ -253,7 +253,7 @@ impl Cors {
     }
 
     fn with(&self, response: Response, name: &str, value: &str) -> Response {
-        response.header(name, value).expect("a valid header")
+        with_field(response, name, value)
     }
 
     fn preflight(&self, request: &Request, origin: &Seen) -> Response {
@@ -298,8 +298,8 @@ pub(crate) fn valid_origin(origin: &str) -> bool {
         return true;
     }
     let Some((scheme, authority)) = origin.split_once("://") else { return false };
-    let (host, port) = match authority.rfind(':') {
-        Some(i) if !authority[i..].contains(']') => (&authority[..i], Some(&authority[i + 1..])),
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.contains(']') => (host, Some(port)),
         _ => (authority, None),
     };
     let host_ok = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {

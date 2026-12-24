@@ -32,6 +32,14 @@ struct Round<'a> {
     error: Option<(usize, String)>,
 }
 
+/// What a build makes of a crate by itself.
+#[derive(Clone, Copy)]
+enum Output {
+    Object,
+    /// Its MIR alone, which the ARM64 backend compiles with every other crate's.
+    Arm64Unit,
+}
+
 /// The built crates that some crate's dependencies start with, which are loaded once.
 #[derive(Drop)]
 pub struct Bases {
@@ -93,7 +101,7 @@ pub fn run(
     arguments: &Arguments<'_>,
     pool: &Pool,
 ) -> Result<Vec<Arc<Object>>, String> {
-    look(listed, crates, pool);
+    look(listed, crates, true, pool);
     if update(&*listed, crates, bases, offered, pool)? {
         objects_of(crates)
     } else {
@@ -109,19 +117,19 @@ pub fn run_arm64(
     crates: &mut Vec<Option<Kept>>,
     bases: &mut Bases,
     pool: &Pool,
-) -> Result<(Vec<Arc<Unit>>, Vec<Vec<Name>>), String> {
-    look(listed, crates, pool);
-    update_arm64(&*listed, crates, bases, pool)?;
+) -> Result<(Vec<Arc<Unit>>, Vec<Name>), String> {
+    look(listed, crates, true, pool);
+    settle(&*listed, crates, bases, Output::Arm64Unit, pool)?;
     arm64_units_of(crates)
 }
 
-/// Finds the files that have changed, in every crate at once.
+/// Finds changed source files and, when asked, the files of built crates.
 #[never_panics]
 #[unconfined]
-pub fn look(listed: &[Crate<'_>], crates: &mut Vec<Option<Kept>>, pool: &Pool) {
+pub fn look(listed: &[Crate<'_>], crates: &mut Vec<Option<Kept>>, check_built: bool, pool: &Pool) {
     let mut tasks = Vec::new();
     for (position, kept) in crates.iter().enumerate() {
-        let count = kept.as_ref().map_or(0, |it| it.watched());
+        let count = kept.as_ref().map_or(0, |it| it.watched(check_built));
         let mut start = 0;
         while start < count {
             tasks.push((position, start));
@@ -169,45 +177,23 @@ fn update<'a>(
     offered: &mut Vec<Export>,
     pool: &Pool,
 ) -> Result<bool, String> {
-    let mut round = Round {
-        waiting: listed.iter().collect(),
-        finished: Vec::new(),
-        published: vec![None; listed.len()],
-        error: None,
-    };
-
-    loop {
-        let wave = round.next_wave(crates, bases);
-        if wave.is_empty() {
-            break;
-        }
-        round.take(wave, crates, pool);
-    }
-
-    bases.keep_current(&round.published);
-
-    let turns = round.stale_objects(crates);
-    round.take(turns, crates, pool);
-    round.note_damage(listed);
-
-    if let Some((_, report)) = round.error.take() {
-        return Err(report);
-    }
+    let mut round = settle(listed, crates, bases, Output::Object, pool)?;
 
     let turns = to_specialize(listed, crates, offered);
     round.take(turns, crates, pool);
     Ok(round.error.is_none())
 }
 
-/// Brings interfaces and ARM64 MIR `Unit`s up to date for all edited/affected crates.
+/// Brings every crate's interfaces up to date, and then what a build makes of each crate by itself.
 #[never_panics]
 #[unconfined]
-fn update_arm64<'a>(
+fn settle<'a>(
     listed: &'a [Crate<'a>],
     crates: &mut Vec<Option<Kept>>,
     bases: &mut Bases,
+    output: Output,
     pool: &Pool,
-) -> Result<(), String> {
+) -> Result<Round<'a>, String> {
     let mut round = Round {
         waiting: listed.iter().collect(),
         finished: Vec::new(),
@@ -225,14 +211,14 @@ fn update_arm64<'a>(
 
     bases.keep_current(&round.published);
 
-    let turns = round.stale_arm64(crates);
+    let turns = round.stale(output, crates);
     round.take(turns, crates, pool);
     round.note_damage(listed);
 
-    if let Some((_, report)) = round.error.take() {
-        return Err(report);
+    match round.error.take() {
+        Some((_, report)) => Err(report),
+        None => Ok(round),
     }
-    Ok(())
 }
 
 impl<'a> Round<'a> {
@@ -261,22 +247,18 @@ impl<'a> Round<'a> {
     }
 
     #[never_panics]
-    fn stale_objects(&mut self, crates: &mut Vec<Option<Kept>>) -> Vec<Turn<'a>> {
+    fn stale(&mut self, output: Output, crates: &mut Vec<Option<Kept>>) -> Vec<Turn<'a>> {
         let mut turns = Vec::new();
         for listed in std::mem::replace(&mut self.finished, Vec::new()) {
-            if object_at(listed.position, crates).is_none() {
-                add_turn(listed, Step::Object, crates, &mut turns);
-            }
-        }
-        turns
-    }
-
-    #[never_panics]
-    fn stale_arm64(&mut self, crates: &mut Vec<Option<Kept>>) -> Vec<Turn<'a>> {
-        let mut turns = Vec::new();
-        for listed in std::mem::replace(&mut self.finished, Vec::new()) {
-            if arm64_unit_at(listed.position, crates).is_none() {
-                add_turn(listed, Step::Arm64Mir, crates, &mut turns);
+            let (has_any, step) = match output {
+                Output::Object => (object_at(listed.position, crates).is_some(), Step::Object),
+                Output::Arm64Unit => (
+                    arm64_unit_at(listed.position, crates).is_some(),
+                    Step::Arm64Mir,
+                ),
+            };
+            if !has_any {
+                add_turn(listed, step, crates, &mut turns);
             }
         }
         turns
@@ -360,8 +342,10 @@ fn to_specialize<'a>(
     let (exports, mut turns) = (exports_of(crates), Vec::new());
     let are_new = !are_all_shared(offered, &exports);
     for it in listed {
-        if (are_new || !has_code(it.position, crates))
-            && let Some(below) = below_if_stale(it.position, listed, &exports, crates)
+        if let Some(code) = specialized_at(it.position, crates)
+            && code.needs_exports(are_new)
+            && let Some(below) = exports_below(it.position, listed, &exports)
+            && code.may_be_stale(&below)
         {
             add_turn(it, Step::Specialize(below), crates, &mut turns);
         }
@@ -373,11 +357,6 @@ fn to_specialize<'a>(
 #[never_panics]
 fn are_all_shared(old: &[Export], new: &[Export]) -> bool {
     old.len() == new.len() && old.iter().zip(new.iter()).all(|(a, b)| Arc::ptr_eq(a, b))
-}
-
-#[never_panics]
-fn has_code(position: usize, crates: &[Option<Kept>]) -> bool {
-    matches!(specialized_at(position, crates), Some(it) if it.is_specialized())
 }
 
 #[never_panics]
@@ -395,22 +374,6 @@ fn exports_of(crates: &[Option<Kept>]) -> Vec<Export> {
         }
     }
     exports
-}
-
-#[never_panics]
-fn below_if_stale(
-    position: usize,
-    listed: &[Crate<'_>],
-    exports: &[Export],
-    crates: &[Option<Kept>],
-) -> Option<Vec<Export>> {
-    let specialized = specialized_at(position, crates)?;
-    let below = exports_below(position, listed, exports)?;
-    if specialized.may_be_stale(&below) {
-        Some(below)
-    } else {
-        None
-    }
 }
 
 /// A crate is listed after its dependencies, so one pass backward finds them all. A built crate may be
@@ -470,7 +433,7 @@ fn arm64_unit_at(position: usize, crates: &[Option<Kept>]) -> Option<Arc<Unit>> 
 }
 
 #[never_panics]
-fn arm64_units_of(crates: &[Option<Kept>]) -> Result<(Vec<Arc<Unit>>, Vec<Vec<Name>>), String> {
+fn arm64_units_of(crates: &[Option<Kept>]) -> Result<(Vec<Arc<Unit>>, Vec<Name>), String> {
     let (mut versions, mut units, mut foreign) = (Vec::new(), Vec::new(), Vec::new());
     for it in crates {
         if let Some(kept) = it
@@ -479,7 +442,7 @@ fn arm64_units_of(crates: &[Option<Kept>]) -> Result<(Vec<Arc<Unit>>, Vec<Vec<Na
         {
             versions.push(kept.versions.copy());
             units.push(Arc::clone(unit));
-            foreign.push(arm64.foreign.clone());
+            foreign.append(&mut arm64.foreign.clone());
         }
     }
 

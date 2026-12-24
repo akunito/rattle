@@ -4,16 +4,23 @@
 //! Owns: the opening handshake of both sides (`handshake`), reading frames from
 //! bytes and putting messages together (`decode`), writing frames
 //! (`encode`, a client's masked), the closing handshake as a state machine (`connection`) and
-//! what a close frame may hold (`close`). All of it is pure: no socket, no
-//! clock, no thread. `http` is used only for the request it reads and the
-//! response it writes. `blocking` runs a connection over any stream that
-//! reads and writes; the `server` crate hands one over after a `101`, and
-//! the `client` crate opens one (`websocket::connect`).
+//! what a close frame may hold (`close`). Every module but `hub` is pure:
+//! no socket, no clock, no thread. `http` is used only for the request it
+//! reads and the response it writes. `blocking` runs a connection over any
+//! stream that reads and writes; the `server` crate hands one over after a
+//! `101`, and the `client` crate opens one (`websocket::connect`). `hub`
+//! broadcasts to many connections through named rooms; it is the one module
+//! that uses threads, with `std` only.
 //!
-//! Not here: extensions (`permessage-deflate` and the rest: no extension is
-//! offered, and a reserved bit is an error), randomness (a client's nonce
-//! and mask keys come from its caller), and a clock for pings and for a peer
-//! that never answers a close.
+//! `permessage-deflate` (RFC 7692) is available on purpose (`deflate`): the
+//! extension is off unless the caller asks for it, and when it is on,
+//! messages are compressed with `compress` and the size limit applies after
+//! decompression.
+//!
+//! Not here: other extensions (no extension but `permessage-deflate` is
+//! negotiated, and a reserved bit other than RSV1 is an error), randomness
+//! (a client's nonce and mask keys come from its caller), and a clock for
+//! pings and for a peer that never answers a close.
 //!
 //! Like `http`, these files are Rattle's Rust dialect (`.rs`), so rustc
 //! builds them today; contracts come when a file is renamed to `.rt`.
@@ -23,9 +30,11 @@ pub mod blocking;
 pub mod close;
 pub mod connection;
 pub mod decode;
+pub mod deflate;
 pub mod encode;
 mod frame;
 pub mod handshake;
+pub mod hub;
 mod sha1;
 mod utf8;
 

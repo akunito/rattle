@@ -4,12 +4,25 @@
 //! The command line.
 
 use crate::{host, paths};
+use arm64_macos::{Arm64Cpu, Arm64Os};
 use driver::Tests;
 use limits::{CompilationConfig, EffortConfig};
 use runtime::RuntimeConfig;
 
 pub const USAGE: &str = "\
 usage: rattle STEP --crate-name NAME --output FILE [OPTION]... INPUT...
+       rattle --print target-list | compiler-path
+       rattle --print cfg [--crate-name NAME] [OPTION]...
+       rattle --explain [CODE]
+
+--explain tells more of the errors that are printed as `error[CODE]`, with an example of each, or
+lists their codes.
+
+--print answers a question about the compiler, and runs no step:
+  target-list      each name that --target takes, with the default first
+  compiler-path    the file that this compiler runs from
+  cfg              each condition that holds in a crate's `.rs` files, as `cfg(..)` takes it; it
+                   reads --target, --feature, --no-debug-assertions and --tests as a step does
 
 steps:
   build NAME=ROOT[,DEPENDENCY]...
@@ -24,9 +37,15 @@ steps:
   object BODIES EXPORT... write machine code that no theorem covers, given every crate below
   imports OBJECT...       write an ELF object that names their foreign functions, for an image
   link OBJECT...          write an executable that runs the crate's main
+  archive OBJECT...       write a static library with the functions that the crate exports, for any
+                          linker; foreign code that the crate calls has to be linked beside it
   arm64-link MIR...       compile MIR crates directly to a native arm64 Mach-O or aarch64-linux ELF executable
   interpret MIR...        interpret the crate's main, print its output and write how it ended
   expand ROOT             write what the crate's macros write outside its bodies, for a reader
+  lint ROOT               warn about variables and private items that the crate never uses and about
+                          its uses of its deprecated items, print the warnings and write them too;
+                          `#[allow(..)]`, `#[deny(..)]` and the like set each lint, and a denied one
+                          fails the step
   logic                   check the logic into a folder, for the steps below
   contracts ROOT          check the crate's specs/, and write what other crates' proofs rely on
   theorem ROOT            check the crate's proofs/ and any --spec, and write its theorem
@@ -36,7 +55,7 @@ steps:
   test-list ROOT          write each test's id and name, and how it has to end
 
 options:
-  --unproved                allow an executable with no verdict; build and link require this
+  --unproved                allow an executable with no verdict; build, link and archive require this
   -g, --debug-info          make build write line tables, which map each function's first
                             instruction to the line of its `fn`, for addr2line, gdb and perf; the
                             lines inside a function have none yet, and no segment loads them; the
@@ -57,8 +76,9 @@ options:
   --lossy-casts CRATE       make `as` keep the low bits of a number that doesn't fit in that crate's
                             `.rt` files, as it does in `.rs` files and always in build; a step that
                             makes or checks a proof refuses it
-  --edition CRATE/YEAR      the edition of that crate's `.rs` files; before 2024, some temporaries
-                            end later, and nothing else changes
+  --edition CRATE/YEAR      the edition of that crate's `.rs` files; an older one
+                            changes captures, temporaries, the prelude, `into_iter`,
+                            `panic!`, what macros match, and the paths of 2015
   --env CRATE/NAME=VALUE    what `env!(\"NAME\")` gives in that crate
   --interface FILE          the interface of a dependency
   --codegen-interface FILE  the codegen interface of a dependency
@@ -88,11 +108,13 @@ options:
   --trial                   report what is unproved, and write no theorem; the full step can still
                             fail after it, as on an asm fn's bytes
   --no-callees              with --trial and --only, leave the functions that those use unproved
+  --weak-contracts          warn of an `ensures` that antt proves holds of any result, and of a
+                            `requires` that it proves no arguments meet; the verdict is the same
   --records FILE            the .contracts.records of each crate below, even indirectly, which make a
                             trial over its cache faster
   --unproved-module MODULE  prove only as much of it as the other modules use
   --bodies FILE             a crate's bodies, which guide a verdict's optimizations
-  --foreign-stack BYTES     with --image, how much stack foreign code can count on
+  --foreign-stack BYTES     with --image or archive, how much stack foreign code can count on
                             (default: 100 KiB)
   --threads COUNT           how many threads to use (default: 1, or for build, up to one per processor)
   --seed NUMBER             what decides the interpret step's choices, such as its schedule (default: 0)
@@ -162,7 +184,9 @@ mir, bodies, expand, test-list, and object with --baseline or -O3), and of link:
                     an `--image` it is a DLL, whose functions the program calls in C's convention.
                     The other programs refuse the target. For object -O3 it only makes
                     the optimizing generator keep nothing below the stack pointer, since Windows
-                    has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`
+                    has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`.
+                    arm64-macos and aarch64-linux are for build, arm64-link, verdict and the steps
+                    above, but not for object and link, which write x86-64 code alone
 
 option of theorem, and of verdict with no --image:
   --processor NAME  x86-64-v3 (default) or x86-64-v4+vbmi2+vnni+vpopcntdq, which needs VBMI
@@ -187,9 +211,11 @@ pub enum Step {
     Bodies,
     Export,
     Link,
+    Archive,
     Arm64Link,
     Interpret,
     Expand,
+    Lint,
     Logic,
     Contracts,
     Theorem,
@@ -198,7 +224,7 @@ pub enum Step {
     TestList,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub enum Target {
     Arm64Macos,
     Arm64Linux,
@@ -206,10 +232,10 @@ pub enum Target {
     X86_64Windows,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Arm64Cpu {
-    Armv80A,
-    Armv81Lse,
+impl Target {
+    pub(crate) fn is_windows(self) -> bool {
+        matches!(self, Target::X86_64Windows)
+    }
 }
 
 /// How much to optimize. Each names a preset of the backend's `Config`.
@@ -254,6 +280,7 @@ pub struct Arguments<'a> {
     pub is_sliced: bool,
     pub is_trial: bool,
     pub skips_callees: bool,
+    pub warns_of_weak_contracts: bool,
     pub writes_mir: bool,
     pub refuses_fallback: bool,
     asks_for_notes: bool,
@@ -296,8 +323,9 @@ impl<'a> Arguments<'a> {
     /// that runs on Windows can. A test passes it, to take every branch on one machine.
     pub fn parse_on(words: &'a [String], links_windows: bool) -> Result<Self, String> {
         let mut words = words.iter().enumerate();
+        let step = parse_step(words.next().map_or("", |(_, word)| word.as_str()))?;
         let mut arguments = Arguments {
-            step: parse_step(words.next().map_or("", |(_, word)| word.as_str()))?,
+            step,
             crate_name: "",
             library_crates: Vec::new(),
             features: Vec::new(),
@@ -325,6 +353,7 @@ impl<'a> Arguments<'a> {
             profile: None,
             is_trial: false,
             skips_callees: false,
+            warns_of_weak_contracts: false,
             writes_mir: false,
             refuses_fallback: false,
             asks_for_notes: false,
@@ -351,7 +380,7 @@ impl<'a> Arguments<'a> {
             if_io_tests: Vec::new(),
             threads: None,
             seed: None,
-            target: Target::X86_64Linux,
+            target: default_target(step),
             cpu: None,
             dynamic_linker: None,
         };
@@ -390,6 +419,8 @@ impl<'a> Arguments<'a> {
                 arguments.is_trial = true;
             } else if word.as_str() == "--no-callees" {
                 arguments.skips_callees = true;
+            } else if word.as_str() == "--weak-contracts" {
+                arguments.warns_of_weak_contracts = true;
             } else if word.as_str() == "--no-fallback" {
                 arguments.refuses_fallback = true;
             } else if let Some((_, value)) = words.next() {
@@ -435,6 +466,15 @@ impl<'a> Arguments<'a> {
         arguments.check_cpu()?;
         if arguments.is_trial && !matches!(arguments.step, Step::Theorem) {
             return Err(String::from("error: only the `theorem` step takes `--trial`"));
+        }
+        if arguments.warns_of_weak_contracts && !matches!(arguments.step, Step::Theorem) {
+            return Err(String::from(
+                "error: only the `theorem` step takes `--weak-contracts`",
+            ));
+        }
+        if arguments.warns_of_weak_contracts && arguments.is_trial {
+            // A trial's theorem exports none of the contracts that the questions read.
+            return Err(String::from("error: `--weak-contracts` needs a whole theorem, not `--trial`"));
         }
         if arguments.skips_callees && (!arguments.is_trial || arguments.only.is_empty()) {
             return Err(String::from("error: `--no-callees` needs `--trial` and `--only`"));
@@ -535,7 +575,7 @@ impl<'a> Arguments<'a> {
                 "error: only `build` takes `-g`, so a proved program has no line tables yet",
             ));
         }
-        if matches!(self.target, Target::Arm64Macos | Target::Arm64Linux) {
+        if self.arm64().is_some() {
             return Err(String::from(
                 "error: `-g` doesn't go with `--target arm64-macos` or `--target aarch64-linux` yet, since the ARM64 backend writes no line tables",
             ));
@@ -595,6 +635,7 @@ impl<'a> Arguments<'a> {
             | Step::Mir
             | Step::Bodies
             | Step::Expand
+            | Step::Lint
             | Step::Contracts
             | Step::Theorem
             | Step::TestList => true,
@@ -602,6 +643,7 @@ impl<'a> Arguments<'a> {
             Step::Export
             | Step::Imports
             | Step::Link
+            | Step::Archive
             | Step::Arm64Link
             | Step::Interpret
             | Step::Logic
@@ -614,6 +656,9 @@ impl<'a> Arguments<'a> {
     /// step that reads no source has nothing for the target to change, so it refuses it too, except `link`, which
     /// is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or without an
     /// `--image`, which for Windows is a DLL.
+    ///
+    /// Of the steps that write machine code or link it, `object`, `link` and those between them do so for x86-64
+    /// alone, so they refuse an ARM64 target and don't ignore it.
     fn check_target(&self, links_windows: bool) -> Result<(), String> {
         let reads_source = match self.step {
             Step::Build
@@ -623,11 +668,13 @@ impl<'a> Arguments<'a> {
             | Step::Mir
             | Step::Bodies
             | Step::Expand
+            | Step::Lint
             | Step::TestList => true,
             Step::Object => matches!(self.level(), Level::Baseline | Level::O3),
             Step::Export
             | Step::Imports
             | Step::Link
+            | Step::Archive
             | Step::Arm64Link
             | Step::Interpret
             | Step::Logic
@@ -636,6 +683,20 @@ impl<'a> Arguments<'a> {
             | Step::Typing
             | Step::Verdict => false,
         };
+        if self.arm64().is_some() {
+            let takes_arm64 = match self.step {
+                Step::Object => false,
+                Step::Arm64Link | Step::Verdict => true,
+                _ => reads_source,
+            };
+            return if takes_arm64 {
+                Ok(())
+            } else {
+                Err(String::from(
+                    "error: only `build`, `arm64-link`, `verdict` and the steps that read source and write neither machine code nor a proof take an ARM64 target",
+                ))
+            };
+        }
         if self.is_windows && matches!(self.step, Step::Build) {
             self.check_windows_build(links_windows)?;
         }
@@ -699,11 +760,22 @@ impl<'a> Arguments<'a> {
         Ok(())
     }
 
+    /// The system and the processor that the ARM64 backend compiles for, or none for a target of another
+    /// backend. The processor is the one that `--cpu` names, or else the usual one of the system.
+    pub fn arm64(&self) -> Option<(Arm64Os, Arm64Cpu)> {
+        let (os, usual_cpu) = match self.target {
+            Target::Arm64Macos => (Arm64Os::Macos, Arm64Cpu::Armv81Lse),
+            Target::Arm64Linux => (Arm64Os::Linux, Arm64Cpu::Armv80A),
+            Target::X86_64Linux | Target::X86_64Windows => return None,
+        };
+        Some((os, self.cpu.unwrap_or(usual_cpu)))
+    }
+
     fn check_cpu(&self) -> Result<(), String> {
         if self.cpu.is_none() {
             return Ok(());
         }
-        if matches!(self.target, Target::X86_64Linux | Target::X86_64Windows) {
+        if self.arm64().is_none() {
             return Err(String::from(
                 "error: `--cpu` is only supported on ARM64 targets (`arm64-macos` and `aarch64-linux`)",
             ));
@@ -752,7 +824,7 @@ impl<'a> Arguments<'a> {
         // foreign calls name (`rattle` itself calls the host's functions); an ARM64 `build` (macOS or Linux)
         // links in process too and takes the shared library its foreign calls name.
         let builds_with_image = matches!(self.step, Step::Build)
-            && (self.is_windows || matches!(self.target, Target::Arm64Macos | Target::Arm64Linux));
+            && (self.is_windows || self.arm64().is_some());
         let takes_image = matches!(self.step, Step::Link | Step::Verdict | Step::Arm64Link) || builds_with_image;
         if self.image.is_some() && !takes_image {
             return Err(String::from("error: only `link`, `arm64-link` and `verdict` take an `--image`, and `build` for Windows or ARM64"));
@@ -912,7 +984,7 @@ impl<'a> Arguments<'a> {
             "--seed" => self.seed = Some(parse_amount(value)?),
             "--target" => {
                 self.target = parse_target(value)?;
-                self.is_windows = matches!(self.target, Target::X86_64Windows);
+                self.is_windows = self.target.is_windows();
             }
             "--cpu" => self.cpu = Some(parse_cpu(value)?),
             "--dynamic-linker" => self.dynamic_linker = Some(value),
@@ -959,7 +1031,7 @@ fn check_unproved(step: Step, is_allowed: bool) -> Result<(), String> {
 /// Whether the step writes an executable with no verdict.
 fn writes_unproved(step: Step) -> bool {
     match step {
-        Step::Build | Step::Link | Step::Arm64Link => true,
+        Step::Build | Step::Link | Step::Archive | Step::Arm64Link => true,
         Step::Interface
         | Step::CodegenInterface
         | Step::Shims
@@ -970,6 +1042,7 @@ fn writes_unproved(step: Step) -> bool {
         | Step::Export
         | Step::Interpret
         | Step::Expand
+        | Step::Lint
         | Step::Logic
         | Step::Contracts
         | Step::Theorem
@@ -1002,9 +1075,11 @@ fn parse_step(word: &str) -> Result<Step, String> {
         "export" => Ok(Step::Export),
         "imports" => Ok(Step::Imports),
         "link" => Ok(Step::Link),
+        "archive" => Ok(Step::Archive),
         "arm64-link" => Ok(Step::Arm64Link),
         "interpret" => Ok(Step::Interpret),
         "expand" => Ok(Step::Expand),
+        "lint" => Ok(Step::Lint),
         "logic" => Ok(Step::Logic),
         "contracts" => Ok(Step::Contracts),
         "theorem" => Ok(Step::Theorem),
@@ -1050,7 +1125,7 @@ pub fn has_name(names: &[&str], name: &str) -> bool {
     false
 }
 
-fn parse_feature(word: &str) -> Result<(&str, &str), String> {
+pub(crate) fn parse_feature(word: &str) -> Result<(&str, &str), String> {
     match word.split_once('/') {
         Some((krate, name)) => Ok((parse_name(krate)?, name)),
         None => Err(format!("error: expected CRATE/NAME, and found `{word}`")),
@@ -1132,16 +1207,33 @@ fn parse_processor(word: &str) -> Result<bool, String> {
     }
 }
 
-fn parse_target(word: &str) -> Result<Target, String> {
-    match word {
-        "arm64-macos" => Ok(Target::Arm64Macos),
-        "aarch64-linux" | "arm64-linux" => Ok(Target::Arm64Linux),
-        "x86_64-linux" => Ok(Target::X86_64Linux),
-        "x86_64-windows" => Ok(Target::X86_64Windows),
-        _ => Err(format!(
-            "error: unknown target `{word}` (expected `arm64-macos`, `aarch64-linux`, `arm64-linux`, `x86_64-linux`, or `x86_64-windows`)"
-        )),
+/// Each target's name. The first is the default.
+pub(crate) const TARGETS: &[(&str, Target)] = &[
+    ("x86_64-linux", Target::X86_64Linux),
+    ("x86_64-windows", Target::X86_64Windows),
+    ("arm64-macos", Target::Arm64Macos),
+    ("aarch64-linux", Target::Arm64Linux),
+];
+
+/// `arm64-link` writes only ARM64 executables, and one for macOS unless `--target` says otherwise.
+fn default_target(step: Step) -> Target {
+    match step {
+        Step::Arm64Link => Target::Arm64Macos,
+        _ => Target::X86_64Linux,
     }
+}
+
+/// `arm64-linux` is another name for `aarch64-linux`.
+pub(crate) fn parse_target(word: &str) -> Result<Target, String> {
+    for &(name, target) in TARGETS {
+        if name == word {
+            return Ok(target);
+        }
+    }
+    if word == "arm64-linux" {
+        return Ok(Target::Arm64Linux);
+    }
+    Err(format!("error: unknown target `{word}`"))
 }
 
 fn parse_cpu(word: &str) -> Result<Arm64Cpu, String> {

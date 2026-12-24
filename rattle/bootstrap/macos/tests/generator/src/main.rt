@@ -1,0 +1,31 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+//! Has code that the ARM64 generator would need too many copies of, but `main` can't reach it. The exit code is 55.
+
+/// `many_copies.rt` calls this.
+pub fn count<T>(level: u32) -> u8 {
+    if level == 0 {
+        return 1;
+    }
+    count::<(T, u8)>(level - 1).wrapping_add(count::<(u8, T)>(level - 1))
+}
+
+pub fn unused() -> u8 {
+    count::<u8>(3)
+}
+
+unsafe extern "C" {
+    safe fn atexit(run: extern "C" fn()) -> i32;
+}
+
+extern "C" fn at_the_end() {}
+
+/// This gives C a pointer to a function of the program.
+pub fn register() -> i32 {
+    atexit(at_the_end)
+}
+
+fn main() -> u8 {
+    55
+}

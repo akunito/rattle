@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The system calls that a program may make. The proof checks these against the logic's `allowed`.
+//!
+//! A system takes at most six words, in registers, so no target passes on more than the first six that a program
+//! gives. `std` declares some calls, as `renameat2`, with more: after the system's own words come the sizes of the
+//! strings, which are there for the contracts. The system finds a string's end by its zero byte.
 
 /// Each has a name, a number, and a bit for each argument, which is set if that is a `u32`.
 pub const CALLS: &[(&str, u16, u8)] = &[
@@ -310,10 +314,9 @@ pub const CALLS: &[(&str, u16, u8)] = &[
     // End of the generated lines.
 ];
 
-/// Unvetted Linux system calls that are intentionally excluded from `RattleLinux.SystemCalls.allowed`
-/// (see `logic/linux/calls/src/Calls.antt` `left_out`, as they spawn or replace processes, map raw file
-/// descriptors or create shared kernel rings). Linked ONLY by `runtime::unproved_object` (`--unproved`
-/// builds), never by proved `runtime::object`.
+/// Those that `RattleLinux.SystemCalls.allowed` leaves out, since they start or replace processes, map a file
+/// or make a ring that the kernel shares (`left_out` in `logic/linux/calls/src/Calls.antt`). Only
+/// `unproved_object` links them.
 pub const UNPROVED_CALLS: &[(&str, u16, u8)] = &[
     ("fork", 57, 0),
     ("execve", 59, 0),

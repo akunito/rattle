@@ -549,3 +549,18 @@ fn a_session_goes_through_the_server_and_back() {
     let out = send(&app(NOW), "POST /logout HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
     assert!(out.contains("Set-Cookie: __Host-sid=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax\r\n"), "{out}");
 }
+
+#[test]
+fn no_part_of_the_session_code_can_panic_by_construction() {
+    // A program built with Rattle aborts on a panic, so reading a cookie that a client sent must not have a way to one.
+    for (file, source) in [
+        ("base64url.rs", include_str!("base64url.rs")),
+        ("cookie.rs", include_str!("cookie.rs")),
+        ("lib.rs", include_str!("lib.rs")),
+        ("signed.rs", include_str!("signed.rs")),
+        ("store.rs", include_str!("store.rs")),
+    ] {
+        let found = no_panic::sites(source);
+        assert!(found.is_empty(), "{file} can panic here: {found:?}");
+    }
+}

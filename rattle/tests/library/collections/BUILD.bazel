@@ -17,6 +17,7 @@ load("//tests:defs.bzl", "program_test")
         "editing",
         "ends",
         "extracting",
+        "heap_allocators",
         "heap_batches",
         "impls",
         "lopsided",
@@ -97,5 +98,13 @@ program_test(
     proved = False,
     root = "named_ranges.rt",
     status = 7,
+    deps = ["//library/std"],
+)
+
+program_test(
+    name = "pushed_in_place",
+    srcs = ["pushed_in_place.rt"],
+    output = "pushed_in_place.stdout",
+    root = "pushed_in_place.rt",
     deps = ["//library/std"],
 )

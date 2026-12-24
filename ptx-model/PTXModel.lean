@@ -11,3 +11,11 @@ public import PTXModel.Grid
 public import PTXModel.RaceCheck
 public import PTXModel.Barrier
 public import PTXModel.BarrierTests
+public import PTXModel.Emitted
+public import PTXModel.EmittedVectorAdd
+public import PTXModel.EmittedVectorAddProof
+public import PTXModel.EmittedVectorAddTests
+public import PTXModel.Elementwise
+public import PTXModel.EmittedSaxpy
+public import PTXModel.EmittedSaxpyProof
+public import PTXModel.EmittedSaxpyTests
