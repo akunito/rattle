@@ -45,14 +45,6 @@ pub(crate) struct Plan {
 }
 
 impl Arm64Os {
-    /// The processor that programs for the system can expect.
-    pub fn default_cpu(self) -> Arm64Cpu {
-        match self {
-            Arm64Os::Macos => Arm64Cpu::Armv81Lse,
-            Arm64Os::Linux => Arm64Cpu::Armv80A,
-        }
-    }
-
     /// The code of a runtime item. `library` is the C library that starts the program, on Linux.
     #[partial]
     pub(crate) fn routine(self, id: u64, library: Option<LinuxLibc>) -> Option<CodeBuf> {

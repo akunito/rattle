@@ -725,12 +725,12 @@ impl<'a> Arguments<'a> {
     /// The system and the processor that the ARM64 backend compiles for, or none for a target of another
     /// backend. The processor is the one that `--cpu` names, or else the usual one of the system.
     pub fn arm64(&self) -> Option<(Arm64Os, Arm64Cpu)> {
-        let os = match self.target {
-            Target::Arm64Macos => Arm64Os::Macos,
-            Target::Arm64Linux => Arm64Os::Linux,
+        let (os, usual_cpu) = match self.target {
+            Target::Arm64Macos => (Arm64Os::Macos, Arm64Cpu::Armv81Lse),
+            Target::Arm64Linux => (Arm64Os::Linux, Arm64Cpu::Armv80A),
             Target::X86_64Linux | Target::X86_64Windows => return None,
         };
-        Some((os, self.cpu.unwrap_or(os.default_cpu())))
+        Some((os, self.cpu.unwrap_or(usual_cpu)))
     }
 
     fn check_cpu(&self) -> Result<(), String> {
