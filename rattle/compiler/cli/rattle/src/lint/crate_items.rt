@@ -7,7 +7,7 @@ use super::imports::names_in;
 use super::page::{Entry, Page, Place};
 use super::tokens::bare;
 use base::ItemId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use syntax::{Function, Ident, Item, ItemKind, Type, TypeKind};
 
 #[derive(Drop)]
@@ -16,6 +16,8 @@ pub struct CrateItems<'a> {
     /// The module that each is in.
     parents: HashMap<ItemId, ItemId>,
     functions: HashMap<ItemId, Vec<Item<'a>>>,
+    /// Every item that a module has by a name.
+    placed: HashSet<ItemId>,
     /// The path that each imported name stands for.
     imports: HashMap<ItemId, Vec<&'a str>>,
     /// Those of a type, by its name and theirs.
@@ -31,6 +33,7 @@ impl<'a> CrateItems<'a> {
             root: pages.first().map(|it| it.module.id()),
             parents: HashMap::new(),
             functions: HashMap::new(),
+            placed: HashSet::new(),
             imports: HashMap::new(),
             methods: HashMap::new(),
             named: HashMap::new(),
@@ -47,6 +50,9 @@ impl<'a> CrateItems<'a> {
                 };
                 let name = name.bare();
                 all.named.entry(name).or_default().push(item);
+                if place == Place::Module {
+                    all.placed.insert(module.child(name));
+                }
                 match (item.kind(), place) {
                     (ItemKind::Module { .. }, _) => {
                         all.parents.insert(module.child(name), module);
@@ -92,42 +98,47 @@ impl<'a> CrateItems<'a> {
     /// The functions that a path in `module` means, if only the crate's modules and imports lead there.
     #[never_panics]
     pub fn functions_at(&self, module: ItemId, path: &[&'a str]) -> &[Item<'a>] {
+        let found = self.place_of(module, path, true).and_then(|it| self.functions.get(&it));
+        found.map_or(&[], |all| all.as_slice())
+    }
+
+    /// The path from the crate's root to the function or other item that a path in `module` means. It
+    /// gives `None` if another crate or a glob has a part in it.
+    #[never_panics]
+    pub fn place_of(
+        &self,
+        module: ItemId,
+        path: &[&'a str],
+        is_function: bool,
+    ) -> Option<ItemId> {
         let (mut here, mut left) = (module, path.to_vec());
         left.reverse();
         // Imports may go in a circle.
         for _ in 0..64 {
             let Some(name) = left.pop() else {
-                return self.functions.get(&here).map_or(&[], |all| all.as_slice());
+                return Some(here);
             };
             here = match name {
-                "crate" => match self.root {
-                    Some(root) => root,
-                    None => return &[],
-                },
+                "crate" => self.root?,
                 "self" => here,
-                "super" => match self.parents.get(&here) {
-                    Some(&parent) => parent,
-                    None => return &[],
-                },
+                "super" => *self.parents.get(&here)?,
                 _ => {
                     let inner = here.child(bare(name));
-                    let is_here = if left.is_empty() {
-                        self.functions.contains_key(&inner)
-                    } else {
-                        self.parents.contains_key(&inner)
+                    let is_here = match (left.is_empty(), is_function) {
+                        (true, true) => self.functions.contains_key(&inner),
+                        (true, false) => self.placed.contains(&inner),
+                        (false, _) => self.parents.contains_key(&inner),
                     };
-                    match self.imports.get(&inner) {
-                        _ if is_here => inner,
-                        Some(path) => {
-                            left.extend(path.iter().rev().copied());
-                            here
-                        }
-                        None => return &[],
+                    if is_here {
+                        inner
+                    } else {
+                        left.extend(self.imports.get(&inner)?.iter().rev().copied());
+                        here
                     }
                 }
             };
         }
-        &[]
+        None
     }
 
     #[never_panics]
@@ -138,7 +149,7 @@ impl<'a> CrateItems<'a> {
 
 /// A named impl has one too.
 #[never_panics]
-fn name_of(item: Item<'_>) -> Option<Ident<'_>> {
+pub fn name_of(item: Item<'_>) -> Option<Ident<'_>> {
     match item.kind() {
         ItemKind::Function(it) => Some(it.name()),
         ItemKind::Struct(it) => Some(it.name()),

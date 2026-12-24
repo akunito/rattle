@@ -1,4 +1,5 @@
-"""automerge_bot.py boxes: who is sent back to run the checks, and whose runs start again."""
+"""automerge_bot.py: boxes, notes, merges and the caps the search answer feeds."""
+import datetime as dt
 import os
 import shutil
 import subprocess
@@ -235,6 +236,117 @@ class RefusedChecklist(unittest.TestCase):
     def test_a_refused_checklist_fails_the_run_after_the_merging(self):
         self.assertEqual(self.go(refuse=True), 1)
         self.assertEqual(self.go(refuse=False), 0)
+
+
+class MainGates(unittest.TestCase):
+    """merge(): a merged pull request starts main's push gates, stale checklist or not.
+
+    A merge through GITHUB_TOKEN starts no push runs, so platforms.yml, landing.yml
+    and stack-cloud.yml only run if dispatch_main_gates() is called for it.
+    """
+
+    def go(self, stale, refuse=False):
+        """(the paths dispatched, whether reconcile ran, the exit code, the log) for one merged pull request."""
+        facts = {"head_sha": "ab" * 20, "author_id": 1, "author_login": "someone"}
+        dispatched, reconciled, logs = [], [], []
+
+        def reconcile():
+            reconciled.append(True)
+            if refuse:
+                raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 403")
+        with mock.patch.multiple(
+                B, git=mock.DEFAULT, log=logs.append, acting=lambda: True,
+                base_context=lambda: {"policy": {"merges_per_run": 5}}, main_red=lambda: False,
+                merges_today=lambda: ({}, 0), open_prs=lambda: [{"number": 7}],
+                checklist_stale=lambda: (stale, b"fresh"), pr_facts=lambda raw: facts,
+                note_conflict=lambda number, facts: False, read_files=lambda *a: [{"path": "antt/x.rs"}],
+                head_checks=lambda sha: [], broken_by_merge=lambda head: None, say=mock.DEFAULT,
+                clear=lambda number: None, gh=mock.DEFAULT,
+                subprocess=mock.Mock(run=lambda *a, **k: mock.Mock(returncode=0, stderr=""),
+                                     CalledProcessError=subprocess.CalledProcessError),
+                dispatch_main_gates=dispatched.append, reconcile=reconcile), \
+                mock.patch.object(B.G, "is_reconcile", lambda facts: False), \
+                mock.patch.object(B.G, "judge", lambda *a: ("auto", [])):
+            code = B.merge()
+        return dispatched, bool(reconciled), code, logs
+
+    def test_a_merge_starts_main_gates_when_the_checklist_is_stale(self):
+        self.assertEqual(self.go(stale=True)[:3], ([["antt/x.rs"]], True, 0))
+        self.assertEqual(self.go(stale=False)[:3], ([["antt/x.rs"]], False, 0))
+
+    def test_a_refused_checklist_still_starts_main_gates_and_is_reported(self):
+        """The merge happened: main's gates start even when the checklist update is refused, the log says so, and the run ends red.
+
+        Its exit code is checked here directly: RefusedChecklist's run has no open pull request to merge.
+        """
+        dispatched, _, code, logs = self.go(stale=True, refuse=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(dispatched, [["antt/x.rs"]])
+        self.assertTrue(any("refused" in line for line in logs), logs)
+
+
+class MergesToday(unittest.TestCase):
+    """merges_today(): the search answer is read to its last page, so the caps see every merge."""
+
+    def test_every_page_of_the_search_answer_counts(self):
+        """The clock moves on between the pages, and both ask for the same closed 24 hours in one order."""
+        moment = dt.datetime(2026, 12, 24, 12, 0, tzinfo=dt.timezone.utc)
+        clock = [moment]
+        pages = [[{"number": n, "user": {"id": 1}, "merged_at": "2026-12-24T11:00:00Z"} for n in range(1, 101)],
+                 [{"number": 101, "user": {"id": 2}, "merged_at": "2026-12-23T12:10:00Z"}]]
+        asked = []
+
+        def gh(path, *args, data=None):
+            asked.append(path)
+            query, page = path.rsplit("&page=", 1)
+            cutoff, _, until = query.rsplit("merged:", 1)[1].split("&", 1)[0].partition("..")
+            # As GitHub's search does, drop what is outside the interval in the query.
+            found = [item for item in pages[int(page) - 1]
+                     if item["merged_at"] >= cutoff and (not until or item["merged_at"] <= until)]
+            if page == "2" and not until:
+                # A merge made while page 1 was read appears in front, so page 2
+                # repeats an item: without the upper end it would be counted twice.
+                found.insert(0, {"number": 102, "user": {"id": 3},
+                                 "merged_at": clock[0].strftime("%Y-%m-%dT%H:%M:%SZ")})
+            if page == "1":
+                clock[0] += dt.timedelta(minutes=20)  # reading a page and its comments takes time
+            return {"items": found}
+
+        with mock.patch.multiple(B, REPO="o/r", gh=gh, now=lambda: clock[0],
+                                 bot_comments=lambda number: [{"body": B.MERGED_MARK}]):
+            per, total = B.merges_today()
+        # The merge at 23h50m before the start is still inside the 24 hours on page 2.
+        self.assertEqual((total, per), (101, {1: 100, 2: 1}))
+        self.assertEqual([p.rsplit("&page=", 1)[1] for p in asked], ["1", "2"])
+        self.assertEqual({p.rsplit("&page=", 1)[0] for p in asked}, {asked[0].rsplit("&page=", 1)[0]})
+        self.assertIn("merged:2026-12-23T12:00:00Z..2026-12-24T12:00:00Z", asked[0])
+        self.assertIn("sort=created&order=asc", asked[0])
+
+    def test_a_timed_out_search_holds_off_instead_of_counting(self):
+        """100 results, then incomplete_results: the counts are not final."""
+        pages = [{"items": [{"number": n, "user": {"id": 1}} for n in range(1, 101)]},
+                 {"items": [], "incomplete_results": True}]
+
+        def gh(path, *args, data=None):
+            return pages[int(path.rsplit("page=", 1)[1]) - 1]
+
+        with mock.patch.multiple(B, REPO="o/r", gh=gh,
+                                 bot_comments=lambda number: [{"body": B.MERGED_MARK}]):
+            with self.assertRaises(B.SearchIncomplete):
+                B.merges_today()
+
+
+class IncompleteSearch(unittest.TestCase):
+    """merge(): a timed-out search holds the whole run off instead of trusting its counts."""
+
+    def test_the_run_stops_before_any_pull_request_is_read_or_merged(self):
+        opened = mock.Mock()
+        with mock.patch.multiple(B, git=mock.DEFAULT, log=mock.DEFAULT,
+                                 base_context=lambda: {"policy": {}}, main_red=lambda: False,
+                                 merges_today=mock.Mock(side_effect=B.SearchIncomplete("page 2")),
+                                 open_prs=opened):
+            self.assertEqual(B.merge(), 0)
+        self.assertFalse(opened.called)
 
 
 if __name__ == "__main__":

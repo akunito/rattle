@@ -116,7 +116,7 @@ pub fn is_name(text: &str) -> bool {
 }
 
 #[never_panics]
-fn only_reads(name: &str) -> bool {
+pub fn only_reads(name: &str) -> bool {
     matches!(
         name,
         "assert"
