@@ -70,6 +70,11 @@ FAILED = [{"name": "does this touch antt", "conclusion": "success", "runner_name
 NO_MACHINE = [{"name": "release build (macOS arm64)", "conclusion": "cancelled", "runner_name": "", "steps": []},
               {"name": "ci-ok", "conclusion": "failure", "runner_name": "r", "steps": [{}]}]
 
+MAC = {"name": "release build (macOS arm64)", "status": "queued", "labels": ["macos-latest"]}
+LINUX = {"name": "stack", "status": "queued", "labels": ["ubuntu-latest"]}
+OVER = dict(LINUX, status="completed")
+CI_OK = {"name": "ci-ok", "status": "queued", "labels": ["ubuntu-latest"]}
+
 
 class Admit(unittest.TestCase):
     def test_a_free_slot_lets_the_run_in(self):
@@ -121,21 +126,34 @@ class AdmitStep(Quiet):
             self.assertEqual(S.admit_main(self.env(tmp), self.full), 1)
             self.assertEqual(S.admit_main(self.env(tmp), lambda *a, **k: {"workflow_runs": []}), 0)
 
-    def test_runs_that_only_wait_for_a_mac_take_no_slot(self):
-        mac = {"name": "release build (macOS arm64)", "status": "queued", "labels": ["macos-latest"]}
-        linux = {"name": "stack", "status": "queued", "labels": ["ubuntu-latest"]}
-        ci_ok = {"name": "ci-ok", "status": "queued", "labels": ["ubuntu-latest"]}
-        over = dict(linux, status="completed")
-        self.assertTrue(S.only_waits_for_a_mac([mac, over, ci_ok]))
-        for jobs in ([], [over], [mac, linux], [dict(mac, status="in_progress")]):
-            self.assertFalse(S.only_waits_for_a_mac(jobs), jobs)
-        busy = S.in_the_way([run(1), run(2), done(3, "success")], {1: [mac], 2: [mac, linux]}.get)
-        self.assertEqual([r["id"] for r in busy], [2, 3])
-
-        def macs(path, *a, **k):
-            return {"jobs": [mac]} if "/jobs" in path else self.full(path)
+    def admitted(self, jobs):
+        """Whether ann's run is let in while bob's fill every slot and each has these jobs (None: GitHub fails)."""
+        def api(path, *args, check=True):
+            if "/jobs" not in path:
+                return self.full(path)
+            if jobs is None and check:
+                raise RuntimeError("HTTP 502")
+            return None if jobs is None else {"jobs": jobs}
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(S.admit_main(self.env(tmp), macs), 0)
+            return S.admit_main(self.env(tmp), api) == 0
+
+    def test_a_run_with_only_mac_jobs_left_takes_no_slot(self):
+        self.assertTrue(self.admitted([MAC, OVER, CI_OK]))
+        self.assertTrue(self.admitted([dict(MAC, status="in_progress"), OVER]))
+        self.assertTrue(self.admitted([dict(MAC, status="in_progress"), dict(MAC, labels=["macos-15"]), OVER]))
+        # ci-ok starts after every other job.
+        self.assertTrue(self.admitted([OVER, CI_OK]))
+
+    def test_a_mac_job_beside_a_linux_job_takes_a_slot(self):
+        for status in ("queued", "in_progress"):
+            self.assertFalse(self.admitted([MAC, dict(LINUX, status=status), CI_OK]))
+        # Between two jobs, before GitHub made the next one.
+        self.assertFalse(self.admitted([OVER]))
+        # The label says what a job runs on, not its name.
+        self.assertFalse(self.admitted([dict(LINUX, name=MAC["name"])]))
+
+    def test_a_run_whose_jobs_cannot_be_read_takes_a_slot(self):
+        self.assertFalse(self.admitted(None))
 
     def test_a_run_the_pump_started_is_let_in(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -275,10 +293,35 @@ class Pump(unittest.TestCase):
                                         jobs={7: queued}), [3])
         self.assertEqual(self.cancelled(run(7, "us", sha="c", status="queued"), prs=[pr(7, "c", "MEMBER")],
                                         jobs={7: queued}), [])
-        # A run that holds nothing ends anyway, and one that only waits for a Mac is no part of the share.
+        # A run that holds nothing ends anyway, and one with only a Mac job left is no part of the share.
         self.assertEqual(self.cancelled(jobs={3: queued}), [3])
-        mac = [{"name": "release build (macOS arm64)", "status": "queued", "labels": ["macos-latest"]}]
-        self.assertEqual(self.cancelled(jobs={1: mac, 3: queued}), [])
+        self.assertEqual(self.cancelled(jobs={1: [MAC], 3: queued}), [])
+        self.assertEqual(self.cancelled(jobs={1: [dict(MAC, status="in_progress")], 3: queued}), [])
+
+    def test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left(self):
+        def started(jobs):
+            going = [run(n, who, sha=f"g{n}") for n, who in enumerate(("bob", "cy", "dee"), 1)]
+            waits = done(9, "cancelled", who="flo", sha="f")
+
+            def api(path, *args, check=True):
+                if "/pulls/" in path:
+                    return {"mergeable": True}
+                if "/pulls?" in path:
+                    return [pr(9, "f")]
+                if "/jobs?" in path:
+                    reads.append(path)
+                    return jobs and {"jobs": jobs}
+                return {"workflow_runs": going + [waits] if S.TESTS in path and path.endswith("&page=1") else []}
+
+            reads, out = [], io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(S, "load_budget", lambda text: (L, KINDS)):
+                S.pump("o/r", True, now=NOW, api=api)
+            self.assertEqual(len(reads), 3)  # one read for each run that is going
+            return "starting the tests of #9" in out.getvalue()
+
+        self.assertTrue(started([dict(MAC, status="in_progress"), CI_OK]))
+        self.assertFalse(started([MAC, LINUX]))
+        self.assertFalse(started(None))
 
     def started(self, conflicting=(), refused=()):
         """The pull requests whose tests one pass of the pump asks GitHub to start; two slots are free."""
