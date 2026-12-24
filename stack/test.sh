@@ -68,7 +68,7 @@ CRATES=(
   "object-store:object_store:crypto,client"
   "log:log:http,json,server,datetime"
   "files:files:http,server,datetime,no_panic"
-  "app:app:http,json,crypto,assets,server,datetime,files,compress"
+  "app:app:http,json,crypto,assets,server,datetime,files,compress,image"
   "docs:docs:"
   "bindgen:bindgen:"
   "lsp:lsp:json"
