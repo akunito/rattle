@@ -3,8 +3,8 @@
 //! Owns: `Request`, `write` and its parts and short forms (`write_head`,
 //! `write_to`, `to_bytes`, `head_bytes`, `body_bytes`).
 //! Never absorbs: writing to the socket, which is `lib.rs`.
-//! The properties it keeps, tested in `tests.rs` and `tests/proxy.rs`: nothing the caller gives
-//! can split or add a request: a method or field name that is not a token,
+//! The properties it keeps, tested in `tests.rs` and `tests/proxy.rs`:
+//! nothing the caller gives can split or add a request: a method or field name that is not a token,
 //! or a field value with a control byte (CR, LF, NUL, ...), is refused when
 //! it is given, and `Host`, `Content-Length`, `Transfer-Encoding` and
 //! `Connection` are written by this module and never taken from the caller,

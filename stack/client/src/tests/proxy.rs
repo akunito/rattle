@@ -2,7 +2,7 @@
 //! `from_env` (its pure core is `from_vars`), and `send_via` and `open_via`
 //! against an in-process fake proxy.
 
-use crate::proxy::{from_vars, Proxy};
+use crate::proxy::{self, Proxy};
 use crate::request::Request;
 use crate::url::Url;
 use crate::{open_via, send, send_via, Error, Options};
@@ -158,6 +158,11 @@ fn without_a_proxy_the_request_is_unchanged() {
     assert_eq!(request.to_bytes(), request.write_to(None));
 }
 
+/// The proxy that `vars` name for `url`, when they can be read.
+fn from_vars(url: &Url, vars: &[(String, String)]) -> Option<Proxy> {
+    proxy::from_vars(url, vars).unwrap()
+}
+
 /// A fake environment holding `vars`, and no other variable.
 fn env(vars: &[(&str, &str)]) -> Vec<(String, String)> {
     vars.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
@@ -198,6 +203,10 @@ fn http_proxy_and_no_proxy_choose_the_proxy() {
     let sub = Url::parse("http://www.example.com/").unwrap();
     assert_eq!(from_vars(&sub, &env(suffix)), None);
     let other = Url::parse("http://other.org/").unwrap();
+    // The suffix ends at a dot: another domain that only ends the same is not named.
+    let alike = Url::parse("http://notexample.com/").unwrap();
+    assert!(from_vars(&alike, &env(suffix)).is_some());
+    assert!(from_vars(&alike, &env(exact)).is_some());
     assert!(from_vars(&other, &env(suffix)).is_some());
     // no_proxy with *: no proxy for anything.
     let star = &[("http_proxy", "proxy.example.com:8080"), ("no_proxy", "*")];
@@ -211,9 +220,16 @@ fn http_proxy_and_no_proxy_choose_the_proxy() {
     // applies like the bare form.
     let scheme_proxy = from_vars(&url, &env(&[("http_proxy", "http://proxy.corp:3128")])).unwrap();
     assert_eq!((scheme_proxy.host(), scheme_proxy.port()), ("proxy.corp", 3128));
-    // An address that does not parse gives no proxy.
-    assert_eq!(from_vars(&url, &env(&[("http_proxy", "not an address")])), None);
-    assert_eq!(from_vars(&url, &env(&[("http_proxy", "https://proxy:8080")])), None);
+}
+
+#[test]
+fn an_http_proxy_that_does_not_parse_is_an_error_and_not_a_direct_connection() {
+    let url = Url::parse("http://example.com/").unwrap();
+    for bad in ["not an address", "https://proxy:8080", "proxy", "http://user:secret@proxy:8080"] {
+        assert!(matches!(proxy::from_vars(&url, &env(&[("http_proxy", bad)])), Err(Error::BadUrl(_))), "{bad:?}");
+        // It does not apply to a host that `no_proxy` names, so nothing is wrong there.
+        assert_eq!(proxy::from_vars(&url, &env(&[("http_proxy", bad), ("no_proxy", "example.com")])), Ok(None));
+    }
 }
 
 #[test]
@@ -338,4 +354,40 @@ fn send_via_with_a_proxy_that_is_not_there_is_a_connect_error() {
     let proxy = Proxy::new(&format!("127.0.0.1:{}", address.port())).unwrap();
     let request = get("http://example.com/");
     assert!(matches!(send_via(&request, Some(&proxy), &options()), Err(Error::Connect(_))));
+}
+
+/// Checks that `exchange` refuses an `https://` URL through the proxy it is given, and never connects to it.
+fn refuses_https(exchange: impl Fn(&Request, &Proxy, &Options) -> Option<Error>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let request = get("https://example.com/secret");
+    // The environment names the proxy for it too, so the refusal is seen and nothing goes around the proxy.
+    let proxy = from_vars(request.url(), &env(&[("http_proxy", &address)])).unwrap();
+    // (short, since nothing answers if a connection is made after all)
+    let options = Options { timeout: Duration::from_secs(1), ..Options::default() };
+    assert!(matches!(exchange(&request, &proxy, &options), Some(Error::BadUrl(why)) if why.contains("CONNECT")));
+    assert_eq!(listener.accept().map(|_| ()).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
+fn send_via_refuses_an_https_url_before_it_connects() {
+    refuses_https(|request, proxy, options| send_via(request, Some(proxy), options).err());
+}
+
+#[test]
+fn open_via_refuses_an_https_url_before_it_connects() {
+    refuses_https(|request, proxy, options| open_via(request, Some(proxy), options).err());
+}
+
+#[test]
+fn a_request_that_waits_for_100_goes_to_the_proxy_in_absolute_form_too() {
+    let (address, thread) = fake_proxy(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec());
+    let proxy = Proxy::with_authorization(&address.to_string(), Some("Basic dXNlcjpwYXNz")).unwrap();
+    let request = Request::new("POST", "http://example.com/echo").unwrap().body(b"data").expect_continue();
+    assert_eq!(send_via(&request, Some(&proxy), &options()).unwrap().status, 200);
+    assert_eq!(
+        String::from_utf8(thread.join().unwrap()).unwrap(),
+        "POST http://example.com/echo HTTP/1.1\r\nHost: example.com\r\nProxy-Authorization: Basic dXNlcjpwYXNz\r\nExpect: 100-continue\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata"
+    );
 }

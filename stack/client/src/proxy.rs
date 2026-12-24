@@ -90,10 +90,15 @@ impl Proxy {
 /// through an attacker's proxy. Nothing is read unless the caller calls
 /// this function.
 ///
+/// An `http_proxy` that applies and does not parse is an error: a direct
+/// connection instead would leave the way the network's owner asked for,
+/// and nobody would see it. The proxy is given for an `https://` URL too,
+/// so that `send_via` and `open_via` refuse it rather than go around it.
+///
 /// The names are matched exactly against the entries the system lists: on
 /// Windows the system lookup of a name ignores case, so looking `http_proxy`
 /// up by name would also find `HTTP_PROXY`.
-pub fn from_env(url: &Url) -> Option<Proxy> {
+pub fn from_env(url: &Url) -> Result<Option<Proxy>, Error> {
     let vars: Vec<(String, String)> = std::env::vars_os()
         .map(|(name, value)| (name.to_string_lossy().into_owned(), value.to_string_lossy().into_owned()))
         .collect();
@@ -106,21 +111,21 @@ pub fn from_env(url: &Url) -> Option<Proxy> {
 /// header of a request, and on Windows the system lookup of a name ignores
 /// case, so the entries are matched by exact name rather than looked up.
 /// An empty `http_proxy` means no proxy, a `no_proxy` that names the host
-/// bypasses the proxy, and a proxy address that does not parse gives no
-/// proxy. The address is `host:port` with an optional `http://` prefix, the
+/// bypasses the proxy, and any other address that does not parse is an
+/// error. The address is `host:port` with an optional `http://` prefix, the
 /// form `http_proxy` commonly holds. `from_env` is this over the system
 /// environment.
-pub(crate) fn from_vars(url: &Url, vars: &[(String, String)]) -> Option<Proxy> {
-    let address = var(vars, "http_proxy")?;
+pub(crate) fn from_vars(url: &Url, vars: &[(String, String)]) -> Result<Option<Proxy>, Error> {
+    let address = var(vars, "http_proxy").unwrap_or("");
     if address.is_empty() {
-        return None;
+        return Ok(None);
     }
     if let Some(no_proxy) = var(vars, "no_proxy") {
         if no_proxy_matches(no_proxy, &url.host) {
-            return None;
+            return Ok(None);
         }
     }
-    Proxy::new(address).ok()
+    Proxy::new(address).map(Some)
 }
 
 /// The value of the variable `name` in the entries `vars`, matched by exact
