@@ -1,0 +1,10 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "docs: say how a Rust-dialect crate proves a call's `requires` (anthropics/rattle#313)"}
+  - {"path": "rattle/tests/first_programs/shape_report/src/main.rt", "change": "edited", "why": "shape_report: use Kahan's stable Heron form so needle triangles don't report zero area (anthropics/rattle#1648)"}
+  - {"path": "rattle/compiler/proving/proof-terms/tests/unsupported/BUILD.bazel", "change": "edited", "why": "Fix unsupported-test harness silently ignoring failing case scripts (anthropics/rattle#171)"}
+  - {"path": "rattle/compiler/proving/proof-terms/tests/unsupported/check.sh", "change": "edited", "why": "Fix unsupported-test harness silently ignoring failing case scripts (anthropics/rattle#171)"}
+  - {"path": "antt/mathlib/tools/reach.py", "change": "edited", "why": "mathlib: keep submodules referenced by package-qualified imports (anthropics/rattle#1537)"}
+  - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "mathlib: pass library names to check.py workers to prevent self-imports (anthropics/rattle#1554)"}
