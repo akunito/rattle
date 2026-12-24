@@ -22,11 +22,23 @@ enforcement:
   - workflow:.github/workflows/antt.yml::Unit tests for the repo-check scripts
   merge-only-the-reviewed-head:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
+  a-standing-request-holds-every-merge:
+  - gate:.github/scripts/review_hold.py
+  - gate:.github/scripts/trusted_base.py
+  - gate:tools/maintainer/land-pr.sh
+  - test:.github/scripts/test_review_hold.py::test_request_survives_a_new_head
+  - test:.github/scripts/test_review_hold.py::test_dismissal_by_author_side_is_ignored
+  - test:.github/scripts/test_review_hold.py::test_substitute_before_seven_days_does_not_count
+  - test:.github/scripts/test_land_pr.py::test_standing_request_stops_the_merge_call
   every-workflow-is-in-the-ci-budget:
   - lint:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_is_not_in_the_budget_is_refused
   - test:.github/scripts/test_ci_slots.py::test_the_tree_keeps_to_its_budget
   - workflow:.github/workflows/antt.yml::Every workflow is in the CI budget and keeps to its kind (.github/ci-budget.yaml)
+  a-cached-compiler-is-named-by-its-sources:
+  - gate:.github/scripts/compiler_key.py
+  - test:.github/scripts/test_compiler_key.py::test_every_compiler_in_the_cache_has_this_key
+  - test:.github/scripts/test_compiler_key.py::test_a_push_starts_the_build_for_exactly_the_sources
   one-pusher-holds-a-bounded-share-of-ci:
   - gate:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_one_pusher_starts_no_more_than_their_share
@@ -56,7 +68,9 @@ body:
   closed-prs-stop-their-runs: Runs for a closed pull request are cancelled; the head of an open one never is.
   repo-check-scripts-are-tested: The repo-check scripts have unit tests, and each planted bug in ci_controls.py fails exactly its named tests.
   merge-only-the-reviewed-head: A maintainer lands a pull request at the commit they reviewed, after the full check list passes.
+  a-standing-request-holds-every-merge: A request for changes from the owner, a core maintainer or a maintainer holds the pull request, for every way of merging and for every author, until that reviewer approves, or until 7 days after a new review request another core maintainer who did not write the change approves the exact head and answers each blocking point; that approval outlives only a merge of the base branch that no hand touched, which the script proves by making the merge of each changed file again; a new commit, the author's word, silence and a dismissal by the author's side never end it.
   every-workflow-is-in-the-ci-budget: Every workflow has a kind in .github/ci-budget.yaml; a job over long_minutes lives only in a long workflow, and every matrix sets max-parallel.
+  a-cached-compiler-is-named-by-its-sources: The cache of main holds compilers that runs of bootstrap.yml built, each under the key that compiler_key.py makes of its sources; a workflow only restores one, and says so when it was built from other sources.
   one-pusher-holds-a-bounded-share-of-ci: One pusher runs at most author_runs pull request test runs at once, the owner's account included, and maintainers never take the last contributor slot.
   long-jobs-start-after-the-tests-pass: A long job on a pull request is started by the sweep, only after that commit's tests passed; antt code still never merges without it.
   main-is-red-only-on-a-real-failure: Main is red when a job failed or ran out of time, never because a machine did not come or a run was cancelled.
