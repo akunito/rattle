@@ -53,7 +53,9 @@ impl Condvar {
 
     /// Unlocks the mutex until the next notice. It may return sooner, so call it in a loop.
     #[partial]
-    pub fn wait<'a, T>(&self, guard: MutexGuard<'a, T>) -> LockResult<MutexGuard<'a, T>> {
+    pub fn wait<'a, T>(&self, guard: MutexGuard<'a, T>) -> LockResult<MutexGuard<'a, T>>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         let seen = self.notices.load(Ordering::Acquire);
         let round = self.enter();
         let mutex = MutexGuard::release(guard);
@@ -66,6 +68,7 @@ impl Condvar {
     pub fn wait_while<'a, T, F>(&self, mut guard: MutexGuard<'a, T>, mut condition: F) -> LockResult<MutexGuard<'a, T>>
     where
         F: FnMut(&mut T) -> bool + Unconditional + Drop,
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
     {
         while condition(&mut *guard) {
             guard = self.wait(guard)?;
@@ -79,7 +82,9 @@ impl Condvar {
         &self,
         guard: MutexGuard<'a, T>,
         timeout: Duration,
-    ) -> LockResult<(MutexGuard<'a, T>, WaitTimeoutResult)> {
+    ) -> LockResult<(MutexGuard<'a, T>, WaitTimeoutResult)>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         let seen = self.notices.load(Ordering::Acquire);
         let round = self.enter();
         let mutex = MutexGuard::release(guard);
@@ -99,6 +104,7 @@ impl Condvar {
     ) -> LockResult<(MutexGuard<'a, T>, WaitTimeoutResult)>
     where
         F: FnMut(&mut T) -> bool + Unconditional + Drop,
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
     {
         let start = Instant::now();
         while condition(&mut *guard) {
@@ -135,7 +141,9 @@ pub struct WaitTimeoutResult(bool);
 
 impl WaitTimeoutResult {
     /// Where waits and notices overlap it errs toward `false`, even after the whole time.
-    pub fn timed_out(&self) -> bool {
+    pub fn timed_out(&self) -> bool
+        ensures { result ≡ self.now.field-0 }
+    {
         self.0
     }
 }
