@@ -347,11 +347,8 @@ fn send_without_a_proxy_never_sends_proxy_authorization() {
 
 #[test]
 fn send_via_with_a_proxy_that_is_not_there_is_a_connect_error() {
-    // Bind, note the port, close: nothing listens there.
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    let proxy = Proxy::new(&format!("127.0.0.1:{}", address.port())).unwrap();
+    // Port 1: the system gives it to nobody, so no other test can listen there.
+    let proxy = Proxy::new("127.0.0.1:1").unwrap();
     let request = get("http://example.com/");
     assert!(matches!(send_via(&request, Some(&proxy), &options()), Err(Error::Connect(_))));
 }
