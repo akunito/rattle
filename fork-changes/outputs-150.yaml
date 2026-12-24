@@ -1,0 +1,15 @@
+files:
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The check of the outputs moves to `outputs` (#150)"}
+  - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "Without `remove_old_output` and `partial_path`, since `outputs` removes an earlier run's files (#150)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "Module `outputs` (#150)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "`outputs` removes an earlier run's second output (#150)"}
+  - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "What `outputs` may do (#150)"}
+  - {"path": "rattle/compiler/cli/bootstrap/src/main.rt", "change": "edited", "why": "Calls `outputs::begin` (#150)"}
+  - {"path": "rattle/compiler/cli/listing/src/main.rt", "change": "edited", "why": "Calls `outputs::begin` (#150)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Calls `outputs::begin` (#150)"}
+  - {"path": "rattle/compiler/cli/rattle/src/bodies.rt", "change": "edited", "why": "`outputs` removes an earlier run's second output (#150)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/executable.rt", "change": "edited", "why": "An old executable is set aside under a name that no other build has (#150)"}
+  - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `Executable::set_aside` may do (#150)"}
+  - {"path": "rattle/compiler/cli/rattle/proofs/Invariants.antt", "change": "edited", "why": "Names the invariant of `Executable::set_aside` (#150)"}
+  - {"path": "rattle/compiler/cli/rattle/proofs/Invariants/Build/Executable.antt", "change": "edited", "why": "The file that `Executable::set_aside` drops (#150)"}
+  - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "Outputs that are inputs under another name, old lists of axioms, and names of set-aside executables (#150)"}

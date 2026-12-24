@@ -44,6 +44,7 @@ impl Executable {
         if !fs::metadata(&self.path).is_ok_and(|old| old.is_file()) {
             return Ok(());
         }
+        self.clean_up()?;
         let (file, partial) = disk::begin_executable(&self.path)?;
         drop(file);
         match fs::rename(&self.path, &partial) {
@@ -85,9 +86,9 @@ impl Executable {
 
     #[never_panics]
     #[unconfined]
-    pub fn clean_up(&self) -> Result<(), String> {
-        match &self.partial {
-            Some(partial) => disk::remove_old(partial),
+    pub fn clean_up(&mut self) -> Result<(), String> {
+        match self.partial.take() {
+            Some(partial) => disk::remove_old(&partial),
             None => Ok(()),
         }
     }
@@ -129,7 +130,7 @@ impl Executable {
 
     #[never_panics]
     #[unconfined]
-    fn write(&self, update: &Update) -> Result<(), String> {
+    fn write(&mut self, update: &Update) -> Result<(), String> {
         match update {
             Update::Whole(bytes) => {
                 self.clean_up()?;
@@ -143,12 +144,16 @@ impl Executable {
 
     #[never_panics]
     #[unconfined]
-    fn patch(&self, patches: &[Patch]) -> io::Result<()> {
+    fn patch(&mut self, patches: &[Patch]) -> io::Result<()> {
         let Some(partial) = &self.partial else {
             return Err(io::Error::from(io::ErrorKind::NotFound));
         };
         write_patches(&self.open()?, patches)?;
-        fs::rename(partial, &self.path)
+        fs::rename(partial, &self.path)?;
+
+        // Another build may take the name now, so it isn't this one's to clean up.
+        self.partial = None;
+        Ok(())
     }
 }
 

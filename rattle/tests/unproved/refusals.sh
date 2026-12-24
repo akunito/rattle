@@ -169,7 +169,10 @@ refuses 'would overwrite' object -O3 --profile core.rtc --output link.rtc app.rt
 ln core.rtc hard.rtc
 refuses 'would overwrite' object -O3 --profile core.rtc --output hard.rtc app.rt
 refuses 'would overwrite' object -O3 --profile ./missing.rtc --output missing.rtc app.rt
-refuses 'would overwrite' object -O3 --profile nope/../missing.rtc --output missing.rtc app.rt
+mkdir folder
+ln -s folder linked
+refuses 'would overwrite' object -O3 --profile folder/missing.rtc --output linked/missing.rtc app.rt
+refuses 'both outputs' interface --codegen-output ./both --output both app.rt
 cmp core.rtc core.codegen-interface
 [[ $(cat link.rtc) == "$(cat core.codegen-interface)" ]]
 [[ $(cat hard.rtc) == "$(cat core.codegen-interface)" ]]
@@ -184,7 +187,13 @@ fi
 grep -qF 'writing build/rattle would overwrite an input' errors
 [[ $(cat build/rattle) == kept ]]
 
-# A verdict's list of axioms is an output, but no other step removes one.
+# So are a crate's root in `build` and an output that is a link to it.
+ln app.rt root
+refuses 'would overwrite' build --unproved --output root "core=$core" app=app.rt,core
+cmp app.rt root
+
+# A verdict's list of axioms is an output. An executable with no verdict doesn't keep an old one, and any other step
+# leaves such a file alone.
 echo kept > foo.axioms
 if "$rattle" verdict --crate-name app --library-crates core --output foo --image foo.axioms app.rt 2> errors; then
     echo 'verdict should have refused to overwrite its axiom list'
@@ -196,6 +205,11 @@ echo kept > app.interface.axioms
 step interface app --interface core.interface --codegen-interface core.codegen-interface app.rt
 [[ $(cat app.interface.axioms) == kept ]]
 
+echo stale > app.build.axioms
+step build app --unproved "core=$core" app=app.rt,core
+[[ ! -e app.build.axioms ]]
+rm app.build
+
 # A partial executable has a unique name, so a file at the old fixed name is left alone.
 "$rattle" build --unproved --crate-name app --library-crates core --output app "core=$core" app=app.rt,core
 echo kept > app.partial
@@ -205,3 +219,25 @@ printf '\n' | "$rattle" build --unproved --incremental --crate-name app --librar
 [[ $(grep -c '^ok$' incremental.out) == 2 ]]
 [[ $(cat app.partial) == kept ]]
 [[ -x app ]]
+
+# A session whose last build fails leaves neither the old executable nor the name that it had meanwhile.
+echo 'fn main() -> u8 { 7 }' > again.rt
+mkfifo requests answers
+"$rattle" build --unproved --incremental --crate-name again --library-crates core --output again \
+    "core=$core" again=again.rt,core < requests > answers 2> errors &
+session=$!
+exec 3> requests 4< answers
+read -r answer <&4
+[[ $answer == ok && -x again ]]
+echo 'fn main() -> u8 { in_a_body }' > again.rt
+echo >&3
+read -r answer <&4
+[[ $answer == failed ]]
+exec 3>&-
+if wait "$session"; then
+    echo 'the session should have failed'
+    exit 1
+fi
+exec 4<&-
+[[ ! -e again ]]
+[[ -z $(compgen -G 'again.*.partial') ]]
