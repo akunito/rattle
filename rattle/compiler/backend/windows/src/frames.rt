@@ -12,7 +12,7 @@
 use crate::codes;
 use crate::program::Error;
 use link::layout::Layout;
-use object::{Contents, Framed, Object, Symbol, row_of};
+use object::{Code, Contents, Definition, Framed, Object, Symbol, row_of};
 use std::collections::HashMap;
 use unwind::Frame;
 
@@ -76,7 +76,7 @@ impl Frames {
         for object in objects {
             for batch in object.batches() {
                 for definition in batch.definitions() {
-                    let Contents::Code(code) = definition.contents() else {
+                    let Some(code) = instructions(definition) else {
                         continue;
                     };
                     let symbol = definition.symbol();
@@ -101,12 +101,21 @@ fn code_of(object: &Object) -> Vec<Symbol> {
     let mut symbols = Vec::new();
     for batch in object.batches() {
         for definition in batch.definitions() {
-            if let Contents::Code(_) = definition.contents() {
+            if instructions(definition).is_some() {
                 symbols.push(definition.symbol());
             }
         }
     }
     symbols
+}
+
+/// What the processor runs of this definition. A recipe lies among the code, but the runtime reads it as data.
+fn instructions(definition: &Definition) -> Option<&Code> {
+    match (definition.symbol(), definition.contents()) {
+        (Symbol::Recipe(_), _) => None,
+        (_, Contents::Code(code)) => Some(code),
+        _ => None,
+    }
 }
 
 /// Code that has an entry of its own: these bytes of the symbol's code, and their `UNWIND_INFO`.
