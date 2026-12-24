@@ -52,7 +52,7 @@ impl Folder {
         for (path, text) in files {
             let to = folder.0.join(path);
             fs::create_dir_all(to.parent().unwrap()).unwrap();
-            fs::write(to, text).unwrap();
+            fs::write(to, *text).unwrap();
         }
         folder
     }
