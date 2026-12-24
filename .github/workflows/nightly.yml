@@ -1,23 +1,25 @@
-# A scheduled job that is red gets one issue, written again while it stays red
-# and closed when it is green (.github/scripts/nightly.py watch, #1593). Each
-# workflow that the clock starts once a day or less often is listed here:
-# nobody waits for those, so nobody saw one fail. It has no pull_request
+# A job that nobody waits for and that is red gets one issue, written again
+# while it stays red and closed when it is green (.github/scripts/nightly.py
+# watch, #1593). Listed here are each workflow that the clock starts once a day
+# or less often, and landing, which runs on main after a merge and holds none. It has no pull_request
 # trigger and checks out main only.
 name: nightly
 
 on:
   workflow_run:
-    workflows: [CodeQL, bootstrap, ci-report, crypto-proofs, install, pages, plan-drift, release-stale-claims, slow-kernel, upstream-sync, windows-packages, windows-tests]
+    workflows: [CodeQL, bootstrap, ci-report, crypto-proofs, install, landing, pages, plan-drift, release-stale-claims, slow-kernel, upstream-sync, windows-packages, windows-tests]
     types: [completed]
 
 permissions: {}
 
 jobs:
   watch:
-    name: one issue while a scheduled job is red
+    name: one issue while a job on main is red
     # The list above holds names, and most runs of those workflows are a pull
     # request's: they end here on no machine.
-    if: github.event.workflow_run.event == 'schedule' && github.repository == 'openrattleorg/rattle'
+    if: >-
+      github.repository == 'openrattleorg/rattle' && (github.event.workflow_run.event == 'schedule'
+      || (github.event.workflow_run.event == 'push' && github.event.workflow_run.name == 'landing'))
     # On the job, so a run the `if` drops takes no waiting place. One at a time
     # for each workflow, or two could each open an issue.
     concurrency:

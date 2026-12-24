@@ -35,6 +35,7 @@ SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 N = "scripts/nightly.py"
 
+DEVLOOP = "../antt/devloop.sh"
 CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
 CONTROLS = [
@@ -556,7 +557,21 @@ CONTROLS = [
     (N, '"status=success&per_page=1"', '"status=completed&per_page=1"',
      "test_nightly", "test_a_new_commit_a_red_one_and_an_unknown_one_run"),
     # A workflow that the clock starts is on nobody's list.
-    ("workflows/nightly.yml", "slow-kernel, ", "", "test_nightly", "test_every_workflow_that_runs_by_the_clock_is_watched"),
+    ("workflows/nightly.yml", "slow-kernel, ", "", "test_nightly", "test_every_workflow_that_nobody_waits_for_is_watched"),
+    # The landing gate is red on main and nobody hears of it.
+    ("workflows/nightly.yml", "install, landing, ", "install, ", "test_nightly", "test_every_workflow_that_nobody_waits_for_is_watched"),
+    # The landing gate has no scheduled run, so asking for those finds nothing, however red it is.
+    (N, 'return "schedule" if "schedule" in S.events(text) else "push"', 'return "schedule"',
+     "test_nightly", "test_a_job_that_runs_after_a_merge_is_judged_by_those_runs"),
+    # A red step of the landing gate is printed and then forgotten, so the run ends green.
+    (DEVLOOP, '    RED+=("$1")\n', "",
+     "test_landing_lanes", "test_the_run_goes_on_after_a_red_step_and_names_each_at_the_end"),
+    # A step runs outside its lane, so the run ends where it fails and hides the steps behind it.
+    (DEVLOOP, "\nstep the_miri_records\n", "\nthe_miri_records\n",
+     "test_landing_lanes", "test_every_step_is_started_and_every_lane_is_waited_for"),
+    # The tests did not build, and the programs of an earlier run pass in their place.
+    (DEVLOOP, '  rm -f "$ISOLATED/test-programs.json"\n', "",
+     "test_landing_lanes", "test_tests_that_were_not_built_are_no_pass"),
     # The long daily job runs whatever the question's answer is.
     ("workflows/windows-tests.yml", " && needs.ready.outputs.go != 'false')", ")",
      "test_nightly", "test_a_long_daily_job_asks_whether_it_is_needed"),
@@ -629,6 +644,8 @@ def run(control):
         shutil.copytree(ROOT / "docs/templates", base / "docs/templates",
                         ignore=shutil.ignore_patterns("__pycache__"))  # root_yaml.py reads with its reader
         shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
+        (base / "antt").mkdir()
+        shutil.copy2(ROOT / "antt/devloop.sh", base / "antt/devloop.sh")  # test_landing_lanes.py runs its functions
         (base / "stack").mkdir()
         for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)

@@ -126,6 +126,11 @@ enforcement:
   - test:.github/scripts/test_fork_table.py::test_contributors_count_every_page_and_leave_out_bots
   full-count-not-green:
   - test:.github/scripts/test_support_matrix.py::test_a_full_count_is_green_and_part_of_one_is_not
+  gate-ends-at-its-first-red-step:
+  - test:.github/scripts/test_landing_lanes.py::test_the_run_goes_on_after_a_red_step_and_names_each_at_the_end
+  - test:.github/scripts/test_landing_lanes.py::test_every_step_is_started_and_every_lane_is_waited_for
+  - test:.github/scripts/test_nightly.py::test_a_job_that_runs_after_a_merge_is_judged_by_those_runs
+  - test:.github/scripts/test_nightly.py::test_every_workflow_that_nobody_waits_for_is_watched
   generated-file-held-file-counts:
   - test:.github/scripts/test_redtest_checklist.py::test_a_new_file_in_an_existing_module_changes_nothing
   - test:.github/scripts/test_redtest_checklist.py::test_the_committed_file_holds_no_file_count
@@ -284,7 +289,7 @@ enforcement:
   same-question-two-answers:
   - test:.github/scripts/test_ci_queue.py::test_passed_base_and_the_merge_bot_agree
   serial-lane-hides-a-failed-step:
-  - test:.github/scripts/test_landing_lanes.py::test_a_step_that_fails_midway_fails_the_gate
+  - test:.github/scripts/test_landing_lanes.py::test_a_step_that_fails_midway_ends_there
   - gate:antt/devloop.sh
   site-grid-cells-without-progress:
   - test:.github/scripts/test_support_matrix.py::test_every_cell_shows_n_of_m_and_m_grows_with_the_checklist
@@ -520,6 +525,10 @@ lessons:
     cause: The colour of a counted cell was typed by hand next to its count, so "5 of 5 checks" stood yellow on Linux x86-64 and "2 of 5 checks" green on macOS (the owner, 22 Dec 2026)
     prevention: The count decides the colour of a counted cell in support_matrix.py; all of it is green and part of it never is
     guards: [.github/scripts/test_support_matrix.py test_a_full_count_is_green_and_part_of_one_is_not]
+  gate-ends-at-its-first-red-step:
+    cause: 'devloop.sh ended at its first red step, so each landing run on main showed one fault at most and none said that the steps behind it had not run; landing holds no merge and stood on no watch list, so main stayed red with four faults in it until somebody read the logs (24 Dec 2026)'
+    prevention: A long gate runs every step whatever the others say, names each red one in its last line and then fails; a workflow on main that holds no merge is on nightly.yml's list, which opens an issue while it is red
+    guards: [test_landing_lanes.py and test_nightly.py with their planted bugs in ci_controls.py]
   generated-file-held-file-counts:
     cause: 'REDTEST-CHECKLIST.yaml is generated and held the number of tracked files, of files in each class, harness and module; every pull request that added one file changed those lines, so 31 of 76 open pull requests conflicted in this file at once, 287 commits in three days only regenerated it, and main''s own copy was stale between landings (measured 22 Dec 2026)'
     prevention: 'A generated file that is committed holds only what a reviewer must see change: here the modules and which checks cover them. Anything that changes with every added file is printed on request (redtest_checklist.py --inventory), never committed'

@@ -1,0 +1,6 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/devloop.sh", "change": "edited", "why": "A step that fails ends itself alone: the run goes on, names every red step in its last line and then fails"}
+  - {"path": "antt/tools/par-tests/par_tests.py", "change": "edited", "why": "Its opening comment says how devloop.sh waits for the build now"}

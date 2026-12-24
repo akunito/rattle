@@ -14,8 +14,8 @@ sixteen at a time, took nine and a half.
 
 SCOPE is what 'cargo test' takes to say which packages: --workspace, or -p NAME.
 
-They are two commands so that devloop.sh can build in the foreground, where a build that fails stops it at once,
-and then let the programs run in the background while it goes on with its other steps.
+They are two commands so that devloop.sh can wait for the build, and then let the programs run in the background
+while it goes on with its other steps.
 
 As under cargo: each program runs in its package's folder, with CARGO_MANIFEST_DIR set to it, and its output
 follows a line '     Running PATH (PROGRAM)'. Cargo's other variables (CARGO, CARGO_PKG_NAME and so on) are not set:

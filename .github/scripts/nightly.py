@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""The jobs that run by the clock, at most once a day: a red one is seen, and
-one that would repeat a run that passed doesn't run.
+"""The jobs that nobody waits for: those that run by the clock, at most once a
+day, and the long one that runs on main after a merge (kind `long` in
+ci-budget.yaml). A red one is seen, and a daily one that would repeat a run that
+passed doesn't run.
 
-Nobody waits for such a job, so a red one stays unseen: on a pull request the
-author looks, here nobody does. ci_slots.py report names a workflow that fails
+On a pull request the author looks at a red job, here nobody does. ci_slots.py report names a workflow that fails
 three times a day; one that runs once a day never does.
 
   watch FILE    run by nightly.yml when the workflow FILE has ended. It keeps
@@ -75,24 +76,30 @@ def red_since(runs: list[dict], text: str, jobs_of) -> tuple[bool, list[dict]]:
     return bool(red), red
 
 
-def title(name: str) -> str:
-    return f"The scheduled job {name.rsplit('.', 1)[0]} is red"
+def starts_by(text: str) -> str:
+    """What starts the runs of this workflow on main that are watched."""
+    return "schedule" if "schedule" in S.events(text) else "push"
+
+
+def title(name: str, event: str) -> str:
+    job = name.rsplit(".", 1)[0]
+    return f"The scheduled job {job} is red" if event == "schedule" else f"The job {job} is red on main"
 
 
 def body(name: str, red: list[dict]) -> str:
     newest, first = red[0], red[-1]
     return "\n".join([
-        f"The newest scheduled run of `.github/workflows/{name}` on main failed: {newest['html_url']}", "",
+        f"The newest run of `.github/workflows/{name}` on main failed: {newest['html_url']}", "",
         f"- Its commit: {newest['head_sha'][:9]}",
         f"- Failed runs since the last one that passed: {len(red)}",
         f"- The first of them: {first['html_url']} (commit {first['head_sha'][:9]}, {first['created_at'][:10]})", "",
         "`.github/scripts/nightly.py watch` writes this issue again after each run and closes it when one passes. "
-        "Once the cause is fixed, the next scheduled run does that.",
+        "Once the cause is fixed, the next run on main does that.",
     ])
 
 
-def scheduled(repo: str, name: str, more: str, api) -> list[dict] | None:
-    got = api(f"repos/{repo}/actions/workflows/{name}/runs?event=schedule&branch=main&{more}", check=False)
+def on_main(repo: str, name: str, event: str, more: str, api) -> list[dict] | None:
+    got = api(f"repos/{repo}/actions/workflows/{name}/runs?event={event}&branch=main&{more}", check=False)
     return None if got is None else got.get("workflow_runs", [])
 
 
@@ -102,23 +109,24 @@ def watch(repo: str, name: str, dry_run: bool, api=S.gh) -> int:
     def jobs_of(run_id):
         return (api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", check=False) or {}).get("jobs", [])
 
-    runs = scheduled(repo, name, f"status=completed&per_page={READ}", api)
+    event = starts_by(text)
+    runs = on_main(repo, name, event, f"status=completed&per_page={READ}", api)
     if runs is None:
         S.log(f"{name}: GitHub gave no list of its runs, so its issue stays as it is")
         return 1
     known, red = red_since(runs, text, jobs_of)
     if not known:
-        S.log(f"{name}: no scheduled run has an answer yet")
+        S.log(f"{name}: no run on main has an answer yet")
         return 0
     S.log(f"{name}: {f'red, {len(red)} failed run(s)' if red else 'green'}")
-    S.keep_issue(repo, title(name), body(name, red) if red else None, dry_run, api, "The newest scheduled run passed.")
+    S.keep_issue(repo, title(name, event), body(name, red) if red else None, dry_run, api, "The newest run on main passed.")
     return 0
 
 
 def needed(repo: str, name: str, commit: str, api=S.gh) -> bool:
     """Whether a scheduled run of this commit can tell anything new. If GitHub
     doesn't answer, it runs."""
-    passed = scheduled(repo, name, "status=success&per_page=1", api) or []
+    passed = on_main(repo, name, "schedule", "status=success&per_page=1", api) or []
     return not (passed and passed[0]["head_sha"] == commit)
 
 

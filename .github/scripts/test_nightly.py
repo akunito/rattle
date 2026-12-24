@@ -36,10 +36,11 @@ class GitHub:
     """Its answers, and the issues it keeps."""
 
     def __init__(self):
-        self.runs, self.jobs, self.issues, self.writes = [], [], [], []
+        self.runs, self.jobs, self.issues, self.writes, self.asked = [], [], [], [], []
 
     def __call__(self, path, *args, check=True):
         if "/actions/workflows/" in path:
+            self.asked.append(path)
             if self.runs is None:
                 return None
             passed = "status=success" in path  # else every one that ended
@@ -62,11 +63,11 @@ class Watch(unittest.TestCase):
     def setUp(self):
         self.hub = GitHub()
 
-    def after(self, *runs, dry=False):
-        """What is written when these are the scheduled runs, newest first."""
+    def after(self, *runs, name=NAME, dry=False):
+        """What is written when these are the runs on main, newest first."""
         self.hub.runs, self.hub.writes = (None if runs == (None,) else list(runs)), []
         with contextlib.redirect_stdout(io.StringIO()):
-            N.watch("o/r", NAME, dry, self.hub)
+            N.watch("o/r", name, dry, self.hub)
         return self.hub.writes
 
     def test_red_days_have_one_issue_and_no_comment(self):
@@ -102,6 +103,14 @@ class Watch(unittest.TestCase):
         self.after(run(1, "failure"))
         self.assertEqual(self.after(None), [])
 
+    def test_a_job_that_runs_after_a_merge_is_judged_by_those_runs(self):
+        self.after(run(1, "failure"), name="landing.yml")
+        self.assertEqual([i["title"] for i in self.hub.issues], ["The job landing is red on main"])
+        self.assertIn("/landing.yml/runs?event=push&branch=main&", self.hub.asked[-1])
+        self.after(run(1, "failure"))
+        self.assertEqual(self.hub.issues[-1]["title"], "The scheduled job windows-tests is red")
+        self.assertIn("/windows-tests.yml/runs?event=schedule&branch=main&", self.hub.asked[-1])
+
     def test_a_dry_run_writes_nothing(self):
         self.assertEqual(self.after(run(1, "failure"), dry=True), [])
 
@@ -123,9 +132,9 @@ class Needed(unittest.TestCase):
 
 
 class Workflows(unittest.TestCase):
-    def test_every_workflow_that_runs_by_the_clock_is_watched(self):
+    def test_every_workflow_that_nobody_waits_for_is_watched(self):
         listed = re.search(r"^    workflows: \[(.*)\]$", TEXTS["nightly.yml"], re.M)[1].split(", ")
-        named = {re.search(r"^name: (.*)$", TEXTS[name], re.M)[1] for name in N.by_the_clock(TEXTS)}
+        named = {re.search(r"^name: (.*)$", TEXTS[name], re.M)[1] for name in [*N.by_the_clock(TEXTS), *self.long_ones()]}
         self.assertEqual(listed, sorted(named))
 
     def test_a_schedule_of_many_times_a_day_is_not_the_clocks(self):
@@ -133,6 +142,11 @@ class Workflows(unittest.TestCase):
             return f'on:\n  schedule:\n    - cron: "{cron}"\n'
         self.assertEqual(N.by_the_clock({"a": text("3-59/10 * * * *"), "b": text("43 2 * * *"), "c": text("17 4 * * 1"),
                                          "d": "on:\n  push:\n"}), {"b": True, "c": False})
+
+    @staticmethod
+    def long_ones():
+        """The workflows that run on main after a merge and that no merge waits for."""
+        return [name for name, kind in S.load_budget(S.BUDGET.read_text(encoding="utf-8"))[1].items() if kind == "long"]
 
     @staticmethod
     def long_daily_jobs():
@@ -158,11 +172,14 @@ class Workflows(unittest.TestCase):
                 self.assertIn("needs.ready.outputs.go != 'false'", condition, name)
             self.assertRegex(blocks["ready"], r"\n        shell: bash( .*)?\n        run: python3 -B \.github/scripts/nightly\.py needed ", name)
 
-    def test_the_watcher_acts_on_scheduled_runs_with_mains_own_script(self):
+    def test_the_watcher_acts_on_runs_of_main_with_mains_own_script(self):
         text = TEXTS["nightly.yml"]
         self.assertEqual(S.events(text), {"workflow_run"})
         watch = S.job_blocks(text)["watch"]
-        self.assertIn("github.event.workflow_run.event == 'schedule'", S.job_key(watch, "if"))
+        for name in self.long_ones():
+            named = re.search(r"^name: (.*)$", TEXTS[name], re.M)[1]
+            self.assertIn(f"(github.event.workflow_run.event == 'push' && github.event.workflow_run.name == '{named}')", watch)
+        self.assertIn("(github.event.workflow_run.event == 'schedule'\n", watch)
         self.assertIn("          ref: main\n", watch)
 
 
