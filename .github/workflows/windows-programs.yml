@@ -63,7 +63,7 @@ jobs:
     needs: ready
     name: build for Windows
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,51 +84,33 @@ jobs:
         run: |
           [ -x rattle/build/rattle ] || { echo "::error::no compiler is cached (bootstrap.yml fills the cache)"; exit 1; }
           echo "The compiler: \`$MATCHED\`." >> "$GITHUB_STEP_SUMMARY"
-      # One crate of the linker is printed from AnTT sources (generate_sources of bootstrap/steps.sh). AnTT takes minutes to
-      # build, so what it printed is kept under the sources that decide it.
-      - name: Restore the printed crate
-        id: listings
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: rattle/build/compiler/backend/abi/tables/listings
-          key: table-listings-${{ hashFiles('rattle/compiler/backend/abi/tables/**', 'rattle/bootstrap/steps.sh', 'antt/**') }}
-      - name: Print it
-        if: steps.listings.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          (cd antt && cargo build --release -p antt -p antt-core)
-          cd rattle
-          mkdir -p build/compiler/backend/abi/tables/listings/src
-          {
-            cat compiler/backend/abi/tables/listings/line.rt
-            ../antt/target/release/antt nf --whole --no-cache compiler/backend/abi/tables/assembly/src/Print.antt text | tr -d '"'
-          } > build/compiler/backend/abi/tables/listings/src/lib.rt
-      - name: Keep it
-        if: steps.listings.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: rattle/build/compiler/backend/abi/tables/listings
-          key: ${{ steps.listings.outputs.cache-primary-key }}
-      - name: Build the linker for Windows
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          cd antt
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build the compiler and the linker from this commit
         working-directory: rattle
+        shell: bash
         run: |
           set -euo pipefail
-          # The linker takes only files with its own compiler's hash, which that compiler writes in each file's first line.
-          hash=$RUNNER_TEMP/core.interface
-          build/rattle interface --library-crates core --crate-name core --output "$hash" library/core/src/lib.rt
-          mkdir -p build/compiler/cli/source-hash/src
-          head -n 1 "$hash" | cut -d ' ' -f 2 | tr -d '\n' | compiler/cli/source-hash/quote.sh > build/compiler/cli/source-hash/src/lib.rt
           source bootstrap/steps.sh
-          mkdir -p "$RUNNER_TEMP/linker"
-          compile "$PWD/build/rattle" "$RUNNER_TEMP/linker" compiler/cli/link_windows
-          link "$PWD/build/rattle" "$RUNNER_TEMP/linker" link_windows
+          export ANTT_CACHE_DIR=$PWD/build/antt-cache
+          mkdir -p build/one build/lw
+          build_antt --config profile.release.lto=false --config profile.release.codegen-units=16
+          generate_sources
+          given=$PWD/build/rattle
+          compile "$given" build/one compiler/cli/bootstrap
+          link "$given" build/one bootstrap
+          compile "$given" build/lw compiler/cli/link_windows
+          link "$given" build/lw link_windows
       - name: Build the programs of rattle/tests
         run: |
           python3 -B rattle/tests/windows/programs/build.py --jobs 4 --folders first_programs,programs,library \
-            rattle/build/rattle "$RUNNER_TEMP/linker/link_windows" rattle "$RUNNER_TEMP/programs" | tail -n 30
+            rattle/build/one/bootstrap rattle/build/lw/link_windows rattle "$RUNNER_TEMP/programs" | tail -n 30
       - name: Build the crates of stack
         run: |
-          python3 -B rattle/tests/windows/stack/build.py --jobs 4 rattle/build/rattle "$RUNNER_TEMP/linker/link_windows" \
+          python3 -B rattle/tests/windows/stack/build.py --jobs 4 rattle/build/one/bootstrap rattle/build/lw/link_windows \
             . "$RUNNER_TEMP/stack"
       - name: Keep what Windows needs
         run: |
