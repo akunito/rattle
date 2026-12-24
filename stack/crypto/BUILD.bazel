@@ -55,3 +55,9 @@ alias(
     name = "aes",
     actual = "//aes",
 )
+
+# GHASH (SP 800-38D, sections 6.3 and 6.4). Its crate is in ghash/, for the same reason.
+alias(
+    name = "ghash",
+    actual = "//ghash",
+)

@@ -1,0 +1,107 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The two words that hold a block, and the shifts of `mul` on them.
+
+from Rattle.ghash.crate.proofs.Field use coded-is, low, shown, sum, upper, word0, word1
+from Rattle.ghash.crate.proofs.Clmul use rev-linear
+from Rattle.ghash.crate.proofs.Linear use checked, lin-id, lin-of, swap-middle
+from Rattle.ghash.specs use clmul, product, rev
+from Rattle.core.specs.Numbers.BitOrder use ReversesBits
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use
+    bit_xor-mul-two-pow, bit_xor_comm, eq_of_test_bit-eq_of_lt, mul-two-pow-bit_or, mul-two-pow-bit_xor, test_bit_def
+from native.Bool use eqb
+from native.Nat use div-div-eq-div-mul, pow-suc
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The digits in the reverse order.
+
+rev-step : (n x : ℕ) → rev (suc n) x ≡ rev n x * 2 + x / 2 ^ n % 2
+rev-step n x = bit_xor_comm (x / 2 ^ n % 2) (rev n x * 2) ∙ mul-two-pow-bit_xor 1 (rev n x) (x / 2 ^ n % 2) omega
+
+pub rev-small : (n x : ℕ) → rev n x < 2 ^ n
+rev-small zero x = omega
+rev-small (suc n) x = rw (rev-step n x, pow-suc 2 n) (omega (rev-small n x))
+
+rev-digit : (n x p : ℕ) → p < n → rev n x / 2 ^ p % 2 ≡ x / 2 ^ (n - 1 - p) % 2
+rev-digit zero x p lt = absurd (omega lt)
+rev-digit (suc n) x zero lt =
+    let last : suc n - 1 - 0 ≡ n = omega in
+    rw (last, rev-step n x) omega
+rev-digit (suc n) x (suc p) lt =
+    let less : suc n - 1 - suc p ≡ n - 1 - p = omega in
+    let turn : 2 ^ suc p ≡ 2 * 2 ^ p = omega (pow-suc 2 p) in
+    let half : (rev n x * 2 + x / 2 ^ n % 2) / 2 ≡ rev n x = omega in
+    rw (less, rev-step n x, turn, ← div-div-eq-div-mul (rev n x * 2 + x / 2 ^ n % 2) 2 (2 ^ p), half) (rev-digit n x p (omega lt))
+
+-- What `u64::reverse_bits` gives.
+pub reversed : (n r : ℕ) → r < 2 ^ 64 → ReversesBits 64 n r → r ≡ rev 64 n
+reversed n r lt h =
+    eq_of_test_bit-eq_of_lt 64 r (rev 64 n) lt (rev-small 64 n) λ i less.
+      test_bit_def r i ∙ ap (λ v. eqb v 1) (h i less ∙ sym (rev-digit 64 n i less)) ∙ sym (test_bit_def (rev 64 n) i)
+
+pub rev-rev : (x : ℕ) → x < 2 ^ 64 → rev 64 (rev 64 x) ≡ x
+rev-rev = checked 64 (λ x. rev 64 (rev 64 x)) (λ x. x) (lin-of (rev 64) (rev 64) (rev-linear 64) (rev-linear 64)) lin-id refl
+
+-- ---- The block that two words stand for.
+
+abbrev pub join : (a b : ℕ) → ℕ
+join a b = rev 64 a * 2 ^ 64 + rev 64 b
+
+pub join-small : (a b : ℕ) → join a b < 2 ^ 128
+join-small a b = omega (rev-small 64 a, rev-small 64 b)
+
+join-is : (a b : ℕ) → join a b ≡ bit_xor (rev 64 a * 2 ^ 64) (rev 64 b)
+join-is a b = sym (mul-two-pow-bit_xor 64 (rev 64 a) (rev 64 b) (rev-small 64 b))
+
+pub join-xor : (a b c d : ℕ) → join (bit_xor a c) (bit_xor b d) ≡ bit_xor (join a b) (join c d)
+join-xor a b c d =
+    join-is (bit_xor a c) (bit_xor b d)
+    ∙ ap₂ bit_xor (ap (λ v. v * 2 ^ 64) (rev-linear 64 a c) ∙ bit_xor-mul-two-pow 64 (rev 64 a) (rev 64 c)) (rev-linear 64 b d)
+    ∙ swap-middle (rev 64 a * 2 ^ 64) (rev 64 c * 2 ^ 64) (rev 64 b) (rev 64 d)
+    ∙ sym (ap₂ bit_xor (join-is a b) (join-is c d))
+
+word0-is : (a b : ℕ) → a < 2 ^ 64 → word0 (join a b) ≡ a
+word0-is a b lt =
+    let half : join a b / 2 ^ 64 ≡ rev 64 a = omega (rev-small 64 b) in ap (rev 64) half ∙ rev-rev a lt
+
+word1-is : (a b : ℕ) → b < 2 ^ 64 → word1 (join a b) ≡ b
+word1-is a b lt =
+    let half : join a b % 2 ^ 64 ≡ rev 64 b = omega (rev-small 64 b) in ap (rev 64) half ∙ rev-rev b lt
+
+-- Karatsuba's three products, reduced and put in two words, are the product of the blocks.
+pub product-is : (x0 x1 y0 y1 : ℕ) → x0 < 2 ^ 64 → x1 < 2 ^ 64 → y0 < 2 ^ 64 → y1 < 2 ^ 64
+    → let p = clmul 64 x0 y0 in
+      let q = clmul 64 x1 y1 in
+      let s = clmul 64 (bit_xor x0 x1) (bit_xor y0 y1) in
+      join (low p q s) (upper p q s) ≡ product (join x0 x1) (join y0 y1)
+product-is x0 x1 y0 y1 lx0 lx1 ly0 ly1 =
+    let p = clmul 64 x0 y0 in
+    let q = clmul 64 x1 y1 in
+    let s = clmul 64 (bit_xor x0 x1) (bit_xor y0 y1) in
+    let a = word0-is x0 x1 lx0 in
+    let b = word1-is x0 x1 lx1 in
+    let c = word0-is y0 y1 ly0 in
+    let d = word1-is y0 y1 ly1 in
+    join-is (low p q s) (upper p q s)
+    ∙ sym (ap₂ (λ u v. shown u v (clmul 64 (sum (join x0 x1)) (sum (join y0 y1)))) (ap₂ (clmul 64) a c) (ap₂ (clmul 64) b d)
+      ∙ ap (shown p q) (ap₂ (clmul 64) (ap₂ bit_xor a b) (ap₂ bit_xor c d)))
+    ∙ coded-is (join x0 x1) (join y0 y1) (join-small x0 x1) (join-small y0 y1)
+
+-- ---- The shifts across the two upper words: "or" of parts that share no bit.
+
+or-is : (k a b : ℕ) → b < 2 ^ k → bit_or (a * 2 ^ k) b ≡ bit_xor (a * 2 ^ k) b
+or-is k a b lt = mul-two-pow-bit_or k a b lt ∙ sym (mul-two-pow-bit_xor k a b lt)
+
+pub across1 : (a b : ℕ) → b < 2 ^ 64 → bit_or (a * 2 ^ 1 % 2 ^ 64) (b / 2 ^ 63) ≡ bit_xor (a * 2 ^ 1 % 2 ^ 64) (b / 2 ^ 63)
+across1 a b lt =
+    let cut : a * 2 ^ 1 % 2 ^ 64 ≡ a % 2 ^ 63 * 2 ^ 1 = omega in rw cut (or-is 1 (a % 2 ^ 63) (b / 2 ^ 63) (omega lt))
+
+pub across2 : (a b : ℕ) → b < 2 ^ 64 → bit_or (a * 2 ^ 2 % 2 ^ 64) (b / 2 ^ 62) ≡ bit_xor (a * 2 ^ 2 % 2 ^ 64) (b / 2 ^ 62)
+across2 a b lt =
+    let cut : a * 2 ^ 2 % 2 ^ 64 ≡ a % 2 ^ 62 * 2 ^ 2 = omega in rw cut (or-is 2 (a % 2 ^ 62) (b / 2 ^ 62) (omega lt))
+
+pub across7 : (a b : ℕ) → b < 2 ^ 64 → bit_or (a * 2 ^ 7 % 2 ^ 64) (b / 2 ^ 57) ≡ bit_xor (a * 2 ^ 7 % 2 ^ 64) (b / 2 ^ 57)
+across7 a b lt =
+    let cut : a * 2 ^ 7 % 2 ^ 64 ≡ a % 2 ^ 57 * 2 ^ 7 = omega in rw cut (or-is 7 (a % 2 ^ 57) (b / 2 ^ 57) (omega lt))

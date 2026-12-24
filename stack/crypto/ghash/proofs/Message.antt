@@ -1,0 +1,129 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Facts on bytes, whole blocks and the hash of SP 800-38D in specs/, which the answers of `GHash`'s methods use.
+
+use Rattle.core.specs.Numbers.Bits as core
+from Rattle.ghash.specs use accumulate, big_endian, of_big_endian, pad, product
+from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use
+    drop, drop-append_of_le, drop-take, drop_left, length, length-append, length-drop, replicate, take,
+    take-append-drop, take-append_of_le, take-take, take_of_length-le
+from native.Nat use pow-add
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Bytes as a number
+
+-- `u64::to_be_bytes` and `u64::from_be_bytes` as core states them.
+pub big_endian-is : (count n : ℕ) → core.big_endian count n ≡ big_endian count n
+big_endian-is zero n = refl
+big_endian-is (suc count) n = ap (λ l. n / 2 ^ (8 * count) % 256 ∷ l) (big_endian-is count n)
+
+pub of_big_endian-is : (l : List ℕ) → core.of_big_endian l ≡ of_big_endian l
+of_big_endian-is [] = refl
+of_big_endian-is (b ∷ l) = ap (λ v. b * 256 ^ length l + v) (of_big_endian-is l)
+
+-- The bytes after a count 256^(length b) times less.
+be-append : (a b : List ℕ) → of_big_endian (a ++ b) ≡ of_big_endian a * 256 ^ length b + of_big_endian b
+be-append [] b = omega
+be-append (x ∷ a) b =
+    let n = 256 ^ length a in
+    let m = 256 ^ length b in
+    let u = of_big_endian a in
+    let v = of_big_endian b in
+    let power : 256 ^ length (a ++ b) ≡ n * m = ap (λ k. 256 ^ k) (length-append a b) ∙ pow-add 256 (length a) (length b) in
+    let poly : x * (n * m) + (u * m + v) ≡ (x * n + u) * m + v = grind in
+    ap₂ (λ p q. x * p + q) power (be-append a b) ∙ poly
+
+-- A block is its first 8 bytes and its last 8.
+pub be-halves : (b : List ℕ) → length b ≡ 16
+    → of_big_endian b ≡ of_big_endian (take 8 b) * 2 ^ 64 + of_big_endian (drop 8 b)
+be-halves b len =
+    let rest : length (drop 8 b) ≡ 8 = length-drop 8 b ∙ omega len in
+    ap of_big_endian (sym (take-append-drop 8 b)) ∙ be-append (take 8 b) (drop 8 b)
+    ∙ ap (λ k. of_big_endian (take 8 b) * 256 ^ k + of_big_endian (drop 8 b)) rest
+
+pub be-two : (a b : ℕ) → b < 2 ^ 64 → big_endian 16 (a * 2 ^ 64 + b) ≡ big_endian 8 a ++ big_endian 8 b
+be-two a b lt =
+    let e0 : (a * 2 ^ 64 + b) / 2 ^ 120 % 256 ≡ a / 2 ^ 56 % 256 = omega lt in
+    let e1 : (a * 2 ^ 64 + b) / 2 ^ 112 % 256 ≡ a / 2 ^ 48 % 256 = omega lt in
+    let e2 : (a * 2 ^ 64 + b) / 2 ^ 104 % 256 ≡ a / 2 ^ 40 % 256 = omega lt in
+    let e3 : (a * 2 ^ 64 + b) / 2 ^ 96 % 256 ≡ a / 2 ^ 32 % 256 = omega lt in
+    let e4 : (a * 2 ^ 64 + b) / 2 ^ 88 % 256 ≡ a / 2 ^ 24 % 256 = omega lt in
+    let e5 : (a * 2 ^ 64 + b) / 2 ^ 80 % 256 ≡ a / 2 ^ 16 % 256 = omega lt in
+    let e6 : (a * 2 ^ 64 + b) / 2 ^ 72 % 256 ≡ a / 2 ^ 8 % 256 = omega lt in
+    let e7 : (a * 2 ^ 64 + b) / 2 ^ 64 % 256 ≡ a / 2 ^ 0 % 256 = omega lt in
+    let e8 : (a * 2 ^ 64 + b) / 2 ^ 56 % 256 ≡ b / 2 ^ 56 % 256 = omega lt in
+    let e9 : (a * 2 ^ 64 + b) / 2 ^ 48 % 256 ≡ b / 2 ^ 48 % 256 = omega lt in
+    let e10 : (a * 2 ^ 64 + b) / 2 ^ 40 % 256 ≡ b / 2 ^ 40 % 256 = omega lt in
+    let e11 : (a * 2 ^ 64 + b) / 2 ^ 32 % 256 ≡ b / 2 ^ 32 % 256 = omega lt in
+    let e12 : (a * 2 ^ 64 + b) / 2 ^ 24 % 256 ≡ b / 2 ^ 24 % 256 = omega lt in
+    let e13 : (a * 2 ^ 64 + b) / 2 ^ 16 % 256 ≡ b / 2 ^ 16 % 256 = omega lt in
+    let e14 : (a * 2 ^ 64 + b) / 2 ^ 8 % 256 ≡ b / 2 ^ 8 % 256 = omega lt in
+    let e15 : (a * 2 ^ 64 + b) / 2 ^ 0 % 256 ≡ b / 2 ^ 0 % 256 = omega lt in
+    rw (e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15) refl
+
+-- ---- Blocks and the hash
+
+-- The first n blocks of a longer string are those of one that has the 16n bytes.
+acc-prefix : (h y : ℕ) (a b : List ℕ) (n : ℕ) → 16 * n ≤ length a → accumulate h y (a ++ b) n ≡ accumulate h y a n
+acc-prefix h y a b zero le = refl
+acc-prefix h y a b (suc n) le =
+    let rest : 16 ≤ length (drop (16 * n) a) = rw (length-drop (16 * n) a) (omega le) in
+    let same : take 16 (drop (16 * n) (a ++ b)) ≡ take 16 (drop (16 * n) a) =
+      ap (take 16) (drop-append_of_le (16 * n) a b (omega le)) ∙ take-append_of_le 16 (drop (16 * n) a) b rest in
+    ap₂ (λ u v. product (bit_xor u (of_big_endian v)) h) (acc-prefix h y a b n (omega le)) same
+
+-- One more block b after x.
+pub acc-block : (h y : ℕ) (x b : List ℕ) → length x % 16 ≡ 0 → length b ≡ 16
+    → accumulate h y (x ++ b) (length (x ++ b) / 16) ≡ product (bit_xor (accumulate h y x (length x / 16)) (of_big_endian b)) h
+acc-block h y x b whole len =
+    let n = length x / 16 in
+    let more : length (x ++ b) / 16 ≡ suc n = omega (length-append x b, whole, len) in
+    let front : 16 * n ≡ length x = omega whole in
+    let last : take 16 (drop (16 * n) (x ++ b)) ≡ b =
+      ap (λ k. take 16 (drop k (x ++ b))) front ∙ ap (take 16) (drop_left x b) ∙ take_of_length-le b {i = 16} (omega len) in
+    ap (accumulate h y (x ++ b)) more
+    ∙ ap₂ (λ u v. product (bit_xor u (of_big_endian v)) h) (acc-prefix h y x b n (omega whole)) last
+
+pub whole-more : (x b : List ℕ) → length x % 16 ≡ 0 → length b ≡ 16 → length (x ++ b) % 16 ≡ 0
+whole-more x b whole len = omega (length-append x b, whole, len)
+
+-- ---- `GHash::update_padded`
+
+-- The next whole block of the data d after its first k bytes.
+pub next-front : (d : List ℕ) (k e : ℕ) → k + 16 ≤ e → e ≤ length d
+    → take k d ++ take 16 (drop k (take e d)) ≡ take (k + 16) d
+next-front d k e room inside =
+    let fewer : min k (k + 16) ≡ k = omega in
+    let fewer' : min 16 (e - k) ≡ 16 = omega room in
+    let less : k + 16 - k ≡ 16 = omega in
+    let head : take k (take (k + 16) d) ≡ take k d = take-take k (k + 16) d ∙ ap (λ i. take i d) fewer in
+    let tail : drop k (take (k + 16) d) ≡ take 16 (drop k (take e d)) =
+      drop-take k (k + 16) d ∙ ap (λ i. take i (drop k d)) less
+      ∙ sym (ap (take 16) (drop-take k e d) ∙ take-take 16 (e - k) (drop k d) ∙ ap (λ i. take i (drop k d)) fewer') in
+    sym (ap₂ (◌++◌) head tail) ∙ take-append-drop k (take (k + 16) d)
+
+-- Nothing after the whole blocks: no padding.
+pub pad-none : (d : List ℕ) → length d % 16 ≡ 0 → take (length d - length d % 16) d ≡ pad d
+unfolding replicate
+pad-none d none =
+    let all : length d ≤ length d - length d % 16 = omega none in
+    let zeros : (16 - length d % 16) % 16 ≡ 0 = omega none in
+    take_of_length-le d {i = length d - length d % 16} all ∙ sym (append-nil d) ∙ sym (ap (λ k. d ++ replicate k 0) zeros)
+
+-- The last block of a short one: its bytes r and zeros after them.
+pub pad-short : (d r : List ℕ) → r ≡ drop (length d - length d % 16) d → 0 < length r
+    → take (length d - length d % 16) d ++ (r ++ replicate (16 - length r) 0) ≡ pad d
+pad-short d r is some =
+    let e = length d - length d % 16 in
+    let len : length r ≡ length d % 16 = ap length is ∙ length-drop e d ∙ omega in
+    let zeros : 16 - length r ≡ (16 - length d % 16) % 16 = omega (len, some) in
+    sym (append_assoc (take e d) r (replicate (16 - length r) 0))
+    ∙ ap₂ (λ u k. u ++ replicate k 0) (ap (take e d ++◌) is ∙ take-append-drop e d) zeros
+
+-- `last`: the bytes of r written over the start of a block of zeros.
+pub last-is : (r p : List ℕ) (n : ℕ) → n ≡ length r → n ≤ 16 → p ≡ r
+    → p ++ drop n (replicate 16 0) ≡ r ++ replicate (16 - length r) 0
+last-is r p n len small is = rw (is, len) (ap (r ++◌) (native.List.drop-replicate (length r) 16 0))

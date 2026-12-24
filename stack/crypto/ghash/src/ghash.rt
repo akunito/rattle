@@ -1,0 +1,148 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+// GHASH of ghash.rs, with the contracts that Rattle proves: `bazel build //:ghash` in stack/crypto checks them against
+// specs/Lib.antt here, which is NIST SP 800-38D, sections 6.3 and 6.4. Below this header, the file is the text that
+// ghash.rs has between its marks `BEGIN ghash/src/ghash.rt` and `END ghash/src/ghash.rt`, once the clauses are taken
+// out; ghash.rs's test `proved::text_is_that_of_ghash_rt` checks that. Change both together.
+//
+// The code is in Rust's dialect, where an arithmetic overflow stops the program. So each contract says what holds if the
+// function returns, and `finish` needs no bound on the two lengths: past 2^61 bytes their number of bits overflows.
+
+ghost { from std.List use [], ◌++◌ };
+
+/// Bytes in a block.
+const BLOCK: usize = 16;
+
+/// The low 64 bits of the carry-less product of `x` and `y`.
+fn clmul_low(x: u64, y: u64) -> u64
+    ensures { result ≡ specs.clmul 64 x y % 2 ^ 64 }
+{
+    const M0: u64 = 0x1111_1111_1111_1111;
+    const M1: u64 = M0 << 1;
+    const M2: u64 = M0 << 2;
+    const M3: u64 = M0 << 3;
+    let (x0, x1, x2, x3) = (x & M0, x & M1, x & M2, x & M3);
+    let (y0, y1, y2, y3) = (y & M0, y & M1, y & M2, y & M3);
+    // The product of the class i bits and the class j bits lands in class (i + j) mod 4. Only that
+    // class of the result is kept: the others hold carries and the other terms' bits.
+    let z0 = x0.wrapping_mul(y0) ^ x1.wrapping_mul(y3) ^ x2.wrapping_mul(y2) ^ x3.wrapping_mul(y1);
+    let z1 = x0.wrapping_mul(y1) ^ x1.wrapping_mul(y0) ^ x2.wrapping_mul(y3) ^ x3.wrapping_mul(y2);
+    let z2 = x0.wrapping_mul(y2) ^ x1.wrapping_mul(y1) ^ x2.wrapping_mul(y0) ^ x3.wrapping_mul(y3);
+    let z3 = x0.wrapping_mul(y3) ^ x1.wrapping_mul(y2) ^ x2.wrapping_mul(y1) ^ x3.wrapping_mul(y0);
+    (z0 & M0) | (z1 & M1) | (z2 & M2) | (z3 & M3)
+}
+
+/// The carry-less product of two 64-bit values as (low 64 bits, high 64 bits).
+fn clmul(x: u64, y: u64) -> (u64, u64)
+    ensures { (result.0 ≡ specs.clmul 64 x y % 2 ^ 64) × (result.1 ≡ specs.clmul 64 x y / 2 ^ 64) }
+{
+    let low = clmul_low(x, y);
+    // Bit `k` of the product of the reversed values is bit `126 - k` of the real product.
+    let high = clmul_low(x.reverse_bits(), y.reverse_bits()).reverse_bits() >> 1;
+    (low, high)
+}
+
+/// `x * y` in GF(2^128), both as (low word, high word), bit `i` being the coefficient of `x^i`.
+fn mul(x: [u64; 2], y: [u64; 2]) -> [u64; 2]
+    ensures { specs.value result ≡ specs.product (specs.value x) (specs.value y) }
+{
+    let (lo0, hi0) = clmul(x[0], y[0]);
+    let (lo2, hi2) = clmul(x[1], y[1]);
+    let (lo1, hi1) = clmul(x[0] ^ x[1], y[0] ^ y[1]);
+    // Karatsuba: the middle term is (x0 + x1)(y0 + y1) + x0 y0 + x1 y1.
+    let (mid_lo, mid_hi) = (lo1 ^ lo0 ^ lo2, hi1 ^ hi0 ^ hi2);
+    let (r0, r1, r2, r3) = (lo0, hi0 ^ mid_lo, lo2 ^ mid_hi, hi2);
+    // Fold the high half (r2, r3) with x^128 = x^7 + x^2 + x + 1. The bits that the shifts push past
+    // x^127 are `over`, at x^128 and up, and are folded in the same way: they are fewer than 7 bits.
+    let over = (r3 >> 63) ^ (r3 >> 62) ^ (r3 >> 57);
+    let over_folded = over ^ (over << 1) ^ (over << 2) ^ (over << 7);
+    let lo = r0 ^ r2 ^ (r2 << 1) ^ (r2 << 2) ^ (r2 << 7) ^ over_folded;
+    let hi = r1 ^ r3 ^ ((r3 << 1) | (r2 >> 63)) ^ ((r3 << 2) | (r2 >> 62)) ^ ((r3 << 7) | (r2 >> 57));
+    [lo, hi]
+}
+
+/// A block as the two words of `mul`.
+fn load(block: &[u8; BLOCK]) -> [u64; 2]
+    ensures { specs.value result ≡ specs.of_big_endian block.now }
+{
+    let mut a = [0u8; 8];
+    let mut b = [0u8; 8];
+    a.copy_from_slice(&block[..8]);
+    b.copy_from_slice(&block[8..]);
+    [u64::from_be_bytes(a).reverse_bits(), u64::from_be_bytes(b).reverse_bits()]
+}
+
+/// The inverse of `load`.
+fn store(words: [u64; 2]) -> [u8; BLOCK]
+    ensures { result ≡ specs.big_endian 16 (specs.value words) }
+{
+    let mut block = [0u8; BLOCK];
+    block[..8].copy_from_slice(&words[0].reverse_bits().to_be_bytes());
+    block[8..].copy_from_slice(&words[1].reverse_bits().to_be_bytes());
+    block
+}
+
+/// GHASH under the hash key `H`, fed block by block.
+#[derive(Clone)]
+pub struct GHash {
+    h: [u64; 2],
+    y: [u64; 2],
+}
+
+impl GHash {
+    /// A new hash with `H` (the block that is the encryption of zeros under the AES key).
+    pub fn new(h: &[u8; BLOCK]) -> GHash
+        ensures { specs.Holds h.now result.h result.y [] }
+    {
+        GHash { h: load(h), y: [0, 0] }
+    }
+
+    /// `Y = (Y ^ block) * H`.
+    pub fn update_block(&mut self, block: &[u8; BLOCK])
+        ensures {
+            (key x : List ℕ) → specs.Holds key self.old.h self.old.y x
+                → specs.Holds key self.new.h self.new.y (x ++ block.now)
+        }
+    {
+        let b = load(block);
+        self.y = mul([self.y[0] ^ b[0], self.y[1] ^ b[1]], self.h);
+    }
+
+    /// All of `data`, the last block padded with zeros if it is short. GCM pads the additional data
+    /// and the ciphertext each on its own (SP 800-38D section 7.1), so this is called once for each.
+    pub fn update_padded(&mut self, data: &[u8])
+        ensures {
+            (key x : List ℕ) → specs.Holds key self.old.h self.old.y x
+                → specs.Holds key self.new.h self.new.y (x ++ specs.pad data.now)
+        }
+    {
+        let mut blocks = data.chunks_exact(BLOCK);
+        for chunk in blocks.by_ref() {
+            let mut block = [0u8; BLOCK];
+            block.copy_from_slice(chunk);
+            self.update_block(&block);
+        }
+        let rest = blocks.remainder();
+        if !rest.is_empty() {
+            let mut last = [0u8; BLOCK];
+            last[..rest.len()].copy_from_slice(rest);
+            self.update_block(&last);
+        }
+    }
+
+    /// The last block, the two lengths in bits as 64-bit big-endian numbers, additional data first,
+    /// and the hash. The lengths are in bytes here and must be below 2^61.
+    pub fn finish(mut self, aad_len: u64, text_len: u64) -> [u8; BLOCK]
+        ensures {
+            (key x : List ℕ) → specs.Holds key self.h self.y x
+                → result ≡ specs.ghash key (x ++ specs.lengths aad_len text_len)
+        }
+    {
+        let mut lengths = [0u8; BLOCK];
+        lengths[..8].copy_from_slice(&(aad_len * 8).to_be_bytes());
+        lengths[8..].copy_from_slice(&(text_len * 8).to_be_bytes());
+        self.update_block(&lengths);
+        store(self.y)
+    }
+}

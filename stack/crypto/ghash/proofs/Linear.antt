@@ -1,0 +1,117 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Functions on numbers that keep exclusive or, which are the linear maps between polynomials over GF(2). Two of them that
+-- agree on the powers of 2 agree everywhere, so that a law of the code's shifts and masks is checked on 64, 128 or 256
+-- numbers, by computing.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use
+    bit_and-bit_xor_distrib_right, bit_xor-div-two-pow, bit_xor-mod-two-pow, bit_xor-mul-two-pow, bit_xor-zero, bit_xor_assoc,
+    bit_xor_left_comm, bit_xor_self, mul-two-pow-bit_xor, two-pow-pos, zero-bit_xor
+from native.Bool use eqb, eqb-eq-true_iff
+from native.Decide use dec_lt
+from native.Nat use div-add-mod', div-lt_iff_lt-mul, mod-lt, one-mul, pow-suc, zero-mul
+from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Linear : (ℕ → ℕ) → Type 0
+Linear f = (a b : ℕ) → f (bit_xor a b) ≡ bit_xor (f a) (f b)
+
+pub linear-zero : (f : ℕ → ℕ) → Linear f → f 0 ≡ 0
+linear-zero f l = let twice : f 0 ≡ bit_xor (f 0) (f 0) = l 0 0 in twice ∙ bit_xor_self (f 0)
+
+pub both-true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both-true true b h = (refl, h)
+both-true false b h = absurd (false≢true h)
+
+-- f holds of each number below n.
+abbrev pub below : ℕ → (ℕ → Bool) → Bool
+below zero f = true
+below (suc n) f = f n && below n f
+
+pub below-holds : (n : ℕ) (f : ℕ → Bool) → below n f ≡ true → (j : ℕ) → j < n → f j ≡ true
+below-holds zero f h j lt = absurd (omega only lt)
+below-holds (suc n) f h j lt =
+    elim (dec_lt j n) [
+      | yes less ↦ below-holds n f (both-true _ _ h).1 j less
+      | no last ↦ let here : j ≡ n = omega (lt, last) in rw here (both-true _ _ h).0
+    ]
+
+top : (n d : ℕ) (f g : ℕ → ℕ) → Linear f → Linear g → f (2 ^ n) ≡ g (2 ^ n) → d < 2 → f (d * 2 ^ n) ≡ g (d * 2 ^ n)
+top n zero f g lf lg h lt = rw (zero-mul (2 ^ n)) (linear-zero f lf ∙ sym (linear-zero g lg))
+top n (suc zero) f g lf lg h lt = let one : 1 * 2 ^ n ≡ 2 ^ n = omega in rw one h
+top n (suc (suc d)) f g lf lg h lt = absurd (omega lt)
+
+-- Digit n and the ones below it.
+pub apart : (n x : ℕ) → x ≡ bit_xor (x / 2 ^ n * 2 ^ n) (x % 2 ^ n)
+apart n x = sym (mul-two-pow-bit_xor n (x / 2 ^ n) (x % 2 ^ n) (mod-lt x (two-pow-pos n)) ∙ div-add-mod' x (2 ^ n))
+
+pub basis : (n : ℕ) (f g : ℕ → ℕ) → Linear f → Linear g
+    → ((k : ℕ) → k < n → f (2 ^ k) ≡ g (2 ^ k))
+    → (x : ℕ) → x < 2 ^ n → f x ≡ g x
+basis zero f g lf lg h x lt =
+    let none : x ≡ 0 = omega lt in rw none (linear-zero f lf ∙ sym (linear-zero g lg))
+basis (suc n) f g lf lg h x lt =
+    let d = x / 2 ^ n in
+    let r = x % 2 ^ n in
+    let small : d < 2 = (div-lt_iff_lt-mul (two-pow-pos n)).1 (omega (lt, pow-suc 2 n)) in
+    ap f (apart n x)
+    ∙ lf (d * 2 ^ n) r
+    ∙ ap₂ bit_xor (top n d f g lf lg (h n omega) small)
+      (basis n f g lf lg (λ k less. h k (omega less)) r (mod-lt x (two-pow-pos n)))
+    ∙ sym (lg (d * 2 ^ n) r)
+    ∙ sym (ap g (apart n x))
+
+-- The same where the powers of 2 are checked by computing.
+pub checked : (n : ℕ) (f g : ℕ → ℕ) → Linear f → Linear g → below n (λ k. eqb (f (2 ^ k)) (g (2 ^ k))) ≡ true
+    → (x : ℕ) → x < 2 ^ n → f x ≡ g x
+checked n f g lf lg right =
+    basis n f g lf lg (λ k less. (eqb-eq-true_iff _ _).0 (below-holds n (λ k. eqb (f (2 ^ k)) (g (2 ^ k))) right k less))
+
+-- ---- What is linear.
+
+pub lin-id : Linear (λ x. x)
+lin-id a b = refl
+
+pub lin-none : Linear (λ x. 0)
+lin-none a b = refl
+
+pub lin-of : (f g : ℕ → ℕ) → Linear f → Linear g → Linear (λ x. f (g x))
+lin-of f g lf lg a b = ap f (lg a b) ∙ lf (g a) (g b)
+
+pub swap-middle : (a b c d : ℕ) → bit_xor (bit_xor a b) (bit_xor c d) ≡ bit_xor (bit_xor a c) (bit_xor b d)
+swap-middle a b c d =
+    bit_xor_assoc a b (bit_xor c d) ∙ ap (bit_xor a) (bit_xor_left_comm b c d) ∙ sym (bit_xor_assoc a c (bit_xor b d))
+
+pub lin-xor : (f g : ℕ → ℕ) → Linear f → Linear g → Linear (λ x. bit_xor (f x) (g x))
+lin-xor f g lf lg a b = ap₂ bit_xor (lf a b) (lg a b) ∙ swap-middle (f a) (f b) (g a) (g b)
+
+pub lin-up : (k : ℕ) (f : ℕ → ℕ) → Linear f → Linear (λ x. f x * 2 ^ k)
+lin-up k f lf a b = ap (λ v. v * 2 ^ k) (lf a b) ∙ bit_xor-mul-two-pow k (f a) (f b)
+
+pub lin-down : (k : ℕ) (f : ℕ → ℕ) → Linear f → Linear (λ x. f x / 2 ^ k)
+lin-down k f lf a b = ap (λ v. v / 2 ^ k) (lf a b) ∙ bit_xor-div-two-pow k (f a) (f b)
+
+pub lin-low : (k : ℕ) (f : ℕ → ℕ) → Linear f → Linear (λ x. f x % 2 ^ k)
+lin-low k f lf a b = ap (λ v. v % 2 ^ k) (lf a b) ∙ bit_xor-mod-two-pow k (f a) (f b)
+
+pub lin-and : (m : ℕ) (f : ℕ → ℕ) → Linear f → Linear (λ x. bit_and (f x) m)
+lin-and m f lf a b = ap (λ v. bit_and v m) (lf a b) ∙ bit_and-bit_xor_distrib_right (f a) (f b) m
+
+-- A digit times a number.
+digits-times : (d e c : ℕ) → d < 2 → e < 2 → bit_xor d e * c ≡ bit_xor (d * c) (e * c)
+digits-times zero e c h k = rw (zero-bit_xor e, zero-mul c, zero-bit_xor (e * c)) refl
+digits-times (suc zero) zero c h k = rw (zero-mul c, bit_xor-zero (1 * c)) refl
+digits-times (suc zero) (suc zero) c h k = rw (bit_xor_self (1 * c)) omega
+digits-times (suc (suc d)) e c h k = absurd (omega h)
+digits-times (suc zero) (suc (suc e)) c h k = absurd (omega k)
+
+pub lin-digit : (c : ℕ) (f : ℕ → ℕ) → Linear f → Linear (λ x. f x % 2 * c)
+lin-digit c f lf a b =
+    ap (λ v. v * c) (lin-low 1 f lf a b) ∙ digits-times (f a % 2) (f b % 2) c omega omega
+
+pub lin-times : (d : ℕ) (f : ℕ → ℕ) → d < 2 → Linear f → Linear (λ x. d * f x)
+lin-times zero f lt lf a b = rw (zero-mul (f (bit_xor a b)), zero-mul (f a), zero-mul (f b)) refl
+lin-times (suc zero) f lt lf a b = rw (one-mul (f (bit_xor a b)), one-mul (f a), one-mul (f b)) (lf a b)
+lin-times (suc (suc d)) f lt lf a b = absurd (omega lt)

@@ -1,0 +1,155 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The code's product of two blocks is the one of SP 800-38D: both are linear in each factor, and they agree on the
+-- 128 * 128 pairs of blocks with one bit.
+
+from Rattle.ghash.crate.proofs.Clmul use checked-both, clmul-left, clmul-right, rev-linear
+from Rattle.ghash.crate.proofs.Linear use Linear, lin-digit, lin-down, lin-id, lin-low, lin-none, lin-of, lin-times, lin-up, lin-xor
+from Rattle.ghash.specs use R, clmul, next, product, product_from, rev
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌
+from std.Path use refl, ◌≡◌
+
+pub next-linear : Linear next
+next-linear = lin-xor (λ v. v / 2) (λ v. v % 2 * R) (lin-down 1 (λ v. v) lin-id) (lin-digit R (λ v. v) lin-id)
+
+pub product-left : (n v : ℕ) → Linear (λ x. product_from n x v)
+product-left zero v = lin-none
+product-left (suc n) v =
+    lin-xor (λ x. x / 2 ^ n % 2 * v) (λ x. product_from n x (next v)) (lin-digit v (λ x. x / 2 ^ n) (lin-down n (λ x. x) lin-id))
+      (product-left n (next v))
+
+pub product-right : (n x : ℕ) → Linear (product_from n x)
+product-right zero x = lin-none
+product-right (suc n) x =
+    lin-xor (λ v. x / 2 ^ n % 2 * v) (λ v. product_from n x (next v)) (lin-times (x / 2 ^ n % 2) (λ v. v) omega lin-id)
+      (lin-of (product_from n x) next (product-right n x) next-linear)
+
+-- The code's reduction: the three products of 64-bit words by Karatsuba, then the two words of the result.
+abbrev pub over : ℕ → ℕ
+over r3 = bit_xor (bit_xor (r3 / 2 ^ 63) (r3 / 2 ^ 62)) (r3 / 2 ^ 57)
+
+abbrev pub fold : (r v : ℕ) → ℕ
+fold r v = bit_xor (bit_xor (bit_xor (bit_xor r v) (v * 2 ^ 1 % 2 ^ 64)) (v * 2 ^ 2 % 2 ^ 64)) (v * 2 ^ 7 % 2 ^ 64)
+
+abbrev pub carried : (r r3 r2 : ℕ) → ℕ
+carried r r3 r2 =
+    bit_xor
+      (bit_xor
+        (bit_xor (bit_xor r r3) (bit_xor (r3 * 2 ^ 1 % 2 ^ 64) (r2 / 2 ^ 63)))
+        (bit_xor (r3 * 2 ^ 2 % 2 ^ 64) (r2 / 2 ^ 62)))
+      (bit_xor (r3 * 2 ^ 7 % 2 ^ 64) (r2 / 2 ^ 57))
+
+abbrev pub mid : (p q s : ℕ) → ℕ
+mid p q s = bit_xor (bit_xor s p) q
+
+abbrev pub low : (p q s : ℕ) → ℕ
+low p q s =
+    bit_xor (fold (p % 2 ^ 64) (bit_xor (q % 2 ^ 64) (mid (p / 2 ^ 64) (q / 2 ^ 64) (s / 2 ^ 64))))
+      (fold 0 (over (q / 2 ^ 64)))
+
+abbrev pub upper : (p q s : ℕ) → ℕ
+upper p q s =
+    carried (bit_xor (p / 2 ^ 64) (mid (p % 2 ^ 64) (q % 2 ^ 64) (s % 2 ^ 64))) (q / 2 ^ 64)
+      (bit_xor (q % 2 ^ 64) (mid (p / 2 ^ 64) (q / 2 ^ 64) (s / 2 ^ 64)))
+
+abbrev pub shown : (p q s : ℕ) → ℕ
+shown p q s = bit_xor (rev 64 (low p q s) * 2 ^ 64) (rev 64 (upper p q s))
+
+lin-over : (f : ℕ → ℕ) → Linear f → Linear (λ x. over (f x))
+lin-over f l =
+    lin-xor (λ x. bit_xor (f x / 2 ^ 63) (f x / 2 ^ 62)) (λ x. f x / 2 ^ 57)
+      (lin-xor (λ x. f x / 2 ^ 63) (λ x. f x / 2 ^ 62) (lin-down 63 f l) (lin-down 62 f l)) (lin-down 57 f l)
+
+lin-shift : (k : ℕ) (f : ℕ → ℕ) → Linear f → Linear (λ x. f x * 2 ^ k % 2 ^ 64)
+lin-shift k f l = lin-low 64 (λ x. f x * 2 ^ k) (lin-up k f l)
+
+lin-fold : (r v : ℕ → ℕ) → Linear r → Linear v → Linear (λ x. fold (r x) (v x))
+lin-fold r v lr lv =
+    lin-xor (λ x. bit_xor (bit_xor (bit_xor (r x) (v x)) (v x * 2 ^ 1 % 2 ^ 64)) (v x * 2 ^ 2 % 2 ^ 64)) (λ x. v x * 2 ^ 7 % 2 ^ 64)
+      (lin-xor (λ x. bit_xor (bit_xor (r x) (v x)) (v x * 2 ^ 1 % 2 ^ 64)) (λ x. v x * 2 ^ 2 % 2 ^ 64)
+        (lin-xor (λ x. bit_xor (r x) (v x)) (λ x. v x * 2 ^ 1 % 2 ^ 64) (lin-xor r v lr lv) (lin-shift 1 v lv))
+        (lin-shift 2 v lv))
+      (lin-shift 7 v lv)
+
+lin-pair : (k j : ℕ) (f g : ℕ → ℕ) → Linear f → Linear g → Linear (λ x. bit_xor (f x * 2 ^ k % 2 ^ 64) (g x / 2 ^ j))
+lin-pair k j f g lf lg = lin-xor (λ x. f x * 2 ^ k % 2 ^ 64) (λ x. g x / 2 ^ j) (lin-shift k f lf) (lin-down j g lg)
+
+lin-carried : (r f g : ℕ → ℕ) → Linear r → Linear f → Linear g → Linear (λ x. carried (r x) (f x) (g x))
+lin-carried r f g lr lf lg =
+    lin-xor
+      (λ x. bit_xor (bit_xor (bit_xor (r x) (f x)) (bit_xor (f x * 2 ^ 1 % 2 ^ 64) (g x / 2 ^ 63)))
+        (bit_xor (f x * 2 ^ 2 % 2 ^ 64) (g x / 2 ^ 62)))
+      (λ x. bit_xor (f x * 2 ^ 7 % 2 ^ 64) (g x / 2 ^ 57))
+      (lin-xor
+        (λ x. bit_xor (bit_xor (r x) (f x)) (bit_xor (f x * 2 ^ 1 % 2 ^ 64) (g x / 2 ^ 63)))
+        (λ x. bit_xor (f x * 2 ^ 2 % 2 ^ 64) (g x / 2 ^ 62))
+        (lin-xor (λ x. bit_xor (r x) (f x)) (λ x. bit_xor (f x * 2 ^ 1 % 2 ^ 64) (g x / 2 ^ 63)) (lin-xor r f lr lf)
+          (lin-pair 1 63 f g lf lg))
+        (lin-pair 2 62 f g lf lg))
+      (lin-pair 7 57 f g lf lg)
+
+lin-mid : (p q s : ℕ → ℕ) → Linear p → Linear q → Linear s → Linear (λ x. mid (p x) (q x) (s x))
+lin-mid p q s lp lq ls = lin-xor (λ x. bit_xor (s x) (p x)) q (lin-xor s p ls lp) lq
+
+lin-shown : (p q s : ℕ → ℕ) → Linear p → Linear q → Linear s → Linear (λ x. shown (p x) (q x) (s x))
+lin-shown p q s lp lq ls =
+    let lows = λ (f : ℕ → ℕ). λ (x : ℕ). f x % 2 ^ 64 in
+    let highs = λ (f : ℕ → ℕ). λ (x : ℕ). f x / 2 ^ 64 in
+    let mid-high = lin-mid (highs p) (highs q) (highs s) (lin-down 64 p lp) (lin-down 64 q lq) (lin-down 64 s ls) in
+    let mid-low = lin-mid (lows p) (lows q) (lows s) (lin-low 64 p lp) (lin-low 64 q lq) (lin-low 64 s ls) in
+    let r2 = λ (x : ℕ). bit_xor (q x % 2 ^ 64) (mid (p x / 2 ^ 64) (q x / 2 ^ 64) (s x / 2 ^ 64)) in
+    let r1 = λ (x : ℕ). bit_xor (p x / 2 ^ 64) (mid (p x % 2 ^ 64) (q x % 2 ^ 64) (s x % 2 ^ 64)) in
+    let l2 : Linear r2 =
+        lin-xor (lows q) (λ x. mid (p x / 2 ^ 64) (q x / 2 ^ 64) (s x / 2 ^ 64)) (lin-low 64 q lq) mid-high in
+    let l1 : Linear r1 =
+        lin-xor (highs p) (λ x. mid (p x % 2 ^ 64) (q x % 2 ^ 64) (s x % 2 ^ 64)) (lin-down 64 p lp) mid-low in
+    let below-half : Linear (λ x. low (p x) (q x) (s x)) =
+        lin-xor (λ x. fold (p x % 2 ^ 64) (r2 x)) (λ x. fold 0 (over (q x / 2 ^ 64)))
+          (lin-fold (lows p) r2 (lin-low 64 p lp) l2)
+          (lin-fold (λ x. 0) (λ x. over (q x / 2 ^ 64)) lin-none (lin-over (highs q) (lin-down 64 q lq))) in
+    let above-half : Linear (λ x. upper (p x) (q x) (s x)) = lin-carried r1 (highs q) r2 l1 (lin-down 64 q lq) l2 in
+    lin-xor (λ x. rev 64 (low (p x) (q x) (s x)) * 2 ^ 64) (λ x. rev 64 (upper (p x) (q x) (s x)))
+      (lin-up 64 (λ x. rev 64 (low (p x) (q x) (s x)))
+        (lin-of (rev 64) (λ x. low (p x) (q x) (s x)) (rev-linear 64) below-half))
+      (lin-of (rev 64) (λ x. upper (p x) (q x) (s x)) (rev-linear 64) above-half)
+
+-- The two words that hold the block with the number v, and the code's product of two blocks.
+abbrev pub word0 : ℕ → ℕ
+word0 v = rev 64 (v / 2 ^ 64)
+
+abbrev pub word1 : ℕ → ℕ
+word1 v = rev 64 (v % 2 ^ 64)
+
+abbrev pub sum : ℕ → ℕ
+sum v = bit_xor (word0 v) (word1 v)
+
+abbrev pub coded : (v w : ℕ) → ℕ
+coded v w =
+    shown (clmul 64 (word0 v) (word0 w)) (clmul 64 (word1 v) (word1 w)) (clmul 64 (sum v) (sum w))
+
+lin-word0 : Linear word0
+lin-word0 = lin-of (rev 64) (λ v. v / 2 ^ 64) (rev-linear 64) (lin-down 64 (λ v. v) lin-id)
+
+lin-word1 : Linear word1
+lin-word1 = lin-of (rev 64) (λ v. v % 2 ^ 64) (rev-linear 64) (lin-low 64 (λ v. v) lin-id)
+
+lin-sum : Linear sum
+lin-sum = lin-xor word0 word1 lin-word0 lin-word1
+
+coded-left : (w : ℕ) → Linear (λ v. coded v w)
+coded-left w =
+    lin-shown (λ v. clmul 64 (word0 v) (word0 w)) (λ v. clmul 64 (word1 v) (word1 w)) (λ v. clmul 64 (sum v) (sum w))
+      (lin-of (λ x. clmul 64 x (word0 w)) word0 (clmul-left 64 (word0 w)) lin-word0)
+      (lin-of (λ x. clmul 64 x (word1 w)) word1 (clmul-left 64 (word1 w)) lin-word1)
+      (lin-of (λ x. clmul 64 x (sum w)) sum (clmul-left 64 (sum w)) lin-sum)
+
+coded-right : (v : ℕ) → Linear (coded v)
+coded-right v =
+    lin-shown (λ w. clmul 64 (word0 v) (word0 w)) (λ w. clmul 64 (word1 v) (word1 w)) (λ w. clmul 64 (sum v) (sum w))
+      (lin-of (clmul 64 (word0 v)) word0 (clmul-right 64 (word0 v)) lin-word0)
+      (lin-of (clmul 64 (word1 v)) word1 (clmul-right 64 (word1 v)) lin-word1)
+      (lin-of (clmul 64 (sum v)) sum (clmul-right 64 (sum v)) lin-sum)
+
+pub coded-is : (v w : ℕ) → v < 2 ^ 128 → w < 2 ^ 128 → coded v w ≡ product v w
+coded-is = checked-both 128 coded product coded-left (product-left 128) coded-right (product-right 128) refl

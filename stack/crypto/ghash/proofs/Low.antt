@@ -1,0 +1,239 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Why an ordinary product of two numbers that keep every 4th bit only holds the carry-less product at those bits: written
+-- with digits of 4 bits, no digit of the product that counts exceeds 15, so nothing is carried into the next one, and the
+-- lowest bit of a digit is the sum mod 2.
+
+from Rattle.ghash.specs use clmul
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use
+    bit_and-div-two-pow, bit_and-mod-two-pow, bit_and-two-pow-sub-one, bit_and-zero, bit_and_comm, bit_xor-div-two-pow, bit_xor-mod-two-pow,
+    bit_xor-mul-two-pow, bit_xor-zero, zero-bit_xor
+from native.Nat use
+    add-mul, add-mul-mod_self_right, div-add-mod', mod-eq_of_lt, mod-lt, mul_assoc, mul_right_comm, one-le-pow, pow-suc, zero-mod,
+    zero-mul
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub number : List ℕ → ℕ
+number [] = 0
+number (d ∷ ds) = number ds * 16 + d
+
+-- The number of the digits mod 2.
+abbrev pub parity : List ℕ → ℕ
+parity [] = 0
+parity (d ∷ ds) = parity ds * 16 + d % 2
+
+abbrev pub plus : (a b : List ℕ) → List ℕ
+plus [] b = b
+plus (x ∷ a) [] = x ∷ a
+plus (x ∷ a) (y ∷ b) = (x + y) ∷ plus a b
+
+abbrev pub scale : ℕ → List ℕ → List ℕ
+scale x [] = []
+scale x (y ∷ b) = (x * y) ∷ scale x b
+
+abbrev pub times : (a b : List ℕ) → List ℕ
+times [] b = []
+times (x ∷ a) b = plus (scale x b) (0 ∷ times a b)
+
+abbrev pub Bits : List ℕ → Type 0
+Bits [] = Unit {0}
+Bits (d ∷ ds) = (d < 2) × Bits ds
+
+-- Digit k is at most m + k.
+abbrev pub Rising : ℕ → List ℕ → Type 0
+Rising m [] = Unit {0}
+Rising m (d ∷ ds) = (d ≤ m) × Rising (suc m) ds
+
+number-plus : (a b : List ℕ) → number (plus a b) ≡ number a + number b
+number-plus [] b = omega
+number-plus (x ∷ a) [] = omega
+number-plus (x ∷ a) (y ∷ b) = omega (number-plus a b)
+
+number-scale : (x : ℕ) (b : List ℕ) → x < 2 → number (scale x b) ≡ x * number b
+number-scale x [] lt = omega
+number-scale zero (y ∷ b) lt = omega (number-scale zero b lt)
+number-scale (suc zero) (y ∷ b) lt = omega (number-scale 1 b lt)
+number-scale (suc (suc x)) (y ∷ b) lt = absurd (omega lt)
+
+number-times : (a b : List ℕ) → Bits a → number (times a b) ≡ number a * number b
+number-times [] b h = omega
+number-times (x ∷ a) b h =
+    number-plus (scale x b) (0 ∷ times a b)
+    ∙ omega (number-scale x b h.0, number-times a b h.1, spread (number a) x (number b))
+  where
+    spread : (e d v : ℕ) → (e * 16 + d) * v ≡ (e * v) * 16 + d * v
+    spread e d v = add-mul (e * 16) d v ∙ ap (λ u. u + d * v) (mul_right_comm e 16 v)
+
+rising-more : (m : ℕ) (a : List ℕ) → Rising m a → Rising (suc m) a
+rising-more m [] h = h
+rising-more m (d ∷ a) h = (omega h.0, rising-more (suc m) a h.1)
+
+rising-bits : (m : ℕ) (a : List ℕ) → Bits a → Rising (suc m) a
+rising-bits m [] h = tt
+rising-bits m (d ∷ a) h = (omega h.0, rising-bits (suc m) a h.1)
+
+rising-plus : (m : ℕ) (a b : List ℕ) → Bits a → Rising m b → Rising (suc m) (plus a b)
+rising-plus m [] b h k = rising-more m b k
+rising-plus m (x ∷ a) [] h k = rising-bits m (x ∷ a) h
+rising-plus m (x ∷ a) (y ∷ b) h k = (omega (h.0, k.0), rising-plus (suc m) a b h.1 k.1)
+
+bits-scale : (x : ℕ) (b : List ℕ) → x < 2 → Bits b → Bits (scale x b)
+bits-scale x [] lt h = h
+bits-scale zero (y ∷ b) lt h = (omega, bits-scale zero b lt h.1)
+bits-scale (suc zero) (y ∷ b) lt h = (omega h.0, bits-scale 1 b lt h.1)
+bits-scale (suc (suc x)) (y ∷ b) lt h = absurd (omega lt)
+
+rising-times : (a b : List ℕ) → Bits a → Bits b → Rising 1 (times a b)
+rising-times [] b h k = tt
+rising-times (x ∷ a) b h k =
+    rising-plus 0 (scale x b) (0 ∷ times a b) (bits-scale x b h.0 k) (omega, rising-times a b h.1 k)
+
+-- ---- The digits mod 2 of the product are the carry-less product.
+
+whole : (z : ℕ) → z ≡ z / 2 ^ 4 * 16 + z % 2 ^ 4
+whole z = omega
+
+digit-xor : (p q d e : ℕ) → d < 16 → e < 16 → bit_xor (p * 16 + d) (q * 16 + e) ≡ bit_xor p q * 16 + bit_xor d e
+digit-xor p q d e h k =
+    let ph : (p * 16 + d) / 2 ^ 4 ≡ p = omega h in
+    let pl : (p * 16 + d) % 2 ^ 4 ≡ d = omega h in
+    let qh : (q * 16 + e) / 2 ^ 4 ≡ q = omega k in
+    let ql : (q * 16 + e) % 2 ^ 4 ≡ e = omega k in
+    whole (bit_xor (p * 16 + d) (q * 16 + e))
+    ∙ rw (bit_xor-div-two-pow 4 (p * 16 + d) (q * 16 + e), bit_xor-mod-two-pow 4 (p * 16 + d) (q * 16 + e), ph, pl, qh, ql) refl
+
+digit-and : (p q d e : ℕ) → d < 16 → e < 16 → bit_and (p * 16 + d) (q * 16 + e) ≡ bit_and p q * 16 + bit_and d e
+digit-and p q d e h k =
+    let ph : (p * 16 + d) / 2 ^ 4 ≡ p = omega h in
+    let pl : (p * 16 + d) % 2 ^ 4 ≡ d = omega h in
+    let qh : (q * 16 + e) / 2 ^ 4 ≡ q = omega k in
+    let ql : (q * 16 + e) % 2 ^ 4 ≡ e = omega k in
+    whole (bit_and (p * 16 + d) (q * 16 + e))
+    ∙ rw (bit_and-div-two-pow 4 (p * 16 + d) (q * 16 + e), bit_and-mod-two-pow 4 (p * 16 + d) (q * 16 + e), ph, pl, qh, ql) refl
+
+xor-small : (d e : ℕ) → d < 2 → e < 2 → bit_xor d e ≡ (d + e) % 2
+xor-small zero zero h k = refl
+xor-small zero (suc zero) h k = refl
+xor-small (suc zero) zero h k = refl
+xor-small (suc zero) (suc zero) h k = refl
+xor-small (suc (suc d)) e h k = absurd (omega h)
+xor-small zero (suc (suc e)) h k = absurd (omega k)
+xor-small (suc zero) (suc (suc e)) h k = absurd (omega k)
+
+parity-plus : (a b : List ℕ) → parity (plus a b) ≡ bit_xor (parity a) (parity b)
+parity-plus [] b = sym (zero-bit_xor (parity b))
+parity-plus (x ∷ a) [] = sym (bit_xor-zero (parity (x ∷ a)))
+parity-plus (x ∷ a) (y ∷ b) =
+    let digit : (x + y) % 2 ≡ bit_xor (x % 2) (y % 2) = omega (xor-small (x % 2) (y % 2) omega omega) in
+    ap₂ (λ p d. p * 16 + d) (parity-plus a b) digit
+    ∙ sym (digit-xor (parity a) (parity b) (x % 2) (y % 2) omega omega)
+
+parity-bits : (a : List ℕ) → Bits a → parity a ≡ number a
+parity-bits [] h = refl
+parity-bits (d ∷ a) h = omega (parity-bits a h.1, h.0)
+
+-- A factor 2^k of the right argument is one of the product.
+clmul-up : (k n x y : ℕ) → clmul n x (y * 2 ^ k) ≡ clmul n x y * 2 ^ k
+clmul-up k zero x y = sym (zero-mul (2 ^ k))
+clmul-up k (suc n) x y =
+    let turn : y * 2 ^ k * 2 ≡ y * 2 * 2 ^ k = omega in
+    rw (turn, clmul-up k n (x / 2) (y * 2), bit_xor-mul-two-pow k (x % 2 * y) (clmul n (x / 2) (y * 2)))
+      (ap (λ v. bit_xor v (clmul n (x / 2) (y * 2) * 2 ^ k)) (sym (mul_assoc (x % 2) y (2 ^ k))))
+
+-- Four digits of the left argument, the upper three of them 0.
+clmul-digit : (n e d v : ℕ) → d < 2
+    → clmul (suc (suc (suc (suc n)))) (e * 16 + d) v ≡ bit_xor (d * v) (clmul n e v * 16)
+clmul-digit n e d v h =
+    let r0 : (e * 16 + d) % 2 ≡ d = omega h in
+    let h0 : (e * 16 + d) / 2 ≡ e * 8 = omega h in
+    let r1 : e * 8 % 2 ≡ 0 = omega in
+    let h1 : e * 8 / 2 ≡ e * 4 = omega in
+    let r2 : e * 4 % 2 ≡ 0 = omega in
+    let h2 : e * 4 / 2 ≡ e * 2 = omega in
+    let r3 : e * 2 % 2 ≡ 0 = omega in
+    let h3 : e * 2 / 2 ≡ e = omega in
+    let four : v * 2 * 2 * 2 * 2 ≡ v * 2 ^ 4 = omega in
+    rw (r0, h0, r1, h1, r2, h2, r3, h3, zero-mul (v * 2), zero-mul (v * 2 * 2), zero-mul (v * 2 * 2 * 2), four, clmul-up 4 n e v,
+      zero-bit_xor (clmul n e v * 2 ^ 4), zero-bit_xor (clmul n e v * 2 ^ 4), zero-bit_xor (clmul n e v * 2 ^ 4)) refl
+
+-- Four for each digit.
+abbrev pub count : List ℕ → ℕ
+count [] = 0
+count (_ ∷ a) = suc (suc (suc (suc (count a))))
+
+parity-times : (a b : List ℕ) → Bits a → Bits b → parity (times a b) ≡ clmul (count a) (number a) (number b)
+parity-times [] b h k = refl
+parity-times (x ∷ a) b h k =
+    parity-plus (scale x b) (0 ∷ times a b)
+    ∙ ap₂ bit_xor (parity-bits (scale x b) (bits-scale x b h.0 k) ∙ number-scale x b h.0)
+      (omega (parity-times a b h.1 k))
+    ∙ sym (clmul-digit (count a) (number a) x (number b) h.0)
+
+-- ---- The mask keeps the lowest bit of each digit.
+
+abbrev pub mask : ℕ → ℕ
+mask zero = 0
+mask (suc n) = mask n * 16 + 1
+
+masked-digit : (p q d : ℕ) → d < 16 → bit_and (p * 16 + d) (q * 16 + 1) ≡ bit_and p q * 16 + d % 2
+masked-digit p q d h =
+    digit-and p q d 1 h omega ∙ ap (λ v. bit_and p q * 16 + v) (bit_and-two-pow-sub-one 1 d)
+
+-- The lowest digits of a number whose last digit is d.
+cut : (p n d : ℕ) → d < 16 → (p * 16 + d) % 16 ^ suc n ≡ p % 16 ^ n * 16 + d
+cut p n d h =
+    let w = 16 ^ n in
+    let some : 0 < w = one-le-pow n 16 omega in
+    let same : p * 16 + d ≡ p % w * 16 + d + p / w * (w * 16) =
+        omega (div-add-mod' p w, mul_assoc (p / w) w 16) in
+    let less : p % w * 16 + d < w * 16 = omega (mod-lt p some, h) in
+    rw (pow-suc 16 n, same, add-mul-mod_self_right (p % w * 16 + d) (p / w) (w * 16)) (mod-eq_of_lt less)
+
+masked : (n m : ℕ) (a : List ℕ) → Rising m a → m + n ≤ 17 → bit_and (number a % 16 ^ n) (mask n) ≡ parity a % 16 ^ n
+masked zero m a h le = bit_and-zero (number a % 16 ^ 0) ∙ omega
+masked (suc n) m [] h le =
+    rw (zero-mod (16 ^ suc n)) (bit_and_comm 0 (mask (suc n)) ∙ bit_and-zero (mask (suc n)))
+masked (suc zero) m (d ∷ a) h le =
+    bit_and-two-pow-sub-one 1 ((number a * 16 + d) % 16) ∙ omega
+masked (suc (suc n)) m (d ∷ a) h le =
+    rw (cut (number a) (suc n) d (omega (h.0, le)), cut (parity a) (suc n) (d % 2) omega)
+      (masked-digit (number a % 16 ^ suc n) (mask (suc n)) d (omega (h.0, le))
+      ∙ ap (λ v. v * 16 + d % 2) (masked (suc n) (suc m) a h.1 (omega le)))
+
+-- ---- A masked number has digits 0 and 1.
+
+abbrev pub digits : ℕ → ℕ → List ℕ
+digits zero x = []
+digits (suc n) x = x % 2 ∷ digits n (x / 16)
+
+digits-bits : (n x : ℕ) → Bits (digits n x)
+digits-bits zero x = tt
+digits-bits (suc n) x = (omega, digits-bits n (x / 16))
+
+digits-number : (n x : ℕ) → number (digits n x) ≡ bit_and x (mask n)
+digits-number zero x = sym (bit_and-zero x)
+digits-number (suc n) x =
+    let apart : x ≡ x / 16 * 16 + x % 16 = omega in
+    let digit : x % 16 % 2 ≡ x % 2 = omega in
+    ap (λ v. v * 16 + x % 2) (digits-number n (x / 16))
+    ∙ sym (ap (λ v. bit_and v (mask (suc n))) apart ∙ masked-digit (x / 16) (mask n) (x % 16) omega
+      ∙ ap (λ v. bit_and (x / 16) (mask n) * 16 + v) digit)
+
+abbrev pub M0 : ℕ
+M0 = 0x1111111111111111
+
+-- The claim: at the bits of the mask, the ordinary product of two masked numbers is the carry-less one.
+pub product-masked : (x y : ℕ)
+    → bit_and (bit_and x M0 * bit_and y M0 % 2 ^ 64) M0 ≡ clmul 64 (bit_and x M0) (bit_and y M0) % 2 ^ 64
+product-masked x y =
+    let a = digits 16 x in
+    let b = digits 16 y in
+    let xs : number a ≡ bit_and x M0 = digits-number 16 x in
+    let ys : number b ≡ bit_and y M0 = digits-number 16 y in
+    rw (← xs, ← ys, ← number-times a b (digits-bits 16 x))
+      (masked 16 1 (times a b) (rising-times a b (digits-bits 16 x) (digits-bits 16 y)) omega
+      ∙ ap (λ v. v % 2 ^ 64)
+        (parity-times a b (digits-bits 16 x) (digits-bits 16 y)))

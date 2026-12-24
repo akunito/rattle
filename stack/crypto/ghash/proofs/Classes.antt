@@ -1,0 +1,208 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The code's 16 products of the four classes of bits put together are the low 64 bits of the carry-less product.
+
+from Rattle.ghash.crate.proofs.Clmul use checked-both, clmul-left, clmul-right
+from Rattle.ghash.crate.proofs.Linear use Linear, checked, lin-and, lin-down, lin-id, lin-low, lin-of, lin-up, lin-xor
+from Rattle.ghash.crate.proofs.Low use M0, product-masked
+from Rattle.ghash.specs use clmul
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use
+    bit_and-bit_xor_distrib_right, bit_and-zero, bit_and_assoc, bit_and_left_comm, bit_or-eq-add, bit_xor-eq-add,
+    two-pow-pos
+from native.Nat use mod-lt, mod-mul-mod, mul-mul-mul_comm
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- Class i of the bits of x, moved to the places of class 0.
+abbrev pub class : (i x : ℕ) → ℕ
+class i x = bit_and (x / 2 ^ i) M0
+
+class-linear : (i : ℕ) → Linear (class i)
+class-linear i = lin-and M0 (λ x. x / 2 ^ i) (lin-down i (λ x. x) lin-id)
+
+abbrev pub part : (i j x y : ℕ) → ℕ
+part i j x y = clmul 64 (class i x) (class j y) % 2 ^ 64 * 2 ^ (i + j) % 2 ^ 64
+
+part-left : (i j y : ℕ) → Linear (λ x. part i j x y)
+part-left i j y =
+    lin-of (λ v. clmul 64 v (class j y) % 2 ^ 64 * 2 ^ (i + j) % 2 ^ 64) (class i)
+      (lin-low 64 (λ v. clmul 64 v (class j y) % 2 ^ 64 * 2 ^ (i + j))
+        (lin-up (i + j) (λ v. clmul 64 v (class j y) % 2 ^ 64)
+          (lin-low 64 (λ v. clmul 64 v (class j y)) (clmul-left 64 (class j y)))))
+      (class-linear i)
+
+part-right : (i j x : ℕ) → Linear (part i j x)
+part-right i j x =
+    lin-of (λ v. clmul 64 (class i x) v % 2 ^ 64 * 2 ^ (i + j) % 2 ^ 64) (class j)
+      (lin-low 64 (λ v. clmul 64 (class i x) v % 2 ^ 64 * 2 ^ (i + j))
+        (lin-up (i + j) (λ v. clmul 64 (class i x) v % 2 ^ 64)
+          (lin-low 64 (clmul 64 (class i x)) (clmul-right 64 (class i x)))))
+      (class-linear j)
+
+abbrev pub four : (a b c d : ℕ) → ℕ
+four a b c d = bit_xor (bit_xor (bit_xor a b) c) d
+
+lin-four : (a b c d : ℕ → ℕ) → Linear a → Linear b → Linear c → Linear d → Linear (λ x. four (a x) (b x) (c x) (d x))
+lin-four a b c d la lb lc ld =
+    lin-xor (λ x. bit_xor (bit_xor (a x) (b x)) (c x)) d
+      (lin-xor (λ x. bit_xor (a x) (b x)) c (lin-xor a b la lb) lc) ld
+
+abbrev pub row0 : (x y : ℕ) → ℕ
+row0 x y = four (part 0 0 x y) (part 1 3 x y) (part 2 2 x y) (part 3 1 x y)
+abbrev pub row1 : (x y : ℕ) → ℕ
+row1 x y = four (part 0 1 x y) (part 1 0 x y) (part 2 3 x y) (part 3 2 x y)
+abbrev pub row2 : (x y : ℕ) → ℕ
+row2 x y = four (part 0 2 x y) (part 1 1 x y) (part 2 0 x y) (part 3 3 x y)
+abbrev pub row3 : (x y : ℕ) → ℕ
+row3 x y = four (part 0 3 x y) (part 1 2 x y) (part 2 1 x y) (part 3 0 x y)
+
+rows-left : (i0 j0 i1 j1 i2 j2 i3 j3 y : ℕ)
+    → Linear (λ x. four (part i0 j0 x y) (part i1 j1 x y) (part i2 j2 x y) (part i3 j3 x y))
+rows-left i0 j0 i1 j1 i2 j2 i3 j3 y =
+    lin-four (λ x. part i0 j0 x y) (λ x. part i1 j1 x y) (λ x. part i2 j2 x y) (λ x. part i3 j3 x y) (part-left i0 j0 y)
+      (part-left i1 j1 y) (part-left i2 j2 y) (part-left i3 j3 y)
+
+rows-right : (i0 j0 i1 j1 i2 j2 i3 j3 x : ℕ)
+    → Linear (λ y. four (part i0 j0 x y) (part i1 j1 x y) (part i2 j2 x y) (part i3 j3 x y))
+rows-right i0 j0 i1 j1 i2 j2 i3 j3 x =
+    lin-four (part i0 j0 x) (part i1 j1 x) (part i2 j2 x) (part i3 j3 x) (part-right i0 j0 x) (part-right i1 j1 x)
+      (part-right i2 j2 x) (part-right i3 j3 x)
+
+pub rows-are : (x y : ℕ) → x < 2 ^ 64 → y < 2 ^ 64
+    → four (row0 x y) (row1 x y) (row2 x y) (row3 x y) ≡ clmul 64 x y % 2 ^ 64
+rows-are =
+    checked-both 64 (λ x y. four (row0 x y) (row1 x y) (row2 x y) (row3 x y)) (λ x y. clmul 64 x y % 2 ^ 64)
+      (λ y. lin-four (λ x. row0 x y) (λ x. row1 x y) (λ x. row2 x y) (λ x. row3 x y) (rows-left 0 0 1 3 2 2 3 1 y)
+        (rows-left 0 1 1 0 2 3 3 2 y) (rows-left 0 2 1 1 2 0 3 3 y) (rows-left 0 3 1 2 2 1 3 0 y))
+      (λ y. lin-low 64 (λ x. clmul 64 x y) (clmul-left 64 y))
+      (λ x. lin-four (row0 x) (row1 x) (row2 x) (row3 x) (rows-right 0 0 1 3 2 2 3 1 x) (rows-right 0 1 1 0 2 3 3 2 x)
+        (rows-right 0 2 1 1 2 0 3 3 x) (rows-right 0 3 1 2 2 1 3 0 x))
+      (λ x. lin-low 64 (clmul 64 x) (clmul-right 64 x))
+      refl
+
+-- ---- The code's products.
+
+abbrev pub M1 : ℕ
+M1 = 0x2222222222222222
+abbrev pub M2 : ℕ
+M2 = 0x4444444444444444
+abbrev pub M3 : ℕ
+M3 = 0x8888888888888888
+
+-- The mask m keeps class i, and in a product moved up by e places it keeps the places where class 0 lands.
+abbrev pub Class : (i m : ℕ) → Type 0
+Class i m = (x : ℕ) → x < 2 ^ 64 → bit_and x m ≡ class i x * 2 ^ i
+
+abbrev pub Lands : (e m : ℕ) → Type 0
+Lands e m = (n : ℕ) → n < 2 ^ 64 → bit_and (n * 2 ^ e % 2 ^ 64) m ≡ bit_and n M0 * 2 ^ e % 2 ^ 64
+
+pub class0 : Class 0 M0
+class0 = checked 64 (λ x. bit_and x M0) (λ x. class 0 x * 2 ^ 0) (lin-and M0 (λ x. x) lin-id) (lin-up 0 (class 0) (class-linear 0)) refl
+pub class1 : Class 1 M1
+class1 = checked 64 (λ x. bit_and x M1) (λ x. class 1 x * 2 ^ 1) (lin-and M1 (λ x. x) lin-id) (lin-up 1 (class 1) (class-linear 1)) refl
+pub class2 : Class 2 M2
+class2 = checked 64 (λ x. bit_and x M2) (λ x. class 2 x * 2 ^ 2) (lin-and M2 (λ x. x) lin-id) (lin-up 2 (class 2) (class-linear 2)) refl
+pub class3 : Class 3 M3
+class3 = checked 64 (λ x. bit_and x M3) (λ x. class 3 x * 2 ^ 3) (lin-and M3 (λ x. x) lin-id) (lin-up 3 (class 3) (class-linear 3)) refl
+
+lands-left : (e m : ℕ) → Linear (λ n. bit_and (n * 2 ^ e % 2 ^ 64) m)
+lands-left e m = lin-and m (λ n. n * 2 ^ e % 2 ^ 64) (lin-low 64 (λ n. n * 2 ^ e) (lin-up e (λ n. n) lin-id))
+
+lands-right : (e : ℕ) → Linear (λ n. bit_and n M0 * 2 ^ e % 2 ^ 64)
+lands-right e = lin-low 64 (λ n. bit_and n M0 * 2 ^ e) (lin-up e (λ n. bit_and n M0) (lin-and M0 (λ n. n) lin-id))
+
+pub lands0 : Lands 0 M0
+lands0 = checked 64 (λ n. bit_and (n * 2 ^ 0 % 2 ^ 64) M0) (λ n. bit_and n M0 * 2 ^ 0 % 2 ^ 64) (lands-left 0 M0) (lands-right 0) refl
+pub lands1 : Lands 1 M1
+lands1 = checked 64 (λ n. bit_and (n * 2 ^ 1 % 2 ^ 64) M1) (λ n. bit_and n M0 * 2 ^ 1 % 2 ^ 64) (lands-left 1 M1) (lands-right 1) refl
+pub lands2 : Lands 2 M2
+lands2 = checked 64 (λ n. bit_and (n * 2 ^ 2 % 2 ^ 64) M2) (λ n. bit_and n M0 * 2 ^ 2 % 2 ^ 64) (lands-left 2 M2) (lands-right 2) refl
+pub lands3 : Lands 3 M3
+lands3 = checked 64 (λ n. bit_and (n * 2 ^ 3 % 2 ^ 64) M3) (λ n. bit_and n M0 * 2 ^ 3 % 2 ^ 64) (lands-left 3 M3) (lands-right 3) refl
+pub lands4 : Lands 4 M0
+lands4 = checked 64 (λ n. bit_and (n * 2 ^ 4 % 2 ^ 64) M0) (λ n. bit_and n M0 * 2 ^ 4 % 2 ^ 64) (lands-left 4 M0) (lands-right 4) refl
+pub lands5 : Lands 5 M1
+lands5 = checked 64 (λ n. bit_and (n * 2 ^ 5 % 2 ^ 64) M1) (λ n. bit_and n M0 * 2 ^ 5 % 2 ^ 64) (lands-left 5 M1) (lands-right 5) refl
+pub lands6 : Lands 6 M2
+lands6 = checked 64 (λ n. bit_and (n * 2 ^ 6 % 2 ^ 64) M2) (λ n. bit_and n M0 * 2 ^ 6 % 2 ^ 64) (lands-left 6 M2) (lands-right 6) refl
+
+pub one-part : (i j mi mj m : ℕ) → Class i mi → Class j mj → Lands (i + j) m → 2 ^ i * 2 ^ j ≡ 2 ^ (i + j)
+    → (x y : ℕ) → x < 2 ^ 64 → y < 2 ^ 64
+    → bit_and (bit_and x mi * bit_and y mj % 2 ^ 64) m ≡ part i j x y
+one-part i j mi mj m ci cj lands powers x y lx ly =
+    let a = class i x in
+    let b = class j y in
+    rw (ci x lx, cj y ly, mul-mul-mul_comm a (2 ^ i) b (2 ^ j), powers, ← mod-mul-mod (a * b) (2 ^ (i + j)) (2 ^ 64),
+        lands (a * b % 2 ^ 64) (mod-lt (a * b) (two-pow-pos 64)), product-masked (x / 2 ^ i) (y / 2 ^ j)) refl
+
+pub masked-four : (a b c d m : ℕ)
+    → bit_and (four a b c d) m ≡ four (bit_and a m) (bit_and b m) (bit_and c m) (bit_and d m)
+masked-four a b c d m =
+    rw (bit_and-bit_xor_distrib_right (bit_xor (bit_xor a b) c) d m, bit_and-bit_xor_distrib_right (bit_xor a b) c m,
+        bit_and-bit_xor_distrib_right a b m) refl
+
+-- The code's rows of products, x and y split by the masks.
+abbrev pub ordinary : (x y m n : ℕ) → ℕ
+ordinary x y m n = bit_and x m * bit_and y n % 2 ^ 64
+
+pub low-is : (x y : ℕ) → x < 2 ^ 64 → y < 2 ^ 64
+    → four
+        (bit_and (four (ordinary x y M0 M0) (ordinary x y M1 M3) (ordinary x y M2 M2) (ordinary x y M3 M1)) M0)
+        (bit_and (four (ordinary x y M0 M1) (ordinary x y M1 M0) (ordinary x y M2 M3) (ordinary x y M3 M2)) M1)
+        (bit_and (four (ordinary x y M0 M2) (ordinary x y M1 M1) (ordinary x y M2 M0) (ordinary x y M3 M3)) M2)
+        (bit_and (four (ordinary x y M0 M3) (ordinary x y M1 M2) (ordinary x y M2 M1) (ordinary x y M3 M0)) M3)
+      ≡ clmul 64 x y % 2 ^ 64
+low-is x y lx ly =
+    ap₂ (λ u v. bit_xor u v)
+      (ap₂ (λ u v. bit_xor u v)
+        (ap₂ (λ u v. bit_xor u v)
+          (row _ _ _ _ _ _ _ _ M0 (one-part 0 0 M0 M0 M0 class0 class0 lands0 refl x y lx ly)
+            (one-part 1 3 M1 M3 M0 class1 class3 lands4 refl x y lx ly)
+            (one-part 2 2 M2 M2 M0 class2 class2 lands4 refl x y lx ly)
+            (one-part 3 1 M3 M1 M0 class3 class1 lands4 refl x y lx ly))
+          (row _ _ _ _ _ _ _ _ M1 (one-part 0 1 M0 M1 M1 class0 class1 lands1 refl x y lx ly)
+            (one-part 1 0 M1 M0 M1 class1 class0 lands1 refl x y lx ly)
+            (one-part 2 3 M2 M3 M1 class2 class3 lands5 refl x y lx ly)
+            (one-part 3 2 M3 M2 M1 class3 class2 lands5 refl x y lx ly)))
+        (row _ _ _ _ _ _ _ _ M2 (one-part 0 2 M0 M2 M2 class0 class2 lands2 refl x y lx ly)
+            (one-part 1 1 M1 M1 M2 class1 class1 lands2 refl x y lx ly)
+            (one-part 2 0 M2 M0 M2 class2 class0 lands2 refl x y lx ly)
+            (one-part 3 3 M3 M3 M2 class3 class3 lands6 refl x y lx ly)))
+      (row _ _ _ _ _ _ _ _ M3 (one-part 0 3 M0 M3 M3 class0 class3 lands3 refl x y lx ly)
+            (one-part 1 2 M1 M2 M3 class1 class2 lands3 refl x y lx ly)
+            (one-part 2 1 M2 M1 M3 class2 class1 lands3 refl x y lx ly)
+            (one-part 3 0 M3 M0 M3 class3 class0 lands3 refl x y lx ly))
+    ∙ rows-are x y lx ly
+  where
+    row : (a b c d a' b' c' d' m : ℕ) → bit_and a m ≡ a' → bit_and b m ≡ b' → bit_and c m ≡ c' → bit_and d m ≡ d'
+        → bit_and (four a b c d) m ≡ four a' b' c' d'
+    row a b c d a' b' c' d' m p q r s = masked-four a b c d m ∙ rw (p, q, r, s) refl
+
+-- ---- The four rows are put together with "or", which is exclusive or where no bit is in both.
+
+or-is-xor : (a b : ℕ) → bit_and a b ≡ 0 → bit_or a b ≡ bit_xor a b
+or-is-xor a b h = bit_or-eq-add a b h ∙ sym (bit_xor-eq-add a b h)
+
+masks-apart : (a b m n : ℕ) → bit_and m n ≡ 0 → bit_and (bit_and a m) (bit_and b n) ≡ 0
+masks-apart a b m n h =
+    bit_and_assoc a m (bit_and b n) ∙ ap (bit_and a) (bit_and_left_comm m b n) ∙ ap (λ v. bit_and a (bit_and b v)) h
+    ∙ ap (bit_and a) (bit_and-zero b) ∙ bit_and-zero a
+
+both-apart : (a b c : ℕ) → bit_and a c ≡ 0 → bit_and b c ≡ 0 → bit_and (bit_xor a b) c ≡ 0
+both-apart a b c p q = bit_and-bit_xor_distrib_right a b c ∙ rw (p, q) refl
+
+pub joined : (a b c d : ℕ)
+    → bit_or (bit_or (bit_or (bit_and a M0) (bit_and b M1)) (bit_and c M2)) (bit_and d M3)
+      ≡ four (bit_and a M0) (bit_and b M1) (bit_and c M2) (bit_and d M3)
+joined a b c d =
+    let p = bit_and a M0 in
+    let q = bit_and b M1 in
+    let r = bit_and c M2 in
+    let s = bit_and d M3 in
+    ap (λ v. bit_or (bit_or v r) s) (or-is-xor p q (masks-apart a b M0 M1 refl))
+    ∙ ap (λ v. bit_or v s)
+        (or-is-xor (bit_xor p q) r (both-apart p q r (masks-apart a c M0 M2 refl) (masks-apart b c M1 M2 refl)))
+    ∙ or-is-xor (bit_xor (bit_xor p q) r) s
+        (both-apart (bit_xor p q) r s (both-apart p q s (masks-apart a d M0 M3 refl) (masks-apart b d M1 M3 refl))
+          (masks-apart c d M2 M3 refl))

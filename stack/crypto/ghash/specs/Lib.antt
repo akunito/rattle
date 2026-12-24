@@ -1,0 +1,128 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- GHASH as NIST SP 800-38D (November 2007) defines it, in sections 6.3 and 6.4, and the padding of section 7.1. Section
+-- numbers are SP 800-38D's.
+--
+-- A bit string is written as a number whose first bit is the most significant one, and a string of whole bytes as the list of
+-- its bytes, each below 256. So a block of 128 bits is a number below 2^128, and its first byte is the highest.
+--
+-- Nothing here is code: the contracts in src/ghash.rt say that the code computes `ghash`, and the tests at the end evaluate it
+-- on two test cases of the proposal that GCM comes from.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.List use drop, get_or, length, replicate, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ---- 5 and 6.2: strings and numbers
+
+-- The low `count` bytes of a number, the most significant first.
+abbrev pub big_endian : (count n : ℕ) → List ℕ
+big_endian zero _ = []
+big_endian (suc count) n = n / 2 ^ (8 * count) % 256 ∷ big_endian count n
+
+-- The number that such a string of bytes stands for.
+abbrev pub of_big_endian : List ℕ → ℕ
+of_big_endian [] = 0
+of_big_endian (byte ∷ rest) = byte * 256 ^ length rest + of_big_endian rest
+
+-- ---- 6.3: the multiplication of blocks
+
+-- "Let R be the bit string 11100001 || 0^120."
+abbrev pub R : ℕ
+R = 0xe1 * 2 ^ 120
+
+-- Step 3, V_(i+1) from V_i: V_i >> 1 if the last bit of V_i is 0, and (V_i >> 1) + R if it is 1.
+abbrev pub next : ℕ → ℕ
+next v = bit_xor (v / 2) (v % 2 * R)
+
+-- Steps 2 and 3 for the last n bits of X, the first of them first: V_i is added to Z_i where the bit of X is 1. Z_0 is 0.
+abbrev pub product_from : (n x v : ℕ) → ℕ
+product_from zero x v = 0
+product_from (suc n) x v = bit_xor (x / 2 ^ n % 2 * v) (product_from n x (next v))
+
+-- X • Y.
+abbrev pub product : (x y : ℕ) → ℕ
+product x y = product_from 128 x y
+
+-- ---- 6.4: GHASH
+
+-- The block X_(i+1) of the string x: they are counted from 0 here.
+abbrev pub block : List ℕ → ℕ → List ℕ
+block x i = take 16 (drop (16 * i) x)
+
+-- Step 3: Y_i after i blocks, from the value y: Y_i = (Y_(i-1) + X_i) • H.
+abbrev pub accumulate : (h y : ℕ) (x : List ℕ) → ℕ → ℕ
+accumulate h y x zero = y
+accumulate h y x (suc i) = product (bit_xor (accumulate h y x i) (of_big_endian (block x i))) h
+
+-- GHASH_H(X), with Y_0 = 0^128. X is a string of whole blocks.
+abbrev pub ghash : (h x : List ℕ) → List ℕ
+ghash h x = big_endian 16 (accumulate (of_big_endian h) 0 x (length x / 16))
+
+-- ---- 7.1, steps 4 and 5: what GCM hashes
+
+-- A || 0^v and C || 0^u: zeros up to the next multiple of 16 bytes, and none at one.
+abbrev pub pad : List ℕ → List ℕ
+pad x = x ++ replicate ((16 - length x % 16) % 16) 0
+
+-- [len(A)]_64 || [len(C)]_64: the lengths in bits. The two arguments are in bytes.
+abbrev pub lengths : (aad text : ℕ) → List ℕ
+lengths aad text = big_endian 8 (8 * aad) ++ big_endian 8 (8 * text)
+
+-- ---- The rest is not in the standard: how the code holds what it computes.
+
+-- The product of two polynomials over GF(2), the lowest n digits of x choosing which shifts of y are added.
+abbrev pub clmul : (n x y : ℕ) → ℕ
+clmul zero x y = 0
+clmul (suc n) x y = bit_xor (x % 2 * y) (clmul n (x / 2) (y * 2))
+
+-- The lowest n digits of x in the reverse order.
+abbrev pub rev : (n x : ℕ) → ℕ
+rev zero x = 0
+rev (suc n) x = bit_xor (x / 2 ^ n % 2) (rev n x * 2)
+
+-- The code keeps a block in two words, the first 64 bits in the first word, and the first bit of each half as the lowest bit
+-- of its word. This is the block that two words stand for.
+abbrev pub value : List ℕ → ℕ
+value w = rev 64 (get_or w 0 0) * 2 ^ 64 + rev 64 (get_or w 1 0)
+
+-- What a `GHash` holds: the words h are the key's block, the words y are what `ghash` has computed after x, and x is a string of
+-- whole blocks.
+abbrev pub Holds : (key h y x : List ℕ) → Type 0
+Holds key h y x =
+    (value h ≡ of_big_endian key)
+    × (value y ≡ accumulate (of_big_endian key) 0 x (length x / 16))
+    × (length x % 16 ≡ 0)
+
+-- ---- Tests
+
+-- SP 800-38D has no test vectors. These are test cases 2 and 4 of "The Galois/Counter Mode of Operation (GCM)" by McGrew and
+-- Viega, appendix B, which gives H, A, C and GHASH(H, A, C). AnTT checks each by computing both sides.
+
+-- Test case 2: no additional data, one block of ciphertext.
+pub test-case-2 :
+  ghash
+    [ 0x66, 0xe9, 0x4b, 0xd4, 0xef, 0x8a, 0x2c, 0x3b, 0x88, 0x4c, 0xfa, 0x59, 0xca, 0x34, 0x2b, 0x2e ]
+    (pad [ 0x03, 0x88, 0xda, 0xce, 0x60, 0xb6, 0xa3, 0x92, 0xf3, 0x28, 0xc2, 0xb9, 0x71, 0xb2, 0xfe, 0x78 ] ++ lengths 0 16)
+  ≡ [ 0xf3, 0x8c, 0xbb, 0x1a, 0xd6, 0x92, 0x23, 0xdc, 0xc3, 0x45, 0x7a, 0xe5, 0xb6, 0xb0, 0xf8, 0x85 ]
+unfolding replicate
+test-case-2 = refl
+
+-- Test case 4: 20 bytes of additional data and 60 of ciphertext, so that both are padded.
+pub test-case-4 :
+  ghash
+    [ 0xb8, 0x3b, 0x53, 0x37, 0x08, 0xbf, 0x53, 0x5d, 0x0a, 0xa6, 0xe5, 0x29, 0x80, 0xd5, 0x3b, 0x78 ]
+    (pad
+      [ 0xfe, 0xed, 0xfa, 0xce, 0xde, 0xad, 0xbe, 0xef, 0xfe, 0xed, 0xfa, 0xce, 0xde, 0xad, 0xbe, 0xef,
+        0xab, 0xad, 0xda, 0xd2 ]
+      ++ pad
+      [ 0x42, 0x83, 0x1e, 0xc2, 0x21, 0x77, 0x74, 0x24, 0x4b, 0x72, 0x21, 0xb7, 0x84, 0xd0, 0xd4, 0x9c,
+        0xe3, 0xaa, 0x21, 0x2f, 0x2c, 0x02, 0xa4, 0xe0, 0x35, 0xc1, 0x7e, 0x23, 0x29, 0xac, 0xa1, 0x2e,
+        0x21, 0xd5, 0x14, 0xb2, 0x54, 0x66, 0x93, 0x1c, 0x7d, 0x8f, 0x6a, 0x5a, 0xac, 0x84, 0xaa, 0x05,
+        0x1b, 0xa3, 0x0b, 0x39, 0x6a, 0x0a, 0xac, 0x97, 0x3d, 0x58, 0xe0, 0x91 ]
+      ++ lengths 20 60)
+  ≡ [ 0x69, 0x8e, 0x57, 0xf7, 0x0e, 0x6e, 0xcc, 0x7f, 0xd9, 0x46, 0x3b, 0x72, 0x60, 0xa9, 0xae, 0x5f ]
+unfolding replicate
+test-case-4 = refl

@@ -1,0 +1,30 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌≤◌
+from Rattle.ghash.crate.given use impl-GHash-update_padded-given
+from Rattle.ghash.specs use Holds
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- The whole blocks of the data, those hashed before what is left. The remainder and the end of the lending of the chunks stay.
+abbrev pub impl-GHash-update_padded {𝓁} : impl-GHash-update_padded-given {𝓁, _}
+impl-GHash-update_padded = record {
+  loop-chunk = λ now.
+      let input = now.data.now in
+      let end = length input - length input % 16 in
+      let it = now.chunk-iterator.old in
+      let rest = it.chunks.rest in
+      (it.chunks.size ≡ 16)
+      × (length rest % 16 ≡ 0)
+      × (length rest ≤ end)
+      × (rest ≡ drop (end - length rest) (take end input))
+      × (it.remainder ≡ drop end input)
+      × (now.chunk-iterator.new ≡ now.chunk-iterator-initial.new)
+      × ((key x : List ℕ) → Holds key now.self-initial.old.h now.self-initial.old.y x
+          → Holds key now.self.old.h now.self.old.y (x ++ take (end - length rest) input));
+}

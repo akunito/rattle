@@ -19,16 +19,16 @@
 //! * **Reduction.** The 255-bit product is folded back with `x^128 = x^7 + x^2 + x + 1`: the high half
 //!   is added in shifted by 0, 1, 2 and 7, and the few bits that overflow past `x^127` once more.
 //!
-//! Every step is a multiplication, shift, AND or XOR, so the time does not depend on the data. Not
-//! proved, not measured for timing, no outside review.
+//! Every step is a multiplication, shift, AND or XOR, so the time does not depend on the data.
+//!
+//! It is proved: the text between the marks `BEGIN ghash/src/ghash.rt` and `END ghash/src/ghash.rt` is that
+//! of `ghash/src/ghash.rt` without its contracts, which Rattle proves equal to the GHASH of SP 800-38D
+//! (`ghash/specs/Lib.antt`); the README says what the proof covers and what was measured
+//! of its timing, which is not proved. It has had no outside review.
 
-/// Reverses the order of the 64 bits.
-fn reverse_bits(mut x: u64) -> u64 {
-    x = ((x >> 1) & 0x5555_5555_5555_5555) | ((x & 0x5555_5555_5555_5555) << 1);
-    x = ((x >> 2) & 0x3333_3333_3333_3333) | ((x & 0x3333_3333_3333_3333) << 2);
-    x = ((x >> 4) & 0x0f0f_0f0f_0f0f_0f0f) | ((x & 0x0f0f_0f0f_0f0f_0f0f) << 4);
-    x.swap_bytes()
-}
+// BEGIN ghash/src/ghash.rt, without its clauses. The test `proved::text_is_that_of_ghash_rt` checks it.
+/// Bytes in a block.
+const BLOCK: usize = 16;
 
 /// The low 64 bits of the carry-less product of `x` and `y`.
 fn clmul_low(x: u64, y: u64) -> u64 {
@@ -51,7 +51,7 @@ fn clmul_low(x: u64, y: u64) -> u64 {
 fn clmul(x: u64, y: u64) -> (u64, u64) {
     let low = clmul_low(x, y);
     // Bit `k` of the product of the reversed values is bit `126 - k` of the real product.
-    let high = reverse_bits(clmul_low(reverse_bits(x), reverse_bits(y))) >> 1;
+    let high = clmul_low(x.reverse_bits(), y.reverse_bits()).reverse_bits() >> 1;
     (low, high)
 }
 
@@ -73,19 +73,19 @@ fn mul(x: [u64; 2], y: [u64; 2]) -> [u64; 2] {
 }
 
 /// A block as the two words of `mul`.
-fn load(block: &[u8; 16]) -> [u64; 2] {
+fn load(block: &[u8; BLOCK]) -> [u64; 2] {
     let mut a = [0u8; 8];
     let mut b = [0u8; 8];
     a.copy_from_slice(&block[..8]);
     b.copy_from_slice(&block[8..]);
-    [reverse_bits(u64::from_be_bytes(a)), reverse_bits(u64::from_be_bytes(b))]
+    [u64::from_be_bytes(a).reverse_bits(), u64::from_be_bytes(b).reverse_bits()]
 }
 
 /// The inverse of `load`.
-fn store(words: [u64; 2]) -> [u8; 16] {
-    let mut block = [0u8; 16];
-    block[..8].copy_from_slice(&reverse_bits(words[0]).to_be_bytes());
-    block[8..].copy_from_slice(&reverse_bits(words[1]).to_be_bytes());
+fn store(words: [u64; 2]) -> [u8; BLOCK] {
+    let mut block = [0u8; BLOCK];
+    block[..8].copy_from_slice(&words[0].reverse_bits().to_be_bytes());
+    block[8..].copy_from_slice(&words[1].reverse_bits().to_be_bytes());
     block
 }
 
@@ -98,12 +98,12 @@ pub struct GHash {
 
 impl GHash {
     /// A new hash with `H` (the block that is the encryption of zeros under the AES key).
-    pub fn new(h: &[u8; 16]) -> GHash {
+    pub fn new(h: &[u8; BLOCK]) -> GHash {
         GHash { h: load(h), y: [0, 0] }
     }
 
     /// `Y = (Y ^ block) * H`.
-    pub fn update_block(&mut self, block: &[u8; 16]) {
+    pub fn update_block(&mut self, block: &[u8; BLOCK]) {
         let b = load(block);
         self.y = mul([self.y[0] ^ b[0], self.y[1] ^ b[1]], self.h);
     }
@@ -111,13 +111,15 @@ impl GHash {
     /// All of `data`, the last block padded with zeros if it is short. GCM pads the additional data
     /// and the ciphertext each on its own (SP 800-38D section 7.1), so this is called once for each.
     pub fn update_padded(&mut self, data: &[u8]) {
-        let mut chunks = data.chunks_exact(16);
-        for chunk in &mut chunks {
-            self.update_block(chunk.try_into().unwrap());
+        let mut blocks = data.chunks_exact(BLOCK);
+        for chunk in blocks.by_ref() {
+            let mut block = [0u8; BLOCK];
+            block.copy_from_slice(chunk);
+            self.update_block(&block);
         }
-        let rest = chunks.remainder();
+        let rest = blocks.remainder();
         if !rest.is_empty() {
-            let mut last = [0u8; 16];
+            let mut last = [0u8; BLOCK];
             last[..rest.len()].copy_from_slice(rest);
             self.update_block(&last);
         }
@@ -125,14 +127,15 @@ impl GHash {
 
     /// The last block, the two lengths in bits as 64-bit big-endian numbers, additional data first,
     /// and the hash. The lengths are in bytes here and must be below 2^61.
-    pub fn finish(mut self, aad_len: u64, text_len: u64) -> [u8; 16] {
-        let mut lengths = [0u8; 16];
+    pub fn finish(mut self, aad_len: u64, text_len: u64) -> [u8; BLOCK] {
+        let mut lengths = [0u8; BLOCK];
         lengths[..8].copy_from_slice(&(aad_len * 8).to_be_bytes());
         lengths[8..].copy_from_slice(&(text_len * 8).to_be_bytes());
         self.update_block(&lengths);
         store(self.y)
     }
 }
+// END ghash/src/ghash.rt
 
 #[cfg(test)]
 mod tests {
@@ -170,16 +173,6 @@ mod tests {
             }
         }
         z.to_be_bytes()
-    }
-
-    #[test]
-    fn the_bit_reversal_is_its_own_inverse_and_moves_each_bit_to_its_mirror() {
-        for seed in 0..20u64 {
-            let x = u64::from_le_bytes(bytes(seed, 8).try_into().unwrap());
-            assert_eq!(reverse_bits(reverse_bits(x)), x);
-            assert_eq!(reverse_bits(x), x.reverse_bits());
-        }
-        assert_eq!(reverse_bits(1), 1 << 63);
     }
 
     /// The 64 by 64 carry-less product, low and high half, against shift and XOR. The operands with
@@ -288,5 +281,15 @@ mod tests {
             }
             assert_eq!(got, y, "aad {alen} text {tlen}");
         }
+    }
+}
+
+#[cfg(test)]
+mod proved {
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn text_is_that_of_ghash_rt() {
+        crate::proved::same_text(include_str!("ghash.rs"), include_str!("../ghash/src/ghash.rt"), "ghash/src/ghash.rt");
     }
 }

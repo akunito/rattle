@@ -5,13 +5,14 @@ random bytes from the operating system and constant-time compare for Rattle.
 
 ## Read this first
 
-This is plain Rust, **tested**, and only ten of its parts are **proved**: SHA-256, SHA-384, SHA-512, then
+This is plain Rust, **tested**, and only eleven of its parts are **proved**: SHA-256, SHA-384, SHA-512, then
 HMAC-SHA-256 on top of SHA-256, HKDF-SHA-256 and PBKDF2-HMAC-SHA-256 on top of that HMAC, the ChaCha20 cipher, Poly1305, the
-ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two, and the AES block cipher (see [SHA-256 is proved](#sha-256-is-proved),
+ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two, the AES block cipher and GHASH (see [SHA-256 is proved](#sha-256-is-proved),
 [SHA-512 and SHA-384 are proved](#sha-512-and-sha-384-are-proved), [HMAC-SHA-256 is proved](#hmac-sha-256-is-proved),
 [HKDF-SHA-256 is proved](#hkdf-sha-256-is-proved), [PBKDF2-HMAC-SHA-256 is proved](#pbkdf2-hmac-sha-256-is-proved),
 [ChaCha20 is proved](#chacha20-is-proved), [Poly1305 is proved](#poly1305-is-proved),
-[ChaCha20-Poly1305 is proved](#chacha20-poly1305-is-proved) and [AES is proved](#aes-is-proved)).
+[ChaCha20-Poly1305 is proved](#chacha20-poly1305-is-proved), [AES is proved](#aes-is-proved) and
+[GHASH is proved](#ghash-is-proved)).
 No theorem covers anything else, and no
 AnTT specification of the rest exists yet (the plan is `rfcs/0398-https.md`). It has had
 **no outside review**. **Nothing about timing is checked by a machine**: the
@@ -87,7 +88,7 @@ What the proof does not say:
   means the same thing to rustc and to Rattle is assumed, and neither compiler is verified.
 - **`Clone`** has no contract.
 - **The rest is not proved** by this proof. SHA-384, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256,
-  ChaCha20, Poly1305, the AEAD and AES have proofs of their own below; SHA-1 and every other module are not proved.
+  ChaCha20, Poly1305, the AEAD, AES and GHASH have proofs of their own below; SHA-1 and every other module are not proved.
 
 ## SHA-512 and SHA-384 are proved
 
@@ -144,8 +145,8 @@ What the proof does not say, as for SHA-256:
 - **The compilers are trusted.** Rattle proves the text of `sha512/src/sha512.rt`; the code that runs is
   `src/sha2.rs`, built by rustc, and the test above only says the two texts are the same.
 - **`Clone`** has no contract.
-- **The rest is not proved**, but for HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, ChaCha20, Poly1305, the AEAD
-  and AES (below): HMAC-SHA-384, HMAC-SHA-512, SHA-1 and every other module.
+- **The rest is not proved**, but for HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, ChaCha20, Poly1305, the AEAD,
+  AES and GHASH (below): HMAC-SHA-384, HMAC-SHA-512, SHA-1 and every other module.
 
 ## HMAC-SHA-256 is proved
 
@@ -443,8 +444,8 @@ What the proof does not say, beyond what the SHA-256, ChaCha20 and Poly1305 proo
 - **Block counter 0 is the key's.** `seal` starts the data at block 1, as 2.8 says, and the limit of 2^38 − 64
   bytes is what keeps the last block within `u32`; both are in the contracts.
 - **`Error`'s `Display` and `Error`** have no contract and are after the END mark: tested, not proved.
-- **AES-GCM, TLS and the rest** of `crypto` are not part of this proof. Of AES-GCM, the block cipher has a proof
-  of its own, below; GHASH and the mode are not proved.
+- **AES-GCM, TLS and the rest** of `crypto` are not part of this proof. Of AES-GCM, the block cipher and GHASH have
+  proofs of their own, below; the mode is not proved.
 
 ## AES is proved
 
@@ -486,10 +487,58 @@ trusts both compilers):
 
 - **Constant time.** That no table is read at a secret index and no branch depends on a secret can be seen in the
   code. It is not proved and not measured.
-- **AES-GCM.** GHASH (`src/ghash.rs`) and the mode (`src/gcm.rs`) are tested and not proved.
+- **AES-GCM.** GHASH (`src/ghash.rs`) has [its own proof](#ghash-is-proved). The mode (`src/gcm.rs`) is tested and
+  not proved.
 - **AES-192 and decryption** do not exist here.
 - **`Clone`** has no contract.
 - **The key is not wiped**, nor its round keys.
+
+## GHASH is proved
+
+Rattle proves that `GHash` computes the GHASH of SP 800-38D (#1591). It is a crate of its own, `ghash/`, with no
+other dependency than `std`:
+
+- `ghash/specs/Lib.antt`: SP 800-38D in AnTT, written from the standard and with no thought for speed. Each
+  definition names its section: strings of bits as numbers (5 and 6.2), the product of two blocks bit by bit (6.3),
+  `GHASH_H` (6.4), and the padding and the block of lengths that GCM hashes (7.1, steps 4 and 5). The standard has no
+  test vectors, so the specification computes test cases 2 and 4 of the proposal that GCM comes from and must give
+  the published values, or it does not check.
+- `ghash/src/ghash.rt`: the GHASH of `src/ghash.rs`, with contracts. `src/ghash.rs` has the same text without them
+  between its marks `BEGIN ghash/src/ghash.rt` and `END ghash/src/ghash.rt`, and its test
+  `ghash::proved::text_is_that_of_ghash_rt` fails if the two differ by anything but the contracts and the header.
+  Change both together.
+- `ghash/proofs/`: the proofs of the contracts.
+
+| Function | What Rattle proves |
+|---|---|
+| `GHash::new(h)` | The value stands for the key `h` with nothing hashed yet |
+| `update_block(block)` | For every string `x` of whole blocks that was hashed before, it now stands for `x` and then `block` |
+| `update_padded(data)` | The same with `specs.pad data`: `data` and zeros up to the next whole block, none if it ends at one |
+| `finish(aad_len, text_len)` | The result is `specs.ghash key` of what was hashed and the block of the two lengths in bits |
+| `clmul_low`, `clmul` (private) | The low half, and both halves, of the product of two polynomials over GF(2). So no carry of the integer products reaches a bit that is kept |
+| `mul` (private) | The product `X • Y` of 6.3 |
+| `load`, `store` (private) | A block as two words and back, the first bit of the block as the lowest bit of the first word |
+
+Check the proof with:
+
+    cd stack/crypto && bazel build //:ghash
+
+`//:ghash` stands for `//ghash`. `bazel run //ghash:ghash.dev` lists each goal and the facts it was given.
+
+What the proof does not say, beyond what the SHA-256 proof leaves out (it is partial, says nothing about time, and
+trusts both compilers):
+
+- **Constant time.** That no table is read at a secret index and no branch depends on a secret can be seen in the
+  code. It is not proved. It was measured once, for `rustc -O` on x86-64: the list of executed instructions and of
+  memory addresses was the same for eight keys, and for eight texts of the same length. That says nothing about
+  another compiler, nor about the time of a 64-bit multiplication, which today's processors do in constant time.
+- **The right lengths.** `finish` hashes the lengths it is given. That they are those of the data is up to the
+  caller, `src/gcm.rs`, and so is the order: additional data first, then the ciphertext.
+- **No overflow is proved away.** From 2^61 bytes on, a length in bits no longer fits in 64. With overflow checks the
+  program stops there; `src/gcm.rs` refuses such lengths before.
+- **AES-GCM.** The mode (`src/gcm.rs`) is tested and not proved.
+- **`Clone`** has no contract.
+- **The key is not wiped.**
 
 ## What is here
 
@@ -678,12 +727,12 @@ neither. AES-192 is not offered.
 - **The cipher.** `aes` is bitsliced in the way of BearSSL's `aes_ct64`: the state of 4 blocks is 8
   words of 64 bits, and every step is AND, XOR and shifts on whole words. SubBytes is the inverse in
   GF(2^8) as `x^254` plus the affine map, straight from FIPS 197, not the shortest circuit known.
-  The key schedule uses the same code. This part is proved (see [AES is proved](#aes-is-proved)); the hash and the
-  mode are not.
+  The key schedule uses the same code. This part is proved (see [AES is proved](#aes-is-proved)), and so is the
+  hash; the mode is not.
 - **The hash.** `ghash` has the carry-less multiply of BearSSL's `ghash_ctmul64`: a 64-bit integer
   product of values that keep every 4th bit cannot carry into a bit that is used. Karatsuba makes a
   128-bit product of 3 of those, and the high half of each comes from the product of the bit-reversed
-  values.
+  values. This part is proved (see [GHASH is proved](#ghash-is-proved)).
 - **Written from the standards.** FIPS 197, SP 800-38D and the two designs above, not copied from
   any code. The module docs give the argument for each step.
 - **Lengths.** A message is at most 2^36 - 32 bytes, so the counter never wraps (`MAX_PLAINTEXT`); the
@@ -987,7 +1036,7 @@ Without the variable that test prints "skipped" and the reason, and passes.
 A specification in AnTT and a proof that this code equals it come later, as the
 plan says (`rfcs/0398-https.md`, steps 1 and 10). Until then the word for this
 crate is "tested", except for SHA-256, SHA-384, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256,
-ChaCha20, Poly1305, the AEAD built from them and AES, which are proved (see above).
+ChaCha20, Poly1305, the AEAD built from them, AES and GHASH, which are proved (see above).
 
 ## Random bytes
 

@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# GHASH (SP 800-38D, sections 6.3 and 6.4) with contracts. `bazel build //:ghash` in stack/crypto checks them against
+# specs/Lib.antt here. A crate's proofs are its package's proofs/, so it has this folder of its own.
+rattle_library(
+    name = "ghash",
+    srcs = ["src/ghash.rt"],
+    root = "src/ghash.rt",
+    deps = ["@rattle//library/std"],
+)

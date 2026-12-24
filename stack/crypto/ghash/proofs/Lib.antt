@@ -1,0 +1,287 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The answers to the goals of src/ghash.rt. What the proofs of the products use is in Linear.antt (functions that keep
+-- exclusive or, which a check of the powers of 2 decides), Clmul.antt, Low.antt and Classes.antt (`clmul_low`), Field.antt and
+-- Words.antt (`mul`); the facts on bytes, blocks and the hash are in Message.antt.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Classes
+pub mod Clmul
+pub mod Field
+pub mod Linear
+pub mod Low
+pub mod Message
+pub mod Words
+
+use Rattle.core.specs.Numbers.Bits as core
+use Rattle.ghash.crate.needs as needs
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.ghash.crate.proofs.Classes use M1, M2, M3, four, joined, low-is, ordinary
+from Rattle.ghash.crate.proofs.Clmul use high-is
+from Rattle.ghash.crate.proofs.Field use low, over, upper
+from Rattle.ghash.crate.proofs.Low use M0
+from Rattle.ghash.crate.proofs.Message use
+    acc-block, be-halves, be-two, big_endian-is, last-is, next-front, of_big_endian-is, pad-none, pad-short, whole-more
+from Rattle.ghash.crate.proofs.Words use
+    across1, across2, across7, join, join-xor, product-is, rev-rev, rev-small, reversed
+from Rattle.ghash.specs use Holds, big_endian, clmul, of_big_endian, pad, product, rev, value
+from native.Bits use zero-bit_xor
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use
+    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-drop, length-take_of_le, replicate, take, take_left
+from std.List use List, append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr
+from std.Option use some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- What an indexed access reads.
+item : (l : List ℕ) (n x : ℕ) → n < length l → get_elem? l n ≡ some x → get_or l n 0 ≡ x
+item l n x inside is = some-injective (get_or l n 0) x (sym (get_elem?-eq-get_or l 0 inside) ∙ is)
+
+four-of : (a b c d a' b' c' d' : ℕ) → a ≡ a' → b ≡ b' → c ≡ c' → d ≡ d' → four a b c d ≡ four a' b' c' d'
+four-of a b c d a' b' c' d' p q r s = rw (p, q, r, s) refl
+
+-- The sixteen products of the masked numbers, put together, are the carry-less product.
+pub clmul_low-returns {𝓁} : needs.clmul_low-returns-goal {𝓁}
+clmul_low-returns known =
+    let x = known.args.x in
+    let y = known.args.y in
+    let z0 : known.z0.result ≡ four (ordinary x y M0 M0) (ordinary x y M1 M3) (ordinary x y M2 M2) (ordinary x y M3 M1) =
+      known.z0.is ∙ four-of _ _ _ _ _ _ _ _
+         known.wrapping_mul.ensures.value known.wrapping_mul-2.ensures.value
+         known.wrapping_mul-3.ensures.value known.wrapping_mul-4.ensures.value in
+    let z1 : known.z1.result ≡ four (ordinary x y M0 M1) (ordinary x y M1 M0) (ordinary x y M2 M3) (ordinary x y M3 M2) =
+      known.z1.is ∙ four-of _ _ _ _ _ _ _ _
+         known.wrapping_mul-5.ensures.value known.wrapping_mul-6.ensures.value
+         known.wrapping_mul-7.ensures.value known.wrapping_mul-8.ensures.value in
+    let z2 : known.z2.result ≡ four (ordinary x y M0 M2) (ordinary x y M1 M1) (ordinary x y M2 M0) (ordinary x y M3 M3) =
+      known.z2.is ∙ four-of _ _ _ _ _ _ _ _
+         known.wrapping_mul-9.ensures.value known.wrapping_mul-10.ensures.value
+         known.wrapping_mul-11.ensures.value known.wrapping_mul-12.ensures.value in
+    let z3 : known.z3.result ≡ four (ordinary x y M0 M3) (ordinary x y M1 M2) (ordinary x y M2 M1) (ordinary x y M3 M0) =
+      known.z3.is ∙ four-of _ _ _ _ _ _ _ _
+         known.wrapping_mul-13.ensures.value known.wrapping_mul-14.ensures.value
+         known.wrapping_mul-15.ensures.value known.wrapping_mul-16.ensures.value in
+    joined known.z0.result known.z1.result known.z2.result known.z3.result ∙ rw (z0, z1, z2, z3) (low-is x y known.ranges.x known.ranges.y)
+
+-- The high half is the low half of the product of the reversed numbers, reversed.
+pub clmul-returns {𝓁} : needs.clmul-returns-goal {𝓁}
+clmul-returns known =
+    let x = known.args.x in
+    let y = known.args.y in
+    let rx = reversed x known.reverse_bits.result known.reverse_bits.range known.reverse_bits.ensures.value in
+    let ry = reversed y known.reverse_bits-2.result known.reverse_bits-2.range known.reverse_bits-2.ensures.value in
+    let back = reversed known.clmul_low.result known.reverse_bits-3.result known.reverse_bits-3.range known.reverse_bits-3.ensures.value in
+    let half : known.clmul_low.result ≡ clmul 64 (rev 64 x) (rev 64 y) % 2 ^ 64 =
+      known.clmul_low.ensures.value ∙ ap₂ (λ u v. clmul 64 u v % 2 ^ 64) rx ry in
+    (known.clmul_low-low.ensures.value,
+      known.high.is ∙ ap (λ v. v / 2) (back ∙ ap (rev 64) half) ∙ high-is x y known.ranges.x known.ranges.y)
+
+-- Karatsuba's three products and the reduction.
+pub mul-returns {𝓁} : needs.mul-returns-goal {𝓁}
+mul-returns known =
+    let x0 = known.element-x.value in
+    let x1 = known.element-x-2.value in
+    let y0 = known.element-y.value in
+    let y1 = known.element-y-2.value in
+    let p = clmul 64 x0 y0 in
+    let q = clmul 64 x1 y1 in
+    let s = clmul 64 (bit_xor x0 x1) (bit_xor y0 y1) in
+    let P = known.clmul-lo0.ensures.value in
+    let Q = known.clmul-lo2.ensures.value in
+    let S = known.clmul-lo1.ensures.value in
+    let r3 = known.clmul-lo2.result.1 in
+    let r2 = bit_xor known.clmul-lo2.result.0
+      (bit_xor (bit_xor known.clmul-lo1.result.1 known.clmul-lo0.result.1) known.clmul-lo2.result.1) in
+    let r2-small = known.ranges-r2.r2 in
+    let lo : known.lo.result ≡ low p q s =
+      rw (known.lo.is, known.over_folded.is, known.over.is, P.0, P.1, Q.0, Q.1, S.1, zero-bit_xor (over (q / 2 ^ 64))) refl in
+    let hi : known.hi.result ≡ upper p q s =
+      rw (known.hi.is, across1 r3 r2 r2-small, across2 r3 r2 r2-small, across7 r3 r2 r2-small, P.0, P.1, Q.0, Q.1, S.0, S.1) refl in
+    let lx = known.ranges.x-length in
+    let ly = known.ranges.y-length in
+    let xs : value known.args.x ≡ join x0 x1 =
+      ap₂ join (item known.args.x 0 x0 (omega lx) known.element-x.is) (item known.args.x 1 x1 (omega lx) known.element-x-2.is) in
+    let ys : value known.args.y ≡ join y0 y1 =
+      ap₂ join (item known.args.y 0 y0 (omega ly) known.element-y.is) (item known.args.y 1 y1 (omega ly) known.element-y-2.is) in
+    ap₂ join lo hi
+    ∙ product-is x0 x1 y0 y1 known.ranges-x.value known.ranges-x-2.value known.ranges-y.value known.ranges-y-2.value
+    ∙ sym (ap₂ product xs ys)
+
+pub load-returns {𝓁} : needs.load-returns-goal {𝓁}
+load-returns known =
+    let B = known.args.block.now in
+    let a = known.from_be_bytes.result in
+    let b = known.from_be_bytes-2.result in
+    let first : a ≡ of_big_endian (take 8 B) =
+      known.from_be_bytes.ensures.value.0 ∙ of_big_endian-is _
+      ∙ ap of_big_endian (known.copy_from_slice.ensures.value ∙ known.checked_subslice.ensures.picks) in
+    let second : b ≡ of_big_endian (drop 8 B) =
+      known.from_be_bytes-2.ensures.value.0 ∙ of_big_endian-is _
+      ∙ ap of_big_endian (known.copy_from_slice-2.ensures.value ∙ known.checked_subslice-2.ensures.picks) in
+    let ra = reversed a known.reverse_bits.result known.reverse_bits.range known.reverse_bits.ensures.value in
+    let rb = reversed b known.reverse_bits-2.result known.reverse_bits-2.range known.reverse_bits-2.ensures.value in
+    ap₂ (λ u v. u * 2 ^ 64 + v) (ap (rev 64) ra ∙ rev-rev a known.from_be_bytes.range ∙ first)
+      (ap (rev 64) rb ∙ rev-rev b known.from_be_bytes-2.range ∙ second)
+    ∙ sym (be-halves B known.ranges.block-length)
+
+-- Eight bytes written at the start of a block and eight after them.
+written : (a b : ℕ) (p q first zeros : List ℕ) → p ≡ core.big_endian 8 a → q ≡ core.big_endian 8 b → first ≡ p ++ zeros
+    → take 8 first ++ q ≡ big_endian 8 a ++ big_endian 8 b
+written a b p q first zeros pa qb is =
+    ap₂ (λ u v. take 8 u ++ v) (is ∙ ap (◌++ zeros) (pa ∙ big_endian-is 8 a)) (qb ∙ big_endian-is 8 b)
+    ∙ ap (◌++ big_endian 8 b) (take_left (big_endian 8 a) zeros)
+
+pub store-returns {𝓁} : needs.store-returns-goal {𝓁}
+store-returns known =
+    let W = known.args.words in
+    let lw = known.ranges.words-length in
+    let a = known.element-words.value in
+    let b = known.element-words-2.value in
+    let ra = reversed a known.reverse_bits.result known.reverse_bits.range known.reverse_bits.ensures.value in
+    let rb = reversed b known.reverse_bits-2.result known.reverse_bits-2.range known.reverse_bits-2.ensures.value in
+    known.checked_subslice-2.ensures.picks.1
+    ∙ written known.reverse_bits.result known.reverse_bits-2.result _ _ _ _
+        (known.copy_from_slice.ensures.value ∙ known.to_be_bytes.ensures.value)
+        (known.copy_from_slice-2.ensures.value ∙ known.to_be_bytes-2.ensures.value)
+        known.checked_subslice.ensures.picks.1
+    ∙ ap₂ (λ u v. big_endian 8 u ++ big_endian 8 v) ra rb
+    ∙ sym (be-two (rev 64 a) (rev 64 b) (rev-small 64 b))
+    ∙ sym (ap (big_endian 16) (ap₂ join (item W 0 a (omega lw) known.element-words.is) (item W 1 b (omega lw) known.element-words-2.is)))
+
+-- Y = (Y + X) • H.
+pub impl-GHash-update_block-returns {𝓁} : needs.impl-GHash-update_block-returns-goal {𝓁}
+impl-GHash-update_block-returns known key x holds =
+    let B = known.args.block.now in
+    let H = known.args.self.old.h in
+    let Y = known.args.self.old.y in
+    let L = known.load-b.result in
+    let y0 = known.element-self-y.value in
+    let y1 = known.element-self-y-2.value in
+    let b0 = known.element-b.value in
+    let b1 = known.element-b-2.value in
+    let lb = known.load-b.range-length in
+    let ly = known.ranges.self-y-length in
+    let ys : value Y ≡ join y0 y1 =
+      ap₂ join (item Y 0 y0 (omega ly) known.element-self-y.is) (item Y 1 y1 (omega ly) known.element-self-y-2.is) in
+    let bs : value L ≡ join b0 b1 =
+      ap₂ join (item L 0 b0 (omega lb) known.element-b.is) (item L 1 b1 (omega lb) known.element-b-2.is) in
+    let both : join (bit_xor y0 b0) (bit_xor y1 b1) ≡ bit_xor (value Y) (of_big_endian B) =
+      join-xor y0 y1 b0 b1 ∙ sym (ap₂ bit_xor ys (sym known.load-b.ensures.value ∙ bs)) in
+    subst (λ s. Holds key s.h s.y (x ++ B)) (sym known.end-self)
+      (holds.0,
+        known.mul-y.ensures.value ∙ ap₂ product (both ∙ ap (λ v. bit_xor v (of_big_endian B)) holds.1) holds.0
+          ∙ sym (acc-block (of_big_endian key) 0 x B holds.2 known.ranges.block-length),
+        whole-more x B holds.2 known.ranges.block-length)
+
+-- No block yet.
+pub impl-GHash-update_padded-loop-chunk-init {𝓁} : needs.impl-GHash-update_padded-loop-chunk-init-goal {𝓁}
+impl-GHash-update_padded-loop-chunk-init known =
+    let D = known.args.data.now in
+    let E = length D - length D % 16 in
+    let I = known.into_iter.result.old in
+    let same : I ≡ known.chunks_exact-blocks.result =
+      ap (λ it. it.old) (known.into_iter.ensures.value ∙ known.by_ref.ensures.value) in
+    let made = known.chunks_exact-blocks.ensures.value in
+    let rest : I.chunks.rest ≡ take E D = ap (λ it. it.chunks.rest) same ∙ made.1 in
+    let len : length I.chunks.rest ≡ E = ap length rest ∙ length-take_of_le E D omega in
+    let none : 0 ≡ E - length I.chunks.rest = omega len in
+    (ap (λ it. it.chunks.size) same ∙ made.2,
+      omega len,
+      omega len,
+      rest ∙ ap (λ k. drop k (take E D)) none,
+      ap (λ it. it.remainder) same ∙ made.3,
+      refl,
+      λ key x holds.
+        subst (λ l. Holds key known.args.self.old.h known.args.self.old.y l)
+          (sym (append-nil x) ∙ ap (λ k. x ++ take k D) none) holds)
+
+-- One more whole block of the data.
+pub impl-GHash-update_padded-loop-chunk-preserved {𝓁} : needs.impl-GHash-update_padded-loop-chunk-preserved-goal {𝓁}
+impl-GHash-update_padded-loop-chunk-preserved known =
+    let D = known.args.data.now in
+    let L = known.loop-chunk.self in
+    let E = length D - length D % 16 in
+    let old = known.loop-chunk.chunk-iterator.old.chunks in
+    let new = known.borrow-next.new.old.chunks in
+    let inv = known.loop-chunk.invariant in
+    let all = rw known.in-Some.is at known.next.ensures.value in
+    let step = all.0.lower.0 in
+    let d = E - length old.rest in
+    let cut : new.rest ≡ drop 16 old.rest = step.2.0 ∙ ap (λ s. drop s old.rest) inv.0 in
+    let enough : 16 ≤ length old.rest = omega (inv.1, step.0) in
+    let shorter : length new.rest ≡ length old.rest - 16 = ap length cut ∙ length-drop 16 old.rest in
+    let further : E - length new.rest ≡ d + 16 = omega (shorter, enough, inv.2) in
+    let blk : known.borrow-copy_from_slice.new ≡ take 16 (drop d (take E D)) =
+        known.copy_from_slice.ensures.value ∙ step.1 ∙ ap (λ s. take s old.rest) inv.0 ∙ ap (take 16) inv.3 in
+    let front : take d D ++ known.borrow-copy_from_slice.new ≡ take (E - length new.rest) D =
+        ap (take d D ++◌) blk ∙ next-front D d E (omega (enough, inv.2)) (omega) ∙ ap (λ k. take k D) (sym further) in
+    (step.2.1 ∙ inv.0,
+      omega (shorter, inv.1, enough),
+      omega (shorter, inv.2),
+      cut ∙ ap (drop 16) inv.3 ∙ drop-drop 16 d (take E D) ∙ ap (λ k. drop k (take E D)) (sym further),
+      all.0.lower.1 ∙ inv.4,
+      all.1 ∙ inv.5,
+      λ key x holds.
+        subst (λ l. Holds key known.borrow-update_block.new.h known.borrow-update_block.new.y l)
+          (append_assoc x (take d D) known.borrow-copy_from_slice.new ∙ ap (x ++◌) front)
+          (known.update_block.ensures.value key (x ++ take d D) (inv.6 key x holds)))
+
+-- After the whole blocks: the rest of the data, if there is any, with zeros after it.
+pub impl-GHash-update_padded-returns {𝓁} : needs.impl-GHash-update_padded-returns-goal {𝓁}
+impl-GHash-update_padded-returns known key x holds =
+    let D = known.args.data.now in
+    let L = known.loop-chunk.self in
+    let E = length D - length D % 16 in
+    let r = known.remainder-rest.result.now in
+    let ended = rw known.in-None.is at known.next.ensures.value in
+    let inv = known.loop-chunk.invariant in
+    let all : E - length known.loop-chunk.chunk-iterator.old.chunks.rest ≡ E = omega (ended.0.lower.0.0) in
+    let lend : known.borrow-by_ref.new ≡ known.borrow-next.new.old =
+        sym (ap (λ it. it.new) (known.into_iter.ensures.value ∙ known.by_ref.ensures.value))
+        ∙ sym inv.5 ∙ sym ended.1 ∙ known.end-chunk-iterator in
+    let rem : r ≡ drop E D =
+        known.remainder-rest.ensures.value ∙ ap (λ it. it.remainder) lend ∙ ended.0.lower.1 ∙ inv.4 in
+    let len : length r ≡ length D - E = ap length rem ∙ length-drop E D in
+    let blocks : Holds key L.h L.y (x ++ take E D) =
+        subst (λ k. Holds key L.h L.y (x ++ take k D)) all (inv.6 key x holds) in
+    elim known.if-not-is_empty.branch [
+      | inl way ↦
+          let some-left = (eqb-eq-false_iff (length r) 0).0 (sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is) in
+          let last : way.borrow-checked_subslice.new ≡ r ++ replicate (16 - length r) 0 =
+            way.checked_subslice.ensures.picks.1
+            ∙ last-is r way.checked_subslice.result.new way.len.result way.len.ensures.value (omega (way.len.ensures.value, len))
+                way.copy_from_slice-then-not-is_empty.ensures.value in
+          subst (λ l. Holds key known.args.self.new.h known.args.self.new.y l)
+            (append_assoc x (take E D) way.borrow-checked_subslice.new
+              ∙ ap (x ++◌) (ap (take E D ++◌) last ∙ pad-short D r rem (omega some-left)))
+            (way.update_block-then-not-is_empty.ensures.value key (x ++ take E D) blocks)
+      | inr way ↦
+          let none = (eqb-eq-true_iff (length r) 0).0 (sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is) in
+          subst (λ s. Holds key s.h s.y (x ++ pad D)) (sym way.end-self)
+            (subst (λ l. Holds key L.h L.y (x ++ l)) (pad-none D (omega (none, len))) blocks)
+    ]
+
+-- The block of the two lengths, and the hash.
+pub impl-GHash-finish-returns {𝓁} : needs.impl-GHash-finish-returns-goal {𝓁}
+impl-GHash-finish-returns known key x holds =
+    let a = known.args.aad_len in
+    let t = known.args.text_len in
+    let a8 : a * 8 ≡ 8 * a = omega in
+    let t8 : t * 8 ≡ 8 * t = omega in
+    let last : known.borrow-checked_subslice-2.new ≡ big_endian 8 (8 * a) ++ big_endian 8 (8 * t) =
+      known.checked_subslice-2.ensures.picks.1
+      ∙ written (a * 8) (t * 8) _ _ _ _
+          (known.copy_from_slice.ensures.value ∙ known.to_be_bytes.ensures.value)
+          (known.copy_from_slice-2.ensures.value ∙ known.to_be_bytes-2.ensures.value)
+          known.checked_subslice.ensures.picks.1
+      ∙ ap₂ (λ u v. big_endian 8 u ++ big_endian 8 v) a8 t8 in
+    let done = subst (λ l. Holds key known.borrow-update_block.new.h known.borrow-update_block.new.y (x ++ l)) last
+      (known.update_block.ensures.value key x holds) in
+    known.store.ensures.value ∙ ap (big_endian 16) done.1

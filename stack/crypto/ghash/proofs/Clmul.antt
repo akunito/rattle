@@ -1,0 +1,81 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Laws of the product of two polynomials over GF(2), and how its upper half comes from the lower half of the product of the
+-- reversed numbers.
+
+from Rattle.ghash.crate.proofs.Linear use
+    Linear, basis, below, below-holds, checked, lin-digit, lin-down, lin-id, lin-low, lin-none, lin-of, lin-times, lin-up, lin-xor, linear-zero
+from Rattle.ghash.specs use clmul, rev
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use bit_xor-zero, zero-bit_xor
+from native.Bool use eqb
+from native.Nat use mul_assoc, mul_comm, pow-suc, zero-mul
+from std.Bool use true
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub clmul-left : (n y : ℕ) → Linear (λ x. clmul n x y)
+clmul-left zero y = lin-none
+clmul-left (suc n) y =
+    lin-xor (λ x. x % 2 * y) (λ x. clmul n (x / 2) (y * 2)) (lin-digit y (λ x. x) lin-id)
+      (lin-of (λ x. clmul n x (y * 2)) (λ x. x / 2) (clmul-left n (y * 2)) (lin-down 1 (λ x. x) lin-id))
+
+pub clmul-right : (n x : ℕ) → Linear (λ y. clmul n x y)
+clmul-right zero x = lin-none
+clmul-right (suc n) x =
+    lin-xor (λ y. x % 2 * y) (λ y. clmul n (x / 2) (y * 2)) (lin-times (x % 2) (λ y. y) omega lin-id)
+      (lin-of (λ y. clmul n (x / 2) y) (λ y. y * 2) (clmul-right n (x / 2)) (lin-up 1 (λ y. y) lin-id))
+
+pub clmul-zero-left : (n y : ℕ) → clmul n 0 y ≡ 0
+clmul-zero-left n y = linear-zero (λ x. clmul n x y) (clmul-left n y)
+
+-- The product with a power of 2 is a shift.
+pub clmul-power : (n a y : ℕ) → a < n → clmul n (2 ^ a) y ≡ y * 2 ^ a
+clmul-power zero a y lt = absurd (omega lt)
+clmul-power (suc n) zero y lt =
+    rw (clmul-zero-left n (y * 2), bit_xor-zero (1 * y)) omega
+clmul-power (suc n) (suc a) y lt =
+    let even : 2 ^ suc a % 2 ≡ 0 = omega (pow-suc 2 a) in
+    let half : 2 ^ suc a / 2 ≡ 2 ^ a = omega (pow-suc 2 a) in
+    rw (even, half, zero-mul y, zero-bit_xor (clmul n (2 ^ a) (y * 2)), clmul-power n a (y * 2) (omega lt), pow-suc 2 a)
+      (mul_assoc y 2 (2 ^ a) ∙ ap (λ v. y * v) (mul_comm 2 (2 ^ a)))
+
+-- Two maps that are linear in each of two arguments agree if they agree on the pairs of powers of 2.
+pub checked-both : (n : ℕ) (f g : ℕ → ℕ → ℕ)
+    → ((y : ℕ) → Linear (λ x. f x y)) → ((y : ℕ) → Linear (λ x. g x y))
+    → ((x : ℕ) → Linear (f x)) → ((x : ℕ) → Linear (g x))
+    → below n (λ a. below n (λ b. eqb (f (2 ^ a) (2 ^ b)) (g (2 ^ a) (2 ^ b)))) ≡ true
+    → (x y : ℕ) → x < 2 ^ n → y < 2 ^ n → f x y ≡ g x y
+checked-both n f g lf lg rf rg right x y lx ly =
+    basis n (λ x. f x y) (λ x. g x y) (lf y) (lg y)
+      (λ a less. checked n (f (2 ^ a)) (g (2 ^ a)) (rf (2 ^ a)) (rg (2 ^ a))
+        (below-holds n (λ a. below n (λ b. eqb (f (2 ^ a) (2 ^ b)) (g (2 ^ a) (2 ^ b)))) right a less) y ly)
+      x lx
+
+pub rev-linear : (n : ℕ) → Linear (rev n)
+rev-linear zero = lin-none
+rev-linear (suc n) =
+    lin-xor (λ x. x / 2 ^ n % 2) (λ x. rev n x * 2) (lin-low 1 (λ x. x / 2 ^ n) (lin-down n (λ x. x) lin-id))
+      (lin-up 1 (rev n) (rev-linear n))
+
+abbrev pub high-of : ℕ → ℕ
+high-of v = rev 64 (v % 2 ^ 64) / 2
+
+pub high-of-linear : Linear high-of
+high-of-linear =
+    lin-down 1 (λ v. rev 64 (v % 2 ^ 64))
+      (lin-of (rev 64) (λ v. v % 2 ^ 64) (rev-linear 64) (lin-low 64 (λ v. v) lin-id))
+
+abbrev pub high : ℕ → ℕ → ℕ
+high x y = rev 64 (clmul 64 (rev 64 x) (rev 64 y) % 2 ^ 64) / 2
+
+pub high-is : (x y : ℕ) → x < 2 ^ 64 → y < 2 ^ 64 → high x y ≡ clmul 64 x y / 2 ^ 64
+high-is =
+    checked-both 64 high (λ x y. clmul 64 x y / 2 ^ 64)
+      (λ y. lin-of (λ x. high-of (clmul 64 x (rev 64 y))) (rev 64)
+         (lin-of high-of (λ x. clmul 64 x (rev 64 y)) high-of-linear (clmul-left 64 (rev 64 y))) (rev-linear 64))
+      (λ y. lin-down 64 (λ x. clmul 64 x y) (clmul-left 64 y))
+      (λ x. lin-of (λ y. high-of (clmul 64 (rev 64 x) y)) (rev 64)
+         (lin-of high-of (clmul 64 (rev 64 x)) high-of-linear (clmul-right 64 (rev 64 x))) (rev-linear 64))
+      (λ x. lin-down 64 (clmul 64 x) (clmul-right 64 x))
+      refl
