@@ -453,11 +453,18 @@ mod tests {
                 let mut stream = TlsStream::connect_with(tcp, client_config(), Box::new(Scripted::new(90)), deadline).unwrap();
                 handshake_done.recv_timeout(Duration::from_secs(10)).unwrap(); // the server reads nothing more
                 stream.get_mut().set_nonblocking(true).unwrap();
+                // Full means that not one byte is taken for a while: the system goes on moving bytes to the peer's
+                // buffer after the first refusal, and a big write is refused where a small one still fits.
                 let chunk = vec![7u8; 64 * 1024];
-                loop {
-                    match stream.get_mut().write(&chunk) {
-                        Ok(_) => {}
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                let (mut size, mut refused) = (chunk.len(), 0);
+                while refused < 10 {
+                    match stream.get_mut().write(&chunk[..size]) {
+                        Ok(_) => refused = 0,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock && size > 1 => size = 1,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                            refused += 1;
+                            thread::sleep(Duration::from_millis(20));
+                        }
                         Err(e) => panic!("{e}"),
                     }
                 }
