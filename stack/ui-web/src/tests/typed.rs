@@ -224,3 +224,47 @@ fn contacts_reach_the_app_as_the_gesture_they_make() {
     assert_eq!(contact(2.0, 2.1), nothing);
     crate::ui_stop();
 }
+
+#[test]
+fn each_modifier_and_each_word_of_an_event_is_told_apart() {
+    let names = |bits: f64| {
+        let click = typed(&[], "mousedown", &fields(&[bits, 0.0, 0.0, 0.0, 0.0], &[]));
+        read(&click, |_, got| {
+            let Event::Mouse(_, mouse) = got else { panic!("{got:?}") };
+            let held = mouse.modifiers;
+            [held.shift, held.ctrl, held.alt, held.meta]
+        })
+    };
+    assert_eq!(names(0.0), Some([false; 4]));
+    assert_eq!(names(1.0), Some([true, false, false, false]));
+    assert_eq!(names(2.0), Some([false, true, false, false]));
+    assert_eq!(names(4.0), Some([false, false, true, false]));
+    assert_eq!(names(8.0), Some([false, false, false, true]));
+    for (word, kind) in
+        [("mouse", PointerType::Mouse), ("pen", PointerType::Pen), ("touch", PointerType::Touch), ("", PointerType::Mouse)]
+    {
+        let down = typed(&[], "pointerdown", &fields(&[0.0; 9], &[word]));
+        let seen = read(&down, |_, got| matches!(got, Event::Pointer(_, pointer) if pointer.kind == kind && !pointer.primary));
+        assert_eq!(seen, Some(true), "{word:?}");
+    }
+    for (number, mode) in [(0.0, WheelMode::Pixel), (1.0, WheelMode::Line), (2.0, WheelMode::Page)] {
+        let turn = typed(&[], "wheel", &fields(&[0.0, 0.0, 0.0, 0.0, number, 0.0, 0.0], &[]));
+        assert_eq!(read(&turn, |_, got| matches!(got, Event::Wheel(wheel) if wheel.mode == mode)), Some(true), "{number}");
+    }
+    // Composing without a repeat, and muted alone.
+    let key = typed(&[], "keyup", &fields(&[0.0, 0.0, 1.0], &["a", "KeyA"]));
+    assert_eq!(read(&key, |_, got| matches!(got, Event::Key(_, key) if key.composing && !key.repeat)), Some(true));
+    let play = typed(&[], "play", &fields(&[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], &[]));
+    let paused = read(&play, |_, got| matches!(got, Event::Media(_, media) if media.paused && !media.muted && !media.ended));
+    assert_eq!(paused, Some(true));
+}
+
+#[test]
+fn each_number_of_a_contact_is_its_phase() {
+    for (number, phase) in
+        [(0.0, Phase::Down), (1.0, Phase::Move), (2.0, Phase::Up), (3.0, Phase::Cancel), (4.0, Phase::Wake)]
+    {
+        let bytes = frame(&[CONTACT, 0], &fields(&[number, 0.0, 0.0, 0.0, 0.0, 0.0], &[]));
+        assert_eq!(crate::touch::read(&bytes).map(|(_, contact)| contact.phase), Some(phase), "{number}");
+    }
+}

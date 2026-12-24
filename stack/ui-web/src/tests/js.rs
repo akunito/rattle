@@ -1,9 +1,13 @@
-use crate::js::{Answer, CallError, Response, call, call_async, call_snippet, fetch_async, fetch_snippet, is_function_name, ticks_snippet};
-use crate::script::ScriptError;
+use crate::js::{
+    Answer, CallError, Response, call, call_async, call_snippet, fetch_async, fetch_snippet, is_function_name, settle, ticks_snippet,
+};
+use crate::script::{ScriptError, in_page_event, take};
 use crate::{PAGE, start, ui_bytes, ui_event, ui_stop};
 use json::Value;
 use std::pin::pin;
-use std::task::{Context, Poll, Waker};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll, Wake, Waker};
 use ui::element::{Element, Node};
 use ui_state::runtime::{App, Outbox};
 
@@ -158,4 +162,48 @@ fn an_awaited_call_with_no_page_or_a_bad_name_fails_at_once() {
     let refused = |error| Poll::Ready(Err(error));
     assert_eq!(pin!(call_async("f", &[])).poll(&mut cx), refused(CallError::Script(ScriptError::NoPage)));
     assert_eq!(pin!(call_async("a b", &[])).poll(&mut cx), refused(CallError::BadName("a b".into())));
+}
+
+struct Bell(AtomicUsize);
+impl Wake for Bell {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn a_reply_wakes_whoever_polled_it_last_and_takes_a_message_as_its_value() {
+    let bells = [0, 1].map(|_| Arc::new(Bell(AtomicUsize::new(0))));
+    let rung = || [0, 1].map(|i: usize| bells[i].0.load(Ordering::Relaxed));
+    let wakers = [0, 1].map(|i: usize| Waker::from(bells[i].clone()));
+    let mut reply = Box::pin(call_async("page.url", &[]));
+    let asks = in_page_event(|| {
+        assert!(reply.as_mut().poll(&mut Context::from_waker(&wakers[0])).is_pending());
+        take()
+    });
+    let id = asks[0].strip_prefix("[\"ask\",").and_then(|rest| rest.split_once(',')).unwrap().0.parse().unwrap();
+    assert!(reply.as_mut().poll(&mut Context::from_waker(&wakers[1])).is_pending());
+    assert!(take().is_empty(), "a second poll makes no second call");
+    settle(id, r#"{"message":7}"#);
+    assert_eq!(rung(), [0, 1]);
+    assert_eq!(reply.as_mut().poll(&mut Context::from_waker(&wakers[1])), Poll::Ready(Ok(Value::Number(7.0))));
+    // Nothing keeps the wakers of a call that is over, or of one that was given up.
+    drop(wakers);
+    assert_eq!(bells.each_ref().map(Arc::strong_count), [1, 1]);
+    let mut given_up = Box::pin(call_async("page.url", &[]));
+    let waker = Waker::from(bells[0].clone());
+    in_page_event(|| assert!(given_up.as_mut().poll(&mut Context::from_waker(&waker)).is_pending()));
+    drop((given_up, waker));
+    assert_eq!(Arc::strong_count(&bells[0]), 1);
+    take();
+}
+
+#[test]
+fn a_reply_carried_to_another_thread_finds_no_page() {
+    let mut reply = Box::pin(call_async("page.url", &[]));
+    let mut cx = Context::from_waker(Waker::noop());
+    in_page_event(|| assert!(reply.as_mut().poll(&mut cx).is_pending()));
+    let answer = std::thread::spawn(move || reply.as_mut().poll(&mut Context::from_waker(Waker::noop()))).join().unwrap();
+    assert_eq!(answer, Poll::Ready(Err(CallError::Script(ScriptError::NoPage))));
+    take();
 }

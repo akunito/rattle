@@ -375,6 +375,7 @@ mod geo;
 mod js;
 mod notify;
 mod print;
+mod sent;
 mod share;
 mod stream;
 mod typed;
@@ -477,4 +478,86 @@ fn an_app_that_is_set_aside_goes_on_where_it_was() {
     assert!(fill(&click));
     ui_event();
     assert_eq!(contents(), br#"[false,false,[["text",[0],"1"]]]"#);
+}
+
+#[test]
+fn an_app_started_over_another_sends_only_its_own_records() {
+    assert!(start::<Chatty>(0) > 0);
+    devtools::log(devtools::Level::Error, "old", || "queued before the new app".to_owned());
+    assert!(start::<Chatty>(3) > 0);
+    // Once: the console of the app before does not write along.
+    assert_eq!(logged().as_deref(), Some(r#"[["debug","view","shown 3"]]"#));
+    ui_stop();
+}
+
+#[test]
+fn what_an_app_logged_is_set_aside_with_it() {
+    assert!(start::<Chatty>(1) > 0);
+    let first = exchange(Aside::default());
+    assert_eq!(ui_log(), 0, "no app runs");
+    assert!(start::<Counter>(0) > 0);
+    assert_eq!(logged(), None, "the other app logged nothing");
+    // A start clears the console for the app that starts, not for one set aside.
+    exchange(first);
+    assert_eq!(logged().as_deref(), Some(r#"[["debug","view","shown 1"]]"#));
+    ui_stop();
+}
+
+struct Guard;
+impl App for Guard {
+    type State = ();
+    type Msg = ();
+    fn message(_: &str) -> Option<()> {
+        None
+    }
+    fn update(_: &mut (), _: (), _: &mut Outbox<()>) {}
+    fn on_event(_: &mut (), name: &str, _: Event<'_>, control: &mut Control, _: &mut Outbox<()>) {
+        match name {
+            "stop" => control.stop_propagation(),
+            _ => control.prevent_default(),
+        }
+    }
+    fn view(_: &()) -> Element {
+        Element::node(Node::new("a").unwrap().attr("data-on-click", "stop").unwrap().attr("data-on-submit", "prevent").unwrap())
+    }
+}
+
+#[test]
+fn the_page_learns_what_a_handler_did_to_the_event() {
+    assert!(start::<Guard>(()) > 0);
+    dispatch(&frame(&[0, 0, 1, 1], &[]));
+    assert_eq!(contents(), b"[true,false,[]]");
+    dispatch(&frame(&[2, 0], &[]));
+    assert_eq!(contents(), b"[false,true,[]]");
+    ui_stop();
+}
+
+#[test]
+fn a_frame_with_more_than_its_event_is_refused() {
+    for (kind, payload) in [(0, &[0; 9][..]), (0, &[0; 12]), (2, &[0])] {
+        assert!(event(&frame(&[kind, 0], payload)).is_none(), "{kind}: {payload:?}");
+    }
+    // A key that is not UTF-8, and a kind that no event has.
+    assert!(event(&frame(&[3, 0], &[0xff])).is_none());
+    assert!(event(&frame(&[TYPED, 0, 0, 0], &[])).is_none());
+}
+
+#[test]
+fn a_seed_goes_with_the_app_that_stops() {
+    let data = br#""<41>""#;
+    hydration::ui_seed(data.len());
+    hydration::SEED.with_borrow_mut(|seed| seed.copy_from_slice(data));
+    ui_stop();
+    assert_eq!(hydration::resume::<Counter>(), 0);
+    assert!(contents().is_empty(), "no app runs");
+}
+
+#[test]
+fn a_lazy_part_may_have_any_plain_name() {
+    for good in ["a.wasm", "a-b_c~1.v2/x.wasm", "./a.wasm", "Z9/..a.wasm"] {
+        assert!(lazy::chunk(good).is_ok(), "{good:?}");
+    }
+    for bad in ["é.wasm", "a\\b.wasm", "a%2e.wasm", "a.wasm/"] {
+        assert_eq!(lazy::chunk(bad), Err(lazy::LazyError::BadSource(bad.into())), "{bad:?}");
+    }
 }

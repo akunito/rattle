@@ -43,3 +43,16 @@ fn the_options_reach_the_browser() {
     }
     assert!(locate_snippet(&Options::default()).contains(r#"{"enableHighAccuracy":false,"maximumAge":0};"#));
 }
+
+#[test]
+fn each_measure_has_its_own_place_and_the_time_is_needed() {
+    let read = |time: &str| {
+        let fields = r#""latitude":1,"longitude":2,"accuracy":3,"altitude":4,"heading":5,"speed":6"#;
+        Update::read(&format!(r#"{{"result":{{{fields}{time}}}}}"#))
+    };
+    let place = Position {
+        latitude: 1.0, longitude: 2.0, accuracy: 3.0, altitude: Some(4.0), heading: Some(5.0), speed: Some(6.0), at_ms: 7.0,
+    };
+    assert_eq!(read(r#","at":7"#), Some(Update::At(place)));
+    assert_eq!(read(""), None);
+}

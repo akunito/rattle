@@ -96,3 +96,25 @@ fn late_results_are_refused_after_timeout_or_disconnect() {
         }
     }
 }
+
+#[test]
+fn a_page_ends_at_once_when_no_load_is_left() {
+    // Longer than the first quiet interval, which would send its comment.
+    let mut page = Page::new();
+    let (shell, lost) = page.region("lost", Element::text("Offline")).unwrap();
+    drop(lost);
+    let mut body = page.render(shell, Duration::from_secs(1));
+    assert!(next(&mut body).contains("Offline"));
+    assert_eq!(next(&mut body), "<!--ui-end--></div>");
+    assert!(body.next().is_none());
+}
+
+#[test]
+fn a_page_that_may_not_wait_long_sends_no_comment_to_wait_with() {
+    let mut page = Page::new();
+    let (shell, pending) = page.region("later", Element::text("...")).unwrap();
+    let mut body = page.render(shell, Duration::from_millis(20));
+    assert!(next(&mut body).starts_with("<div data-ui-stream><div data-suspense"));
+    assert_eq!(next(&mut body), "<!--ui-end--></div>");
+    drop(pending);
+}
