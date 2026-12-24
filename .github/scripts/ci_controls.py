@@ -33,8 +33,70 @@ ANTT = "workflows/antt.yml"
 CLOSED = "workflows/pr-closed.yml"
 SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
+N = "scripts/nightly.py"
+
+CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
 CONTROLS = [
+    # A test program that was killed looks like one whose bug broke the module. (The text is in two parts,
+    # because it stands in this file.)
+    ("scripts/ci_controls.py", "out.returncode" " < 0", "out.returncode > 128",
+     "test_ci_controls", "test_tests_ended_from_outside_give_no_verdict"),
+    # A project that comes less far with the new compiler passes for the same.
+    ("scripts/outside_projects.py", 'return "better" if new["passed"] > last["passed"] else "worse"', 'return "better" if new["passed"] > last["passed"] else "same"',
+     "test_outside_projects", ("test_worse_holds_the_release", "test_somebody_who_looked_lets_this_compiler_go_on_and_no_other")),
+    # A release goes on when no outside project ran at all.
+    ("scripts/outside_projects.py", 'ran and not held', 'not held',
+     "test_outside_projects", "test_when_nothing_ran_the_release_waits"),
+    # A look at one compiler lets every later one pass.
+    ("scripts/outside_projects.py", 'for line in data["looked_at"] if line["new"] == new}', 'for line in data["looked_at"]}',
+     "test_outside_projects", "test_somebody_who_looked_lets_this_compiler_go_on_and_no_other"),
+    # A run that left no compiler, or whose compiler is gone, is picked, and nothing can be fetched from it.
+    ("scripts/source_build.py", ' if not it["expired"]}', '}',
+     "test_source_build.Held", "test_what_is_gone_or_of_another_commit_is_not_there"),
+    ("scripts/outside_projects.py", '"artifact": artifact}\n        return None', '"artifact": artifact}\n        return {"run": run["id"]}',
+     "test_outside_projects.TheCompilers", ("test_a_run_that_holds_no_compiler_is_passed_over", "test_a_run_that_is_named_and_holds_no_compiler_is_refused")),
+    # A fork's pull request gives the compiler that the outside projects are built with.
+    ("scripts/outside_projects.py", '            and run["event"] in ("push", *source_build.STARTS)\n', "",
+     "test_outside_projects.TheCompilers", "test_a_pull_request_from_a_branch_called_main_does_not_count"),
+    # The compiler has another name in the workflow that keeps it than in the one that fetches it.
+    ("workflows/last-compiler.yml", "          name: compiler\n", "          name: last\n",
+     "test_source_build.Workflow", "test_the_workflows_keep_each_compiler_under_the_name_that_is_looked_for"),
+    # The code of outside projects sees the job's environment.
+    ("scripts/outside_projects.py", 'USER, "env", "-i", ', 'USER, "env", ',
+     "test_outside_projects", "test_their_code_gets_another_user_and_an_empty_environment"),
+    # The code of outside projects runs beside a token that can read the repository's runs.
+    ("workflows/outside-projects.yml", "    permissions: {}\n", "    permissions:\n      actions: read\n",
+     "test_outside_projects", "test_the_job_that_runs_their_code_has_no_right_and_no_secret"),
+    # The question whether a change needs every platform crashes, and the builds are skipped with a green gate.
+    ("workflows/platforms.yml", "        shell: bash   # with pipefail, so a crash of the question is red\n", "",
+     "test_workflow_steps", "test_an_answer_that_goes_through_a_pipe_fails_with_its_program"),
+    # Of two equal ids in a list the second goes unseen, or only the lists at the top are read.
+    ("scripts/root_yaml.py", "            seen.add(one)", "            seen = {one}",
+     "test_root_yaml", "test_an_id_used_twice_with_another_between_is_refused"),
+    ("scripts/root_yaml.py", 'yield from lists(inner, f"{where}[{name}]")', "pass",
+     "test_root_yaml", "test_an_id_used_twice_deep_in_a_document_is_refused"),
+    # A field that is there but empty counts as filled in.
+    ("scripts/root_yaml.py", 'row.get(f) in (None, "", [])', "f not in row",
+     "test_root_yaml", "test_a_row_with_an_empty_field_is_refused"),
+    # A new top-level folder goes without an audit lane.
+    ("scripts/root_yaml.py", "sorted(folders - paths)", "sorted(folders - paths - folders)",
+     "test_root_yaml", "test_a_folder_in_no_lane_is_refused"),
+    # The second of two equal keys wins without a word.
+    (CHECKER, "        if key in out:\n", "        if key in out and out[key] is None:\n",
+     "test_root_yaml", "test_a_key_written_twice_is_refused"),
+    # An apostrophe in plain text opens a quote and swallows the comment, or the lines after it.
+    (CHECKER, 'if text[i] in "\\"\'" and (not before or (flow and before in "[{,:")):', 'if text[i] in "\\"\'":',
+     "test_root_yaml", "test_an_apostrophe_in_plain_text_opens_no_quote"),
+    # The second of two equal keys between braces wins without a word.
+    (CHECKER, "            if name in out:\n", "            if name in out and out[name] is None:\n",
+     "test_root_yaml", "test_a_key_written_twice_between_braces_is_refused"),
+    # Block text at the start of a list row swallows the keys after it, and an id used twice with them.
+    (CHECKER, "> indent + owner)", "> indent)",
+     "test_root_yaml", "test_block_text_in_a_list_row_ends_at_the_next_key"),
+    # A list that never closes counts as a filled-in field.
+    (CHECKER, 'if text[0] in "[{" and not _is_closed(text):', 'if text[0] in "[{" and not _is_closed(text) and text[-1] in "]}":',
+     "test_root_yaml", "test_brackets_that_do_not_match_are_refused"),
     # A changed row counts as an added one, so a landing keeps the old and the new text of it.
     ("scripts/keep_both.py", "if sides[BASE] is None or sides[BASE]:", "if sides[BASE] is None:",
      "test_keep_both", ("test_an_edit_of_the_same_row_is_left_as_a_conflict", "test_one_edit_among_additions_leaves_all_of_it",
@@ -202,7 +264,32 @@ CONTROLS = [
      "test_automerge_bot", "test_two_changes_that_only_break_together_are_held"),
     # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
     ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
-     "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
+     "test_automerge_bot", ("test_a_refused_checklist_fails_the_run_after_the_merging",
+                            "test_a_refused_checklist_still_starts_main_gates_and_is_reported")),
+    # An approval of an older commit lets a newer one merge.
+    (G, ' and r.get("commit_id") == head:', ':',
+     "test_automerge_gate", "test_an_approval_of_an_older_commit_does_not_free_an_owned_path"),
+    # An author who is a core maintainer approves their own work.
+    (G, "if who in core - author_side and", "if who in core and",
+     "test_automerge_gate", "test_nobody_approves_their_own_work"),
+    # A core maintainer's approval opens the paths that are the owner's alone.
+    (G, 'for f in files) and not pr.get("approved_by_owner"):', "for f in files) and False:",
+     "test_automerge_gate", "test_the_owners_own_paths_need_the_owner_too"),
+    # The bot merges proved Rattle code that no proof run has read.
+    (G, '        reasons.add("unproved")\n', "        pass\n",
+     "test_automerge_gate", "test_proved_code_waits_for_its_proof_run_whoever_approved"),
+    # A lesson loses the test that guards it, and nobody looks.
+    (G, "    if path in SHARED_LISTS and removed_lines(f):\n", "    if False:\n",
+     "test_automerge_gate", "test_a_lesson_that_loses_its_guard_is_held"),
+    # A check that passed hides the failure of another run of the same name.
+    (G, 'return [c for c in checks if c.get("conclusion") != "cancelled"', 'return [c for c in checks if c.get("conclusion") == "success"',
+     "test_automerge_gate", "test_a_newer_run_of_that_name_does_not_hide_a_failure"),
+    # GitHub lists only some of the commits, and one of their authors approves.
+    ("scripts/automerge_bot.py", "    if count != len(commits):\n", "    if False:\n",
+     "test_automerge_bot", "test_an_incomplete_list_of_commits_approves_nothing"),
+    # The comment promises that an approval is enough where a proof run is missing.
+    ("scripts/automerge_bot.py", "if set(reasons) <= G.BY_APPROVAL else", "if True else",
+     "test_automerge_bot", "test_the_comment_offers_an_approval_only_where_one_is_enough"),
     # The merge bot merges unsafe Rust that a crate's own ban on it does not see.
     (G, '    if path.endswith(".rs") and any(', '    if False and any(',
      "test_automerge_gate", ("test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held",
@@ -263,10 +350,34 @@ CONTROLS = [
      "test_ci_slots", "test_people_who_are_not_maintainers_go_first"),
     # A run over its pusher's share is cancelled only past the whole budget.
     (S, 'if seen[pusher(run)] > limits["author_runs"] and', 'if seen[pusher(run)] > limits["slots"] and',
-     "test_ci_slots", "test_a_pusher_over_their_share_is_cancelled"),
-    # A run that has only a Mac to wait for keeps a slot while GitHub has no Mac.
-    (S, 'return bool(left) and all(', 'return False and all(',
-     "test_ci_slots", "test_runs_that_only_wait_for_a_mac_take_no_slot"),
+     "test_ci_slots", ("test_a_pusher_over_their_share_is_cancelled",
+                       "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
+    # The sweep cancels a run that holds machines though no contributor waits for one.
+    (S, 'if not holds_a_machine(jobs_of(r["id"])) or contributor_waits(pusher(r))', 'if True',
+     "test_ci_slots", ("test_a_run_that_holds_a_machine_ends_only_for_a_contributor_who_waits",
+                       "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
+    # A run that only waits for a Mac lets the next one in, and the sweep then cancels that one.
+    (S, 'over = over_share(going, now, limits)', 'over = over_share(tests, now, limits)',
+     "test_ci_slots", "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits"),
+    # A run with only a Mac job left keeps a slot as soon as the Mac starts, though it uses none of our machines.
+    (S, 'left = [j for j in jobs if j.get("status") != "completed"]\n    return bool(left) and all(',
+     'left = [j for j in jobs if j.get("status") != "completed"]\n'
+     '    return bool(left) and all(j.get("status") == "queued" for j in left) and all(',
+     "test_ci_slots", ("test_a_run_with_only_mac_jobs_left_takes_no_slot",
+                       "test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left",
+                       "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
+    # One Mac job gives a run its slot back while its Linux jobs still hold machines.
+    (S, 'return bool(left) and all(', 'return bool(left) and any(',
+     "test_ci_slots", ("test_a_mac_job_beside_a_linux_job_takes_a_slot",
+                       "test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left")),
+    # A run whose jobs GitHub does not tell passes for one that takes no slot.
+    (S, 'return bool(left) and all(', 'return all(',
+     "test_ci_slots", ("test_a_run_whose_jobs_cannot_be_read_takes_a_slot",
+                       "test_a_mac_job_beside_a_linux_job_takes_a_slot",
+                       "test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left")),
+    # The admit step counts by a rule of its own.
+    (S, 'in_the_way(runs["workflow_runs"], jobs_of), limits)', 'runs["workflow_runs"], limits)',
+     "test_ci_slots", "test_a_run_with_only_mac_jobs_left_takes_no_slot"),
     # A cancelled job beside a failed one makes the pump start failed tests again, for ever.
     (S, 'return "no-machine" if cancelled and not failed else "real"', 'return "no-machine" if cancelled else "real"',
      "test_ci_slots", "test_a_run_that_waits_is_told_from_one_that_failed"),
@@ -344,9 +455,21 @@ CONTROLS = [
                      "test_it_waits_for_the_owner_or_a_core_maintainer",
                      "test_the_line_is_asked_for_first_and_trusted_base_asks_for_nothing_else")),
     # A long job starts though a quick check already failed.
-    (ANTT, "needs.changes.outputs.mac == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success')",
-     "needs.changes.outputs.mac == 'true'",
+    (ANTT, "needs.changes.outputs.antt == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success')",
+     "needs.changes.outputs.antt == 'true'",
      "test_pr_box", "test_the_long_jobs_of_a_pull_request_wait_for_the_quick_checks"),
+    # Every merge waits for a Mac again.
+    (ANTT, "    name: release build (Linux x86-64)\n    needs: [changes, repo]\n", "    name: release build (Linux x86-64)\n    runs-on: macos-latest\n    needs: [changes, repo]\n",
+     "test_ci_queue", "test_no_merge_waits_for_a_mac"),
+    # The Mac build checks less than the Linux one.
+    ("workflows/macos-build.yml", "        run: python3 -B ../.github/scripts/first_proof.py target/release/antt\n", "        run: true\n",
+     "test_ci_queue", "test_no_merge_waits_for_a_mac"),
+    # A std cache that checks some modules again passes.
+    ("scripts/antt_std_check.py", "if m is None or m[1] != m[2]:", "if m is None:",
+     "test_antt_std_check", "test_a_module_checked_again_is_told"),
+    # The first run is judged, not the second.
+    ("scripts/antt_std_check.py", "        said = run.stdout\n", "        said = said or run.stdout\n",
+     "test_antt_std_check", "test_the_second_run_is_the_one_that_must_use_the_cache"),
     # The agent that sends a pull request need not declare that the checks passed.
     ("scripts/pr_box.py", "if NO_LLM.search(text) and not LLM.search(text):", "if True:",
      "test_pr_box", ("test_the_agent_declares_it_too", "test_an_agent_that_does_not_say_green_or_who_it_is_is_sent_back",
@@ -371,6 +494,31 @@ CONTROLS = [
     # The owner's approval stands in for the reason the rest of the trusted base needs.
     ("scripts/trusted_base.py", "trusted(f, pats) and f not in alone]", "trusted(f, pats) and not alone]",
      "test_trusted_base", "test_an_approval_does_not_excuse_the_rest_of_the_trusted_base"),
+    # A new commit ends a request for changes.
+    ("scripts/review_hold.py", "    held = []\n    for who, r in", '    held = []\n    reviews = [r for r in reviews if r.get("commit_id") == head]\n    for who, r in',
+     "test_review_hold.Request.test_request_survives_a_new_head", "test_request_survives_a_new_head"),
+    # Anyone's dismissal ends it, the author's own too.
+    ("scripts/review_hold.py", 'review["state"] == "DISMISSED" and by in may', 'review["state"] == "DISMISSED"',
+     "test_review_hold", ("test_dismissal_by_author_side_is_ignored", "test_dismissal_by_owner_on_owner_authored_pr_is_ignored",
+                          "test_dismissal_by_login_without_that_right_is_ignored", "test_the_commits_are_part_of_the_authors_side")),
+    # A merge of main with something added by hand keeps the substitute's approval.
+    ("scripts/review_hold.py", "if now != (their if our in (was, their) else our):", "if False:",
+     "test_review_hold", ("test_a_merge_with_a_hand_in_it_is_not_clean", "test_the_head_before_a_clean_merge_of_the_base_counts_too",
+                          "test_a_substitutes_approval_outlives_a_clean_merge_of_the_base")),
+    # Another reviewer may stand in at once.
+    ("scripts/review_hold.py", "WAIT_DAYS = 7 ", "WAIT_DAYS = 0 ",
+     "test_review_hold", "test_substitute_before_seven_days_does_not_count"),
+    # The landing merges on green checks alone.
+    ("../tools/maintainer/land-pr.sh", 'if ! python3 -B "$review_hold" "$repo" "$pr" "$head" "$roles" >&2; then', "if false; then",
+     "test_land_pr.Landing.test_standing_request_stops_the_merge_call", "test_standing_request_stops_the_merge_call"),
+    # A pull request that takes a reviewer off MAINTAINERS is free of that reviewer's request.
+    ("../tools/maintainer/land-pr.sh", 'git show "$main_before:MAINTAINERS" >"$roles"',
+     'git show "refs/remotes/origin/topic:MAINTAINERS" >"$roles"',
+     "test_land_pr.Landing.test_roles_are_read_from_main_and_not_from_the_pull_request",
+     "test_roles_are_read_from_main_and_not_from_the_pull_request"),
+    # The required check leaves the reviews out.
+    ("scripts/trusted_base.py", "return holds(commit(argv[1])) or code", "return code",
+     "test_trusted_base", "test_standing_request_fails_the_required_check"),
     # Pushes to main cancel the run in progress.
     (ANTT, "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
         "  cancel-in-progress: true\n",
@@ -395,6 +543,66 @@ CONTROLS = [
     ("scripts/fork_changes.py", "for name, part in found[1:] for m in part_problems(name, part)]",
         "for name, part in found[:0] for m in part_problems(name, part)]",
      "test_fork_changes_parts", "test_a_line_the_reader_would_skip_is_refused"),
+    # A scheduled run that a person stopped is taken for a red one, so an issue opens for nothing.
+    (N, 'if said == "cancelled" and S.ended_by_limit(text, jobs_of(run["id"])):', 'if said == "cancelled":',
+     "test_nightly", "test_a_cancelled_run_opens_nothing_and_closes_nothing"),
+    # A job that its time limit ended is taken for one that a person stopped, so nobody hears of it.
+    (S, "and minutes(job)[0] >= limit\n", "and minutes(job)[0] > limit\n",
+     "test_nightly", "test_a_run_its_time_limit_ended_is_red"),
+    # Runs without an answer count as green, so a stopped run closes the issue.
+    (N, "return bool(red), red", "return True, red",
+     "test_nightly", "test_a_cancelled_run_opens_nothing_and_closes_nothing"),
+    # A red commit is not tried again, and its skipped run closes the issue as if it were green.
+    (N, '"status=success&per_page=1"', '"status=completed&per_page=1"',
+     "test_nightly", "test_a_new_commit_a_red_one_and_an_unknown_one_run"),
+    # A workflow that the clock starts is on nobody's list.
+    ("workflows/nightly.yml", "slow-kernel, ", "", "test_nightly", "test_every_workflow_that_runs_by_the_clock_is_watched"),
+    # The long daily job runs whatever the question's answer is.
+    ("workflows/windows-tests.yml", " && needs.ready.outputs.go != 'false')", ")",
+     "test_nightly", "test_a_long_daily_job_asks_whether_it_is_needed"),
+    # No answer skips the long job, and the scheduled run is green.
+    ("workflows/windows-tests.yml", "needs.ready.outputs.go != 'false'", "needs.ready.outputs.go == 'true'",
+     "test_nightly", "test_a_question_that_crashes_is_red_and_only_a_no_skips_the_job"),
+    # A crash of the question is hidden by the program that prints its answer.
+    ("workflows/crypto-proofs.yml", "        shell: bash   # with pipefail, so a crash of the question is red\n", "",
+     "test_nightly", "test_a_question_that_crashes_is_red_and_only_a_no_skips_the_job"),
+    # A compiler is found under sources that it was not built from.
+    ("scripts/compiler_key.py", 'FOLDERS = ("antt", "rattle", "x86-model")', 'FOLDERS = ("antt", "rattle")',
+     "test_compiler_key.Key", "test_the_key_changes_with_a_source_and_not_with_a_page"),
+    ("workflows/crypto-proofs.yml", "key: ${{ steps.sources.outputs.key }}",
+     "key: compiler-Linux-${{ hashFiles('rattle/**', 'x86-model/**') }}",
+     "test_compiler_key.Workflows", "test_every_compiler_in_the_cache_has_this_key"),
+    # A push that changes antt leaves main without a compiler of its own.
+    ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
+     "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),
+    # The programs are built with whatever compiler is in the cache, and fail for want of a newer one.
+    ("workflows/rattle-programs.yml", "          fail-on-cache-miss: true\n", "          restore-keys: compiler-Linux-\n",
+     "test_compiler_key.Workflows", "test_the_programs_run_only_with_the_compiler_of_these_sources"),
+    # With an empty cache the job would build from source until its time is up.
+    ("scripts/bootstrap_half.py", "elif compiler.is_file():", "elif True:",
+     "test_bootstrap_half.Given", "test_without_a_compiler_nothing_is_built"),
+    # A compiler of a commit that is not on main is found as main's.
+    ("workflows/prove-crates.yml", "      name: trial\n", "      name: key\n",
+     "test_compiler_key.Workflows", "test_main_keeps_its_own_compiler_and_no_trial"),
+    # A machine that died, or a crate it never reached, is not in the report.
+    ("scripts/prove_crates.py", "return {crate: found.get(crate, nothing) for group in machines(crates) for crate in group}",
+     "return found",
+     "test_prove_crates.Report", "test_a_machine_that_died_is_listed_and_red"),
+    # The proofs of another commit count.
+    ("scripts/prove_crates.py", 'if file["commit"] != commit:', "if False:",
+     "test_prove_crates.Report", "test_a_result_of_another_commit_is_none"),
+    # A proof that Bazel never ran counts as passed.
+    ("scripts/prove_crates.py", "    if status == 0:\n", "    if status not in (1, 3):\n",
+     "test_prove_crates.Prove", "test_only_a_proof_that_ran_and_held_has_passed"),
+    # A fork's commit writes the cache that every branch reads.
+    ("scripts/prove_crates.py", "if ref == MAIN and not git(", "if False and not git(",
+     "test_prove_crates.Plan", "test_a_forks_commit_never_runs_on_main"),
+    # A file that a fork's pull request made is taken for the commit's compiler.
+    ("scripts/source_build.py", "if not own or run", "if run",
+     "test_source_build.Find", "test_a_run_that_does_not_count_is_passed_over"),
+    # The compiler that was found is built over by the last one's.
+    ("workflows/last-compiler.yml", "        if: steps.source.outputs.run == ''\n", "",
+     "test_source_build.Workflow", "test_the_cache_and_the_build_are_only_for_a_commit_without_one"),
 ]
 
 
@@ -418,15 +626,31 @@ def run(control):
         shutil.copy2(ROOT / "GC.yaml", base / "GC.yaml")  # ci_queue.py reads its limits there
         shutil.copy2(ROOT / "MAINTAINERS", base / "MAINTAINERS")  # pr_box.py asks who is a core maintainer
         shutil.copy2(ROOT / "MISTAKES.yaml", base / "MISTAKES.yaml")  # test_mistakes.py reads the real file
+        shutil.copytree(ROOT / "docs/templates", base / "docs/templates",
+                        ignore=shutil.ignore_patterns("__pycache__"))  # root_yaml.py reads with its reader
         shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
         (base / "stack").mkdir()
         for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
+        shutil.copytree(ROOT / "tools/maintainer", base / "tools/maintainer",
+                        ignore=shutil.ignore_patterns("__pycache__"))  # test_land_pr.py runs the landing script
         apply(base, rel, old, new)
         out = subprocess.run(
             [sys.executable, "-B", "-m", "unittest", module],
             cwd=base / ".github" / "scripts", capture_output=True, text=True, timeout=600,
         )
+    return verdict(module, out)
+
+
+def verdict(module, out):
+    """The tests of module that failed and those that errored, from the finished process out.
+
+    Tests that something ended from outside, such as a Mac short of memory,
+    say nothing about any planted bug, so the script stops there.
+    """
+    if out.returncode < 0:
+        raise SystemExit(f"ci-controls: {module} was ended from outside by signal {-out.returncode}, "
+                         "so this run says nothing about the planted bugs; run it again")
     found = RESULT.findall(out.stderr)
     fails = {name for what, name in found if what == "FAIL"}
     errors = {name for what, name in found if what == "ERROR"}

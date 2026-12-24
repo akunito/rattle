@@ -62,6 +62,16 @@ def run_cargo_rattle(*argv, by_cargo=True):
     return code, out.getvalue(), err.getvalue()
 
 
+@contextlib.contextmanager
+def no_compiler_around():
+    """No variable, folder of PATH or folder of a downloaded package supplies a compiler here, whoever runs this."""
+    with tempfile.TemporaryDirectory() as home, unittest.mock.patch.object(Path, "home", return_value=Path(home)), \
+            unittest.mock.patch.dict(os.environ, {"PATH": ""}):
+        for name in ("RATTLE_COMPILER", "RATTLE_STD"):
+            os.environ.pop(name, None)
+        yield
+
+
 def _cwd(folder: Path):
     """os.chdir for tests; returns a context manager that restores the cwd."""
     @contextlib.contextmanager
@@ -507,6 +517,21 @@ class ProofStatusTests(unittest.TestCase):
             rows = json.loads(out)
             self.assertEqual(rows[0]["package"], "demo")
             self.assertTrue(rows[0]["proved"])
+
+    def test_proof_status_json_output_takes_a_toml_date(self):
+        # TOML has dates and times, and a receipt may hold them, even in a list:
+        # `checked = 2026-12-19`. The table prints them; JSON has to show them too.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "rattle.toml").write_text(
+                '[package]\nname = "demo"\nproved = true\n'
+                '\n[proof]\nchecked = 2026-12-19\ntimes = [10:30:00]\n', encoding="utf-8")
+            with _cwd(root):
+                code, out, err = run_cargo_rattle("proof-status", "--json")
+            self.assertEqual(code, 0, err)
+            proof = json.loads(out)[0]["proof"]
+            self.assertEqual(proof["checked"], "2026-12-19")
+            self.assertEqual(proof["times"], ["10:30:00"])
 
     def test_proof_status_prints_on_a_cp1252_pipe(self):
         # A Windows pipe encodes in cp1252, which has no check mark: the table
