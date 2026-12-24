@@ -37,9 +37,9 @@ show(&"kept");
 """
 
 # Stands for the compiler. Each plan has a text to look for in the sources, and what to do then: "refuse" the line
-# with it, "break" without naming a line, or write "instead" of it. A plan with "flag" needs that option.
+# with it, "break" without naming a line, "hang", or write "instead" of it. A plan with "flag" needs that option.
 COMPILER = '''#!%s
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, time
 words = sys.argv[1:]
 output = words[words.index("--output") + 1]
 folder, externs = os.path.dirname(output), []
@@ -54,9 +54,11 @@ for word in words:
             continue
         if plan["do"] == "break":
             sys.exit(101)
+        if plan["do"] == "hang":
+            time.sleep(60)
         if plan["do"] == "refuse":
             line = text[:text.index(plan["text"])].count("\\n") + 1
-            sys.stderr.write("error: not this\\n  --> %%s:%%d:1\\n" %% (file, line))
+            sys.stderr.write("error%%s: not this\\n  --> %%s:%%d:1\\n" %% (plan.get("code", ""), file, line))
             sys.exit(1)
         text = text.replace(plan["text"], plan["instead"])
     file = os.path.join(folder, name + "_twin.rs")
@@ -123,6 +125,43 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(status, 0, out)
         self.assertIn("12 of 14 lines and 3 cases left, 3 compared", out)
 
+    def test_an_error_with_a_code_names_its_line_too(self):
+        status, out = self.compare({"text": "show(&loud(7))", "do": "refuse", "code": "[moved-value]"})
+        self.assertEqual(status, 0, out)
+        self.assertIn("12 of 14 lines and 3 cases left, 3 compared, 0 differ", out)
+
+    def test_a_build_that_does_not_end_is_a_finding_at_its_case(self):
+        with mock.patch.object(compare, "SECONDS_BUILDING", 5):
+            status, out = self.compare({"text": "least(4, 5)", "do": "hang"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("2 cases left, 2 compared, 1 differ", out)
+        self.assertIn("case 2, rattle: it breaks: rattle: it still builds after 5 seconds", out)
+
+    def test_a_case_that_rustc_never_finishes_goes(self):
+        endless = "pub const fn least(x: u32, y: u32) -> u32 { loop {} } pub const E: u32 = least(1, 2);"
+        program = PROGRAM.replace("pub fn least(x: u32, y: u32) -> u32 { if x < y { x } else { y } }", endless)
+        with mock.patch.object(compare, "SECONDS_BUILDING", 5):
+            status, out = self.compare(program=program)
+        self.assertEqual(status, 0, out)
+        self.assertIn("2 cases left, 2 compared, 0 differ", out)
+
+    def test_findings_are_told_when_no_case_is_left(self):
+        status, out = self.compare({"text": "case", "do": "break"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("0 cases left, 0 compared, 3 differ", out)
+
+    def test_another_end_is_told_before_the_output(self):
+        status, out = self.compare({"text": "show(&(1u32 + 2));", "do": "write", "instead": "loop {}"})
+        self.assertEqual(status, 1, out)
+        self.assertIn("case 1, rattle: it ends as 'status 0' with rustc, and as 'runs on'", out)
+
+    def test_a_case_that_fills_rustcs_stack_is_left_out(self):
+        program = PROGRAM.replace("1u32 + 2", "deep(1)").replace(
+            "mod case1 {", "mod case1 { fn deep(x: u32) -> u32 { if x == 0 { 0 } else { 1 + deep(x + x % 2) } }")
+        status, out = self.compare(program=program)
+        self.assertEqual(status, 0, out)
+        self.assertIn("3 cases left, 2 compared, 0 differ", out)
+
     def test_a_compiler_that_breaks_is_a_finding_at_its_case(self):
         status, out = self.compare({"text": "least(4, 5)", "do": "break"})
         self.assertEqual(status, 1, out)
@@ -161,6 +200,12 @@ class TextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source = compare.Rustc(Path(folder)).source("cases", "a\nlet x = 1; // twin: let x = 2;\n")
         self.assertEqual(source, "a\nlet x = 2;\n")
+
+    def test_a_named_impl_is_one_for_its_twin_type(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = compare.Rustc(Path(folder)).source("cases", "pub impl Sub for P as A { }\n"
+                                                        "pub impl<T: Base> Base for T as R { }\n")
+        self.assertEqual(source, "impl Sub for A { }\nimpl<T: Base> Base for R<T> { }\n")
 
 
 if __name__ == "__main__":

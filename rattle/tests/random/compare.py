@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LIBRARIES = ["core", "os", "access", "heap", "global", "alloc", "std"]
 TOPICS = sorted(it.stem for it in (HERE / "src" / "topics").glob("*.rt"))
-SECONDS_BUILDING = 600
+SECONDS_BUILDING = 100  # A constant can run forever. The whole program takes a few seconds.
 SECONDS_RUNNING = 10
 ROUNDS = 60
 PROGRAMS_AT_ONCE = 4
@@ -34,6 +34,7 @@ PROGRAMS_AT_ONCE = 4
 # The crates of a program, the ones that others need first, and the modules of the generator's text that each holds.
 CRATES = {"support": None, "foreign": "pub mod foreign", "parts": "pub mod part", "cases": ""}
 MODULE = re.compile(r"^(?:pub )?mod (foreign|part|case)(\d+) ")
+NAMED_IMPL = re.compile(r"\bpub (impl\b[^{}]* for )(\w+) as (\w+)")
 
 
 class Failed(Exception):
@@ -122,6 +123,14 @@ def opened(line):
     return sum(line.count(it) for it in "([{") - sum(line.count(it) for it in ")]}")
 
 
+def built(name, command):
+    """The finished process of a build, which can't last forever."""
+    try:
+        return run(command, SECONDS_BUILDING)
+    except subprocess.TimeoutExpired:
+        raise Broken("%s: it still builds after %d seconds" % (name, SECONDS_BUILDING)) from None
+
+
 def run(command, seconds, folder=None):
     try:
         return subprocess.run(command, capture_output=True, timeout=seconds, stdin=subprocess.DEVNULL, cwd=folder)
@@ -142,8 +151,10 @@ class Rustc:
         self.program = self.folder / "cases"
 
     def source(self, crate, text):
-        """A line that ends in "// twin: ..." has another spelling for rustc."""
-        return re.sub(r"^.*// twin: ", "", text, flags=re.M)
+        """A line that ends in "// twin: ..." has another spelling for rustc. In that spelling the name of an
+        impl is a type of its own, which a generic impl wraps around its parameter."""
+        text = re.sub(r"^.*// twin: ", "", text, flags=re.M)
+        return NAMED_IMPL.sub(lambda it: it[1] + it[3] + ("<T>" if it[2] == "T" else ""), text)
 
     def build(self, sources):
         externs = []
@@ -154,8 +165,8 @@ class Rustc:
                 continue
             file.write_text(self.source(crate, text), encoding="utf-8")
             kind = "bin" if crate == "cases" else "rlib"
-            done = run(["rustc", *self.flags, "--crate-type", kind, "--crate-name", crate, *below, "-L",
-                        str(self.folder), "--out-dir", str(self.folder), str(file)], SECONDS_BUILDING)
+            done = built(self.name, ["rustc", *self.flags, "--crate-type", kind, "--crate-name", crate, *below, "-L",
+                                     str(self.folder), "--out-dir", str(self.folder), str(file)])
             if done.returncode != 0:
                 self.refuse(file, done)
 
@@ -187,7 +198,7 @@ def building(package, target, name, program, flags=()):
 def build_generator(folder, package, target):
     program = folder / "random_program"
     crate = "random_program=%s" % ",".join([str(HERE / "src" / "main.rt"), *LIBRARIES])
-    done = run([*building(package, target, "random_program", program), crate], SECONDS_BUILDING)
+    done = built("rattle", [*building(package, target, "random_program", program), crate])
     if done.returncode != 0:
         raise Failed("the generator does not build: " + done.stderr.decode(errors="replace")[-2000:])
     return program
@@ -209,18 +220,18 @@ class Rattle:
             file.write_text(text, encoding="utf-8")
             command.append("%s=%s" % (crate, ",".join([str(file), *below])))
             below.append(crate)
-        done = run(command, SECONDS_BUILDING)
+        done = built(self.name, command)
         if done.returncode == 0:
             return
         text = done.stderr.decode(errors="replace")
         lines = set()
-        for error in re.split(r"^(?=error: )", text, flags=re.M)[1:]:
+        for error in re.split(r"^(?=error[:\[])", text, flags=re.M)[1:]:
             place = re.search(r"^ *--> (.+?):(\d+):\d+$", error, re.M)
             if place and Path(place[1]).parent == self.folder and Path(place[1]).stem != "support":
                 lines.add(int(place[2]) - 1)
         if done.returncode != 1 or not lines:
             raise Broken("%s: status %d\n%s" % (self.name, done.returncode, text[-2000:]))
-        raise Refused(lines, "\n".join(re.findall(r"^error: .*", text, re.M)))
+        raise Refused(lines, "\n".join(re.findall(r"^error[:\[].*", text, re.M)))
 
 
 def outcome(program, case):
@@ -232,6 +243,8 @@ def outcome(program, case):
             return "runs on", b""
     end = "status %d" % done.returncode
     if done.returncode < 0:
+        if b"has overflowed its stack" in done.stderr:
+            return "runs on", b""  # as far as the stack goes, which no language says
         # Rattle's arithmetic traps without a word, and rustc's panics.
         trapped = -done.returncode in (signal.SIGILL, signal.SIGTRAP)
         end = "panics" if trapped or b"panicked" in done.stderr else "signal %d" % -done.returncode
@@ -262,7 +275,7 @@ def prune(text, compiler, broken):
     refused, begun = 0, len(broken)
     while refused < ROUNDS:
         if not text.cases():
-            raise Failed("no case is left")
+            return True
         try:
             compiler.build(sources(text))
             return refused == 0 and len(broken) == begun
@@ -287,13 +300,13 @@ def sources(text):
 
 
 def difference(expected, found):
-    """In one line, how two outcomes differ."""
-    if expected[1] != found[1]:
+    """In one line, how two outcomes differ. An end that only one of them has comes first."""
+    if expected[1] != found[1] and expected[0] == found[0]:
         a, b = expected[1].split(b"\n"), found[1].split(b"\n")
         line = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         texts = [(it[line] if line < len(it) else b"(no line)").decode(errors="replace") for it in (a, b)]
         return "line %d of the output is %r with rustc and %r" % (line + 1, *texts)
-    return "it %s with rustc, and %s" % (expected[0], found[0])
+    return "it ends as %r with rustc, and as %r" % (expected[0], found[0])
 
 
 def compare(text, compilers):
@@ -330,8 +343,10 @@ def compare_seed(generator, topic, seed, args):
         # What one of them refuses can be what the others needed, so all have to accept the same text.
         while not all(prune(text, it, broken) for it in both):
             pass
-        found, judged = compare(text, both)
+        found, judged = compare(text, both) if text.cases() else ([], 0)
     found = [it for it in broken if it[1] != Rustc.name] + found
+    if not found and not judged:
+        raise Failed("no case is left")
     left = sum(1 for it in text.lines if it.strip())
     print("%s, seed %d: %d of %d lines and %d cases left, %d compared, %d differ"
           % (topic, seed, left, lines, len(text.cases()), judged, len(found)), flush=True)

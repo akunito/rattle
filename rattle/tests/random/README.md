@@ -10,7 +10,7 @@ Such a program has no floats, threads, linear types, contracts or lifetime param
 
 `compare.py PACKAGE` prints the cases of each topic, and builds them with rustc and with Rattle, as it is and at `-O3`. PACKAGE is what `stack/rattle-std.sh` makes. It blanks the lines that one of them refuses until all accept the same text, then runs each case and compares the output and how it ends. Which lines are refused is not compared, only counted. The programs are built without proofs, since they are in the Rust dialect.
 
-A case at which Rattle ends without an error that names a line counts as a difference too. A panic and a trap are the same end, since Rattle's arithmetic traps without a message. A case that prints something else when rustc's program runs twice is left out.
+A case at which Rattle ends without an error that names a line counts as a difference too. So does one at which its build doesn't end. A panic and a trap are the same end, since Rattle's arithmetic traps without a message. A case that prints something else when rustc's program runs twice is left out, and so is one that fills its stack or doesn't end.
 
 ```
 bash stack/rattle-std.sh rattle/build/rattle rattle PACKAGE
