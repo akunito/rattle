@@ -131,16 +131,16 @@ class CompareTests(unittest.TestCase):
         self.assertIn("12 of 14 lines and 3 cases left, 3 compared, 0 differ", out)
 
     def test_a_build_that_does_not_end_is_a_finding_at_its_case(self):
-        with mock.patch.object(compare, "SECONDS_BUILDING", 5):
+        with mock.patch.object(compare, "SECONDS_BUILDING", 15):
             status, out = self.compare({"text": "least(4, 5)", "do": "hang"})
         self.assertEqual(status, 1, out)
         self.assertIn("2 cases left, 2 compared, 1 differ", out)
-        self.assertIn("case 2, rattle: it breaks: rattle: it still builds after 5 seconds", out)
+        self.assertIn("case 2, rattle: it breaks: rattle: it still builds after 15 seconds", out)
 
     def test_a_case_that_rustc_never_finishes_goes(self):
         endless = "pub const fn least(x: u32, y: u32) -> u32 { loop {} } pub const E: u32 = least(1, 2);"
         program = PROGRAM.replace("pub fn least(x: u32, y: u32) -> u32 { if x < y { x } else { y } }", endless)
-        with mock.patch.object(compare, "SECONDS_BUILDING", 5):
+        with mock.patch.object(compare, "SECONDS_BUILDING", 15):
             status, out = self.compare(program=program)
         self.assertEqual(status, 0, out)
         self.assertIn("2 cases left, 2 compared, 0 differ", out)

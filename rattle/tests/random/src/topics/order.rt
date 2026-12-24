@@ -4,6 +4,9 @@
 //! When things are evaluated and dropped around operator traits, indexing, `for`, `?` and formatting.
 //!
 //! Each rule for a kind of value takes its name from the variable that holds one.
+//!
+//! What stays behind in an array when a pattern moves elements out of it is dropped in no order that the language
+//! promises, and rustc's order isn't that of a whole array. So `array_move` leaves one element at most.
 
 pub const RULES: &str = "
 part:
@@ -149,10 +152,10 @@ iterable: [$l,$l] vec![$l,$l] source(vec![$l,$l]) &[$l,$l] Guard(vec![$l,$l]).it
 pattern: _ _v _v Loud{key:_,..}
     ref _v
 matching:
-    match [$l, $l, $l] { $array_pattern => { $statement*1 } }
+    match [$l, $l, $l] { $array_move => { $statement*1 } }
     match &vec![$l, $l, $l][$k..] { $array_pattern if $test => say($N), [_, v @ ..] => show(&v), _ => {} }
-    let $array_pattern = [$l, $l, $l];
-    let v = [$l, $l, $l]; if $test { let $array_pattern = v; say($N); }
+    let $array_move = [$l, $l, $l];
+    let v = [$l]; if $test { let [_v] = v; say($N); }
     if let Some($pattern) = $optional { $statement*1 } else { $statement*1 }
     if let Some($pattern) = $optional && $test && let Some(_w) = $optional { say($N); } else { say($N); }
     let Some($pattern) = $optional else { return Ok($l) };
@@ -163,6 +166,9 @@ matching:
     match $s.as_str() { \"1\" | \"\" if $test => say($N), v => show(&v) }
     match $l_operand.key { 0 | 1 if $test => say($N), 1..=9 => say($N), _ => {} }
     match $i_place { v if { $effect; v > 0 } => show(&v), v => show(&v) }
+array_move: [_w,_,_v] [_v,_w,_] [..]
+    [_, _v @ ..]
+    [_v @ .., _w]
 array_pattern: [_v,..] [..,_v] [_,_v,_] [_w,_,_v] [..]
     [_, _v @ ..]
     [_v @ .., _w]
