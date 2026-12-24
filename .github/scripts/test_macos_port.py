@@ -60,7 +60,7 @@ class Port(unittest.TestCase):
         # `report` is the runtime's own call.
         self.assertEqual(sorted(named), sorted([*calls, "report"]))
         mapped, absent, refused = len(fates["mapped"]) - 1, len(fates["Absent"]), len(fates["Refused"])
-        self.assertGreaterEqual(mapped, 73, "a call that worked on a Mac no longer does")
+        self.assertGreaterEqual(mapped, 141, "a call that worked on a Mac no longer does")
         readme = read("bootstrap/macos/README.md")
         for text in (f"names {len(calls)} Linux system calls", f"**Mapped**: {mapped} of them",
                      f"**Absent**: {absent} of them", f"one of the other {refused} isn't built"):

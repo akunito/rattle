@@ -24,7 +24,6 @@ fn main() -> ExitCode {
     // `copy_file_range` isn't there, so this goes through a buffer.
     if !matches!(fs::copy("original", "copy"), Ok(12)) { return ExitCode::from(2); }
     if !matches!(fs::read("copy"), Ok(bytes) if bytes.as_slice() == b"twelve bytes") { return ExitCode::from(3); }
-    // `statx` isn't there, so this uses `stat`.
     if !matches!(fs::metadata("copy"), Ok(status) if status.len() == 12) { return ExitCode::from(4); }
     ExitCode::from(55)
 }
