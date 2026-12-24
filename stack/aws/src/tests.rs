@@ -4,7 +4,7 @@
 //! The properties the module docs claim, over a socket on this machine. Each signature is computed again from what
 //! arrived.
 
-use crate::{base64, Api, Date, Error, Keys};
+use crate::{Api, Date, Error, Keys};
 use client::Roots;
 use json::Value;
 use object_store::{role, sigv4, Credentials, Header};
@@ -235,19 +235,5 @@ fn keys_come_from_the_environment() {
     // A line break would end the header.
     for bad in [[("AWS_ACCESS_KEY_ID", "A\nB"), secret, secret], [access, secret, ("AWS_SESSION_TOKEN", "a b")]] {
         assert!(matches!(from(&bad), Err(Error::BadKey(_))), "{bad:?}");
-    }
-}
-
-#[test]
-fn base64_is_written_and_read_strictly() {
-    // RFC 4648 section 10.
-    for (text, bytes) in [("", ""), ("Zg==", "f"), ("Zm8=", "fo"), ("Zm9v", "foo"), ("Zm9vYg==", "foob"), ("Zm9vYmFy", "foobar")] {
-        assert_eq!(base64::decode(text).as_deref(), Some(bytes.as_bytes()), "{text}");
-        assert_eq!(base64::encode(bytes.as_bytes()), text);
-    }
-    assert_eq!(base64::decode("+/09"), Some(vec![0xfb, 0xfd, 0x3d]));
-    assert_eq!(base64::encode(&[0xfb, 0xfd, 0x3d]), "+/09");
-    for text in ["Zg=", "Zg", "Z===", "====", "Zh==", "Zm9=", "Zg==Zg==", "Zm-v", "Zm_v", "Zm9 ", "Zm9v\n"] {
-        assert_eq!(base64::decode(text), None, "{text:?}");
     }
 }

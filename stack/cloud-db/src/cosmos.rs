@@ -4,7 +4,6 @@
 //! Cosmos DB of Azure, over its API for NoSQL: get, put, delete and query items of one container.
 
 use crate::{word, Error, When};
-use aws::base64;
 use client::request::Request;
 use client::{Options, Response, Roots};
 use json::Value;
@@ -81,7 +80,7 @@ impl Container {
     /// machine is refused.
     pub fn at(address: &str, database: &str, name: &str, key: &str, roots: Arc<Roots>) -> Result<Container, Error> {
         let (database_path, name_path) = (encoded(database)?, encoded(name)?);
-        let key = base64::decode(key).filter(|key| !key.is_empty()).ok_or(Error::BadName("the key is not base64"))?;
+        let key = base64::decode(key).ok().filter(|key| !key.is_empty()).ok_or(Error::BadName("the key is not base64"))?;
         Ok(Container {
             address: crate::address(address)?,
             link: format!("dbs/{database}/colls/{name}"),

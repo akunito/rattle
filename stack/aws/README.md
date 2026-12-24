@@ -37,7 +37,6 @@ Tested in `src/tests.rs`:
 - each is signed with Signature Version 4, with its body and the session
   token;
 - an answer has a size limit, 1 MiB unless the crate above says otherwise;
-- base64 is read strictly.
 
 ## Limits
 
