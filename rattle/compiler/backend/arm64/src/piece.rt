@@ -45,7 +45,10 @@ impl Code {
     /// A routine that is written by hand. It refers only to runtime items, which every image has, and to
     /// the program's `main`.
     #[partial]
-    pub(crate) fn of_routine(buf: &CodeBuf, main: CanonTarget) -> Self {
+    pub(crate) fn of_routine(buf: &CodeBuf, main: CanonTarget) -> Result<Self, String> {
+        if let Some(refusal) = buf.refused() {
+            return Err(refusal.message("a routine of the runtime"));
+        }
         let mut fixups = Vec::with_capacity(buf.fixups.len());
         for fixup in &buf.fixups {
             let target = if fixup.target.kind == KIND_FUNCTION {
@@ -59,7 +62,7 @@ impl Code {
                 kind: fixup.kind,
             });
         }
-        Code { bytes: bytes_of(&buf.words), fixups, needs: Vec::new() }
+        Ok(Code { bytes: bytes_of(&buf.words), fixups, needs: Vec::new() })
     }
 }
 

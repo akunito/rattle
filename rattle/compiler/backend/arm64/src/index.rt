@@ -8,7 +8,7 @@
 
 use crate::Crossing;
 use base::ItemId;
-use codegen::Unit;
+use codegen::{Named, Unit};
 use foreign::Role;
 use layout::ItemMap;
 use limits::CompilationConfig;
@@ -114,9 +114,9 @@ impl Index {
         self.adapters.clear();
     }
 
-    pub(crate) fn function<'a>(&self, units: &[&'a Unit], id: ItemId) -> Option<&'a PackedFunction> {
+    pub(crate) fn function<'a>(&self, units: &[&'a Unit], id: ItemId) -> Option<&'a Named<PackedFunction>> {
         let place = self.functions.get(&id.to_bits())?;
-        Some(units.get(place.unit)?.functions().get(place.position)?.item())
+        units.get(place.unit)?.functions().get(place.position)
     }
 
     /// A static or a thread-local.

@@ -46,6 +46,7 @@ fn main() {
     types();
     constants();
     tables();
+    distances();
 }
 
 fn not_yet() {
@@ -130,6 +131,24 @@ fn tables() {
     table("no such type", Term::Named(nowhere, List::empty()));
     table("no such method", Term::Impl(no_method(), List::empty()));
     table("no such part", Term::Impl(no_part(), List::empty()));
+}
+
+/// The code of both arms is between the condition and what is after it.
+fn distances() {
+    println!("\ndistances:");
+    branch("a short branch", 1_000);
+    branch("a branch over 1 MiB", 300_000);
+}
+
+/// Shows a condition whose two arms have at least `count` instructions each.
+fn branch(name: &str, count: u32) {
+    let mut arm = BodyBuf::new();
+    for _ in 0..count {
+        let sum = Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), U64, Copy(1), Copy(1));
+        arm.push(&Statement::Assign(1, sum));
+    }
+    let cond = Statement::Cond(Copy(0), arm.as_body(), arm.as_body());
+    show(name, &[], &[Ty::Bool, U64], &cond);
 }
 
 fn unary(name: &str, op: UnaryOp, ty: Ty) {

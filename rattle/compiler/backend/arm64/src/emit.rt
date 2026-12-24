@@ -22,20 +22,18 @@ enum Stop {
     /// A type in it nests too deeply or is too large, so the program aborts when it gets there.
     TypeOverflow,
     /// There is no program.
-    Failed(String),
+    Failed(Refusal),
 }
 
 fn malformed(what: &'static str) -> Stop {
-    Stop::Failed(Refusal::Malformed(what).message())
+    Stop::Failed(Refusal::Malformed(what))
 }
 
 /// What it means that a term has no value, or a type no layout.
 fn no_value(error: layout::Error) -> Stop {
     match error {
         layout::Error::TooDeep | layout::Error::TooLarge => Stop::TypeOverflow,
-        layout::Error::TooComplex => Stop::Failed(String::from(
-            "error: a type of the program holds more types than the compiler can lay out",
-        )),
+        layout::Error::TooComplex => Stop::Failed(Refusal::TooComplex),
         layout::Error::Malformed => malformed("a type that means nothing"),
         layout::Error::BadRepr => malformed("a type whose `repr` can't be followed"),
         layout::Error::Open => malformed("a type that depends on an unknown type parameter"),
@@ -471,7 +469,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         };
 
         if vcount <= 1 || tag_sz == 0 {
-            self.b.emit(movz(X0, untagged.unwrap_or(0), 0));
+            self.b.load_imm(X0, untagged.unwrap_or(0) as u64);
             return Ok(());
         }
 
@@ -497,7 +495,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
 
         // General niche / explicit discriminant mapping
         let done = self.b.new_label();
-        self.b.emit(movz(X0, untagged.unwrap_or(0), 0));
+        self.b.load_imm(X0, untagged.unwrap_or(0) as u64);
         vi = 0;
         while vi < tags.len() {
             if let Some(Some(tv)) = tags.get(vi).copied() {
@@ -505,7 +503,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                 self.b.load_imm(X11, tv);
                 self.b.emit(cmp_reg(X9, X11));
                 self.b.b_cond(Cond::Ne, next);
-                self.b.emit(movz(X0, vi as u32, 0));
+                self.b.load_imm(X0, vi as u64);
                 self.b.b(done);
                 self.b.bind(next);
             }
@@ -577,7 +575,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         self.load_word(tab_op, X16);
                         let off = (*method_idx as i64).wrapping_mul(16);
                         self.b.load_at(Width::B64, X16, X16, off);
-                        self.b.emit(ldur(Width::B64, X16, X16, -8));
+                        self.b.emit_fit(ldur(Width::B64, X16, X16, -8));
                         Ok(None)
                     }
                     GenericArg::TablePart(tab_op, part_idx) => {
@@ -586,7 +584,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         self.b.load_at(Width::B64, X16, X16, poff);
                         let moff = (*method_idx as i64).wrapping_mul(16);
                         self.b.load_at(Width::B64, X16, X16, moff);
-                        self.b.emit(ldur(Width::B64, X16, X16, -8));
+                        self.b.emit_fit(ldur(Width::B64, X16, X16, -8));
                         Ok(None)
                     }
                 }
@@ -594,7 +592,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
             FunctionRef::Indirect(op) => {
                 // Function pointer points to `descriptor + 8`; code pointer is at `[desc - 8]`!
                 self.load_word(*op, X16);
-                self.b.emit(ldur(Width::B64, X16, X16, -8));
+                self.b.emit_fit(ldur(Width::B64, X16, X16, -8));
                 Ok(None)
             }
             FunctionRef::IndirectC(op) => {
@@ -2371,7 +2369,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
             self.write_operand_to(op, X14, 0)?;
         }
         self.b.emit(mov_sp(SP, FP));
-        self.b.emit(ldp_post(FP, LR, SP, 2));
+        self.b.emit_fit(ldp_post(FP, LR, SP, 2));
         self.b.emit(RET);
         Ok(())
     }
@@ -2539,10 +2537,10 @@ pub fn compile_function(
     foreign_adapters: &HashSet<u64>,
     armv80_atomics: bool,
     short_branches: bool,
-) -> Result<CodeBuf, String> {
+) -> Result<CodeBuf, Refusal> {
     // A table of methods has a generic method without the arguments that only a call knows.
     if generic_args.len() < func.generics.parameter_count as usize {
-        return Err(Refusal::NotYet("the generic methods of a `dyn` value").message());
+        return Err(Refusal::NotYet("the generic methods of a `dyn` value"));
     }
     let made = generate(
         types, func, generic_args, interner, foreign_adapters, armv80_atomics, short_branches,
@@ -2644,7 +2642,7 @@ fn generate(
     ctx.b.jump_item(rt_key(RT_OVERFLOW));
     ctx.b.bind(ok_stack);
 
-    ctx.b.emit(stp_pre(FP, LR, SP, -2));
+    ctx.b.emit_fit(stp_pre(FP, LR, SP, -2));
     ctx.b.emit(mov_sp(FP, SP));
     ctx.b.sub_const(SP, SP, frame_total);
     ctx.b.frame = frame_total;
@@ -2705,12 +2703,12 @@ fn generate(
     }
 
     ctx.emit_body(&func.body, cursor)?;
-    if let Some(refusal) = ctx.b.refused() {
-        return Err(Stop::Failed(refusal.message()));
-    }
     let ranges: Vec<(u64, u64)> = ctx.homes.iter().map(|h| (h.depth, h.size)).collect();
     ctx.b.promote(entry, &ranges);
     ctx.b.simplify_copies();
     ctx.b.resolve_labels();
+    if let Some(refusal) = ctx.b.refused() {
+        return Err(Stop::Failed(refusal));
+    }
     Ok(ctx.b)
 }

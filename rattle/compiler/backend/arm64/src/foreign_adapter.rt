@@ -521,7 +521,7 @@ pub fn emit_foreign_adapter(
 
     let mut b = CodeBuf::new();
     // Prologue: save FP/LR, spill X8 (RES_REG) at [FP-8], incoming X0..X5 at [FP-16..-56]
-    b.emit(stp_pre(FP, LR, SP, -2));
+    b.emit_fit(stp_pre(FP, LR, SP, -2));
     b.emit(mov_sp(FP, SP));
     b.sub_const(SP, SP, total_frame);
     b.store_at(Width::B64, RES_REG, FP, -8);
@@ -636,7 +636,7 @@ pub fn emit_foreign_adapter(
 
     // 5. Epilogue
     b.emit(mov_sp(SP, FP));
-    b.emit(ldp_post(FP, LR, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 2));
     b.emit(RET);
     b.resolve_labels();
     Ok(b)

@@ -1,0 +1,6 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Tests of what no test program can reach cheaply: the last distance that each instruction holds.
+
+mod distances;

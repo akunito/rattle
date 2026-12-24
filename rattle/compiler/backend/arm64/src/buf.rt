@@ -89,6 +89,9 @@ struct BranchPatch {
     kind: BranchKind,
 }
 
+/// Only a mistake in the generator can ask for this.
+const CUT: &str = "a distance that its instruction can't hold";
+
 /// Why a function has no code.
 #[derive(Clone, Copy)]
 pub enum Refusal {
@@ -96,16 +99,28 @@ pub enum Refusal {
     NotYet(&'static str),
     /// No program that was checked has this.
     Malformed(&'static str),
+    /// A type holds so many others that finding its layout takes too long.
+    TooComplex,
+    /// A branch inside the function's own code is too long for its instruction.
+    TooFar,
 }
 
 impl Refusal {
-    pub fn message(self) -> String {
+    /// The error for a program that has this in `function`.
+    pub fn message(self, function: &str) -> String {
         match self {
             Refusal::NotYet(what) => format!(
                 "error: the program needs {what}, which the compiler can't make for ARM64 yet",
             ),
             Refusal::Malformed(what) => format!(
                 "internal error: the ARM64 generator was given {what}, which no checked program has",
+            ),
+            Refusal::TooComplex => String::from(
+                "error: a type of the program holds more types than the compiler can lay out",
+            ),
+            Refusal::TooFar => format!(
+                "error: the machine code of `{function}` is too large for ARM64, where some branches inside \
+                 a function reach no further than 1 MiB; split the function into smaller ones",
             ),
         }
     }
@@ -184,6 +199,14 @@ impl CodeBuf {
         self.words.push(insn);
     }
 
+    /// Emits an instruction with a distance that the generator chose itself, so that it always fits.
+    pub fn emit_fit(&mut self, insn: Option<u32>) {
+        match insn {
+            Some(insn) => self.emit(insn),
+            None => self.malformed(CUT),
+        }
+    }
+
     pub fn new_label(&mut self) -> usize {
         let id = self.labels.len();
         self.labels.push(None);
@@ -253,7 +276,8 @@ impl CodeBuf {
         });
     }
 
-    /// Resolve all internal label branches inside this function/routine.
+    /// Resolve all internal label branches inside this function/routine. A function can be so large that one
+    /// doesn't reach its label, and then it is refused.
     #[partial]
     pub fn resolve_labels(&mut self) {
         let mut i: usize = 0;
@@ -268,11 +292,13 @@ impl CodeBuf {
                         BranchKind::Cbnz(rt) => cbnz(rt, delta_words),
                         BranchKind::Test(true) => cbnz(X0, delta_words),
                         BranchKind::Test(false) => cbz(X0, delta_words),
-                        BranchKind::Flags(bits) => b_cond(Cond::Eq, delta_words) | bits,
+                        BranchKind::Flags(bits) => b_cond(Cond::Eq, delta_words).map(|word| word | bits),
                         BranchKind::Adr(rd) => adr(rd, delta_words.wrapping_mul(4)),
                     };
-                    if let Some(slot) = self.words.get_mut(patch.word_idx) {
-                        *slot = encoded;
+                    match (encoded, self.words.get_mut(patch.word_idx)) {
+                        (Some(word), Some(slot)) => *slot = word,
+                        (None, _) => self.note(Refusal::TooFar),
+                        (Some(_), None) => {}
                     }
                 }
             }
@@ -458,16 +484,19 @@ impl CodeBuf {
             }
             return;
         }
-        if self.frame != 0 && base == FP && off >= -256 && off < 0
-            && self.forwarded(stur(w, 0, FP, off), w, rt) {
-            return;
+        if self.frame != 0 && base == FP && off < 0 {
+            if let Some(store) = stur(w, 0, FP, off) {
+                if self.forwarded(store, w, rt) {
+                    return;
+                }
+            }
         }
         let mask = w.bytes().wrapping_sub(1);
         let shift = w.bits();
         if off >= 0 && ((off as u64) & mask) == 0 && ((off as u64) >> shift) < 4096 {
             self.emit(ldr_uoff(w, rt, base, ((off as u64) >> shift) as u32));
-        } else if off >= -256 && off <= 255 {
-            self.emit(ldur(w, rt, base, off));
+        } else if let Some(load) = ldur(w, rt, base, off) {
+            self.emit(load);
         } else if off >= 0 {
             self.add_const(X15, base, off as u64);
             self.emit(ldr_uoff(w, rt, X15, 0));
@@ -487,8 +516,8 @@ impl CodeBuf {
         let shift = w.bits();
         if off >= 0 && ((off as u64) & mask) == 0 && ((off as u64) >> shift) < 4096 {
             self.emit(str_uoff(w, rt, base, ((off as u64) >> shift) as u32));
-        } else if off >= -256 && off <= 255 {
-            self.emit(stur(w, rt, base, off));
+        } else if let Some(store) = stur(w, rt, base, off) {
+            self.emit(store);
         } else if off >= 0 {
             self.add_const(X15, base, off as u64);
             self.emit(str_uoff(w, rt, X15, 0));

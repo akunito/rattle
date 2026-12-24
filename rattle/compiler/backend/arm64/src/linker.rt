@@ -304,8 +304,7 @@ impl<'a, 'c> Round<'a, 'c> {
                 self.refused.concat(),
             ));
         }
-        self.add_routines();
-        Ok(())
+        self.add_routines()
     }
 
     #[partial]
@@ -406,19 +405,19 @@ impl<'a, 'c> Round<'a, 'c> {
             return Err(format!("arm64: missing MIR function id={}", id.to_bits()));
         };
         if self.cache.canon.depth(callee) > self.index.max_argument_depth() {
-            return Ok(Code::of_routine(&emit::type_overflow(), self.main));
+            return Code::of_routine(&emit::type_overflow(), self.main);
         }
         let arguments = self.cache.canon.arguments(callee, &mut self.types, &mut self.known)?;
         let mut interner = Interner::new();
         let buf = emit::compile_function(
             &mut self.types,
-            &function.get(),
+            &function.item().get(),
             &arguments,
             &mut interner,
             self.index.adapters(),
             matches!(self.cpu, Arm64Cpu::Armv80A),
             self.short_branches,
-        )?;
+        ).map_err(|refusal| refusal.message(function.name().as_str()))?;
         let mentions = self.cache.canon.mentions(&interner, &self.types, &mut self.known)?;
         Code::of_function(&buf, mentions)
     }
@@ -471,7 +470,7 @@ impl<'a, 'c> Round<'a, 'c> {
             return Err(String::from("arm64: internal missing syscall"));
         };
         match self.os.syscall(name) {
-            Ok(buf) => Ok(Some(Code::of_routine(&buf, self.main))),
+            Ok(buf) => Ok(Some(Code::of_routine(&buf, self.main)?)),
             Err(reason) => {
                 self.refused.push(format!("\n  `{name}`: {reason}"));
                 Ok(None)
@@ -490,19 +489,20 @@ impl<'a, 'c> Round<'a, 'c> {
         let import = self.imports.add(adapter, crossing, self.request)?;
         if !self.cache.adapters.contains_key(&(adapter, import)) {
             let buf = self.os.foreign_adapter(crossing, &mut self.types, import)?;
-            self.cache.adapters.insert((adapter, import), Code::of_routine(&buf, self.main));
+            self.cache.adapters.insert((adapter, import), Code::of_routine(&buf, self.main)?);
         }
         Ok(())
     }
 
     /// Makes the runtime's code, once it is known whether the program starts in a C library.
     #[partial]
-    fn add_routines(&mut self) {
+    fn add_routines(&mut self) -> Result<(), String> {
         for id in ALWAYS {
             if let Some(buf) = self.os.routine(id, self.imports.library) {
-                self.routines.insert(id, Code::of_routine(&buf, self.main));
+                self.routines.insert(id, Code::of_routine(&buf, self.main)?);
             }
         }
+        Ok(())
     }
 
     fn code_of(&self, target: CanonTarget) -> Result<&Code, String> {

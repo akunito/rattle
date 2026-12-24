@@ -3,7 +3,7 @@
 // Keep frequently used, non-addressed frame locations in registers. This works
 // on the emitter's own instructions before local and image relocations are set.
 use crate::arm64::*;
-use super::CodeBuf;
+use super::{CUT, CodeBuf};
 
 #[derive(Clone, Copy)]
 struct Slot {
@@ -166,7 +166,9 @@ fn assign(
     used
 }
 
-fn preserve(words: &mut Vec<u32>, count: u32, restore: bool) {
+/// The instructions that save the first `count` registers from X19 on, or that restore them.
+fn preserve(count: u32, restore: bool) -> Option<Vec<u32>> {
+    let mut words = Vec::new();
     // The 56 bytes below the return buffer pointer are free after assigning
     // arguments directly from X0..X5. The last single register lives at -64.
     for i in 0u32..3 {
@@ -175,15 +177,16 @@ fn preserve(words: &mut Vec<u32>, count: u32, restore: bool) {
             let r = X19.wrapping_add(delta);
             let off = (-3i64).wrapping_sub(delta as i64);
             words.push(if restore {
-                ldp_off(r, r.wrapping_add(1), FP, off)
+                ldp_off(r, r.wrapping_add(1), FP, off)?
             } else {
-                stp_off(r, r.wrapping_add(1), FP, off)
+                stp_off(r, r.wrapping_add(1), FP, off)?
             });
         }
     }
     if count == 7 {
-        words.push(if restore { ldur(Width::B64, X25, FP, -64) } else { stur(Width::B64, X25, FP, -64) });
+        words.push(if restore { ldur(Width::B64, X25, FP, -64)? } else { stur(Width::B64, X25, FP, -64)? });
     }
+    Some(words)
 }
 
 impl CodeBuf {
@@ -254,12 +257,16 @@ impl CodeBuf {
         }
         if !joined.is_empty() { incoming.sort_unstable_by_key(|edge| edge.0); }
         let used = assign(&mut slots, &joined, &incoming, wide);
+        let (Some(saves), Some(restores)) = (preserve(used, false), preserve(used, true)) else {
+            self.malformed(CUT);
+            return;
+        };
         let mut now = Vec::with_capacity(self.words.len().wrapping_add(1));
         let mut out = Vec::with_capacity(self.words.len());
         for (pc, &word) in self.words.iter().enumerate() {
-            if pc == entry { preserve(&mut out, used, false); }
+            if pc == entry { out.extend_from_slice(&saves); }
             now.push(out.len());
-            if word == mov_sp(SP, FP) { preserve(&mut out, used, true); }
+            if word == mov_sp(SP, FP) { out.extend_from_slice(&restores); }
             if let Some((depth, load, width)) = access(word, self.frame) {
                 let reg = slots.get(index(depth)).map(|s| s.reg).unwrap_or(0);
                 if reg == XZR { continue; }

@@ -41,6 +41,8 @@ mod piece;
 mod runtime;
 mod sha256;
 mod target;
+#[cfg(test)]
+mod tests;
 
 pub use incremental::Arm64Incremental;
 pub use target::{Arm64Cpu, Arm64Os};

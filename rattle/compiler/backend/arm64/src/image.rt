@@ -158,12 +158,17 @@ impl SectionBytes {
                 FixupKind::Branch { link } => {
                     let from = self.start.wrapping_add(at as u64);
                     let distance = target.wrapping_sub(from) as i64;
-                    let reach = BRANCH_REACH as i64;
-                    if distance < reach.wrapping_neg() || distance >= reach || (distance & 3) != 0 {
+                    let branch = if (distance & 3) != 0 {
+                        None
+                    } else if link {
+                        bl_rel(distance >> 2)
+                    } else {
+                        b_rel(distance >> 2)
+                    };
+                    let Some(branch) = branch else {
                         return Err(String::from("arm64: text branch out of range"));
-                    }
-                    let words = distance >> 2;
-                    self.set_word(at, if link { bl_rel(words) } else { b_rel(words) });
+                    };
+                    self.set_word(at, branch);
                 }
                 FixupKind::U32Offset { rd, addend } => {
                     let offset = target.wrapping_add(addend);

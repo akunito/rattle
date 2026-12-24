@@ -333,10 +333,10 @@ pub fn emit_spawn() -> CodeBuf {
     let ret_spawn = b.new_label();
 
     // Parent frame: save FP, LR, X19..X25 (80 bytes, 16-byte aligned)
-    b.emit(stp_pre(FP, LR, SP, -10));
-    b.emit(stp_off(X19, X20, SP, 2));
-    b.emit(stp_off(X21, X22, SP, 4));
-    b.emit(stp_off(X23, X24, SP, 6));
+    b.emit_fit(stp_pre(FP, LR, SP, -10));
+    b.emit_fit(stp_off(X19, X20, SP, 2));
+    b.emit_fit(stp_off(X21, X22, SP, 4));
+    b.emit_fit(stp_off(X23, X24, SP, 6));
     b.emit(str_uoff(Width::B64, X25, SP, 8));
     b.emit(mov_sp(FP, SP));
 
@@ -428,10 +428,10 @@ pub fn emit_spawn() -> CodeBuf {
 
     b.bind(ret_spawn);
     b.emit(ldr_uoff(Width::B64, X25, SP, 8));
-    b.emit(ldp_off(X23, X24, SP, 6));
-    b.emit(ldp_off(X21, X22, SP, 4));
-    b.emit(ldp_off(X19, X20, SP, 2));
-    b.emit(ldp_post(FP, LR, SP, 10));
+    b.emit_fit(ldp_off(X23, X24, SP, 6));
+    b.emit_fit(ldp_off(X21, X22, SP, 4));
+    b.emit_fit(ldp_off(X19, X20, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 10));
     b.emit(RET);
 
     // ---- Child thread entry (X0 == 0, SP == child_sp)
@@ -452,7 +452,7 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(add_reg(LIMIT_REG, X22, X9));
 
     // Invoke *(entry_desc - 8)(arg)
-    b.emit(ldur(Width::B64, X16, X19, -8));
+    b.emit_fit(ldur(Width::B64, X16, X19, -8));
     b.emit(blr(X16));
 
     // Unmap per-thread TLS if allocated
@@ -550,7 +550,7 @@ fn emit_stat_epilogue(b: &mut CodeBuf, nr: u32) {
     b.cbnz(X0, on_err);
     emit_repack_linux_stat(b);
     b.bind(on_err);
-    b.emit(ldp_off(X19, X20, SP, 0));
+    b.emit_fit(ldp_off(X19, X20, SP, 0));
     b.emit(add_imm(SP, SP, 160));
     b.emit(RET);
 }
@@ -568,7 +568,7 @@ fn emit_epoll_ctl_with_event(b: &mut CodeBuf) {
     b.emit(sub_imm(SP, SP, 16));
     b.emit(ldr_uoff(Width::B32, X9, X3, 0));
     b.emit(str_uoff(Width::B64, X9, SP, 0));
-    b.emit(ldur(Width::B64, X9, X3, 4));
+    b.emit_fit(ldur(Width::B64, X9, X3, 4));
     b.emit(str_uoff(Width::B64, X9, SP, 1));
     b.emit(mov_sp(X3, SP));
     emit_svc(b, SYS_EPOLL_CTL);
@@ -585,7 +585,7 @@ fn emit_epoll_wait(b: &mut CodeBuf, nr: u32) {
     let copy_loop = b.new_label();
     let done = b.new_label();
     b.emit(sub_imm(SP, SP, EPOLL_WAIT_FRAME));
-    b.emit(stp_off(X19, X20, SP, 0));
+    b.emit_fit(stp_off(X19, X20, SP, 0));
     b.emit(mov_reg(X19, X1));
     // Signed, so that the kernel still refuses a negative count
     b.emit(sxt(Width::B32, X2, X2));
@@ -602,13 +602,13 @@ fn emit_epoll_wait(b: &mut CodeBuf, nr: u32) {
     b.emit(ldr_uoff(Width::B32, X11, X10, 0));
     b.emit(str_uoff(Width::B32, X11, X19, 0));
     b.emit(ldr_uoff(Width::B64, X11, X10, 1));
-    b.emit(stur(Width::B64, X11, X19, 4));
+    b.emit_fit(stur(Width::B64, X11, X19, 4));
     b.emit(add_imm(X10, X10, 16));
     b.emit(add_imm(X19, X19, 12));
     b.emit(sub_imm(X9, X9, 1));
     b.cbnz(X9, copy_loop);
     b.bind(done);
-    b.emit(ldp_off(X19, X20, SP, 0));
+    b.emit_fit(ldp_off(X19, X20, SP, 0));
     b.emit(add_imm(SP, SP, EPOLL_WAIT_FRAME));
     b.emit(RET);
 }
@@ -768,7 +768,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
         // ---- stat family: 128-byte aarch64 -> 144-byte x86_64 layout repack
         "fstat" => {
             b.emit(sub_imm(SP, SP, 160));
-            b.emit(stp_off(X19, X20, SP, 0));
+            b.emit_fit(stp_off(X19, X20, SP, 0));
             b.emit(mov_reg(X20, X1));
             b.emit(add_imm(X19, SP, 16));
             b.emit(mov_reg(X1, X19));
@@ -776,7 +776,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
         }
         "stat" => {
             b.emit(sub_imm(SP, SP, 160));
-            b.emit(stp_off(X19, X20, SP, 0));
+            b.emit_fit(stp_off(X19, X20, SP, 0));
             b.emit(mov_reg(X20, X1));
             b.emit(add_imm(X19, SP, 16));
             b.emit(mov_reg(X1, X0));
@@ -787,7 +787,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
         }
         "lstat" => {
             b.emit(sub_imm(SP, SP, 160));
-            b.emit(stp_off(X19, X20, SP, 0));
+            b.emit_fit(stp_off(X19, X20, SP, 0));
             b.emit(mov_reg(X20, X1));
             b.emit(add_imm(X19, SP, 16));
             b.emit(mov_reg(X1, X0));
@@ -798,7 +798,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
         }
         "newfstatat" => {
             b.emit(sub_imm(SP, SP, 160));
-            b.emit(stp_off(X19, X20, SP, 0));
+            b.emit_fit(stp_off(X19, X20, SP, 0));
             b.emit(mov_reg(X20, X2));
             b.emit(add_imm(X19, SP, 16));
             b.emit(sxt(Width::B32, X0, X0));
@@ -1137,8 +1137,8 @@ fn emit_init_bounds_and_limit(b: &mut CodeBuf) {
 fn emit_ignore_sigpipe(b: &mut CodeBuf) {
     // The kernel's `sigaction`: the handler `SIG_IGN`, and no flags, restorer or mask.
     b.emit(movz(X9, 1, 0));
-    b.emit(stp_pre(X9, XZR, SP, -4));
-    b.emit(stp_off(XZR, XZR, SP, 2));
+    b.emit_fit(stp_pre(X9, XZR, SP, -4));
+    b.emit_fit(stp_off(XZR, XZR, SP, 2));
     b.emit(movz(X0, runtime::SIGPIPE, 0));
     b.emit(mov_sp(X1, SP));
     b.emit(movz(X2, 0, 0));
@@ -1202,8 +1202,8 @@ pub fn emit_start_dynamic(main_key: ItemKey, is_bionic: bool) -> CodeBuf {
         b.emit(movz(X1, 0, 0));               // arg1: onexit = NULL
         b.adr_label(X2, c_main);              // arg2: slingshot = rattle_c_main
         b.emit(sub_imm(SP, SP, 32));          // 32-byte zeroed structors_array_t
-        b.emit(stp_off(XZR, XZR, SP, 0));
-        b.emit(stp_off(XZR, XZR, SP, 2));
+        b.emit_fit(stp_off(XZR, XZR, SP, 0));
+        b.emit_fit(stp_off(XZR, XZR, SP, 2));
         b.emit(mov_sp(X3, SP));               // arg3: &structors
         b.call_import(LINUX_IMP_LIBC_START_MAIN); // slot 0 = __libc_init
     } else {
@@ -1220,12 +1220,12 @@ pub fn emit_start_dynamic(main_key: ItemKey, is_bionic: bool) -> CodeBuf {
 
     // ---- int rattle_c_main(int argc, char **argv, char **envp)
     b.bind(c_main);
-    b.emit(stp_pre(FP, LR, SP, -12));
-    b.emit(stp_off(X19, X20, SP, 2));
-    b.emit(stp_off(X21, X22, SP, 4));
-    b.emit(stp_off(X23, X24, SP, 6));
-    b.emit(stp_off(X25, TLS_REG, SP, 8));
-    b.emit(stp_off(BASE_REG, LIMIT_REG, SP, 10));
+    b.emit_fit(stp_pre(FP, LR, SP, -12));
+    b.emit_fit(stp_off(X19, X20, SP, 2));
+    b.emit_fit(stp_off(X21, X22, SP, 4));
+    b.emit_fit(stp_off(X23, X24, SP, 6));
+    b.emit_fit(stp_off(X25, TLS_REG, SP, 8));
+    b.emit_fit(stp_off(BASE_REG, LIMIT_REG, SP, 10));
     b.emit(mov_sp(FP, SP));
 
     b.emit(mov_reg(X19, X1)); // argv
@@ -1244,12 +1244,12 @@ pub fn emit_start_dynamic(main_key: ItemKey, is_bionic: bool) -> CodeBuf {
     b.emit(uxt(Width::B8, X0, X0));
 
     // Return status to __libc_start_main (which runs exit(status), stdio flush, and .so fini)
-    b.emit(ldp_off(BASE_REG, LIMIT_REG, SP, 10));
-    b.emit(ldp_off(X25, TLS_REG, SP, 8));
-    b.emit(ldp_off(X23, X24, SP, 6));
-    b.emit(ldp_off(X21, X22, SP, 4));
-    b.emit(ldp_off(X19, X20, SP, 2));
-    b.emit(ldp_post(FP, LR, SP, 12));
+    b.emit_fit(ldp_off(BASE_REG, LIMIT_REG, SP, 10));
+    b.emit_fit(ldp_off(X25, TLS_REG, SP, 8));
+    b.emit_fit(ldp_off(X23, X24, SP, 6));
+    b.emit_fit(ldp_off(X21, X22, SP, 4));
+    b.emit_fit(ldp_off(X19, X20, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 12));
     b.emit(RET);
     b.resolve_labels();
     b
@@ -1276,10 +1276,10 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     //   [SP+0..64]   saved FP, LR, X19..X24
     //   [SP+64..72]  pthread_t tid
     //   [SP+80..208] pthread_attr_t attr (128 bytes; glibc is 64 B, musl is 56 B)
-    b.emit(stp_pre(FP, LR, SP, -26));
-    b.emit(stp_off(X19, X20, SP, 2));
-    b.emit(stp_off(X21, X22, SP, 4));
-    b.emit(stp_off(X23, X24, SP, 6));
+    b.emit_fit(stp_pre(FP, LR, SP, -26));
+    b.emit_fit(stp_off(X19, X20, SP, 2));
+    b.emit_fit(stp_off(X21, X22, SP, 4));
+    b.emit_fit(stp_off(X23, X24, SP, 6));
     b.emit(mov_sp(FP, SP));
 
     b.emit(mov_reg(X19, X0)); // entry_desc
@@ -1378,20 +1378,20 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
     b.emit(movz(X0, 0, 0));
 
     b.bind(ret_spawn);
-    b.emit(ldp_off(X23, X24, SP, 6));
-    b.emit(ldp_off(X21, X22, SP, 4));
-    b.emit(ldp_off(X19, X20, SP, 2));
-    b.emit(ldp_post(FP, LR, SP, 26));
+    b.emit_fit(ldp_off(X23, X24, SP, 6));
+    b.emit_fit(ldp_off(X21, X22, SP, 4));
+    b.emit_fit(ldp_off(X19, X20, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 26));
     b.emit(RET);
 
     // ---- Child pthread trampoline: void *trampoline(void *launch_block)
     b.bind(trampoline);
-    b.emit(stp_pre(FP, LR, SP, -12));
-    b.emit(stp_off(X19, X20, SP, 2));
-    b.emit(stp_off(X21, X22, SP, 4));
-    b.emit(stp_off(X23, X24, SP, 6));
-    b.emit(stp_off(X25, TLS_REG, SP, 8));
-    b.emit(stp_off(BASE_REG, LIMIT_REG, SP, 10));
+    b.emit_fit(stp_pre(FP, LR, SP, -12));
+    b.emit_fit(stp_off(X19, X20, SP, 2));
+    b.emit_fit(stp_off(X21, X22, SP, 4));
+    b.emit_fit(stp_off(X23, X24, SP, 6));
+    b.emit_fit(stp_off(X25, TLS_REG, SP, 8));
+    b.emit_fit(stp_off(BASE_REG, LIMIT_REG, SP, 10));
     b.emit(mov_sp(FP, SP));
 
     b.emit(ldr_uoff(Width::B64, X19, X0, 0));      // entry_desc
@@ -1418,7 +1418,7 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
 
     // Invoke *(entry_desc - 8)(arg)
     b.emit(mov_reg(X0, X20));
-    b.emit(ldur(Width::B64, X16, X19, -8));
+    b.emit_fit(ldur(Width::B64, X16, X19, -8));
     b.emit(blr(X16));
 
     // Free per-thread Rattle TLS if allocated
@@ -1430,12 +1430,12 @@ pub fn emit_spawn_dynamic() -> CodeBuf {
 
     // Return NULL cleanly to glibc/musl pthread teardown
     b.emit(movz(X0, 0, 0));
-    b.emit(ldp_off(BASE_REG, LIMIT_REG, SP, 10));
-    b.emit(ldp_off(X25, TLS_REG, SP, 8));
-    b.emit(ldp_off(X23, X24, SP, 6));
-    b.emit(ldp_off(X21, X22, SP, 4));
-    b.emit(ldp_off(X19, X20, SP, 2));
-    b.emit(ldp_post(FP, LR, SP, 12));
+    b.emit_fit(ldp_off(BASE_REG, LIMIT_REG, SP, 10));
+    b.emit_fit(ldp_off(X25, TLS_REG, SP, 8));
+    b.emit_fit(ldp_off(X23, X24, SP, 6));
+    b.emit_fit(ldp_off(X21, X22, SP, 4));
+    b.emit_fit(ldp_off(X19, X20, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 12));
     b.emit(RET);
     b.resolve_labels();
     b
