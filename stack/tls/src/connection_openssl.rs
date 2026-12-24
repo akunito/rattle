@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 use crate::connection::{EcdsaP256, Limits, ServerConfig, ServerConnection, Status, SystemRandom};
 
 const LIMIT: Duration = Duration::from_secs(30);
+const CHACHA20: &str = "TLS_CHACHA20_POLY1305_SHA256";
+const AES_128: &str = "TLS_AES_128_GCM_SHA256";
 
 fn openssl(args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("openssl").args(args).output().ok()?;
@@ -131,10 +133,10 @@ fn serve(listener: TcpListener, config: Arc<ServerConfig>) -> Seen {
     Seen { status, echoed, clean_end, retried }
 }
 
-fn client(port: u16, groups: &str) -> Child {
+fn client(port: u16, suites: &str, groups: &str) -> Child {
     Command::new("openssl")
         .args(["s_client", "-connect", &format!("127.0.0.1:{port}"), "-tls1_3"])
-        .args(["-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256", "-groups", groups])
+        .args(["-ciphersuites", suites, "-groups", groups])
         .args(["-alpn", "h2,http/1.1", "-servername", "localhost", "-msg"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -145,21 +147,39 @@ fn client(port: u16, groups: &str) -> Child {
 
 #[test]
 fn openssl_s_client_completes_the_handshake_and_gets_its_line_back() {
-    live("X25519", false);
+    live(CHACHA20, "X25519", false);
+}
+
+#[test]
+fn openssl_s_client_that_has_only_aes_128_gcm_completes_the_handshake_and_gets_its_line_back() {
+    live(AES_128, "X25519", false);
+}
+
+#[test]
+fn openssl_s_client_that_has_only_aes_128_gcm_answers_the_hello_retry_request() {
+    live(AES_128, "P-256:X25519", true);
+}
+
+/// The client lists AES first and has both: the server takes ChaCha20.
+#[test]
+fn openssl_s_client_that_prefers_aes_gets_chacha20() {
+    live("TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256", "X25519", false);
 }
 
 /// With `-groups P-256:X25519` OpenSSL sends a share for P-256 only, so the server has to ask for X25519: a real
 /// client that is made to answer a HelloRetryRequest (section 4.2.4), with the transcript of section 4.4.1.
 #[test]
 fn openssl_s_client_that_sends_a_p256_share_first_answers_the_hello_retry_request() {
-    live("P-256:X25519", true);
+    live(CHACHA20, "P-256:X25519", true);
 }
 
-fn live(groups: &str, retry: bool) {
+/// `suites` is the client's list. The server has to take ChaCha20 if it is there.
+fn live(suites: &str, groups: &str, retry: bool) {
     if !openssl_is_usable() {
         return;
     }
-    let folder = Folder(std::env::temp_dir().join(format!("rattle-tls-live-{}-{}", std::process::id(), retry)));
+    let name = format!("rattle-tls-live-{}-{retry}-{}", std::process::id(), suites.replace(':', "-"));
+    let folder = Folder(std::env::temp_dir().join(name));
     std::fs::create_dir_all(&folder.0).unwrap();
     let key_path = folder.0.join("key.der");
     let cert_path = folder.0.join("cert.der");
@@ -199,7 +219,7 @@ fn live(groups: &str, retry: bool) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || serve(listener, config));
-    let mut child = client(port, groups);
+    let mut child = client(port, suites, groups);
     let mut stdin = child.stdin.take().unwrap();
     let (lines, heard) = mpsc::channel();
     let stdout = child.stdout.take().unwrap();
@@ -255,7 +275,8 @@ fn live(groups: &str, retry: bool) {
     let _ = child.wait();
     let shown = transcript.join("\n");
     assert_eq!(lost, None, "no answer to this line; openssl said:\n{shown}");
-    assert!(shown.contains("TLS_CHACHA20_POLY1305_SHA256"), "{shown}");
+    let expected = if suites.contains(CHACHA20) { CHACHA20 } else { AES_128 };
+    assert!(shown.contains(&format!("Cipher is {expected}")), "{shown}");
     assert_eq!(seen.echoed, b"hello rattle\nsecond line\nthird line\n");
     // OpenSSL sent two KeyUpdate messages and got one back, for the one that asked (`-msg` shows them).
     let updates =

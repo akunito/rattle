@@ -10,6 +10,18 @@ use runtime::RuntimeConfig;
 
 pub const USAGE: &str = "\
 usage: rattle STEP --crate-name NAME --output FILE [OPTION]... INPUT...
+       rattle --print target-list | compiler-path
+       rattle --print cfg [--crate-name NAME] [OPTION]...
+       rattle --explain [CODE]
+
+--explain tells more of the errors that are printed as `error[CODE]`, with an example of each, or
+lists their codes.
+
+--print answers a question about the compiler, and runs no step:
+  target-list      each name that --target takes, with the default first
+  compiler-path    the file that this compiler runs from
+  cfg              each condition that holds in a crate's `.rs` files, as `cfg(..)` takes it; it
+                   reads --feature, --no-debug-assertions and --tests as a step does
 
 steps:
   build NAME=ROOT[,DEPENDENCY]...
@@ -86,6 +98,8 @@ options:
   --trial                   report what is unproved, and write no theorem; the full step can still
                             fail after it, as on an asm fn's bytes
   --no-callees              with --trial and --only, leave the functions that those use unproved
+  --weak-contracts          warn of an `ensures` that antt proves holds of any result, and of a
+                            `requires` that it proves no arguments meet; the verdict is the same
   --records FILE            the .contracts.records of each crate below, even indirectly, which make a
                             trial over its cache faster
   --unproved-module MODULE  prove only as much of it as the other modules use
@@ -233,6 +247,7 @@ pub struct Arguments<'a> {
     pub is_sliced: bool,
     pub is_trial: bool,
     pub skips_callees: bool,
+    pub warns_of_weak_contracts: bool,
     pub writes_mir: bool,
     pub refuses_fallback: bool,
     asks_for_notes: bool,
@@ -301,6 +316,7 @@ impl<'a> Arguments<'a> {
             profile: None,
             is_trial: false,
             skips_callees: false,
+            warns_of_weak_contracts: false,
             writes_mir: false,
             refuses_fallback: false,
             asks_for_notes: false,
@@ -363,6 +379,8 @@ impl<'a> Arguments<'a> {
                 arguments.is_trial = true;
             } else if word.as_str() == "--no-callees" {
                 arguments.skips_callees = true;
+            } else if word.as_str() == "--weak-contracts" {
+                arguments.warns_of_weak_contracts = true;
             } else if word.as_str() == "--no-fallback" {
                 arguments.refuses_fallback = true;
             } else if let Some((_, value)) = words.next() {
@@ -407,6 +425,15 @@ impl<'a> Arguments<'a> {
         arguments.check_mir()?;
         if arguments.is_trial && !matches!(arguments.step, Step::Theorem) {
             return Err(String::from("error: only the `theorem` step takes `--trial`"));
+        }
+        if arguments.warns_of_weak_contracts && !matches!(arguments.step, Step::Theorem) {
+            return Err(String::from(
+                "error: only the `theorem` step takes `--weak-contracts`",
+            ));
+        }
+        if arguments.warns_of_weak_contracts && arguments.is_trial {
+            // A trial's theorem exports none of the contracts that the questions read.
+            return Err(String::from("error: `--weak-contracts` needs a whole theorem, not `--trial`"));
         }
         if arguments.skips_callees && (!arguments.is_trial || arguments.only.is_empty()) {
             return Err(String::from("error: `--no-callees` needs `--trial` and `--only`"));
@@ -968,7 +995,7 @@ pub fn has_name(names: &[&str], name: &str) -> bool {
     false
 }
 
-fn parse_feature(word: &str) -> Result<(&str, &str), String> {
+pub(crate) fn parse_feature(word: &str) -> Result<(&str, &str), String> {
     match word.split_once('/') {
         Some((krate, name)) => Ok((parse_name(krate)?, name)),
         None => Err(format!("error: expected CRATE/NAME, and found `{word}`")),
@@ -1050,13 +1077,17 @@ fn parse_processor(word: &str) -> Result<bool, String> {
     }
 }
 
-/// Whether it is Windows. The only other target is Linux, which is the default.
+/// Each target's name, and whether it is Windows. The first is the default.
+pub(crate) const TARGETS: &[(&str, bool)] = &[("x86_64-linux", false), ("x86_64-windows", true)];
+
+/// Whether it is Windows.
 fn parse_target(word: &str) -> Result<bool, String> {
-    match word {
-        "x86_64-linux" => Ok(false),
-        "x86_64-windows" => Ok(true),
-        _ => Err(format!("error: unknown target `{word}`")),
+    for &(name, is_windows) in TARGETS {
+        if name == word {
+            return Ok(is_windows);
+        }
     }
+    Err(format!("error: unknown target `{word}`"))
 }
 
 fn parse_size(word: &str) -> Result<u64, String> {
