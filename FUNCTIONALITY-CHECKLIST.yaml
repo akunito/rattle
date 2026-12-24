@@ -250,7 +250,7 @@ rows:
     rust: "crate-type = [cdylib, staticlib]"
     openrattle: "No"
     issue: 1363
-    reason: "rattle builds programs and its own libraries only."
+    reason: "On x86-64 Linux, rattle_shared_library makes a .so, and rattle_static_library or `rattle archive` an .a. There is no .dylib or .dll, and cargo-rattle can't ask for either."
   - id: compiler-lto
     area: compiler
     feature: "Link-time optimization across crates"

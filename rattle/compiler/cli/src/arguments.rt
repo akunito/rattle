@@ -36,6 +36,8 @@ steps:
   object BODIES EXPORT... write machine code that no theorem covers, given every crate below
   imports OBJECT...       write an ELF object that names their foreign functions, for an image
   link OBJECT...          write an executable that runs the crate's main
+  archive OBJECT...       write a static library with the functions that the crate exports, for any
+                          linker; foreign code that the crate calls has to be linked beside it
   interpret MIR...        interpret the crate's main, print its output and write how it ended
   expand ROOT             write what the crate's macros write outside its bodies, for a reader
   lint ROOT               warn about variables and private items that the crate never uses, print the
@@ -50,7 +52,7 @@ steps:
   test-list ROOT          write each test's id and name, and how it has to end
 
 options:
-  --unproved                allow an executable with no verdict; build and link require this
+  --unproved                allow an executable with no verdict; build, link and archive require this
   -g, --debug-info          make build write line tables, which map each function's first
                             instruction to the line of its `fn`, for addr2line, gdb and perf; the
                             lines inside a function have none yet, and no segment loads them
@@ -107,7 +109,7 @@ options:
                             trial over its cache faster
   --unproved-module MODULE  prove only as much of it as the other modules use
   --bodies FILE             a crate's bodies, which guide a verdict's optimizations
-  --foreign-stack BYTES     with --image, how much stack foreign code can count on
+  --foreign-stack BYTES     with --image or archive, how much stack foreign code can count on
                             (default: 100 KiB)
   --threads COUNT           how many threads to use (default: 1, or for build, up to one per processor)
   --seed NUMBER             what decides the interpret step's choices, such as its schedule (default: 0)
@@ -198,6 +200,7 @@ pub enum Step {
     Bodies,
     Export,
     Link,
+    Archive,
     Interpret,
     Expand,
     Lint,
@@ -600,6 +603,7 @@ impl<'a> Arguments<'a> {
             Step::Export
             | Step::Imports
             | Step::Link
+            | Step::Archive
             | Step::Interpret
             | Step::Logic
             | Step::Typing
@@ -626,6 +630,7 @@ impl<'a> Arguments<'a> {
             Step::Export
             | Step::Imports
             | Step::Link
+            | Step::Archive
             | Step::Interpret
             | Step::Logic
             | Step::Contracts
@@ -911,7 +916,7 @@ fn check_unproved(step: Step, is_allowed: bool) -> Result<(), String> {
 /// Whether the step writes an executable with no verdict.
 fn writes_unproved(step: Step) -> bool {
     match step {
-        Step::Build | Step::Link => true,
+        Step::Build | Step::Link | Step::Archive => true,
         Step::Interface
         | Step::CodegenInterface
         | Step::Shims
@@ -955,6 +960,7 @@ fn parse_step(word: &str) -> Result<Step, String> {
         "export" => Ok(Step::Export),
         "imports" => Ok(Step::Imports),
         "link" => Ok(Step::Link),
+        "archive" => Ok(Step::Archive),
         "interpret" => Ok(Step::Interpret),
         "expand" => Ok(Step::Expand),
         "lint" => Ok(Step::Lint),
