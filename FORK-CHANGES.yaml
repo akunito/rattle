@@ -1037,3 +1037,7 @@ files:
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "What `Backtrace::capture` gives when the environment asks for backtraces (#1494)"}
   - {"path": "rattle/library/std/src/backtrace.rt", "change": "edited", "why": "`Backtrace::capture` follows `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE` (#1494)"}
   - {"path": "rattle/tests/library/errors/BUILD.bazel", "change": "edited", "why": "The tests `backtrace_variables_*`: what the two variables choose (#1494)"}
+  - {"path": "antt/README.md", "change": "edited", "why": "How to build the checker so that two builds of a commit can be compared (#233)"}
+  - {"path": "rattle/bootstrap.sh", "change": "edited", "why": "Name the package that `build_antt` builds (#233)"}
+  - {"path": "rattle/bootstrap/for-musl.sh", "change": "edited", "why": "Write Cargo's home as `/cargo` in executables, so that where it lies does not change them (#233)"}
+  - {"path": "rattle/bootstrap/steps.sh", "change": "edited", "why": "`build_antt` reaches the allocator through a link in `antt/target`, so that the checkout's folder does not change antt, and takes the package to build (#233)"}
