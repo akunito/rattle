@@ -72,8 +72,7 @@ impl Place {
 
 fn origin(address: &str) -> Result<String, Error> {
     let url = Url::parse(address).map_err(|_| Error::BadQueue("the address is not a URL"))?;
-    let here = url.host == "localhost" || url.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
-    if !url.secure && !here {
+    if !url.is_private() {
         return Err(Error::BadQueue("another machine is reached over https only"));
     }
     if url.target != "/" {
