@@ -10,8 +10,9 @@
 # our script writes from the exit statuses.
 #
 # Start it by hand, or call it from the workflow that makes the release. The
-# compilers come from bootstrap.yml, which keeps each for 30 days. Without
-# numbers these are its two newest good runs on main.
+# compilers come from bootstrap.yml. Without numbers these are its two newest
+# good runs on main that still hold a compiler (source_build.py says under what
+# name). The summary says how each was made.
 name: outside-projects
 
 on:
@@ -69,15 +70,12 @@ jobs:
           NEW: ${{ inputs.new }}
           LAST: ${{ inputs.last }}
         run: |
-          gh api "repos/$GH_REPO/actions/workflows/bootstrap.yml/runs?branch=main&status=success&per_page=100" --jq .workflow_runs > runs.json
-          python3 -B .github/scripts/outside_projects.py pick runs.json "$NEW" "$LAST" > picked.json
+          python3 -B .github/scripts/outside_projects.py pick "$NEW" "$LAST" > picked.json
           cat picked.json
           for side in last new; do
             run=$(jq -r ".$side.run" picked.json)
-            commit=$(jq -r ".$side.commit" picked.json)
-            gh run download "$run" --name "rattle-$commit" --dir "compilers/$side" ||
-              { echo "::error::run $run no longer has its compiler; start bootstrap.yml again"; exit 1; }
-            echo "$side=$commit" >> "$GITHUB_OUTPUT"
+            gh run download "$run" --name "$(jq -r ".$side.artifact" picked.json)" --dir "compilers/$side"
+            echo "$side=$(jq -r ".$side.commit" picked.json)" >> "$GITHUB_OUTPUT"
           done
           sha256sum compilers/last/rattle compilers/new/rattle
           echo "names=$(python3 -B .github/scripts/outside_projects.py matrix)" >> "$GITHUB_OUTPUT"

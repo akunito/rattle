@@ -77,6 +77,15 @@ enforcement:
   stalled-merging-raises-an-alarm:
   - test:.github/scripts/test_ci_slots.py::test_green_pull_requests_and_no_merge_is_a_stall
   - workflow:.github/workflows/ci-sweep.yml::Open an issue when green pull requests wait and nothing merges
+  a-red-scheduled-job-has-one-issue:
+  - gate:.github/scripts/nightly.py
+  - test:.github/scripts/test_nightly.py::test_red_days_have_one_issue_and_no_comment
+  - test:.github/scripts/test_nightly.py::test_a_cancelled_run_opens_nothing_and_closes_nothing
+  - test:.github/scripts/test_nightly.py::test_every_workflow_that_runs_by_the_clock_is_watched
+  - workflow:.github/workflows/nightly.yml::Open, write or close its issue
+  a-long-daily-job-runs-only-for-something-new:
+  - test:.github/scripts/test_nightly.py::test_a_commit_that_passed_is_not_run_again
+  - test:.github/scripts/test_nightly.py::test_a_long_daily_job_asks_whether_it_is_needed
   outside-projects-are-built-before-a-release:
   - gate:.github/scripts/outside_projects.py
   - test:.github/scripts/test_outside_projects.py::test_worse_holds_the_release
@@ -100,4 +109,6 @@ body:
   main-is-red-only-on-a-real-failure: Main is red when a job failed or ran out of time, never because a machine did not come or a run was cancelled.
   limits-are-twice-the-slowest-run: A required job's time limit is at least twice its slowest run; the daily report opens an issue for one that is not.
   stalled-merging-raises-an-alarm: Green pull requests waiting stall_hours with no merge open one issue, which closes at the next merge.
+  a-red-scheduled-job-has-one-issue: A workflow that the clock starts once a day or less often has one issue while its newest scheduled run on main is red; it is written again after each run and closed by a green one, and a cancelled run changes nothing.
+  a-long-daily-job-runs-only-for-something-new: A daily job over light_minutes does not run on the commit its last scheduled run passed on; a red commit is always tried again.
   outside-projects-are-built-before-a-release: Before a release, outside-projects.yml builds the public projects of .github/outside-projects.json with the last compiler and the new one, without a secret. One that is worse holds the release until its looked_at line says why it may go on.

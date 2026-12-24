@@ -6,6 +6,9 @@ enforcement:
   - test:.github/scripts/test_macos_port.py::test_a_crate_lists_every_target_of_the_crates_that_use_it
   - workflow:.github/workflows/macos.yml::Build the compiler for macOS
   - workflow:.github/workflows/macos.yml::Self-host Stage 2 to Stage 4 until it reproduces itself
+  a-run-on-a-mac-kept-a-test-slot:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_with_only_mac_jobs_left_takes_no_slot
+  - test:.github/scripts/test_ci_slots.py::test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left
   a-workflow-failed-every-run-unseen:
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_failed_every_time_is_named
   - test:.github/scripts/test_ci_slots.py::test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours
@@ -386,6 +389,10 @@ lessons:
     cause: '#998 merged main with no conflict, but main had given note_unproved an argument and crates a #![targets] list, so Stage 2 no longer compiled on Apple Silicon; the macOS job had been cancelled before it reached Stage 2, and a contributor''s from-source build found it (22 Dec 2026)'
     prevention: 'a seconds-long test compares the #![targets] of every crate of the compiler with those of the crates that use it; after each merge of main into a port, the compiler is rebuilt on that platform until two stages match, before the push'
     guards: [.github/scripts/test_macos_port.py in the repo checks job, macOS port workflow]
+  a-run-on-a-mac-kept-a-test-slot:
+    cause: 'A run gave its test slot back while its last job waited for a Mac and took it again when the Mac started, and it kept the slot while only ci-ok was left; so on 24 Dec 2026 three runs that held no Linux machine took three of the four slots, and 15 runs waited'
+    prevention: 'A run takes a slot only while a job other than ci-ok that runs on no Mac is unfinished; the admit step, the pump and the cancelling of the sweep all count with in_the_way of ci_slots.py, which reads the labels of the jobs'
+    guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
   a-workflow-failed-every-run-unseen:
     cause: The greeting for a first issue failed on every run for days (52 failed and 48 cancelled of the last 100, none passed, read 23 Dec 2026). The action it used wanted a second message the workflow never gave, and all issues shared one waiting line so a newer issue cancelled the older one's run. Nobody saw it, because a run started by an issue or a schedule shows on no pull request and nothing counted them
     prevention: A run that no pull request shows needs its own alarm; the daily usage report now opens one issue naming each workflow that failed three or more times in a day outside pull requests without passing once, and closes it when that stops. The greeting is a plain step of ours with one line per issue

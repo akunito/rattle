@@ -2462,7 +2462,7 @@ rows:
     rust: "unused/dead_code/deprecated warnings; #[allow], #[deny], #[expect]"
     openrattle: "No"
     issue: 878
-    reason: "`rattle lint` finds unused variables, parameters, private items, imports and `mut`, and an unused Result or #[must_use] of a function of the same crate, and obeys allow, warn, deny and forbid. Still missing: warnings from an ordinary build, an unused result of another crate's function, #[must_use] on a type, unreachable code, deprecated, and an unfulfilled #[expect]."
+    reason: "`rattle lint` finds unused variables, parameters, private items, imports and `mut`, and an unused Result or #[must_use] of a function of the same crate, and a use of the crate's own deprecated items. It obeys allow, warn, deny, forbid and expect, and reports an unfulfilled #[expect] of unused_variables and unused_mut where it can be sure. Still missing: warnings from an ordinary build, an unused result or a deprecated item of another crate, #[must_use] on a type, a deprecated field or method that needs types, unreachable code, and an unfulfilled #[expect] of any other lint."
   - id: compiler-opt-levels
     area: compiler
     feature: "Optimized builds"
@@ -2568,6 +2568,17 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/library/std/src/path, rattle/library/std/src/env, rattle/tests/library/paths, rattle/tests/ffi/environment/src/main.rt]
+  - id: lib-env-changes
+    area: library
+    feature: "env::set_var and env::remove_var"
+    rust: "std::env"
+    openrattle: "Yes"
+    issue: 1152
+    origin: fork
+    achieved_at: 2026-12-23
+    evidence: [rattle/library/std/src/env/changes.rt, rattle/tests/library/process/changed_variables.rs]
+    test_file: rattle/tests/ffi/doubled_variables/src/main.rt
+    test_name: "fn are_listed"
   - id: lib-ffi-strings
     area: library
     feature: "CString, CStr and OsStr"
@@ -2660,7 +2671,7 @@ rows:
     rust: "clippy"
     openrattle: "No"
     issue: 878
-    reason: "`rattle lint` has only the lints for unused code (unused_variables, dead_code, unused_imports, unused_mut and unused_must_use), and no style or correctness check; see compiler-warnings."
+    reason: "`rattle lint` has only the compiler's lints for unused code (unused_variables, dead_code, unused_imports, unused_mut and unused_must_use), deprecated and unfulfilled_lint_expectations, and no style or correctness check; see compiler-warnings."
   - id: tool-bench
     area: tooling
     feature: "Benchmarks"
@@ -3760,9 +3771,14 @@ rows:
     area: frontend
     feature: "Dark mode that follows the system"
     rust: "Rust UI libraries: system theme hooks"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1467
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-state/src/window.rs, stack/ui-web/src/window.rs]
+    test_file: stack/ui-web/test_theme.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "The window reports its size, dark or light color scheme and wish for less motion to a ui_state::window::Window; stack/ui-web/test_theme.py follows all three in Chrome."
   - id: ui-right-to-left
     area: frontend
     feature: "Right-to-left languages"
@@ -3993,7 +4009,9 @@ rows:
     rust: "opentelemetry"
     openrattle: "No"
     issue: 1428
-    reason: "Logs are JSON lines and a metrics endpoint exists (cloud-health-metrics); nothing sends them on."
+    reason: "stack/telemetry sends logs and spans and metrics with OTLP over HTTP, tested against a collector on one machine. It has never sent to the monitoring of a cloud."
+    done_steps: [a queue with a limit and one sending thread, lost lines are counted]
+    open_steps: [a run against the monitoring of each cloud]
   - id: infra-deploy-action
     area: cloud
     feature: "Deploy from GitHub Actions to each cloud"

@@ -809,6 +809,41 @@ files:
   - {"path": "antt/crates/antt-core/src/files.rs", "change": "edited", "why": "Read a GNU archive that starts with a symbol index (anthropics/rattle#1455)"}
   - {"path": "antt/crates/antt-core/tests/core/forged.rs", "change": "edited", "why": "Tests for a GNU archive's symbol index, leading or misplaced (anthropics/rattle#1455)"}
   - {"path": "antt/docs/core-checker.md", "change": "edited", "why": "Say that an archive's leading symbol index is not read (anthropics/rattle#1455)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/certificate/entry.rt", "change": "edited", "why": "The certificate says whether the program's environment is fixed (#1152)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/resources/io.rt", "change": "edited", "why": "The certificate says whether the program's environment is fixed (#1152)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/terms/text.rt", "change": "edited", "why": "The certificate says whether the program's environment is fixed (#1152)"}
+  - {"path": "rattle/compiler/proving/statements/README.md", "change": "edited", "why": "`known.environment_is_fixed`, the fact that `main` may not change the environment (#1152)"}
+  - {"path": "rattle/logic/statements/README.md", "change": "edited", "why": "Say that the ghost name of the inputs also says whether the environment may change (#1152)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "Say what `env::set_var` and `env::remove_var` need and what contracts then promise (#1152)"}
+  - {"path": "rattle/library/std/proofs/Invariants.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/Invariants/Env.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/Lib.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/System/Env.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/System/Env/Answers.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/System/Env/Block.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/System/Env/Strings.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/specs/System/Env.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/src/env.rt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/src/env/strings.rt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/tests/conversions/src/environment.rt", "change": "edited", "why": "The clauses hold if the program can't change its environment (#1152)"}
+  - {"path": "rattle/logic/checker/src/Terms.antt", "change": "edited", "why": "`known.environment_is_fixed`, the fact that `main` may not change the environment (#1152)"}
+  - {"path": "rattle/logic/descriptions/src/Io/Inputs.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/descriptions/src/Io/Started.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/descriptions/src/Linking/Main.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/descriptions/src/Proofs/IoModels.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/glue/src/Logic.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/linux/host/src/Loading.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/ownership/src/Atom.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/ownership/src/Model.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Io/Inputs.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Io/Started.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Closing.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Executable.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Launching.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Main.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Starting.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/tests/library/process/BUILD.bazel", "change": "edited", "why": "Tests of `set_var` and `remove_var` (#1152)"}
+  - {"path": "rattle/tests/programs/inputs/variable/proofs/Lib.antt", "change": "edited", "why": "The proof uses that this program can't change its environment (#1152)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Volatile reads and writes are supported (#886); statics in `extern` blocks are supported (#886 statics); #228 unions are no longer missing; AsyncFn, AsyncFnMut and AsyncFnOnce, and their limits (#225); what `repr(C)` and `repr(packed)` accept (#229)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "AsyncFn bounds (#225); `repr(packed)` is no longer listed as missing (#229); #228 unions are no longer missing"}
   - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`packed` and `packed(N)` in a `repr` (#229)"}

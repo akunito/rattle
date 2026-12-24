@@ -15,7 +15,8 @@
 slots: 40
 
 # Test runs of pull requests (antt.yml) that may be waiting or running at
-# once. Each holds at most matrix_parallel stack parts and three more jobs.
+# once. Each holds at most matrix_parallel stack parts and three more jobs. A run
+# with nothing left but Mac jobs and ci-ok does not count, here and below.
 pr_runs: 4
 # How many of those are kept for people who are not maintainers: a
 # maintainer's pull requests, our own agents' included, never take them.
@@ -79,6 +80,7 @@ workflows:
   slow-kernel.yml: paths
   codegen-bench.yml: paths
   models.yml: paths
+  model-hardware.yml: paths
   crypto-proofs.yml: paths
   rattle-programs.yml: paths
   platforms.yml: gated
@@ -98,6 +100,7 @@ workflows:
   codeql.yml: no-pr
   last-compiler.yml: no-pr
   macos-build.yml: no-pr
+  nightly.yml: no-pr
   outside-projects.yml: no-pr
   pages.yml: no-pr
   plan-drift.yml: no-pr

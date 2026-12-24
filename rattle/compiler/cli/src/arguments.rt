@@ -42,9 +42,10 @@ steps:
   arm64-link MIR...       compile MIR crates directly to a native arm64 Mach-O or aarch64-linux ELF executable
   interpret MIR...        interpret the crate's main, print its output and write how it ended
   expand ROOT             write what the crate's macros write outside its bodies, for a reader
-  lint ROOT               warn about variables and private items that the crate never uses, print the
-                          warnings and write them too; `#[allow(..)]`, `#[deny(..)]` and the like
-                          set each lint, and a denied one fails the step
+  lint ROOT               warn about variables and private items that the crate never uses and about
+                          its uses of its deprecated items, print the warnings and write them too;
+                          `#[allow(..)]`, `#[deny(..)]` and the like set each lint, and a denied one
+                          fails the step
   logic                   check the logic into a folder, for the steps below
   contracts ROOT          check the crate's specs/, and write what other crates' proofs rely on
   theorem ROOT            check the crate's proofs/ and any --spec, and write its theorem

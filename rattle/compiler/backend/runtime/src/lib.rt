@@ -42,6 +42,7 @@ mod wanted;
 
 use assembler::{Address, Assembler, Instruction, Register, Source, Width};
 use base::{ItemId, Name};
+pub use calls::CALLS;
 pub use config::RuntimeConfig;
 pub use fills::{Fills, Hole};
 pub use launch::MAX_STACK_BYTES;
