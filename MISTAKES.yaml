@@ -33,6 +33,11 @@ enforcement:
   - test:.github/scripts/test_ci_queue.py::test_the_gates_that_the_sweep_knows_are_those_our_workflows_start_on_a_branch
   branch-switched-under-a-running-land:
   - gate:tools/maintainer/land-pr.sh
+  browser-tests-never-ran-on-a-runner:
+  - test:.github/scripts/test_check_branch.py::test_the_browser_tests_find_the_browser_target
+  - test:.github/scripts/test_stack_scope.py::test_antt_yml_feeds_the_stack_job_from_the_scope
+  - test:.github/scripts/test_check.py::test_the_browser_tests_of_ci_run_here
+  - gate:.github/scripts/ci_controls.py
   build-output-committed:
   - test:.github/scripts/test_tracked_binaries.py::test_a_staged_build_output_fails_and_is_named
   - test:.github/scripts/test_tracked_binaries.py::test_a_large_executable_is_refused
@@ -73,7 +78,8 @@ enforcement:
   - gate:.github/scripts/free_ports.py
   - test:.github/scripts/test_free_ports.py::test_bind_then_drop_on_later_lines_is_refused
   - test:.github/scripts/test_free_ports.py::test_no_comment_excuses_a_probe_for_a_closed_port
-  - test:stack/postgres/src/tests.rs::a_closed_port_refuses_and_is_given_to_nobody_while_it_is_held
+  - test:.github/scripts/test_free_ports.py::test_a_listener_from_a_helper_that_is_dropped_is_refused
+  - test:stack/postgres/src/tests.rs::nobody_answers_at_the_closed_port
   - test:stack/server/src/tests.rs::a_stopped_servers_port_is_given_to_no_other_test
   codeql-in-the-repo:
   - lint:.github/scripts/workflow_limits.py
@@ -389,6 +395,10 @@ lessons:
     cause: 'A fork PR''s land ran its antt tests for minutes in the background on branch land-595, and a new topic branch was made in the same checkout meanwhile; it started from land-595, so landing it (#599) merged #595 before its tests had passed, and the moved tree made those tests read the old files'
     prevention: Run one landing at a time in the one checkout, and start no branch while a background land is running; wait for its notice first
     guards: [tools/maintainer/land-pr.sh refuses while another land-N branch is in the checkout]
+  browser-tests-never-ran-on-a-runner:
+    cause: check-branch.yml added the WebAssembly target only to the toolchain that antt/ pins, and check.py builds stack/ with the runner's default one, so every branch checked there reported its browser tests as NOT RUN and passed; no pull request job ran them either, and they ran only on a maintainer's computer (23 Dec 2026)
+    prevention: the stack job of antt.yml runs them for each change that reaches them, both workflows add the target to the toolchain that is used, and a test that opens Chrome is found by what it says instead of listed by hand
+    guards: [.github/scripts/stack_browser.py, .github/scripts/stack_scope.py, stack job of antt.yml]
   build-output-committed:
     cause: '#1069 was committed with `git add -A` in a checkout where the macOS bootstrap had left build/rattle and build/libantt_facade.dylib, so main took about 110 MB of binaries; removing them does not shrink a clone, since the history keeps them (found 22 Dec 2026 while merging #998)'
     prevention: tracked_binaries.py refuses, in the index, any ELF, Mach-O, PE or ar file over 64 KiB and any file over 8 MB; the pre-commit hook and the repo checks job both run it, and the macOS bootstrap's build/ folder is ignored
@@ -426,8 +436,8 @@ lessons:
     prevention: Stop a closed pull request's runs with no runner (pr-closed.yml only joins the gate's group, ci-sweep.yml cancels the rest through the API and force-cancels a run that still waits), let pushes to main share one group that never cancels a started run, judge a run of main by what main changed since the commit whose ci-ok last passed, and start nothing on a push to any other branch
     guards: [.github/scripts/test_ci_queue.py and test_pr_closed.py in the repo checks job, .github/workflows/ci-sweep.yml every ten minutes and at each close, tools/hooks/pre-push]
   closed-port-by-dropping-a-listener:
-    cause: Tests that wanted a port nobody listens on bound port 0, dropped the listener and connected; another test of the same run could be given that port, and then the connection was not refused. free_ports.py let them through, by its free-port-probe comment or because the drop was a line of its own (22 Dec 2026)
-    prevention: Take the local port of a connection that the test holds open (closed_port in stack/postgres/src/tests.rs); free_ports.py follows a named listener to its drop, and no comment excuses a probe; a test that knocks at a server it has stopped starts it with own_listener (stack/server/src/tests.rs), whose port no bind of port 0 is given
+    cause: Tests that wanted a port nobody listens on bound port 0, dropped the listener and connected; another test of the same run could be given that port, and then the connection was not refused. free_ports.py let them through, by its free-port-probe comment or because the drop was a line of its own (22 Dec 2026). The local port of a connection held open, used instead, was no closed port either, since Linux can pick it for a connection to that same port, which then connects to itself (three failed runs on 22 and 23 Dec 2026)
+    prevention: Connect to port 0, which no socket ever has (CLOSED_PORT in stack/postgres/src/tests.rs), or to port 1 where a URL refuses 0; free_ports.py follows a named listener to its drop, also one that a helper made, and no comment excuses a probe; a test that knocks at a server it has stopped starts it with own_listener (stack/server/src/tests.rs), whose port no bind of port 0 is given
     guards: [.github/scripts/free_ports.py in the repo checks job, test_free_ports.py, ci_controls.py control on free_ports.py]
   codeql-in-the-repo:
     cause: GitHub's CodeQL default setup scanned eight languages, C, C++, Java and Kotlin among them, on every pull request ref; its dynamic runs cannot be cancelled through the API, so 335 of them, 204 for PRs already merged, sat in the queue ahead of every PR's checks on the free runners (21 Dec 2026)

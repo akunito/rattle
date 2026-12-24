@@ -201,6 +201,26 @@ class PackTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("a package can have 3000", err)
 
+    def test_pack_refuses_a_manifest_that_is_not_valid_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            (folder / "Rattle.json").write_text("{", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("is not valid JSON", err)
+            self.assertNotIn("Traceback", err)
+
+    def test_pack_refuses_a_manifest_that_is_not_a_json_object(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            (folder / "Rattle.json").write_text("[]", encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 1)
+            self.assertIn("is not a JSON object", err)
+            self.assertNotIn("Traceback", err)
+
     def test_pack_stores_the_files_so_that_no_zlib_reaches_the_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = make_package(Path(directory) / "pkg")
