@@ -207,3 +207,12 @@ fn bytes_use_the_whole_alphabet_and_two_padding_signs_at_most() {
         assert_eq!(parse_item(text), Err(Error::Malformed), "{text:?}");
     }
 }
+
+#[test]
+fn spaces_around_a_value_are_no_part_of_it() {
+    // RFC 9651 section 4.2: spaces before and after are dropped, a tab is not a space.
+    assert_eq!(parse_item("  1  "), Ok(bare(BareItem::Integer(1))));
+    assert_eq!(parse_list(" a ").map(|list| list.len()), Ok(1));
+    assert_eq!(parse_item("1 \t"), Err(Error::Malformed));
+    assert_eq!(parse_item("1 2"), Err(Error::Malformed));
+}

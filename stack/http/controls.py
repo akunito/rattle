@@ -725,4 +725,7 @@ CONTROLS = [
     ("src/sfv.rs",
      "\"%{byte:02x}\"", "\"%{byte:02X}\"",
      ("a_value_the_syntax_cannot_hold_is_not_written", "each_bare_item_is_read_and_written")),
+    ("src/sfv.rs",
+     "        self.spaces();\n        match self.peek() {", "        match self.peek() {",
+     "spaces_around_a_value_are_no_part_of_it"),
 ]
