@@ -5,13 +5,13 @@ random bytes from the operating system and constant-time compare for Rattle.
 
 ## Read this first
 
-This is plain Rust, **tested**, and only nine of its parts are **proved**: SHA-256, SHA-384, SHA-512, then
-HMAC-SHA-256 on top of SHA-256, HKDF-SHA-256 and PBKDF2-HMAC-SHA-256 on top of that HMAC, the ChaCha20 cipher, Poly1305, and the
-ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two (see [SHA-256 is proved](#sha-256-is-proved),
+This is plain Rust, **tested**, and only ten of its parts are **proved**: SHA-256, SHA-384, SHA-512, then
+HMAC-SHA-256 on top of SHA-256, HKDF-SHA-256 and PBKDF2-HMAC-SHA-256 on top of that HMAC, the ChaCha20 cipher, Poly1305, the
+ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two, and the AES block cipher (see [SHA-256 is proved](#sha-256-is-proved),
 [SHA-512 and SHA-384 are proved](#sha-512-and-sha-384-are-proved), [HMAC-SHA-256 is proved](#hmac-sha-256-is-proved),
 [HKDF-SHA-256 is proved](#hkdf-sha-256-is-proved), [PBKDF2-HMAC-SHA-256 is proved](#pbkdf2-hmac-sha-256-is-proved),
-[ChaCha20 is proved](#chacha20-is-proved), [Poly1305 is proved](#poly1305-is-proved) and
-[ChaCha20-Poly1305 is proved](#chacha20-poly1305-is-proved)).
+[ChaCha20 is proved](#chacha20-is-proved), [Poly1305 is proved](#poly1305-is-proved),
+[ChaCha20-Poly1305 is proved](#chacha20-poly1305-is-proved) and [AES is proved](#aes-is-proved)).
 No theorem covers anything else, and no
 AnTT specification of the rest exists yet (the plan is `rfcs/0398-https.md`). It has had
 **no outside review**. **Nothing about timing is checked by a machine**: the
@@ -87,7 +87,7 @@ What the proof does not say:
   means the same thing to rustc and to Rattle is assumed, and neither compiler is verified.
 - **`Clone`** has no contract.
 - **The rest is not proved** by this proof. SHA-384, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256,
-  ChaCha20, Poly1305 and the AEAD have proofs of their own below; SHA-1 and every other module are not proved.
+  ChaCha20, Poly1305, the AEAD and AES have proofs of their own below; SHA-1 and every other module are not proved.
 
 ## SHA-512 and SHA-384 are proved
 
@@ -144,8 +144,8 @@ What the proof does not say, as for SHA-256:
 - **The compilers are trusted.** Rattle proves the text of `sha512/src/sha512.rt`; the code that runs is
   `src/sha2.rs`, built by rustc, and the test above only says the two texts are the same.
 - **`Clone`** has no contract.
-- **The rest is not proved**, but for HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, ChaCha20, Poly1305 and the AEAD
-  (below): HMAC-SHA-384, HMAC-SHA-512, SHA-1 and every other module.
+- **The rest is not proved**, but for HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256, ChaCha20, Poly1305, the AEAD
+  and AES (below): HMAC-SHA-384, HMAC-SHA-512, SHA-1 and every other module.
 
 ## HMAC-SHA-256 is proved
 
@@ -443,7 +443,53 @@ What the proof does not say, beyond what the SHA-256, ChaCha20 and Poly1305 proo
 - **Block counter 0 is the key's.** `seal` starts the data at block 1, as 2.8 says, and the limit of 2^38 − 64
   bytes is what keeps the last block within `u32`; both are in the contracts.
 - **`Error`'s `Display` and `Error`** have no contract and are after the END mark: tested, not proved.
-- **AES-GCM, TLS and the rest** of `crypto` are not proved.
+- **AES-GCM, TLS and the rest** of `crypto` are not part of this proof. Of AES-GCM, the block cipher has a proof
+  of its own, below; GHASH and the mode are not proved.
+
+## AES is proved
+
+Rattle proves that `Aes` computes the AES-128 and the AES-256 of FIPS 197, encryption only (#1591). It is a crate
+of its own, `aes/`, with no other dependency than `std`:
+
+- `aes/specs/Lib.antt`: FIPS 197 in AnTT, written from the standard, on bytes and with no thought for speed. Each
+  definition names its section: the product in GF(2^8) (4.2), the S-box as the inverse and the affine map (5.1.1),
+  `ShiftRows` (5.1.2), `MixColumns` (5.1.3), the round constants and `KeyExpansion` (5.2), `AddRoundKey` (5.1.4)
+  and `Cipher` (5.1). The inverse is written as `x^254`, as in the code, and the specification itself checks that
+  it is the inverse: the product with `x` must be 1 for each of the 255 bytes that are not 0. The standard's examples
+  are computed from it and must give the published bytes, or the specification does not check: the products of 4.2,
+  words of the key schedules of A.1 and A.3, the cipher of appendix B, and the vectors C.1 and C.3.
+- `aes/specs/Sliced.antt`: what the bitsliced form means. Eight words of 64 bits stand for 64 bytes, and
+  `state` reads them: byte j is made of bit j of each word.
+- `aes/src/aes.rt`: the AES of `src/aes.rs`, with contracts. `src/aes.rs` has the same text without them between
+  its marks `BEGIN aes/src/aes.rt` and `END aes/src/aes.rt`, and its test `aes::proved::text_is_that_of_aes_rt`
+  fails if the two differ by anything but the contracts and the header. Change both together.
+- `aes/proofs/`: the proofs of the contracts.
+
+| Function | What Rattle proves |
+|---|---|
+| `Aes::new_128(key)`, `Aes::new_256(key)` | The value is `specs.keyed` by `key`: it has Nk + 6 rounds, and the round keys 0 to Nk + 6 of the key schedule of 5.2, each in the place of all four blocks |
+| `encrypt_blocks(input)` | For every key that the value is `keyed` by, the result is `specs.encrypt key` of each of the four blocks of `input`, `Cipher` of 5.1 |
+| `encrypt_block(block)` | The same for one block: `result ≡ specs.encrypt key block` |
+| `gf_mul`, `gf_square`, `reduce` (private) | The product and the square of GF(2^8) on 64 bytes at once |
+| `sub_bytes`, `shift_rows`, `mix_columns`, `add_round_key` (private) | The step of the same name in FIPS 197, on each of the four blocks |
+| `to_planes`, `from_planes` (private) | `state (to_planes bytes)` is `bytes`, and `from_planes q` is `state q` |
+| `sub_word`, `schedule_word`, `expand_key`, `four_round_keys` (private) | The key schedule of 5.2, word by word, and one round key four times |
+
+Check the proof with:
+
+    cd stack/crypto && bazel build //:aes
+
+`//:aes` stands for `//aes`. `bazel run //aes:aes.dev` lists each goal and the facts it was given.
+
+What the proof does not say, beyond what the SHA-256 proof leaves out (it is partial, says nothing about time, and
+trusts both compilers):
+
+- **Constant time.** That no table is read at a secret index and no branch depends on a secret can be seen in the
+  code. It is not proved and not measured.
+- **AES-GCM.** GHASH (`src/ghash.rs`) and the mode (`src/gcm.rs`) are tested and not proved.
+- **AES-192 and decryption** do not exist here.
+- **`Clone`** has no contract.
+- **The key is not wiped**, nor its round keys.
 
 ## What is here
 
@@ -632,7 +678,8 @@ neither. AES-192 is not offered.
 - **The cipher.** `aes` is bitsliced in the way of BearSSL's `aes_ct64`: the state of 4 blocks is 8
   words of 64 bits, and every step is AND, XOR and shifts on whole words. SubBytes is the inverse in
   GF(2^8) as `x^254` plus the affine map, straight from FIPS 197, not the shortest circuit known.
-  The key schedule uses the same code.
+  The key schedule uses the same code. This part is proved (see [AES is proved](#aes-is-proved)); the hash and the
+  mode are not.
 - **The hash.** `ghash` has the carry-less multiply of BearSSL's `ghash_ctmul64`: a 64-bit integer
   product of values that keep every 4th bit cannot carry into a bit that is used. Karatsuba makes a
   128-bit product of 3 of those, and the high half of each comes from the product of the bit-reversed
@@ -940,7 +987,7 @@ Without the variable that test prints "skipped" and the reason, and passes.
 A specification in AnTT and a proof that this code equals it come later, as the
 plan says (`rfcs/0398-https.md`, steps 1 and 10). Until then the word for this
 crate is "tested", except for SHA-256, SHA-384, SHA-512, HMAC-SHA-256, HKDF-SHA-256, PBKDF2-HMAC-SHA-256,
-ChaCha20 and Poly1305, which are proved (see above).
+ChaCha20, Poly1305, the AEAD built from them and AES, which are proved (see above).
 
 ## Random bytes
 

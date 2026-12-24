@@ -1,0 +1,117 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The goals of `gf_mul`, `gf_square`, `reduce` and `sub_bytes`: each loop does what its definition in specs/Sliced.antt
+-- does.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Substitute {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.aes.crate.needs {𝓁} as needs
+from Rattle.aes.crate.proofs.Facts use extend, got, next
+from Rattle.aes.crate.proofs.Lanes {𝓁} use state-substitute
+from Rattle.aes.specs use words
+from Rattle.aes.specs.Sliced use affine, affine_digit, folds, inverse, plain_product, product, row, spread, square, state
+from native.Bits use bit_not
+from native.List use ext_get_or, get_or, length
+from native.Nat use mod-eq_of_lt
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub gf_mul-loop-j-preserved : needs.gf_mul-loop-j-preserved-goal
+gf_mul-loop-j-preserved known =
+    let i = known.loop-i.i in
+    let j = known.loop-j.j in
+    let a = got known.args.a.now i _ known.element-a.is in
+    let b = got known.args.b.now j _ known.element-b.is in
+    let c = got known.loop-j.c (i + j) _ known.element-c.is in
+    rw (next known.target j known.wide_words.address_space (omega known.loop-j-test.is), ← a, ← b, ← c,
+      known.loop-j.invariant) refl
+
+pub gf_square-loop-i-preserved : needs.gf_square-loop-i-preserved-goal
+gf_square-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let a = got known.args.a.now i _ known.element-a.is in
+    rw (next known.target i known.wide_words.address_space (omega known.loop-i-test.is), ← a, known.loop-i.invariant) refl
+
+pub reduce-loop-k-preserved : needs.reduce-loop-k-preserved-goal
+reduce-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let c0 = got known.loop-k.c k _ known.element-c.is in
+    let c4 = got _ (k - 4) _ known.element-c-2.is in
+    let c5 = got _ (k - 5) _ known.element-c-3.is in
+    let c7 = got _ (k - 7) _ known.element-c-4.is in
+    let c8 = got _ (k - 8) _ known.element-c-5.is in
+    let n : 14 - known.k.result ≡ suc (14 - k) = omega (known.k.is, known.loop-k-test.is, known.loop-k.invariant.1) in
+    let back : 14 - (14 - k) ≡ k = omega known.loop-k.invariant.1 in
+    (omega (known.k.is, known.loop-k-test.is), omega (known.k.is, known.loop-k.invariant.1),
+      rw (n, back, ← known.loop-k.invariant.2, ← c8, ← c7, ← c5, ← c4, ← c0) refl)
+
+-- The digits of 0x63 say which digits the affine map of 5.1.1 flips.
+no : ◌≡◌ {A = ℕ} 0 1 → ⊥
+no e = omega only e
+
+flipped : (a : List ℕ) (i : ℕ)
+    → i < 8 → bit_and (99 / 2 ^ i) 1 ≡ 1 → get_or (affine words a) i 0 ≡ bit_not 64 (affine_digit words a i)
+flipped a zero _ _ = refl
+flipped a (suc zero) _ _ = refl
+flipped a (suc (suc zero)) _ e = absurd (no e)
+flipped a (suc (suc (suc zero))) _ e = absurd (no e)
+flipped a (suc (suc (suc (suc zero)))) _ e = absurd (no e)
+flipped a (suc (suc (suc (suc (suc zero))))) _ _ = refl
+flipped a (suc (suc (suc (suc (suc (suc zero)))))) _ _ = refl
+flipped a (suc (suc (suc (suc (suc (suc (suc zero))))))) _ e = absurd (no e)
+flipped a (suc (suc (suc (suc (suc (suc (suc (suc i)))))))) lt _ = absurd (omega only lt)
+
+kept : (a : List ℕ) (i : ℕ)
+    → i < 8 → ¬ (bit_and (99 / 2 ^ i) 1 ≡ 1) → get_or (affine words a) i 0 ≡ affine_digit words a i
+kept a zero _ e = absurd (e refl)
+kept a (suc zero) _ e = absurd (e refl)
+kept a (suc (suc zero)) _ _ = refl
+kept a (suc (suc (suc zero))) _ _ = refl
+kept a (suc (suc (suc (suc zero)))) _ _ = refl
+kept a (suc (suc (suc (suc (suc zero))))) _ e = absurd (e refl)
+kept a (suc (suc (suc (suc (suc (suc zero)))))) _ e = absurd (e refl)
+kept a (suc (suc (suc (suc (suc (suc (suc zero))))))) _ _ = refl
+kept a (suc (suc (suc (suc (suc (suc (suc (suc i)))))))) lt _ = absurd (omega only lt)
+
+pub sub_bytes-loop-b-preserved : needs.sub_bytes-loop-b-preserved-goal
+sub_bytes-loop-b-preserved known =
+    let i = known.loop-b.b in
+    let inv = known.gf_square-inv.result in
+    let lt : i < 8 = known.loop-b-test.is in
+    let v-is : known.v.result ≡ affine_digit words inv i =
+      known.v.is
+      ∙ rw (← got inv i _ known.element-inv.is, ← got inv ((i + 4) % 8) _ known.element-inv-2.is,
+          ← got inv ((i + 5) % 8) _ known.element-inv-3.is, ← got inv ((i + 6) % 8) _ known.element-inv-4.is,
+          ← got inv ((i + 7) % 8) _ known.element-inv-5.is) refl in
+    let written : known.if-shr-eq1.v ≡ get_or (affine words inv) i 0 =
+      elim known.if-shr-eq1.branch [
+        | inl way ↦
+          way.v-is
+          ∙ ap (λ m. 2 ^ 64 - 1 - m) (sym (mod-eq_of_lt known.v.range))
+          ∙ ap (bit_not 64) v-is
+          ∙ sym (flipped inv i lt way.if-shr-eq1.is)
+        | inr way ↦ way.v-is ∙ v-is ∙ sym (kept inv i lt way.if-shr-eq1.is)
+      ] in
+    extend known.loop-b.q (affine words inv) i known.if-shr-eq1.v _
+      (omega (known.ranges-loop-b.q-length, lt)) known.loop-b.invariant written
+      (next known.target i known.wide_words.address_space (omega lt))
+
+pub sub_bytes-returns : needs.sub_bytes-returns-goal
+sub_bytes-returns known =
+    let x = known.args.q.old in
+    let eight : known.loop-b.b ≡ 8 = omega (known.loop-b-test.is, known.loop-b.is-between) in
+    let inv-is : known.gf_square-inv.result ≡ inverse words x =
+      rw (known.gf_square-inv.ensures.value, known.gf_mul-x127.ensures.value, known.gf_square-x120.ensures.value,
+        known.gf_square-2.ensures.value, known.gf_square.ensures.value, known.gf_mul-x15.ensures.value,
+        known.gf_square-x14.ensures.value, known.gf_mul-x7.ensures.value, known.gf_square-x6.ensures.value,
+        known.gf_mul-x3.ensures.value, known.gf_square-x2.ensures.value) refl in
+    ap state
+      (known.end-q
+      ∙ ext_get_or 0 known.loop-b.q (affine words known.gf_square-inv.result) known.ranges-loop-b.q-length
+        (λ j lt. known.loop-b.invariant j (omega (lt, eight, known.ranges-loop-b.q-length)))
+      ∙ ap (affine words) inv-is)
+    ∙ state-substitute x known.ranges.q-length

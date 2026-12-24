@@ -1,0 +1,273 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The key schedule: its words one after the other are the key expansion of FIPS 197 section 5.2, and four of them, once
+-- for each block, are what a round adds.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Schedule {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.aes.crate.needs {𝓁} as needs
+use Rattle.aes.specs as specs
+from Rattle.aes.crate.proofs.Facts use fill, fill-with, four-of, got, got-key, next
+from Rattle.aes.crate.proofs.Steps {𝓁} use xor-length
+from Rattle.aes.specs use column, four, key_expansion, nk, of_words, rcon, rot_word, round_key, schedule, scheduled, sub_bytes, xor
+from native.Bool use eqb, ltb
+from native.Decide use dec_lt
+from native.List use
+    drop, ext_get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, length-drop, length-take_of_le,
+    set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Words of a list of bytes.
+
+four-same : {a b c d a' b' c' d' : ℕ} → a ≡ a' → b ≡ b' → c ≡ c' → d ≡ d' → [ a, b, c, d ] ≡ [ a', b', c', d' ]
+four-same ea eb ec ed = rw (ea, eb, ec, ed) refl
+
+-- A word of the first list stays when bytes follow.
+column-stays : (s t : List ℕ) (j : ℕ) → 4 * j + 4 ≤ length s → column (s ++ t) j ≡ column s j
+column-stays s t j fits =
+    four-same (get_or-append s t 0 (4 * j) (omega fits)) (get_or-append s t 0 (4 * j + 1) (omega fits))
+      (get_or-append s t 0 (4 * j + 2) (omega fits)) (get_or-append s t 0 (4 * j + 3) (omega fits))
+
+after : (s x : List ℕ) (j i : ℕ) → j ≡ length s + i → get_or (s ++ x) j 0 ≡ get_or x i 0
+after s x j i place =
+    get_or-append_right s x 0 j (omega place) ∙ ap (λ n. get_or x n 0) (omega place)
+
+-- Four bytes at the end are the last word.
+column-last : (s x : List ℕ) (j : ℕ) → length s ≡ 4 * j → length x ≡ 4 → column (s ++ x) j ≡ x
+column-last s x j size whole =
+    four-same (after s x (4 * j) 0 (omega size)) (after s x (4 * j + 1) 1 (omega size)) (after s x (4 * j + 2) 2 (omega size))
+      (after s x (4 * j + 3) 3 (omega size))
+    ∙ sym (four-of x whole)
+
+-- Byte m of word c.
+column-byte : (s : List ℕ) (c m : ℕ) → m < 4 → get_or (column s c) m 0 ≡ get_or s (4 * c + m) 0
+column-byte s c zero small = ap (λ i. get_or s i 0) omega
+column-byte s c (suc zero) small = refl
+column-byte s c (suc (suc zero)) small = refl
+column-byte s c (suc (suc (suc zero))) small = refl
+column-byte s c (suc (suc (suc (suc m)))) small = absurd (omega small)
+
+-- ---- The expansion, word by word.
+
+picked : (a b : Bool) (x y z : List ℕ)
+    → length x ≡ 4 → length y ≡ 4 → length z ≡ 4 → length (cond a x (cond b y z)) ≡ 4
+picked true b x y z hx hy hz = hx
+picked false true x y z hx hy hz = hy
+picked false false x y z hx hy hz = hz
+
+pub word-length : (n i : ℕ) (s : List ℕ) (c : ℕ) → length (specs.schedule_word n i (column s c)) ≡ 4
+word-length n i s c =
+    let t : List ℕ = column s c in
+    picked (eqb (i % n) 0) (ltb 6 n && eqb (i % n) 4) (xor (sub_bytes (rot_word t)) (rcon (i / n))) (sub_bytes t) t refl refl refl
+
+-- What the expansion appends to the words s, of which number c is the one n before the new one.
+abbrev pub added : (n i : ℕ) (s : List ℕ) (c : ℕ) → List ℕ
+added n i s c = xor (column s c) (specs.schedule_word n i (column s (i - 1)))
+
+added-length : (n i : ℕ) (s : List ℕ) (c : ℕ) → length (added n i s c) ≡ 4
+added-length n i s c =
+    xor-length (column s c) (specs.schedule_word n i (column s (i - 1))) (sym (word-length n i s (i - 1)))
+
+pub expansion-length : (n : ℕ) (key : List ℕ) (m : ℕ) → length key ≡ 4 * n → length (key_expansion n key m) ≡ 4 * (n + m)
+expansion-length n key zero size = size ∙ omega
+expansion-length n key (suc m) size =
+    let w : List ℕ = key_expansion n key m in
+    omega (length-append w (added n (n + m) w m), added-length n (n + m) w m, expansion-length n key m size)
+
+-- The words so far stay.
+earlier : (n : ℕ) (key : List ℕ) (m j : ℕ) → length key ≡ 4 * n → j < n + m
+    → column (key_expansion n key (suc m)) j ≡ column (key_expansion n key m) j
+earlier n key m j size below =
+    let w : List ℕ = key_expansion n key m in
+    column-stays w (added n (n + m) w m) j (omega (below, expansion-length n key m size))
+
+-- The new word is the one that was appended.
+newest : (n : ℕ) (key : List ℕ) (m i : ℕ) → length key ≡ 4 * n → i ≡ n + m
+    → column (key_expansion n key (suc m)) i ≡ added n i (key_expansion n key m) m
+newest n key m i size is =
+    let w : List ℕ = key_expansion n key m in
+    rw is (column-last w (added n (n + m) w m) (n + m) (expansion-length n key m size) (added-length n (n + m) w m))
+
+-- One pass of the second loop of `expand_key`: `words` has the first i words, and gets word i.
+pub grow : (n : ℕ) (key : List ℕ) (words : List (List ℕ)) (i up : ℕ) (x : List ℕ)
+    → length key ≡ 4 * n
+    → n ≤ i
+    → i < length words
+    → up ≡ suc i
+    → ((j : ℕ) → j < i → get_or words j [] ≡ column (key_expansion n key (i - n)) j)
+    → x ≡ added n i (key_expansion n key (i - n)) (i - n)
+    → (j : ℕ) → j < up → get_or (set words i x) j [] ≡ column (key_expansion n key (up - n)) j
+grow n key words i up x size past inside step before value j below =
+    let m : ℕ = i - n in
+    let sum : i ≡ n + m = omega past in
+    let more : up - n ≡ suc m = omega (step, past) in
+    fill-with [] (λ j' v. v ≡ column (key_expansion n key (suc m)) j') words i x up inside
+      (λ j' lt. before j' lt ∙ sym (earlier n key m j' size (omega (lt, sum))))
+      (value ∙ sym (newest n key m i size sum)) step j below
+    ∙ ap (λ m'. column (key_expansion n key m') j) (sym more)
+
+xor-four : (p t : List ℕ) → length p ≡ 4 → length t ≡ 4
+    → [ bit_xor (get_or p 0 0) (get_or t 0 0), bit_xor (get_or p 1 0) (get_or t 1 0), bit_xor (get_or p 2 0) (get_or t 2 0),
+      bit_xor (get_or p 3 0) (get_or t 3 0) ]
+      ≡ xor p t
+xor-four p t hp ht = sym (ap (xor p) (four-of t ht) ∙ ap (λ l. xor l _) (four-of p hp))
+
+pub expand_key-loop-i-preserved : needs.expand_key-loop-i-preserved-goal
+expand_key-loop-i-preserved known =
+    let key = known.args.key.now in
+    let i = known.loop-i.i in
+    let size : length known.loop-i.w ≡ 60 = known.ranges-loop-i.w-length in
+    let small : i < 60 = known.check_bound-5.ensures.value in
+    fill-with [] (λ j v. v ≡ column key j) known.loop-i.w i _ _ (omega (size, small)) known.loop-i.invariant
+      (four-same (sym (got key (4 * i) _ known.element-key.is)) (sym (got key (4 * i + 1) _ known.element-key-2.is))
+        (sym (got key (4 * i + 2) _ known.element-key-3.is)) (sym (got key (4 * i + 3) _ known.element-key-4.is)))
+      (next known.target i known.wide_words.address_space (omega small))
+
+pub expand_key-loop-i-2-init : needs.expand_key-loop-i-2-init-goal
+expand_key-loop-i-2-init known j below =
+    let key = known.args.key.now in
+    let whole : known.nk.result ≡ nk key = known.nk.is ∙ ap (λ m. m / 4) known.len.ensures.value in
+    let none : zero ≡ known.nk.result - nk key = omega whole in
+    known.loop-i.invariant j (omega (below, known.loop-i-test.is)) ∙ ap (λ m. column (key_expansion (nk key) key m) j) none
+
+pub expand_key-loop-i-2-preserved : needs.expand_key-loop-i-2-preserved-goal
+expand_key-loop-i-2-preserved known =
+    let key = known.args.key.now in
+    let n : ℕ = nk key in
+    let i = known.loop-i-2.i in
+    let words = known.loop-i-2.w in
+    let s : List ℕ = key_expansion n key (i - n) in
+    let whole : known.nk.result ≡ n = known.nk.is ∙ ap (λ m. m / 4) known.len.ensures.value in
+    let size : length words ≡ 60 = known.ranges-loop-i-2.w-length in
+    let some-words : 0 < n = omega known.requires in
+    let past : known.nk.result ≤ i = known.loop-i-2.is-between.0 in
+    let small : i < 60 = known.check_bound-16.ensures.value in
+    let p = known.element-w.value in
+    let t = known.schedule_word-t.result in
+    let last = known.element-w-2.value in
+    let p-is : p ≡ column s (i - n) =
+      sym (got-key words (i - known.nk.result) p known.element-w.is)
+      ∙ known.loop-i-2.invariant (i - known.nk.result) (omega (past, whole, some-words))
+      ∙ ap (column s) (omega whole) in
+    let last-is : last ≡ column s (i - 1) =
+      sym (got-key words (i - 1) last known.element-w-2.is) ∙ known.loop-i-2.invariant (i - 1) (omega (past, whole, some-words)) in
+    let t-is : t ≡ specs.schedule_word n i (column s (i - 1)) =
+      known.schedule_word-t.ensures.value ∙ ap (λ m. specs.schedule_word m i last) whole ∙ ap (specs.schedule_word n i) last-is in
+    grow n key words i _ _ (omega known.requires) (omega (past, whole)) (omega (size, small))
+      (next known.target i known.wide_words.address_space (omega small)) known.loop-i-2.invariant
+      (rw (← got p 0 _ known.element-p.is, ← got p 1 _ known.element-p-2.is, ← got p 2 _ known.element-p-3.is,
+          ← got p 3 _ known.element-p-4.is, ← got t 0 _ known.element-t.is, ← got t 1 _ known.element-t-2.is,
+          ← got t 2 _ known.element-t-3.is, ← got t 3 _ known.element-t-4.is)
+        (xor-four p t (ap length p-is) (ap length t-is ∙ word-length n i s (i - 1)))
+      ∙ ap (λ l. xor l t) p-is
+      ∙ ap (xor (column s (i - n))) t-is)
+
+pub expand_key-returns : needs.expand_key-returns-goal
+expand_key-returns known =
+    let key = known.args.key.now in
+    let whole : known.nk.result ≡ nk key = known.nk.is ∙ ap (λ m. m / 4) known.len.ensures.value in
+    let i = known.loop-i-2.i in
+    let all : i - nk key ≡ 4 * (nk key + 7) - nk key = omega (whole, known.loop-i-2-test.is, known.loop-i-2.is-between) in
+    (known.requires, λ j below.
+      known.loop-i-2.invariant j (omega (below, whole, known.loop-i-2-test.is))
+      ∙ ap (λ m. column (key_expansion (nk key) key m) j) all)
+
+-- ---- The round key, four times.
+
+-- Byte j of a list of 16, repeated: j is in the first, or it is in the rest.
+peel : (k r : List ℕ) (j : ℕ)
+    → length k ≡ 16
+    → (16 ≤ j → get_or r (j - 16) 0 ≡ get_or k ((j - 16) % 16) 0)
+    → get_or (k ++ r) j 0 ≡ get_or k (j % 16) 0
+peel k r j size rest =
+    elim (dec_lt j 16) [
+      | yes below ↦ get_or-append k r 0 j (omega (below, size)) ∙ ap (λ i. get_or k i 0) (omega below)
+      | no above ↦
+          after k r j (j - 16) (omega (above, size))
+          ∙ rest (omega above)
+          ∙ ap (λ i. get_or k i 0) (omega above)
+    ]
+
+repeated : (k : List ℕ) (j : ℕ) → length k ≡ 16 → j < 64 → get_or (four k) j 0 ≡ get_or k (j % 16) 0
+repeated k j size lt =
+    peel k (k ++ (k ++ k)) j size (λ a.
+      peel k (k ++ k) (j - 16) size (λ b.
+        peel k k (j - 16 - 16) size (λ c. ap (λ i. get_or k i 0) (omega (lt, a, b, c)))))
+
+key-byte : (s : List ℕ) (r j : ℕ) → get_or (round_key s r) (j % 16) 0 ≡ get_or (column s (4 * r + j % 16 / 4)) (j % 4) 0
+key-byte s r j =
+    get_or-take 16 (drop (16 * r) s) (j % 16) 0 omega
+    ∙ get_or-drop (16 * r) s (j % 16) 0
+    ∙ ap (λ i. get_or s i 0) omega
+    ∙ sym (column-byte s (4 * r + j % 16 / 4) (j % 4) omega)
+
+four-size : (k : List ℕ) → length k ≡ 16 → length (four k) ≡ 64
+four-size k size =
+    omega (length-append k (k ++ (k ++ k)), length-append k (k ++ k), length-append k k, size)
+
+schedule-length : (key : List ℕ) → of_words key → length (schedule key) ≡ 16 * (nk key + 7)
+schedule-length key whole =
+    omega (expansion-length (nk key) key (4 * (nk key + 7) - nk key) (omega whole.0), whole.1, whole.0)
+
+-- `words` holds the words of the schedule, so the bytes of the round are those of its round key.
+taken : (words : List (List ℕ)) (key out : List ℕ) (r : ℕ)
+    → scheduled words key
+    → r ≤ nk key + 6
+    → length out ≡ 64
+    → ((j : ℕ) → j < 64 → get_or out j 0 ≡ get_or (get_or words (4 * r + j % 16 / 4) []) (j % 4) 0)
+    → out ≡ four (round_key (schedule key) r)
+taken words key out r are within size bytes =
+    let s : List ℕ = schedule key in
+    let k : List ℕ = round_key s r in
+    let whole : length k ≡ 16 =
+      length-take_of_le 16 (drop (16 * r) s) (omega (length-drop (16 * r) s, schedule-length key are.0, within)) in
+    ext_get_or 0 out (four k) (size ∙ sym (four-size k whole)) (λ j lt.
+      let small : j < 64 = omega (lt, size) in
+      bytes j small
+      ∙ ap (λ l. get_or l (j % 4) 0) (are.1 (4 * r + j % 16 / 4) (omega within))
+      ∙ sym (repeated k j whole small ∙ key-byte s r j))
+
+pub four_round_keys-loop-j-init : needs.four_round_keys-loop-j-init-goal
+four_round_keys-loop-j-init known j below = absurd (omega below)
+
+pub four_round_keys-loop-j-preserved : needs.four_round_keys-loop-j-preserved-goal
+four_round_keys-loop-j-preserved known =
+    let words = known.args.w.now in
+    let r = known.args.r in
+    let j = known.loop-j.j in
+    let lt : j < 64 = known.loop-j-test.is in
+    let step = next known.target j known.wide_words.address_space lt in
+    let word = known.element-w.value in
+    fill (λ m v. v ≡ get_or (get_or words (4 * r + m % 16 / 4) []) (m % 4) 0) known.loop-j.four j _ _
+      (omega (known.ranges-loop-j.four-length, lt)) known.loop-j.invariant
+      (sym (got word (j % 4) _ known.element-word.is) ∙ ap (λ l. get_or l (j % 4) 0) (sym (got-key words _ word known.element-w.is)))
+      step
+
+pub four_round_keys-returns : needs.four_round_keys-returns-goal
+four_round_keys-returns known key are within =
+    taken known.args.w.now key known.loop-j.four known.args.r are within known.ranges-loop-j.four-length
+      (λ j lt. known.loop-j.invariant j (omega (lt, known.loop-j-test.is)))
+
+-- ---- The keys of a cipher.
+
+pub impl-Aes-new-loop-r-preserved : needs.impl-Aes-new-loop-r-preserved-goal
+impl-Aes-new-loop-r-preserved known =
+    let key = known.args.key.now in
+    let r = known.loop-r.r in
+    let count : known.rounds.result ≡ nk key + 6 = known.rounds.is ∙ ap (λ m. m / 4 + 6) known.len.ensures.value in
+    let size : length known.loop-r.round_keys ≡ 15 = known.ranges-loop-r.round_keys-length in
+    let small : r < 15 = known.check_bound.ensures.value in
+    fill-with [] (λ s q. specs.state q ≡ four (round_key (schedule key) s)) known.loop-r.round_keys r _ _ (omega (size, small))
+      known.loop-r.invariant
+      (known.to_planes-round_keys.ensures.value
+      ∙ known.four_round_keys.ensures.value key known.expand_key-w.ensures.value (omega (known.loop-r-test.is, count)))
+      (next known.target r known.wide_words.address_space (omega small))
+
+pub impl-Aes-new-returns : needs.impl-Aes-new-returns-goal
+impl-Aes-new-returns known =
+    (known.rounds.is ∙ ap (λ m. m / 4 + 6) known.len.ensures.value, λ r le. known.loop-r.invariant r (omega (le, known.loop-r-test.is)))

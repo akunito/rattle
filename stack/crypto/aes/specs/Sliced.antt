@@ -1,0 +1,149 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the functions of aes.rt that work on 64 bytes at once compute, step by step as they do: 8 words, where word b holds
+-- digit b of each byte. Everything is over any type of planes: words of 64 digits, as in the code, or a single digit, one
+-- lane of them. proofs/Sliced.antt proves that each lane is what FIPS 197 says, so a reviewer can skip this file.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use bit_not, test_bit
+from native.Bool use ltb
+from native.List use drop, get_or, replicate, set, take
+from std.Bool use Bool, beq, cond, false, not, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+pub record Planes (A : Type 0) : Type 0 where
+  pub none : A
+  pub both : A → A → A
+  pub differ : A → A → A
+  pub flip : A → A
+
+-- One digit of each plane.
+abbrev pub digits : Planes Bool
+digits = record { none = false; both = λ a b. a && b; differ = λ a b. not (beq a b); flip = not }
+
+-- 64 digits of each plane.
+abbrev pub words : Planes ℕ
+words = record { none = 0; both = bit_and; differ = bit_xor; flip = bit_not 64 }
+
+mod _ {A : Type 0} (o : Planes A) where
+  -- Digit i of a number, zero past its end.
+  abbrev pub at : List A → ℕ → A
+  at a i = get_or a i o.none
+
+  -- Adds v to entry i of c.
+  abbrev pub add_at : List A → ℕ → A → List A
+  add_at c i v = set c i (o.differ (at c i) v)
+
+  -- The inner loop of `gf_mul`, after n passes: x^i * a_i * b added to c.
+  abbrev pub row : (a b c : List A) (i : ℕ) → ℕ → List A
+  row a b c i zero = c
+  row a b c i (suc n) = add_at (row a b c i n) (i + n) (o.both (at a i) (at b n))
+
+  -- The outer loop, after n passes.
+  abbrev pub plain_product : (a b : List A) → ℕ → List A
+  plain_product a b zero = replicate 15 o.none
+  plain_product a b (suc n) = row a b (plain_product a b n) n 8
+
+  -- One pass of `reduce`, at coefficient k.
+  abbrev pub fold : List A → ℕ → List A
+  fold c k =
+      let t : A = at c k in
+      add_at (add_at (add_at (add_at c (k - 4) t) (k - 5) t) (k - 7) t) (k - 8) t
+
+  abbrev pub folds : List A → ℕ → List A
+  folds c zero = c
+  folds c (suc n) = fold (folds c n) (14 - n)
+
+  abbrev pub reduce : List A → List A
+  reduce c = take 8 (folds c 7)
+
+  abbrev pub product : (a b : List A) → List A
+  product a b = reduce (plain_product a b 8)
+
+  -- The loop of `gf_square`, after n passes.
+  abbrev pub spread : List A → ℕ → List A
+  spread a zero = replicate 15 o.none
+  spread a (suc n) = set (spread a n) (2 * n) (at a n)
+
+  abbrev pub square : List A → List A
+  square a = reduce (spread a 8)
+
+  -- x^254, as `sub_bytes` computes it.
+  abbrev pub inverse : List A → List A
+  inverse x =
+      let x3 : List A = product (square x) x in
+      let x7 : List A = product (square x3) x in
+      let x15 : List A = product (square x7) x in
+      square (product (square (square (square x15))) x7)
+
+  abbrev pub affine_digit : List A → ℕ → A
+  affine_digit a b =
+      o.differ (o.differ (o.differ (o.differ (at a b) (at a ((b + 4) % 8))) (at a ((b + 5) % 8))) (at a ((b + 6) % 8)))
+        (at a ((b + 7) % 8))
+
+  abbrev pub affine : List A → List A
+  affine a =
+      [
+        o.flip (affine_digit a 0), o.flip (affine_digit a 1), affine_digit a 2, affine_digit a 3, affine_digit a 4,
+        o.flip (affine_digit a 5), o.flip (affine_digit a 6), affine_digit a 7
+      ]
+
+  -- `sub_bytes`.
+  abbrev pub substitute : List A → List A
+  substitute x = affine (inverse x)
+
+-- ---- What 8 words stand for: 64 bytes, byte j made of digit j of each word.
+
+-- The number whose binary digits these are, the lowest first.
+abbrev pub byte : List Bool → ℕ
+byte [] = 0
+byte (d ∷ rest) = cond d 1 0 + 2 * byte rest
+
+unfoldable pub lane : List ℕ → ℕ → ℕ
+lane q j = byte (map (λ w. test_bit w j) q)
+
+-- f n, f (n + 1) and so on, as many as asked.
+abbrev pub tabulate : {A : Type 0} → (ℕ → A) → (n many : ℕ) → List A
+tabulate f n zero = []
+tabulate f n (suc many) = f n ∷ tabulate f (suc n) many
+
+unfoldable pub state : List ℕ → List ℕ
+state q = tabulate (lane q) 0 64
+
+-- The digits of a word w of planes that hold digit b of the first d bytes of s, the others zero.
+abbrev pub plane_of : (s : List ℕ) (b d w : ℕ) → Type 0
+plane_of s b d w = (j : ℕ) → j < 64 → test_bit w j ≡ (ltb j d && test_bit (get_or s j 0) b)
+
+-- The first d digits of a word w that holds, 8 digits at a time, those of lanes 8k to 8k + 7 in each word of q.
+abbrev pub lanes_of : (q : List ℕ) (k d w : ℕ) → Type 0
+lanes_of q k d w = (i : ℕ) → i < 64 → test_bit w i ≡ (ltb i d && test_bit (get_or q (i / 8) 0) (8 * k + i % 8))
+
+-- f on each of the four blocks of 16 bytes.
+unfoldable pub each_block : (List ℕ → List ℕ) → List ℕ → List ℕ
+each_block f s =
+    f (take 16 s) ++ (f (take 16 (drop 16 s)) ++ (f (take 16 (drop 32 s)) ++ f (take 16 (drop 48 s))))
+
+-- The word of `shift_rows`: the lanes of each row, which the masks pick, from those of the column that 5.1.2 says.
+abbrev pub shift_word : ℕ → ℕ
+shift_word x =
+    let part : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ = λ down stay up wrap out.
+      bit_or out (bit_or (bit_and (x / 2 ^ down) stay) (bit_and (x * 2 ^ up % 2 ^ 64) wrap)) in
+    part 12 0x0008000800080008 4 0x8880888088808880
+      (part 8 0x0044004400440044 8 0x4400440044004400 (part 4 0x0222022202220222 12 0x2000200020002000 (bit_and x 0x1111111111111111)))
+
+-- The lane n rows further down in the column of lane j.
+abbrev pub turn : ℕ → ℕ → ℕ
+turn n j = 4 * (j / 4) + (j + n) % 4
+
+-- Digit j of word m of `t` and of `rest` in `mix_columns`, from the words q.
+abbrev pub sum_of : (q : List ℕ) (m w : ℕ) → Type 0
+sum_of q m w =
+    (j : ℕ) → j < 64 → test_bit w j ≡ not (beq (test_bit (get_or q m 0) j) (test_bit (get_or q m 0) (turn 1 j)))
+
+abbrev pub rest_of : (q : List ℕ) (m w : ℕ) → Type 0
+rest_of q m w =
+    (j : ℕ) → j < 64 → test_bit w j
+      ≡ not (beq (not (beq (test_bit (get_or q m 0) (turn 1 j)) (test_bit (get_or q m 0) (turn 2 j))))
+        (test_bit (get_or q m 0) (turn 3 j)))

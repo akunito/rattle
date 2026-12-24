@@ -49,3 +49,9 @@ alias(
     name = "aead",
     actual = "//aead",
 )
+
+# The AES block cipher (FIPS 197). Its crate is in aes/, for the same reason.
+alias(
+    name = "aes",
+    actual = "//aes",
+)

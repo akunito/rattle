@@ -1,0 +1,117 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.aes.crate.given use
+    add_round_key-given, expand_key-given, four_round_keys-given, from_planes-given, gf_mul-given, gf_square-given,
+    impl-Aes-encrypt_blocks-given, impl-Aes-new-given, mix_columns-given, reduce-given, shift_rows-given, sub_bytes-given,
+    to_planes-given
+from Rattle.aes.specs use column, each_block, four, key_expansion, keyed, nk, round_key, rounds, schedule, state, words, xor
+from Rattle.aes.specs.Sliced use
+    affine, folds, lane, lanes_of, plain_product, plane_of, rest_of, row, shift_word, spread, sum_of
+from native.List use get_or
+from std.List use List, [], map, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub gf_mul {𝓁} : gf_mul-given {𝓁, _}
+gf_mul = record {
+  loop-i = λ now. now.c ≡ plain_product words now.args.a.now now.args.b.now now.i;
+  loop-j = λ now.
+      now.c ≡ row words now.args.a.now now.args.b.now
+        (plain_product words now.args.a.now now.args.b.now now.i) now.i now.j;
+}
+
+abbrev pub gf_square {𝓁} : gf_square-given {𝓁, _}
+gf_square = record { loop-i = λ now. now.c ≡ spread words now.args.a.now now.i }
+
+abbrev pub reduce {𝓁} : reduce-given {𝓁, _}
+reduce = record {
+  -- The coefficients from k + 1 up to 14 are folded.
+  loop-k = λ now. (7 ≤ now.k) × (now.k ≤ 14) × (now.c ≡ folds words now.args.c (14 - now.k));
+}
+
+abbrev pub sub_bytes {𝓁} : sub_bytes-given {𝓁, _}
+sub_bytes = record {
+  -- The first b words are written.
+  loop-b = λ now. (j : ℕ) → j < now.b → get_or now.q.old j 0 ≡ get_or (affine words now.inv) j 0;
+}
+
+abbrev pub shift_rows {𝓁} : shift_rows-given {𝓁, _}
+shift_rows = record {
+  -- The words read so far end shifted.
+  loop-word = λ now.
+      let it = now.word-iterator in
+      let start = now.word-iterator-initial in
+      (done : List ℕ) × (start.rest.old ≡ done ++ it.rest.old)
+      × (start.rest.new ≡ map shift_word done ++ it.rest.new);
+}
+
+abbrev pub mix_columns {𝓁} : mix_columns-given {𝓁, _}
+mix_columns = record {
+  -- The first i words of `t` and `rest` are written.
+  loop-i = λ now.
+      ((m : ℕ) → m < now.i → sum_of now.args.q.old m (get_or now.t m 0))
+      × ((m : ℕ) → m < now.i → rest_of now.args.q.old m (get_or now.rest m 0));
+}
+
+abbrev pub add_round_key {𝓁} : add_round_key-given {𝓁, _}
+add_round_key = record {
+  -- The first i words are added, the others are as they were.
+  loop-i = λ now.
+      ((j : ℕ) → j < now.i → get_or now.q.old j 0 ≡ get_or (xor now.args.q.old now.args.key.now) j 0)
+      × ((j : ℕ) → now.i ≤ j → get_or now.q.old j 0 ≡ get_or now.args.q.old j 0);
+}
+
+abbrev pub expand_key {𝓁} : expand_key-given {𝓁, _}
+expand_key = record {
+  -- The first i words are those of the key.
+  loop-i = λ now. (j : ℕ) → j < now.i → get_or now.w j [] ≡ column now.args.key.now j;
+  -- The first i words are those of the key and the i - nk after it.
+  loop-i-2 = λ now. (j : ℕ) → j < now.i
+      → get_or now.w j [] ≡ column (key_expansion (nk now.args.key.now) now.args.key.now (now.i - nk now.args.key.now)) j;
+}
+
+abbrev pub four_round_keys {𝓁} : four_round_keys-given {𝓁, _}
+four_round_keys = record {
+  -- The first j bytes are those of the four words, by turns.
+  loop-j = λ now. (m : ℕ) → m < now.j
+      → get_or now.four m 0 ≡ get_or (get_or now.args.w.now (4 * now.args.r + m % 16 / 4) []) (m % 4) 0;
+}
+
+abbrev pub impl-Aes-new {𝓁} : impl-Aes-new-given {𝓁, _}
+impl-Aes-new = record {
+  -- The keys of the first r rounds are there.
+  loop-r = λ now. (s : ℕ) → s < now.r
+      → state (get_or now.round_keys s []) ≡ four (round_key (schedule now.args.key.now) s);
+}
+
+abbrev pub impl-Aes-encrypt_blocks {𝓁} : impl-Aes-encrypt_blocks-given {𝓁, _}
+impl-Aes-encrypt_blocks = record {
+  -- Each block has gone through the rounds before this one.
+  loop-round = λ now. (key : List ℕ)
+      → keyed now.args.self.now.rounds now.args.self.now.round_keys key
+      → state now.q ≡ each_block (λ block. rounds (schedule key) block (now.round - 1)) now.args.input.now;
+}
+
+abbrev pub to_planes {𝓁} : to_planes-given {𝓁, _}
+to_planes = record {
+  -- The first 8k bytes are in the words, and each is a byte.
+  loop-k = λ now.
+      ((b : ℕ) → b < 8 → plane_of now.args.bytes.now b (8 * now.k) (get_or now.q b 0))
+      × ((j : ℕ) → j < 8 * now.k → get_or now.args.bytes.now j 0 < 256);
+  -- The next 8 bytes are in the first b words.
+  loop-b = λ now.
+      ((m : ℕ) → m < now.b → plane_of now.args.bytes.now m (8 * now.k + 8) (get_or now.q m 0))
+      × ((m : ℕ) → now.b ≤ m → m < 8 → plane_of now.args.bytes.now m (8 * now.k) (get_or now.q m 0));
+}
+
+abbrev pub from_planes {𝓁} : from_planes-given {𝓁, _}
+from_planes = record {
+  -- The first 8k bytes are written.
+  loop-k = λ now. (j : ℕ) → j < 8 * now.k → get_or now.bytes j 0 ≡ lane now.args.q.now j;
+  -- The digits that the first b words give are in t.
+  loop-b = λ now. lanes_of now.args.q.now now.k (8 * now.b) now.t;
+}

@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The AES block cipher (FIPS 197), encryption with 128 and 256-bit keys, with contracts. `bazel build //:aes` in
+# stack/crypto checks it. A crate's proofs are its package's proofs/, so it has this folder of its own.
+rattle_library(
+    name = "aes",
+    srcs = ["src/aes.rt"],
+    root = "src/aes.rt",
+    const_eval = True,
+    deps = ["@rattle//library/std"],
+)

@@ -1,0 +1,205 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Where each digit of a word goes: `rotate_rows_*`, the word of `shift_rows` and `transpose8` only move digits. Each is
+-- a few shifts and masks whose digit j is digit f(j) of the word it starts from, checked for all 64 numbers j.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Wires {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.aes.crate.needs {𝓁} as needs
+from Rattle.aes.specs.Sliced use shift_word
+from native.Bits use bit_xor_assoc, digit_laws, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-div-two-pow, test_bit-mod-two-pow, test_bit-mul-two-pow
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+both-true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both-true true b h = (refl, h)
+both-true false b h = absurd (false≢true h)
+
+-- f holds of each number below n.
+abbrev below : ℕ → (ℕ → Bool) → Bool
+below zero f = true
+below (suc n) f = f n && below n f
+
+below-holds : (n : ℕ) (f : ℕ → Bool) → below n f ≡ true → (j : ℕ) → j < n → f j ≡ true
+below-holds zero f h j lt = absurd (omega only lt)
+below-holds (suc n) f h j lt =
+    elim (same_or_not j n) [
+      | inl here ↦ rw here (both-true _ _ h).0
+      | inr other ↦ below-holds n f (both-true _ _ h).1 j (omega (lt, other))
+    ]
+
+-- A digit that is the `or` of a few digits of x, each let through by a mask or not: (whether it is, which digit).
+abbrev gather : (ℕ → Bool) → List (Bool × ℕ) → Bool
+gather x [] = false
+gather x (w ∷ rest) = (w.0 && x w.1) || gather x rest
+
+-- Every wire that is let through is digit k.
+abbrev only_from : ℕ → List (Bool × ℕ) → Bool
+only_from k [] = true
+only_from k (w ∷ rest) = cond w.0 (eqb w.1 k) true && only_from k rest
+
+-- And there is one.
+abbrev is_from : ℕ → List (Bool × ℕ) → Bool
+is_from k [] = false
+is_from k (w ∷ rest) = cond w.0 (eqb w.1 k && only_from k rest) (is_from k rest)
+
+gather-only : (x : ℕ → Bool) (k : ℕ) (l : List (Bool × ℕ)) → only_from k l ≡ true → (x k || gather x l) ≡ x k
+gather-only x k [] h = grind_qf
+gather-only x k ((false, i) ∷ l) h = gather-only x k l h
+gather-only x k ((true, i) ∷ l) h =
+    let here : i ≡ k = (eqb-eq-true_iff _ _).0 (both-true _ _ h).0 in
+    rw here (grind_qf (gather-only x k l (both-true _ _ h).1))
+
+gather-is : (x : ℕ → Bool) (k : ℕ) (l : List (Bool × ℕ)) → is_from k l ≡ true → gather x l ≡ x k
+gather-is x k [] h = absurd (false≢true h)
+gather-is x k ((false, i) ∷ l) h = gather-is x k l h
+gather-is x k ((true, i) ∷ l) h =
+    let here : i ≡ k = (eqb-eq-true_iff _ _).0 (both-true _ _ h).0 in
+    rw here (gather-only x k l (both-true _ _ h).1)
+
+-- The digits of a word shifted down or up by k, then masked.
+down : (x k mask j : ℕ) → test_bit (bit_and (x / 2 ^ k) mask) j ≡ (test_bit mask j && test_bit x (k + j))
+down x k mask j = rw (test_bit-bit_and, test_bit-div-two-pow) grind_qf
+
+up : (x k mask j : ℕ) → j < 64
+    → test_bit (bit_and (x * 2 ^ k % 2 ^ 64) mask) j ≡ ((leb k j && test_bit mask j) && test_bit x (j - k))
+up x k mask j lt =
+    let small : ltb j 64 ≡ true = (ltb-eq-true_iff _ _).1 lt in
+    rw (test_bit-bit_and, test_bit-mod-two-pow, test_bit-mul-two-pow, small) grind_qf
+
+moves : (f : ℕ → ℕ) (wires : ℕ → List (Bool × ℕ))
+    → below 64 (λ j. is_from (f j) (wires j)) ≡ true
+    → (x : ℕ → Bool) (j : ℕ) → j < 64 → gather x (wires j) ≡ x (f j)
+moves f wires right x j lt = gather-is x (f j) (wires j) (below-holds 64 (λ j. is_from (f j) (wires j)) right j lt)
+
+abbrev rotate_1 : ℕ → List (Bool × ℕ)
+rotate_1 j = [ (test_bit 0x7777777777777777 j, 1 + j), (leb 3 j && test_bit 0x8888888888888888 j, j - 3) ]
+
+rotate_1-right : below 64 (λ j. is_from (4 * (j / 4) + (j + 1) % 4) (rotate_1 j)) ≡ true
+unfolding test_bit
+rotate_1-right = refl
+
+pub rotate_rows_1-returns : needs.rotate_rows_1-returns-goal
+rotate_rows_1-returns known j lt =
+    let x = known.args.x in
+    rw (test_bit-bit_or, down x 1 0x7777777777777777 j, up x 3 0x8888888888888888 j lt)
+      (grind_qf (moves (λ j. 4 * (j / 4) + (j + 1) % 4) rotate_1 rotate_1-right (test_bit x) j lt))
+
+abbrev rotate_2 : ℕ → List (Bool × ℕ)
+rotate_2 j = [ (test_bit 0x3333333333333333 j, 2 + j), (leb 2 j && test_bit 0xcccccccccccccccc j, j - 2) ]
+
+rotate_2-right : below 64 (λ j. is_from (4 * (j / 4) + (j + 2) % 4) (rotate_2 j)) ≡ true
+unfolding test_bit
+rotate_2-right = refl
+
+pub rotate_rows_2-returns : needs.rotate_rows_2-returns-goal
+rotate_rows_2-returns known j lt =
+    let x = known.args.x in
+    rw (test_bit-bit_or, down x 2 0x3333333333333333 j, up x 2 0xcccccccccccccccc j lt)
+      (grind_qf (moves (λ j. 4 * (j / 4) + (j + 2) % 4) rotate_2 rotate_2-right (test_bit x) j lt))
+
+abbrev rotate_3 : ℕ → List (Bool × ℕ)
+rotate_3 j = [ (leb 1 j && test_bit 0xeeeeeeeeeeeeeeee j, j - 1), (test_bit 0x1111111111111111 j, 3 + j) ]
+
+rotate_3-right : below 64 (λ j. is_from (4 * (j / 4) + (j + 3) % 4) (rotate_3 j)) ≡ true
+unfolding test_bit
+rotate_3-right = refl
+
+pub rotate_rows_3-returns : needs.rotate_rows_3-returns-goal
+rotate_rows_3-returns known j lt =
+    let x = known.args.x in
+    rw (test_bit-bit_or, up x 1 0xeeeeeeeeeeeeeeee j lt, down x 3 0x1111111111111111 j)
+      (grind_qf (moves (λ j. 4 * (j / 4) + (j + 3) % 4) rotate_3 rotate_3-right (test_bit x) j lt))
+
+-- ---- `transpose8`: three times, the digits that a mask picks change places with those s higher.
+
+abbrev swap : (s mask x : ℕ) → ℕ
+swap s mask x =
+    let t : ℕ = bit_and (bit_xor x (x / 2 ^ s)) mask in
+    bit_xor x (bit_xor t (t * 2 ^ s % 2 ^ 64))
+
+-- Where digit j comes from.
+abbrev swapped : (s mask j : ℕ) → ℕ
+swapped s mask j =
+    cond (test_bit mask j) (s + j) (cond (leb s j) (cond (test_bit mask (j - s)) (j - s) j) j)
+
+-- No digit is picked and is s higher than one that is picked too.
+abbrev apart : (s mask j : ℕ) → Bool
+apart s mask j = cond (leb s j) (not (test_bit mask j && test_bit mask (j - s))) true
+
+swap-digit : (s mask x j : ℕ) → j < 64 → apart s mask j ≡ true
+    → test_bit (swap s mask x) j ≡ test_bit x (swapped s mask j)
+swap-digit s mask x j lt ok =
+    let small : ltb j 64 ≡ true = (ltb-eq-true_iff _ _).1 lt in
+    let back : leb s j ≡ true → s + (j - s) ≡ j = λ h. omega ((leb-eq-true_iff _ _).0 h) in
+    simp (digit_laws, small) (grind back)
+
+abbrev pub turned : ℕ → ℕ
+turned x = swap 28 0x00000000f0f0f0f0 (swap 14 0x0000cccc0000cccc (swap 7 0x00aa00aa00aa00aa x))
+
+-- All three, seen from digit j of the result back.
+abbrev turns_right : ℕ → Bool
+turns_right j =
+    let a : ℕ = swapped 28 0x00000000f0f0f0f0 j in
+    let b : ℕ = swapped 14 0x0000cccc0000cccc a in
+    apart 28 0x00000000f0f0f0f0 j && (ltb a 64 && (apart 14 0x0000cccc0000cccc a && (ltb b 64
+      && (apart 7 0x00aa00aa00aa00aa b && eqb (swapped 7 0x00aa00aa00aa00aa b) (8 * (j % 8) + j / 8)))))
+
+turns-right : below 64 turns_right ≡ true
+unfolding test_bit
+turns-right = refl
+
+turned-digit : (x j : ℕ) → j < 64 → test_bit (turned x) j ≡ test_bit x (8 * (j % 8) + j / 8)
+turned-digit x j lt =
+    let a = swapped 28 0x00000000f0f0f0f0 j in
+    let b = swapped 14 0x0000cccc0000cccc a in
+    let h1 = both-true _ _ (below-holds 64 turns_right turns-right j lt) in
+    let h2 = both-true _ _ h1.1 in
+    let h3 = both-true _ _ h2.1 in
+    let h4 = both-true _ _ h3.1 in
+    let h5 = both-true _ _ h4.1 in
+    let x1 = swap 7 0x00aa00aa00aa00aa x in
+    let x2 = swap 14 0x0000cccc0000cccc x1 in
+    swap-digit 28 0x00000000f0f0f0f0 x2 j lt h1.0
+    ∙ swap-digit 14 0x0000cccc0000cccc x1 a ((ltb-eq-true_iff _ _).0 h2.0) h3.0
+    ∙ swap-digit 7 0x00aa00aa00aa00aa x b ((ltb-eq-true_iff _ _).0 h4.0) h5.0
+    ∙ ap (test_bit x) ((eqb-eq-true_iff _ _).0 h5.1)
+
+pub transpose8-returns : needs.transpose8-returns-goal
+transpose8-returns known j lt =
+    ap (λ w. test_bit w j)
+        (rw (known.t-3.is, known.x-2.is, known.t-2.is, known.x.is, known.t.is) (bit_xor_assoc _ _ _))
+    ∙ turned-digit known.args.x j lt
+
+-- ---- The word of `shift_rows`: the byte of row r and column c of a block comes from column c + r (5.1.2).
+
+abbrev shifts : ℕ → List (Bool × ℕ)
+shifts j =
+    [
+      (test_bit 0x1111111111111111 j, j), (test_bit 0x0222022202220222 j, 4 + j),
+      (leb 12 j && test_bit 0x2000200020002000 j, j - 12), (test_bit 0x0044004400440044 j, 8 + j),
+      (leb 8 j && test_bit 0x4400440044004400 j, j - 8), (test_bit 0x0008000800080008 j, 12 + j),
+      (leb 4 j && test_bit 0x8880888088808880 j, j - 4)
+    ]
+
+-- Lane j is in block j / 16, row j % 4 and column j / 4 % 4.
+abbrev pub shifted : ℕ → ℕ
+shifted j = 16 * (j / 16) + 4 * ((j / 4 + j % 4) % 4) + j % 4
+
+shifts-right : below 64 (λ j. is_from (shifted j) (shifts j)) ≡ true
+unfolding test_bit
+shifts-right = refl
+
+pub shift_word-digit : (x j : ℕ) → j < 64 → test_bit (shift_word x) j ≡ test_bit x (shifted j)
+shift_word-digit x j lt =
+    rw (test_bit-bit_or, test_bit-bit_or, test_bit-bit_or, test_bit-bit_or, test_bit-bit_or, test_bit-bit_or, test_bit-bit_and,
+      down x 4 0x0222022202220222 j, up x 12 0x2000200020002000 j lt, down x 8 0x0044004400440044 j,
+      up x 8 0x4400440044004400 j lt, down x 12 0x0008000800080008 j, up x 4 0x8880888088808880 j lt)
+      (grind_qf (moves shifted shifts shifts-right (test_bit x) j lt))

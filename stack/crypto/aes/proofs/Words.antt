@@ -1,0 +1,124 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The goals of `sub_word` and `schedule_word`, which the key schedule calls for each word.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Words {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌-◌, ◌/◌, ◌<◌
+use Rattle.aes.crate.needs {𝓁} as needs
+use Rattle.aes.specs as specs
+from Rattle.aes.crate.proofs.Facts use four-of, got
+from Rattle.aes.specs use power, rcon, rot_word, sub_bytes, xor
+from native.Bits use bit_xor-zero
+from native.Bool use eqb-eq-false_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Decide use dec_lt
+from native.List use get_elem?, get_or, length, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The S-box goes byte by byte, so the first four bytes that come out are those of the word that went in.
+first-four : (word rest out : List ℕ) → length word ≡ 4 → out ≡ specs.sub_bytes (word ++ rest)
+    → [ get_or out 0 0, get_or out 1 0, get_or out 2 0, get_or out 3 0 ] ≡ specs.sub_bytes word
+first-four [] rest out four is = absurd (omega four)
+first-four (a ∷ []) rest out four is = absurd (omega four)
+first-four (a ∷ b ∷ []) rest out four is = absurd (omega four)
+first-four (a ∷ b ∷ c ∷ []) rest out four is = absurd (omega four)
+first-four (a ∷ b ∷ c ∷ d ∷ []) rest out four is = rw is refl
+first-four (a ∷ b ∷ c ∷ d ∷ e ∷ word) rest out four is = absurd (omega four)
+
+pub sub_word-returns : needs.sub_word-returns-goal
+sub_word-returns known =
+    let word = known.args.word in
+    let out = known.from_planes-out.result in
+    let is : out ≡ specs.sub_bytes (word ++ _) =
+      known.from_planes-out.ensures.value
+      ∙ known.sub_bytes.ensures.value
+      ∙ ap specs.sub_bytes
+        (known.to_planes-q.ensures.value
+        ∙ known.checked_subslice.ensures.picks.1
+        ∙ ap (λ l. l ++ _) known.copy_from_slice.ensures.value) in
+    rw (← got out 0 _ known.element-out.is, ← got out 1 _ known.element-out-2.is, ← got out 2 _ known.element-out-3.is,
+      ← got out 3 _ known.element-out-4.is) (first-four word _ out known.ranges.word-length is)
+
+-- ---- One word of the key schedule.
+
+-- Table 5: element j is x^j.
+constant : (j v : ℕ) → get_elem? [ 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36 ] j ≡ some v → power 2 j ≡ v
+constant zero v is = some-injective _ _ is
+constant (suc zero) v is = some-injective _ _ is
+constant (suc (suc zero)) v is = some-injective _ _ is
+constant (suc (suc (suc zero))) v is = some-injective _ _ is
+constant (suc (suc (suc (suc zero)))) v is = some-injective _ _ is
+constant (suc (suc (suc (suc (suc zero))))) v is = some-injective _ _ is
+constant (suc (suc (suc (suc (suc (suc zero)))))) v is = some-injective _ _ is
+constant (suc (suc (suc (suc (suc (suc (suc zero))))))) v is = some-injective _ _ is
+constant (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) v is = some-injective _ _ is
+constant (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) v is = some-injective _ _ is
+constant (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc j)))))))))) v is = absurd (none-ne-some v is)
+
+-- The round constant goes into the first byte only.
+with-constant : (s : List ℕ) (a r : ℕ) → length s ≡ 4 → get_or s 0 0 ≡ a → set s 0 (bit_xor a r) ≡ xor s [ r, 0, 0, 0 ]
+with-constant [] a r size is = absurd (omega size)
+with-constant (w ∷ []) a r size is = absurd (omega size)
+with-constant (w ∷ x ∷ []) a r size is = absurd (omega size)
+with-constant (w ∷ x ∷ y ∷ []) a r size is = absurd (omega size)
+with-constant (w ∷ x ∷ y ∷ z ∷ []) a r size is = rw (bit_xor-zero x, bit_xor-zero y, bit_xor-zero z, is) refl
+with-constant (w ∷ x ∷ y ∷ z ∷ e ∷ s) a r size is = absurd (omega size)
+
+rotated : (t : List ℕ) → length t ≡ 4 → [ get_or t 1 0, get_or t 2 0, get_or t 3 0, get_or t 0 0 ] ≡ rot_word t
+rotated t size = sym (ap rot_word (four-of t size))
+
+at-key-length : (nk i : ℕ) (t : List ℕ) → i % nk ≡ 0
+    → specs.schedule_word nk i t ≡ xor (sub_bytes (rot_word t)) (rcon (i / nk))
+at-key-length nk i t here = rw here refl
+
+at-four : (nk i : ℕ) (t : List ℕ) → 6 < nk → i % nk ≡ 4 → specs.schedule_word nk i t ≡ sub_bytes t
+at-four nk i t long here = rw (here, (ltb-eq-true_iff 6 nk).1 long) refl
+
+elsewhere : (nk i : ℕ) (t : List ℕ) → i % nk ≢ 0 → ¬ ((6 < nk) × (i % nk ≡ 4)) → specs.schedule_word nk i t ≡ t
+elsewhere nk i t first fifth =
+    rw ((eqb-eq-false_iff (i % nk) 0).1 first)
+      (elim (dec_lt 6 nk) [
+        | yes long ↦ rw ((eqb-eq-false_iff (i % nk) 4).1 (λ here. fifth (long, here)), (ltb-eq-true_iff 6 nk).1 long) refl
+        | no short ↦ rw ((ltb-eq-false_iff 6 nk).1 (omega short)) refl
+      ])
+
+pub schedule_word-returns : needs.schedule_word-returns-goal
+schedule_word-returns known =
+    let nk = known.args.nk in
+    let i = known.args.i in
+    let last = known.args.last in
+    elim known.if-place-eq0.branch [
+      | inl way ↦
+          let word = way.sub_word-t.result in
+          let value = way.element-value.value in
+          let turned : word ≡ sub_bytes (rot_word last) =
+            way.sub_word-t.ensures.value
+            ∙ rw (← got last 1 _ way.element-last.is, ← got last 2 _ way.element-last-2.is, ← got last 3 _ way.element-last-3.is,
+              ← got last 0 _ way.element-last-4.is) (ap sub_bytes (rotated last known.ranges.last-length)) in
+          way.t-is
+          ∙ with-constant word _ value way.sub_word-t.range-length (got word 0 _ way.element-t.is)
+          ∙ ap (λ s. xor s [ value, 0, 0, 0 ]) turned
+          ∙ ap (λ r. xor (sub_bytes (rot_word last)) [ r, 0, 0, 0 ]) (sym (constant (i / nk - 1) value way.element-value.is))
+          ∙ sym (at-key-length nk i last (sym known.place.is ∙ way.if-place-eq0.is))
+      | inr way ↦
+          way.t-is
+          ∙ elim way.after-if-nk-gt6.branch [
+            | inl four ↦
+                four.t-is
+                ∙ four.sub_word-t-then-place-eq4.ensures.value
+                ∙ sym (at-four nk i last four.if-nk-gt6.is (sym known.place.is ∙ four.if-place-eq4.is))
+            | inr plain ↦
+                plain.t-is
+                ∙ sym (elsewhere nk i last (λ here. way.if-place-eq0.is (known.place.is ∙ here))
+                  (λ both.
+                    elim plain.not-then-nk-gt6.branch [
+                      | inl short ↦ absurd (omega (short.if-nk-gt6.is, both.0))
+                      | inr other ↦ other.if-place-eq4.is (known.place.is ∙ both.1)
+                    ]))
+          ]
+    ]

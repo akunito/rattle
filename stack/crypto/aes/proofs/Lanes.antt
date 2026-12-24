@@ -1,0 +1,120 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What each function of the round does to the 64 lanes of its words, and so to the state of 64 bytes: `sub_bytes`,
+-- `shift_rows` and `add_round_key` end as the steps of FIPS 197, section 5.1, that they are named after.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lanes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.aes.crate.needs {𝓁} as needs
+use Rattle.aes.specs as specs
+from Rattle.aes.crate.proofs.Facts use extend, got, next
+from Rattle.aes.crate.proofs.Sliced use Keeps, keeps-substitute, substitute-byte
+from Rattle.aes.crate.proofs.Wires {𝓁} use shift_word-digit, shifted
+from Rattle.aes.specs.Sliced use byte, digits, each_block, lane, shift_word, state, substitute, tabulate, words
+from native.Bits use bit_not, bit_xor_step, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_xor, zero-test_bit
+from native.Bool use ltb, ltb-eq-true_iff
+from native.List use ext_get_or, get_or, length
+from std.Bool use Bool, beq, cond, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- States that agree lane by lane.
+
+pub tabulate-ext : (f g : ℕ → ℕ) (n many : ℕ)
+    → ((j : ℕ) → j < n + many → f j ≡ g j)
+    → tabulate f n many ≡ tabulate g n many
+tabulate-ext f g n zero same = refl
+tabulate-ext f g n (suc many) same =
+    rw (same n omega) (ap (λ l. g n ∷ l) (tabulate-ext f g (suc n) many (λ j lt. same j (omega lt))))
+
+pub state-is : (q : List ℕ) (f : ℕ → ℕ) → ((j : ℕ) → j < 64 → lane q j ≡ f j) → state q ≡ tabulate f 0 64
+unfolding state
+state-is q f same = tabulate-ext (lane q) f 0 64 same
+
+length-map : {A B : Type 0} (h : A → B) (l : List A) → length (map h l) ≡ length l
+length-map h [] = refl
+length-map h (x ∷ l) = ap suc (length-map h l)
+
+-- ---- SubBytes.
+
+keeps-lane : (j : ℕ) → j < 64 → Keeps words digits (λ w. test_bit w j)
+keeps-lane j lt =
+    let small : ltb j 64 ≡ true = (ltb-eq-true_iff _ _).1 lt in
+    record {
+      none = zero-test_bit j;
+      both = λ a b. test_bit-bit_and a b j;
+      differ = λ a b. test_bit-bit_xor a b j;
+      flip = λ a. test_bit-bit_not 64 a j ∙ rw small refl;
+    }
+
+sub-tabulate : (f : ℕ → ℕ) (n many : ℕ)
+    → tabulate (λ j. specs.sbox (f j)) n many ≡ specs.sub_bytes (tabulate f n many)
+sub-tabulate f n zero = refl
+sub-tabulate f n (suc many) = ap (λ l. specs.sbox (f n) ∷ l) (sub-tabulate f (suc n) many)
+
+pub state-substitute : (q : List ℕ) → length q ≡ 8 → state (substitute words q) ≡ specs.sub_bytes (state q)
+unfolding state lane
+state-substitute q eight =
+    state-is (substitute words q) (λ j. specs.sbox (lane q j))
+      (λ j lt.
+        ap byte (keeps-substitute words digits (λ w. test_bit w j) (keeps-lane j lt) q)
+        ∙ substitute-byte (map (λ w. test_bit w j) q) (length-map _ q ∙ eight))
+    ∙ sub-tabulate (lane q) 0 64
+
+-- ---- ShiftRows.
+
+lane-shift : (q : List ℕ) (j : ℕ) → j < 64 → lane (map shift_word q) j ≡ lane q (shifted j)
+unfolding lane
+lane-shift [] j lt = refl
+lane-shift (w ∷ q) j lt = rw (shift_word-digit w j lt) (ap (λ n. cond (test_bit w (shifted j)) 1 0 + 2 * n) (lane-shift q j lt))
+
+shift-tabulate : (f : ℕ → ℕ) → tabulate (λ j. f (shifted j)) 0 64 ≡ each_block specs.shift_rows (tabulate f 0 64)
+unfolding each_block
+shift-tabulate f = refl
+
+pub state-shift : (q : List ℕ) → state (map shift_word q) ≡ each_block specs.shift_rows (state q)
+unfolding state
+state-shift q =
+    state-is (map shift_word q) (λ j. lane q (shifted j)) (lane-shift q) ∙ shift-tabulate (lane q)
+
+-- ---- AddRoundKey.
+
+-- The lowest digits of two numbers and the rest of them.
+halves : (b : Bool) (n : ℕ) → ((cond b 1 0 + 2 * n) / 2 ≡ n) × ((cond b 1 0 + 2 * n) % 2 ≡ cond b 1 0)
+halves true n = (omega, omega)
+halves false n = (omega, omega)
+
+parity : (d e : Bool) (n : ℕ)
+    → cond (not (beq d e)) 1 0 + 2 * n ≡ n * 2 + (cond d 1 0 + cond e 1 0) % 2
+parity true true n = omega
+parity true false n = omega
+parity false true n = omega
+parity false false n = omega
+
+pub xor-step : (d e : Bool) (x y : ℕ)
+    → cond (not (beq d e)) 1 0 + 2 * bit_xor x y ≡ bit_xor (cond d 1 0 + 2 * x) (cond e 1 0 + 2 * y)
+xor-step d e x y =
+    rw (bit_xor_step (cond d 1 0 + 2 * x) (cond e 1 0 + 2 * y), (halves d x).0, (halves d x).1, (halves e y).0, (halves e y).1)
+      (parity d e (bit_xor x y))
+
+pub lane-xor : (a b : List ℕ) (j : ℕ) → length a ≡ length b → lane (specs.xor a b) j ≡ bit_xor (lane a j) (lane b j)
+unfolding lane
+lane-xor [] [] j same = refl
+lane-xor [] (y ∷ b) j same = absurd (omega same)
+lane-xor (x ∷ a) [] j same = absurd (omega same)
+lane-xor (x ∷ a) (y ∷ b) j same =
+    rw (test_bit-bit_xor x y j, lane-xor a b j (omega same)) (xor-step (test_bit x j) (test_bit y j) (lane a j) (lane b j))
+
+xor-tabulate : (f g : ℕ → ℕ) (n many : ℕ)
+    → tabulate (λ j. bit_xor (f j) (g j)) n many ≡ specs.xor (tabulate f n many) (tabulate g n many)
+xor-tabulate f g n zero = refl
+xor-tabulate f g n (suc many) = ap (λ l. bit_xor (f n) (g n) ∷ l) (xor-tabulate f g (suc n) many)
+
+pub state-xor : (a b : List ℕ) → length a ≡ length b → state (specs.xor a b) ≡ specs.xor (state a) (state b)
+unfolding state
+state-xor a b same =
+    state-is (specs.xor a b) (λ j. bit_xor (lane a j) (lane b j)) (λ j _. lane-xor a b j same)
+    ∙ xor-tabulate (lane a) (lane b) 0 64

@@ -1,0 +1,152 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The bitsliced arithmetic of specs/Sliced.antt. A map between two types of planes that keeps the four operations keeps
+-- every result, so what holds of each byte, digit by digit, holds of each lane of the words.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sliced ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌
+use Rattle.aes.specs as specs
+from Rattle.aes.specs.Sliced use
+    Planes, add_at, affine, affine_digit, at, byte, digits, fold, folds, inverse, plain_product, product, reduce, row, spread,
+    square, substitute
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use get_or, length, replicate, set, take
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub record Keeps {A B : Type 0} (o : Planes A) (p : Planes B) (h : A → B) : Type 0 where
+  pub none : h o.none ≡ p.none
+  pub both : (a b : A) → h (o.both a b) ≡ p.both (h a) (h b)
+  pub differ : (a b : A) → h (o.differ a b) ≡ p.differ (h a) (h b)
+  pub flip : (a : A) → h (o.flip a) ≡ p.flip (h a)
+
+pub map-get_or : {A B : Type 0} (h : A → B) (l : List A) (i : ℕ) (d : A) → h (get_or l i d) ≡ get_or (map h l) i (h d)
+map-get_or h [] i d = refl
+map-get_or h (x ∷ l) zero d = refl
+map-get_or h (x ∷ l) (suc i) d = map-get_or h l i d
+
+map-set : {A B : Type 0} (h : A → B) (l : List A) (i : ℕ) (v : A) → map h (set l i v) ≡ set (map h l) i (h v)
+map-set h [] i v = refl
+map-set h (x ∷ l) zero v = refl
+map-set h (x ∷ l) (suc i) v = ap (λ r. h x ∷ r) (map-set h l i v)
+
+map-take : {A B : Type 0} (h : A → B) (n : ℕ) (l : List A) → map h (take n l) ≡ take n (map h l)
+map-take h zero l = refl
+map-take h (suc n) [] = refl
+map-take h (suc n) (x ∷ l) = ap (λ r. h x ∷ r) (map-take h n l)
+
+map-replicate : {A B : Type 0} (h : A → B) (n : ℕ) (x : A) → map h (replicate n x) ≡ replicate n (h x)
+unfolding replicate
+map-replicate h zero x = refl
+map-replicate h (suc n) x = ap (λ r. h x ∷ r) (map-replicate h n x)
+
+mod _ {A B : Type 0} (o : Planes A) (p : Planes B) (h : A → B) (k : Keeps o p h) where
+  pub keeps-at : (l : List A) (i : ℕ) → h (at o l i) ≡ at p (map h l) i
+  keeps-at l i = map-get_or h l i o.none ∙ ap (get_or (map h l) i) k.none
+
+  keeps-add_at : (c : List A) (i : ℕ) (v : A) → map h (add_at o c i v) ≡ add_at p (map h c) i (h v)
+  keeps-add_at c i v =
+      map-set h c i _ ∙ ap (set (map h c) i) (k.differ _ v ∙ ap (λ x. p.differ x (h v)) (keeps-at c i))
+
+  keeps-row : (a b c : List A) (i n : ℕ) → map h (row o a b c i n) ≡ row p (map h a) (map h b) (map h c) i n
+  keeps-row a b c i zero = refl
+  keeps-row a b c i (suc n) =
+      keeps-add_at (row o a b c i n) (i + n) _
+      ∙ rw (keeps-row a b c i n, k.both (at o a i) (at o b n), keeps-at a i, keeps-at b n) refl
+
+  keeps-plain_product : (a b : List A) (n : ℕ) → map h (plain_product o a b n) ≡ plain_product p (map h a) (map h b) n
+  keeps-plain_product a b zero = map-replicate h 15 o.none ∙ ap (replicate 15) k.none
+  keeps-plain_product a b (suc n) =
+      keeps-row a b (plain_product o a b n) n 8 ∙ ap (λ c. row p (map h a) (map h b) c n 8) (keeps-plain_product a b n)
+
+  keeps-fold : (c : List A) (i : ℕ) → map h (fold o c i) ≡ fold p (map h c) i
+  keeps-fold c i =
+      let t : A = at o c i in
+      let c1 : List A = add_at o c (i - 4) t in
+      let c2 : List A = add_at o c1 (i - 5) t in
+      let c3 : List A = add_at o c2 (i - 7) t in
+      keeps-add_at c3 (i - 8) t
+      ∙ rw (keeps-add_at c2 (i - 7) t, keeps-add_at c1 (i - 5) t, keeps-add_at c (i - 4) t, keeps-at c i) refl
+
+  keeps-folds : (c : List A) (n : ℕ) → map h (folds o c n) ≡ folds p (map h c) n
+  keeps-folds c zero = refl
+  keeps-folds c (suc n) = keeps-fold (folds o c n) (14 - n) ∙ ap (λ l. fold p l (14 - n)) (keeps-folds c n)
+
+  keeps-reduce : (c : List A) → map h (reduce o c) ≡ reduce p (map h c)
+  keeps-reduce c = map-take h 8 (folds o c 7) ∙ ap (take 8) (keeps-folds c 7)
+
+  pub keeps-product : (a b : List A) → map h (product o a b) ≡ product p (map h a) (map h b)
+  keeps-product a b = keeps-reduce (plain_product o a b 8) ∙ ap (reduce p) (keeps-plain_product a b 8)
+
+  keeps-spread : (a : List A) (n : ℕ) → map h (spread o a n) ≡ spread p (map h a) n
+  keeps-spread a zero = map-replicate h 15 o.none ∙ ap (replicate 15) k.none
+  keeps-spread a (suc n) =
+      map-set h (spread o a n) (2 * n) _ ∙ rw (keeps-spread a n, keeps-at a n) refl
+
+  pub keeps-square : (a : List A) → map h (square o a) ≡ square p (map h a)
+  keeps-square a = keeps-reduce (spread o a 8) ∙ ap (reduce p) (keeps-spread a 8)
+
+  pub keeps-inverse : (x : List A) → map h (inverse o x) ≡ inverse p (map h x)
+  keeps-inverse x =
+      let x2 : List A = square o x in
+      let x3 : List A = product o x2 x in
+      let x6 : List A = square o x3 in
+      let x7 : List A = product o x6 x in
+      let x14 : List A = square o x7 in
+      let x15 : List A = product o x14 x in
+      let x30 : List A = square o x15 in
+      let x60 : List A = square o x30 in
+      let x120 : List A = square o x60 in
+      let y : List B = map h x in
+      let e3 : map h x3 ≡ product p (square p y) y =
+        keeps-product x2 x ∙ ap (λ l. product p l y) (keeps-square x) in
+      let e7 : map h x7 ≡ product p (square p (map h x3)) y =
+        keeps-product x6 x ∙ ap (λ l. product p l y) (keeps-square x3) in
+      let e15 : map h x15 ≡ product p (square p (map h x7)) y =
+        keeps-product x14 x ∙ ap (λ l. product p l y) (keeps-square x7) in
+      let e120 : map h x120 ≡ square p (square p (square p (map h x15))) =
+        keeps-square x60 ∙ ap (square p) (keeps-square x30 ∙ ap (square p) (keeps-square x15)) in
+      keeps-square (product o x120 x7)
+      ∙ ap (square p) (keeps-product x120 x7)
+      ∙ rw (e120, e15, e7, e3) refl
+
+  keeps-affine_digit : (a : List A) (i : ℕ) → h (affine_digit o a i) ≡ affine_digit p (map h a) i
+  keeps-affine_digit a i =
+      rw (k.differ, k.differ, k.differ, k.differ, keeps-at a i, keeps-at a ((i + 4) % 8), keeps-at a ((i + 5) % 8),
+        keeps-at a ((i + 6) % 8), keeps-at a ((i + 7) % 8)) refl
+
+  pub keeps-affine : (a : List A) → map h (affine o a) ≡ affine p (map h a)
+  keeps-affine a = simp (k.flip, keeps-affine_digit a) refl
+
+  pub keeps-substitute : (x : List A) → map h (substitute o x) ≡ substitute p (map h x)
+  keeps-substitute x = keeps-affine (inverse o x) ∙ ap (affine p) (keeps-inverse x)
+
+-- ---- The S-box of a byte whose digits are given: all 256.
+
+-- f holds of each list of n digits.
+abbrev pub always : ℕ → (List Bool → Bool) → Bool
+always zero f = f []
+always (suc n) f = always n (λ l. f (true ∷ l)) && always n (λ l. f (false ∷ l))
+
+both-true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both-true true b h = (refl, h)
+both-true false b h = absurd (false≢true h)
+
+pub always-holds : (l : List Bool) (f : List Bool → Bool) → always (length l) f ≡ true → f l ≡ true
+always-holds [] f h = h
+always-holds (true ∷ l) f h = always-holds l (λ r. f (true ∷ r)) (both-true _ _ h).0
+always-holds (false ∷ l) f h = always-holds l (λ r. f (false ∷ r)) (both-true _ _ h).1
+
+abbrev right : List Bool → Bool
+right l = eqb (byte (substitute digits l)) (specs.sbox (byte l))
+
+all-right : always 8 right ≡ true
+unfolding replicate
+all-right = refl
+
+pub substitute-byte : (l : List Bool) → length l ≡ 8 → byte (substitute digits l) ≡ specs.sbox (byte l)
+substitute-byte l eight = (eqb-eq-true_iff _ _).0 (always-holds l right (ap (λ n. always n right) eight ∙ all-right))

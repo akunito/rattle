@@ -1,0 +1,87 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Facts about lists and indices, which the answers use.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from RattleLanguage.Target use Target, address_space
+from native.List use drop, drop_left, get_elem?, get_or, get_or-set-ne, get_or-set_same, length, set, take, take_left
+from native.Nat use mod-eq_of_lt
+from native.Numerals use add-one
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- An element that the code read is the one `get_or` names.
+pub got : (l : List ℕ) (k v : ℕ) → get_elem? l k ≡ some v → get_or l k 0 ≡ v
+got [] k v e = absurd (none-ne-some v e)
+got (x ∷ l) zero v e = some-injective _ _ e
+got (x ∷ l) (suc k) v e = got l k v e
+
+-- The same for a list of lists.
+pub got-key : (l : List (List ℕ)) (k : ℕ) (v : List ℕ) → get_elem? l k ≡ some v → get_or l k [] ≡ v
+got-key [] k v e = absurd (none-ne-some v e)
+got-key (x ∷ l) zero v e = some-injective _ _ e
+got-key (x ∷ l) (suc k) v e = got-key l k v e
+
+-- There is no element past the end.
+pub within : {A : Type 0} (l : List A) (k : ℕ) (v : A) → get_elem? l k ≡ some v → k < length l
+within [] k v e = absurd (none-ne-some v e)
+within (x ∷ l) zero v e = omega
+within (x ∷ l) (suc k) v e = omega (within l k v e)
+
+-- The next index of a loop that stays below 2^64 - 1, on a target of 64 bits.
+pub next : (t : Target) (i : ℕ) → address_space t ≡ 2 ^ 64 → i < 64 → (i + 1) % address_space t ≡ suc i
+next t i wide small = rw wide (mod-eq_of_lt omega ∙ add-one i)
+
+-- Writing word k of S into a list that agrees with S below k makes it agree below k + 1.
+pub extend : (l S : List ℕ) (k w n : ℕ)
+    → k < length l
+    → ((j : ℕ) → j < k → get_or l j 0 ≡ get_or S j 0)
+    → w ≡ get_or S k 0
+    → n ≡ suc k
+    → (j : ℕ) → j < n → get_or (set l k w) j 0 ≡ get_or S j 0
+extend l S k w n inside before value step j below =
+    elim (same_or_not j k) [
+      | inl here ↦ rw here (get_or-set_same l k w 0 inside ∙ value)
+      | inr other ↦ get_or-set-ne l k j w 0 (λ e. other (sym e)) ∙ before j (omega (step, other))
+    ]
+
+-- The same for any property Q of an index and the element there, as a loop has it that fills l from the front.
+pub fill-with : {A : Type 0} (d : A) (Q : ℕ → A → Type 0) (l : List A) (k : ℕ) (w : A) (n : ℕ)
+    → k < length l
+    → ((j : ℕ) → j < k → Q j (get_or l j d))
+    → Q k w
+    → n ≡ suc k
+    → (j : ℕ) → j < n → Q j (get_or (set l k w) j d)
+fill-with d Q l k w n inside before here step j below =
+    elim (same_or_not j k) [
+      | inl at ↦ rw (at, get_or-set_same l k w d inside) here
+      | inr other ↦ rw (get_or-set-ne l k j w d (λ e. other (sym e))) (before j (omega (step, other)))
+    ]
+
+pub fill : (Q : ℕ → ℕ → Type 0) (l : List ℕ) (k w n : ℕ)
+    → k < length l
+    → ((j : ℕ) → j < k → Q j (get_or l j 0))
+    → Q k w
+    → n ≡ suc k
+    → (j : ℕ) → j < n → Q j (get_or (set l k w) j 0)
+fill Q l k w n = fill-with 0 Q l k w n
+
+-- The first n elements of two lists after each other, if n is the length of the first, and the others.
+pub front : (a r : List ℕ) (n : ℕ) → length a ≡ n → take n (a ++ r) ≡ a
+front a r n is = ap (λ m. take m (a ++ r)) (sym is) ∙ take_left a r
+
+pub back : (a r : List ℕ) (n : ℕ) → length a ≡ n → drop n (a ++ r) ≡ r
+back a r n is = ap (λ m. drop m (a ++ r)) (sym is) ∙ drop_left a r
+
+-- A list of four elements is the four.
+pub four-of : (t : List ℕ) → length t ≡ 4 → t ≡ [ get_or t 0 0, get_or t 1 0, get_or t 2 0, get_or t 3 0 ]
+four-of [] four = absurd (omega four)
+four-of (a ∷ []) four = absurd (omega four)
+four-of (a ∷ b ∷ []) four = absurd (omega four)
+four-of (a ∷ b ∷ c ∷ []) four = absurd (omega four)
+four-of (a ∷ b ∷ c ∷ d ∷ []) four = refl
+four-of (a ∷ b ∷ c ∷ d ∷ e ∷ t) four = absurd (omega four)

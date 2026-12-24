@@ -1,0 +1,240 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- AES encryption as FIPS 197 (update 1, May 2023) defines it. Section numbers and names are the standard's.
+--
+-- A byte is a number below 256, whose binary digit i is the coefficient of x^i of the element of GF(2^8) that it
+-- stands for (4.1). A state is a list of 16 bytes: the byte of row r and column c is number r + 4c, the order in
+-- which 3.4 reads a block, so a block and its state are the same list. A word is a list of 4 bytes, a column of the
+-- state. Nothing here is code: the contracts in src/aes.rt say that the code computes these functions, and the tests
+-- at the end evaluate them on the standard's examples.
+
+pub mod Sliced
+pub from Rattle.aes.specs.Sliced use each_block, product, reduce, square, state, words
+pub from native.Bits use test_bit
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, cond, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- 4.1: the sum of two elements is the exclusive or of their digits; the same for lists of bytes, one by one.
+abbrev pub xor : List ℕ → List ℕ → List ℕ
+xor (a ∷ rest_a) (b ∷ rest_b) = bit_xor a b ∷ xor rest_a rest_b
+xor _ _ = []
+
+-- 4.2.1 (xTimes): the product of b and x modulo m(x) = x^8 + x^4 + x^3 + x + 1: the digits one place up, and where
+-- that gives an x^8, x^4 + x^3 + x + 1 (0x1b) in its place.
+abbrev pub xtimes : ℕ → ℕ
+xtimes b = bit_xor (b * 2 % 256) (b / 128 * 0x1b)
+
+-- 4.2: b • c. The product by a sum is the sum of the products (4.2.1): here over the digits of c from number i on, of
+-- which n are left, where b has been multiplied by x^i.
+abbrev pub product_from : ℕ → ℕ → ℕ → ℕ
+product_from zero b c = 0
+product_from (suc n) b c = bit_xor (c % 2 * b) (product_from n (xtimes b) (c / 2))
+
+infixl 70 ◌•◌
+abbrev pub ◌•◌ : ℕ → ℕ → ℕ
+b • c = product_from 8 b c
+
+abbrev pub power : ℕ → ℕ → ℕ
+power b zero = 1
+power b (suc n) = power b n • b
+
+-- 4.4: the multiplicative inverse of b, which is b^254, and 0 for b = 0, as 5.1.1 asks. `inverses` below checks that
+-- its product with b is 1 for each of the 255 others.
+abbrev pub inverse : ℕ → ℕ
+inverse b = power b 254
+
+abbrev pub digit : ℕ → ℕ → ℕ
+digit b i = b / 2 ^ (i % 8) % 2
+
+-- 5.1.1 (SBox): b'_i = b~_i + b~_(i+4) + b~_(i+5) + b~_(i+6) + b~_(i+7) + c_i, the numbers of the digits modulo 8, where
+-- b~ is the inverse and c = {63}.
+abbrev pub sbox_digit : ℕ → ℕ → ℕ
+sbox_digit b i =
+    (digit b i + digit b (i + 4) + digit b (i + 5) + digit b (i + 6) + digit b (i + 7) + digit 0x63 i) % 2
+
+abbrev pub affine : ℕ → ℕ
+affine b =
+    sbox_digit b 0
+    + sbox_digit b 1 * 2
+    + sbox_digit b 2 * 4
+    + sbox_digit b 3 * 8
+    + sbox_digit b 4 * 16
+    + sbox_digit b 5 * 32
+    + sbox_digit b 6 * 64
+    + sbox_digit b 7 * 128
+
+abbrev pub sbox : ℕ → ℕ
+sbox b = affine (inverse b)
+
+-- 5.1.1 (SubBytes): the S-box on each byte of the state. SubWord (5.2) is the same on the 4 bytes of a word.
+abbrev pub sub_bytes : List ℕ → List ℕ
+sub_bytes [] = []
+sub_bytes (b ∷ s) = sbox b ∷ sub_bytes s
+
+-- 5.1.2 (ShiftRows): s'[r, c] = s[r, (c + r) mod 4].
+abbrev pub shift_rows : List ℕ → List ℕ
+shift_rows s =
+    let at : ℕ → ℕ → ℕ = λ r c. get_or s (r + 4 * ((c + r) % 4)) 0 in
+    [ at 0 0, at 1 0, at 2 0, at 3 0 ]
+    ++ [ at 0 1, at 1 1, at 2 1, at 3 1 ]
+    ++ [ at 0 2, at 1 2, at 2 2, at 3 2 ]
+    ++ [ at 0 3, at 1 3, at 2 3, at 3 3 ]
+
+-- 5.1.3 (MixColumns): the column times the matrix whose first row is 02 03 01 01 and whose every row is the one before
+-- it, moved right by one.
+abbrev pub mix_column : List ℕ → List ℕ
+mix_column s =
+    let row : ℕ → ℕ = λ r.
+      bit_xor
+        (bit_xor (0x02 • get_or s r 0) (0x03 • get_or s ((r + 1) % 4) 0))
+        (bit_xor (get_or s ((r + 2) % 4) 0) (get_or s ((r + 3) % 4) 0)) in
+    [ row 0, row 1, row 2, row 3 ]
+
+-- Bytes 4c to 4c + 3: column c of a state, or word c of a key.
+abbrev pub column : List ℕ → ℕ → List ℕ
+column s c = [ get_or s (4 * c) 0, get_or s (4 * c + 1) 0, get_or s (4 * c + 2) 0, get_or s (4 * c + 3) 0 ]
+
+abbrev pub mix_columns : List ℕ → List ℕ
+mix_columns s = mix_column (column s 0) ++ mix_column (column s 1) ++ mix_column (column s 2) ++ mix_column (column s 3)
+
+-- 5.2: RotWord([a0, a1, a2, a3]) = [a1, a2, a3, a0].
+abbrev pub rot_word : List ℕ → List ℕ
+rot_word (a ∷ rest) = rest ++ [ a ]
+rot_word [] = []
+
+-- 5.2, table 5: Rcon[j], x^(j-1) in the first byte and zero in the others.
+abbrev pub rcon : ℕ → List ℕ
+rcon j = [ power 2 (j - 1), 0, 0, 0 ]
+
+-- 5.2, algorithm 2 (KeyExpansion): what is added to w[i - Nk] to give w[i], from `temp` = w[i - 1].
+abbrev pub schedule_word : (nk i : ℕ) (temp : List ℕ) → List ℕ
+schedule_word nk i temp =
+    cond (eqb (i % nk) 0) (xor (sub_bytes (rot_word temp)) (rcon (i / nk)))
+      (cond (ltb 6 nk && eqb (i % nk) 4) (sub_bytes temp) temp)
+
+-- The bytes of the words w[0] to w[Nk + n - 1]: the key, then n words more, one after the other.
+abbrev pub key_expansion : (nk : ℕ) (key : List ℕ) → ℕ → List ℕ
+key_expansion nk key zero = key
+key_expansion nk key (suc n) =
+    let w : List ℕ = key_expansion nk key n in
+    w ++ xor (column w n) (schedule_word nk (nk + n) (column w (nk + n - 1)))
+
+-- 5.1.4 (AddRoundKey) uses w[4r .. 4r + 3], 16 bytes.
+abbrev pub round_key : List ℕ → ℕ → List ℕ
+round_key w r = take 16 (drop (16 * r) w)
+
+-- 5.1, algorithm 1: the state after AddRoundKey of round 0 and r whole rounds.
+abbrev pub rounds : (w block : List ℕ) → ℕ → List ℕ
+rounds w block zero = xor block (round_key w 0)
+rounds w block (suc r) = xor (mix_columns (shift_rows (sub_bytes (rounds w block r)))) (round_key w (suc r))
+
+-- 5.1, algorithm 1 (Cipher): Nr - 1 whole rounds, then one without MixColumns.
+abbrev pub cipher : (nr : ℕ) (w block : List ℕ) → List ℕ
+cipher nr w block = xor (shift_rows (sub_bytes (rounds w block (nr - 1)))) (round_key w nr)
+
+-- 5, table 3: Nk is the length of the key in words, 4 or 8 here, and Nr = Nk + 6. The key schedule has 4 (Nr + 1) words.
+abbrev pub nk : List ℕ → ℕ
+nk key = length key / 4
+
+abbrev pub schedule : List ℕ → List ℕ
+schedule key = key_expansion (nk key) key (4 * (nk key + 7) - nk key)
+
+-- AES-128 of a key of 16 bytes, AES-256 of one of 32.
+abbrev pub encrypt : (key block : List ℕ) → List ℕ
+encrypt key block = cipher (nk key + 6) (schedule key) block
+
+-- ---- What the code keeps of a key.
+
+-- A key is made of whole words, of one at least.
+abbrev pub of_words : List ℕ → Type 0
+of_words key = (length key % 4 ≡ 0) × (0 < length key)
+
+-- The list `words` begins with the words of the key schedule of `key`.
+abbrev pub scheduled : (words : List (List ℕ)) (key : List ℕ) → Type 0
+scheduled words key =
+    of_words key × ((j : ℕ) → j < 4 * (nk key + 7) → get_or words j [] ≡ column (schedule key) j)
+
+-- One round key for each of four blocks.
+abbrev pub four : List ℕ → List ℕ
+four k = k ++ (k ++ (k ++ k))
+
+-- The words `keys` hold the round keys of `key` for rounds 0 to `rounds`, sliced, each in the place of all four blocks.
+abbrev pub keyed : (rounds : ℕ) (keys : List (List ℕ)) (key : List ℕ) → Type 0
+keyed rounds keys key =
+    (rounds ≡ nk key + 6) × ((r : ℕ) → r ≤ rounds → state (get_or keys r []) ≡ four (round_key (schedule key) r))
+
+-- ---- The standard's examples, which AnTT checks by computing both sides.
+
+-- 4.2: {57} • {83} = {c1}, and 4.2.1: {57} • {13} = {fe}.
+pub test-4-2 : [ 0x57 • 0x83, 0x57 • 0x13 ] ≡ [ 0xc1, 0xfe ]
+test-4-2 = refl
+
+abbrev each_inverse : ℕ → Bool
+each_inverse zero = true
+each_inverse (suc b) = eqb (suc b • inverse (suc b)) 1 && each_inverse b
+
+-- 4.4: b • b^-1 = {01} for every b from {01} to {ff}.
+pub inverses : each_inverse 255 ≡ true
+inverses = refl
+
+-- 5.1.1: SBOX({53}) = {ed}, and corners of table 4.
+pub test-5-1-1 : sub_bytes [ 0x53, 0x00, 0x0f, 0xf0, 0xff ] ≡ [ 0xed, 0x63, 0x76, 0x8c, 0x16 ]
+test-5-1-1 = refl
+
+-- 5.1.3 on the first column of round 1 in appendix B.
+pub test-5-1-3 : mix_column [ 0xd4, 0xbf, 0x5d, 0x30 ] ≡ [ 0x04, 0x66, 0x81, 0xe5 ]
+test-5-1-3 = refl
+
+-- A.1: words w4, w5 and w43 of the 128-bit key.
+pub test-A-1 :
+    let w : List ℕ = schedule [
+  0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6, 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c
+] in
+    column w 4 ++ column w 5 ++ column w 43 ≡ [ 0xa0, 0xfa, 0xfe, 0x17, 0x88, 0x54, 0x2c, 0xb1, 0xb6, 0x63, 0x0c, 0xa6 ]
+test-A-1 = refl
+
+-- A.3: words w8, w12 and w59 of the 256-bit key.
+pub test-A-3 :
+    let w : List ℕ = schedule [
+  0x60, 0x3d, 0xeb, 0x10, 0x15, 0xca, 0x71, 0xbe, 0x2b, 0x73, 0xae, 0xf0, 0x85, 0x7d, 0x77, 0x81,
+  0x1f, 0x35, 0x2c, 0x07, 0x3b, 0x61, 0x08, 0xd7, 0x2d, 0x98, 0x10, 0xa3, 0x09, 0x14, 0xdf, 0xf4
+] in
+    column w 8 ++ column w 12 ++ column w 59 ≡ [ 0x9b, 0xa3, 0x54, 0x11, 0xa8, 0xb0, 0x9c, 0x1a, 0x70, 0x6c, 0x63, 0x1e ]
+test-A-3 = refl
+
+-- B: the cipher example.
+pub test-B : encrypt [
+  0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6, 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c
+] [
+  0x32, 0x43, 0xf6, 0xa8, 0x88, 0x5a, 0x30, 0x8d, 0x31, 0x31, 0x98, 0xa2, 0xe0, 0x37, 0x07, 0x34
+] ≡ [
+  0x39, 0x25, 0x84, 0x1d, 0x02, 0xdc, 0x09, 0xfb, 0xdc, 0x11, 0x85, 0x97, 0x19, 0x6a, 0x0b, 0x32
+]
+test-B = refl
+
+-- C.1: AES-128.
+pub test-C-1 : encrypt [
+  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f
+] [
+  0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff
+] ≡ [
+  0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30, 0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4, 0xc5, 0x5a
+]
+test-C-1 = refl
+
+-- C.3: AES-256.
+pub test-C-3 : encrypt [
+  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+  0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f
+] [
+  0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff
+] ≡ [
+  0x8e, 0xa2, 0xb7, 0xca, 0x51, 0x67, 0x45, 0xbf, 0xea, 0xfc, 0x49, 0x90, 0x4b, 0x49, 0x60, 0x89
+]
+test-C-3 = refl

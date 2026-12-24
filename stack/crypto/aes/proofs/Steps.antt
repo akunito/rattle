@@ -1,0 +1,145 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The goals of `shift_rows`, `mix_columns` and `add_round_key`: their loops go through the 8 words, and Lanes.antt and
+-- Mix.antt say what that does to the state.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.aes.crate.needs {𝓁} as needs
+use Rattle.aes.specs as specs
+from Rattle.aes.crate.proofs.Facts use extend, fill, got, next
+from Rattle.aes.crate.proofs.Lanes {𝓁} use state-shift, state-xor
+from Rattle.aes.crate.proofs.Mix {𝓁} use of-eight, state-mix, written
+from Rattle.aes.specs.Sliced use rest_of, shift_word, state, sum_of
+from native.Bits use bit_xor_assoc, test_bit-bit_xor
+from native.List use ext_get_or, get_or, get_or-set-ne, get_or-set_same, length, set
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+map-snoc : (done : List ℕ) (a : ℕ) → map shift_word (done ++ [ a ]) ≡ map shift_word done ++ [ shift_word a ]
+map-snoc [] a = refl
+map-snoc (x ∷ done) a = ap (λ l. shift_word x ∷ l) (map-snoc done a)
+
+-- One more word, whose digits end where ShiftRows puts them.
+pub shift_rows-loop-word-preserved : needs.shift_rows-loop-word-preserved-goal
+shift_rows-loop-word-preserved known =
+    let step = rw known.in-Some.is at known.next.ensures.value in
+    let inv = known.loop-word.invariant in
+    let done = inv.0 in
+    let a = known.in-Some.field-0.old in
+    let after = known.borrow-next.new in
+    let word : known.in-Some.field-0.new ≡ shift_word a =
+      rw (known.end-word, known.out-4.is, known.out-3.is, known.out-2.is, known.out.is) refl in
+    (done ++ [ a ],
+      inv.1 ∙ ap (λ l. done ++ l) step.lower.0 ∙ sym (append_assoc done [ a ] after.rest.old),
+      inv.2
+      ∙ ap (λ l. map shift_word done ++ l) (step.lower.1 ∙ ap (λ v. v ∷ after.rest.new) word)
+      ∙ sym (append_assoc (map shift_word done) [ shift_word a ] after.rest.new)
+      ∙ ap (λ l. l ++ after.rest.new) (sym (map-snoc done a)))
+
+pub shift_rows-returns : needs.shift_rows-returns-goal
+shift_rows-returns known =
+    let q = known.args.q in
+    let inv = known.loop-word.invariant in
+    let lends = known.iter_mut.ensures.value in
+    let ended = rw known.in-None.is at known.next.ensures.value in
+    let whole : q.old ≡ inv.0 =
+      sym (ap (λ r. r.old) lends.0) ∙ inv.1 ∙ ap (λ l. inv.0 ++ l) ended.lower.0.0 ∙ append-nil _ in
+    ap state
+      (sym (ap (λ r. r.new) lends.0) ∙ inv.2 ∙ ap (λ l. map shift_word inv.0 ++ l) ended.lower.1.0 ∙ append-nil _
+      ∙ ap (map shift_word) (sym whole))
+    ∙ state-shift q.old
+
+-- One more word of `t` and of `rest`.
+pub mix_columns-loop-i-preserved : needs.mix_columns-loop-i-preserved-goal
+mix_columns-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let q = known.args.q.old in
+    let lt : i < 8 = known.loop-i-test.is in
+    let step = next known.target i known.wide_words.address_space (omega lt) in
+    let inv = known.loop-i.invariant in
+    let word = got q i _ known.element-q.is in
+    let turned = sym (got _ i _ known.element-next-2.is)
+      ∙ get_or-set_same known.loop-i.next i _ 0 (omega (known.ranges-loop-i.next-length, lt)) in
+    (fill (sum_of q) known.loop-i.t i _ _ (omega (known.ranges-loop-i.t-length, lt)) inv.0
+        (λ j jl. rw (test_bit-bit_xor, turned, known.rotate_rows_1-next.ensures.value j jl, ← word) refl) step,
+      fill (rest_of q) known.loop-i.rest i _ _ (omega (known.ranges-loop-i.rest-length, lt)) inv.1
+        (λ j jl. rw (test_bit-bit_xor, test_bit-bit_xor, turned, known.rotate_rows_1-next.ensures.value j jl,
+          known.rotate_rows_2.ensures.value j jl, known.rotate_rows_3.ensures.value j jl, ← word) refl) step)
+
+-- Every word of eight is written.
+eight-set : (q : List ℕ) (a b c d e f g h : ℕ) → length q ≡ 8
+    → set (set (set (set (set (set (set (set q 0 a) 1 b) 2 c) 3 d) 4 e) 5 f) 6 g) 7 h ≡ [ a, b, c, d, e, f, g, h ]
+eight-set q a b c d e f g h size =
+    ap (λ l. set (set (set (set (set (set (set (set l 0 a) 1 b) 2 c) 3 d) 4 e) 5 f) 6 g) 7 h) (of-eight q size)
+
+pub mix_columns-returns : needs.mix_columns-returns-goal
+mix_columns-returns known =
+    let t = known.loop-i.t in
+    let rest = known.loop-i.rest in
+    let end : known.args.q.new ≡ written t rest =
+      known.end-q
+      ∙ eight-set known.args.q.old _ _ _ _ _ _ _ _ known.ranges.q-length
+      ∙ rw (got t 7 _ known.element-t.is, got t 0 _ known.element-t-2.is, got t 1 _ known.element-t-3.is,
+        got t 2 _ known.element-t-4.is, got t 3 _ known.element-t-5.is, got t 4 _ known.element-t-6.is,
+        got t 5 _ known.element-t-7.is, got t 6 _ known.element-t-8.is, got rest 0 _ known.element-rest.is,
+        got rest 1 _ known.element-rest-2.is, got rest 2 _ known.element-rest-3.is, got rest 3 _ known.element-rest-4.is,
+        got rest 4 _ known.element-rest-5.is, got rest 5 _ known.element-rest-6.is, got rest 6 _ known.element-rest-7.is,
+        got rest 7 _ known.element-rest-8.is) refl in
+    let i8 : known.loop-i.i ≡ 8 = omega (known.loop-i-test.is, known.loop-i.is-between) in
+    let inv = known.loop-i.invariant in
+    ap state end
+    ∙ state-mix known.args.q.old known.loop-i.t known.loop-i.rest known.ranges.q-length
+      (λ m lt. inv.0 m (omega (i8, lt))) (λ m lt. inv.1 m (omega (i8, lt)))
+
+xor-get : (a b : List ℕ) (i : ℕ) → length a ≡ length b → get_or (specs.xor a b) i 0 ≡ bit_xor (get_or a i 0) (get_or b i 0)
+xor-get [] [] i same = refl
+xor-get [] (y ∷ b) i same = absurd (omega same)
+xor-get (x ∷ a) [] i same = absurd (omega same)
+xor-get (x ∷ a) (y ∷ b) zero same = refl
+xor-get (x ∷ a) (y ∷ b) (suc i) same = xor-get a b i (omega same)
+
+pub xor-length : (a b : List ℕ) → length a ≡ length b → length (specs.xor a b) ≡ length a
+xor-length [] [] same = refl
+xor-length [] (y ∷ b) same = refl
+xor-length (x ∷ a) [] same = absurd (omega same)
+xor-length (x ∷ a) (y ∷ b) same = ap suc (xor-length a b (omega same))
+
+pub xor-append : (a b c d : List ℕ) → length a ≡ length c → specs.xor (a ++ b) (c ++ d) ≡ specs.xor a c ++ specs.xor b d
+xor-append [] b [] d same = refl
+xor-append [] b (y ∷ c) d same = absurd (omega same)
+xor-append (x ∷ a) b [] d same = absurd (omega same)
+xor-append (x ∷ a) b (y ∷ c) d same = ap (λ l. bit_xor x y ∷ l) (xor-append a b c d (omega same))
+
+pub add_round_key-loop-i-preserved : needs.add_round_key-loop-i-preserved-goal
+add_round_key-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let q = known.args.q.old in
+    let key = known.args.key.now in
+    let now = known.loop-i.q in
+    let lt : i < 8 = known.loop-i-test.is in
+    let same : length q ≡ length key = omega (known.ranges.q-length, known.ranges.key-length) in
+    let inv = known.loop-i.invariant in
+    let step = next known.target i known.wide_words.address_space (omega lt) in
+    let inside : i < length now = omega (known.ranges-loop-i.q-length, lt) in
+    let k = got key i _ known.element-key.is in
+    let v = got now i _ known.element-q.is in
+    (extend now (specs.xor q key) i _ _ inside inv.0
+        (rw (xor-get q key i same, ← inv.1 i omega, v, k) refl) step,
+      λ j above. get_or-set-ne now i j _ 0 (omega (step, above)) ∙ inv.1 j (omega (step, above)))
+
+pub add_round_key-returns : needs.add_round_key-returns-goal
+add_round_key-returns known =
+    let q = known.args.q.old in
+    let key = known.args.key.now in
+    let same : length q ≡ length key = omega (known.ranges.q-length, known.ranges.key-length) in
+    let after : length (specs.xor q key) ≡ 8 = xor-length q key same ∙ known.ranges.q-length in
+    ap state
+      (known.end-q
+      ∙ ext_get_or 0 known.loop-i.q (specs.xor q key) (known.ranges-loop-i.q-length ∙ sym after)
+        (λ j lt. known.loop-i.invariant.0 j
+          (omega (lt, known.loop-i-test.is, known.loop-i.is-between, known.ranges-loop-i.q-length))))
+    ∙ state-xor q key same

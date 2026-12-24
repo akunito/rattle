@@ -20,9 +20,12 @@
 //! * **Cost.** One call always works on 4 blocks, so `encrypt_block` does the work of 4. GCM uses all
 //!   4 for 64 bytes of data.
 //!
-//! Not proved, not measured for timing, no outside review (see the crate's README). The expanded key is
-//! not wiped from memory.
+//! It is proved: the text between the marks `BEGIN aes/src/aes.rt` and `END aes/src/aes.rt` is that of
+//! `aes/src/aes.rt` without its contracts, which Rattle proves equal to FIPS 197 (`aes/specs/Lib.antt`); the
+//! README says what the proof covers. Its timing is not measured and not proved, and it has had no outside review.
+//! The expanded key is not wiped from memory.
 
+// BEGIN aes/src/aes.rt, without its clauses. The test `proved::text_is_that_of_aes_rt` checks it.
 /// Bytes in a block.
 pub const BLOCK_LEN: usize = 16;
 /// Blocks that one call of [`Aes::encrypt_blocks`] works on.
@@ -218,42 +221,47 @@ fn sub_word(word: [u8; 4]) -> [u8; 4] {
     [out[0], out[1], out[2], out[3]]
 }
 
-/// Multiplication by `x` in GF(2^8). The input is a public round constant, never a secret.
-fn xtime(a: u8) -> u8 {
-    (a << 1) ^ (0x1b & 0u8.wrapping_sub(a >> 7))
+/// The round constants of FIPS 197 section 5.2, table 5: `x^j` in GF(2^8). AES-128 uses all ten, AES-256 seven.
+const RCON: [u8; 10] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36];
+
+/// What the key schedule (FIPS 197 section 5.2) adds to word `i - nk` to make word `i`: `last` is word `i - 1`.
+fn schedule_word(nk: usize, i: usize, last: [u8; 4]) -> [u8; 4] {
+    let place = i % nk;
+    let mut t = last;
+    if place == 0 {
+        // RotWord, SubWord, then the round constant.
+        t = sub_word([last[1], last[2], last[3], last[0]]);
+        t[0] ^= RCON[i / nk - 1];
+    } else if nk > 6 && place == 4 {
+        t = sub_word(last);
+    }
+    t
 }
 
-/// The round keys (FIPS 197 section 5.2) as 16 bytes each: `rounds + 1` of them. `key.len()` is 16 or 32.
-fn expand_key(key: &[u8]) -> Vec<[u8; 16]> {
+/// The key schedule (FIPS 197 section 5.2): four words for each round key, from the front of the array. The key has 16
+/// or 32 bytes; one of 16 leaves the last 16 words zero, which no round reads.
+fn expand_key(key: &[u8]) -> [[u8; 4]; 60] {
     let nk = key.len() / 4;
-    let rounds = nk + 6;
-    let mut w: Vec<[u8; 4]> = Vec::with_capacity(4 * (rounds + 1));
+    let mut w = [[0u8; 4]; 60];
     for i in 0..nk {
-        w.push([key[4 * i], key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]]);
+        w[i] = [key[4 * i], key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]];
     }
-    let mut rcon = 1u8;
-    for i in nk..4 * (rounds + 1) {
-        let mut t = w[i - 1];
-        if i % nk == 0 {
-            // RotWord, SubWord, then the round constant.
-            t = sub_word([t[1], t[2], t[3], t[0]]);
-            t[0] ^= rcon;
-            rcon = xtime(rcon);
-        } else if nk > 6 && i % nk == 4 {
-            t = sub_word(t);
-        }
+    for i in nk..4 * (nk + 7) {
         let p = w[i - nk];
-        w.push([p[0] ^ t[0], p[1] ^ t[1], p[2] ^ t[2], p[3] ^ t[3]]);
+        let t = schedule_word(nk, i, w[i - 1]);
+        w[i] = [p[0] ^ t[0], p[1] ^ t[1], p[2] ^ t[2], p[3] ^ t[3]];
     }
-    let mut keys = Vec::with_capacity(rounds + 1);
-    for r in 0..=rounds {
-        let mut k = [0u8; 16];
-        for c in 0..4 {
-            k[4 * c..4 * c + 4].copy_from_slice(&w[4 * r + c]);
-        }
-        keys.push(k);
+    w
+}
+
+/// Round key `r`, words `4 * r` to `4 * r + 3`, once for each of the four blocks.
+fn four_round_keys(w: &[[u8; 4]; 60], r: usize) -> [u8; 64] {
+    let mut four = [0u8; 64];
+    for j in 0..64 {
+        let word = w[4 * r + j % 16 / 4];
+        four[j] = word[j % 4];
     }
-    keys
+    four
 }
 
 /// An AES key, expanded. AES-128 and AES-256 are the two that TLS 1.3 uses.
@@ -276,16 +284,13 @@ impl Aes {
     }
 
     fn new(key: &[u8]) -> Aes {
-        let keys = expand_key(key);
+        let w = expand_key(key);
+        let rounds = key.len() / 4 + 6;
         let mut round_keys = [[0u64; 8]; 15];
-        for (r, k) in keys.iter().enumerate() {
-            let mut four = [0u8; 64];
-            for slot in 0..PARALLEL_BLOCKS {
-                four[16 * slot..16 * slot + 16].copy_from_slice(k);
-            }
-            round_keys[r] = to_planes(&four);
+        for r in 0..rounds + 1 {
+            round_keys[r] = to_planes(&four_round_keys(&w, r));
         }
-        Aes { rounds: keys.len() - 1, round_keys }
+        Aes { rounds, round_keys }
     }
 
     /// Encrypts 4 independent blocks, one after the other in `input` (FIPS 197 section 5.1).
@@ -314,6 +319,7 @@ impl Aes {
         one
     }
 }
+// END aes/src/aes.rt
 
 #[cfg(test)]
 mod tests {
@@ -338,6 +344,11 @@ mod tests {
                 (x.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 56) as u8
             })
             .collect()
+    }
+
+    /// Multiplication by `x` in GF(2^8) (FIPS 197 section 4.2.1), for the plain multiplications below.
+    fn xtime(a: u8) -> u8 {
+        (a << 1) ^ (0x1b & 0u8.wrapping_sub(a >> 7))
     }
 
     fn aes(key: &[u8]) -> Aes {
@@ -371,13 +382,12 @@ mod tests {
     #[test]
     fn fips_197_key_schedule_words() {
         let k128 = expand_key(&unhex("2b7e151628aed2a6abf7158809cf4f3c"));
-        assert_eq!(k128.len(), 11);
-        assert_eq!(k128[1][..4], unhex("a0fafe17")[..], "w4");
-        assert_eq!(k128[10].to_vec(), unhex("d014f9a8c9ee2589e13f0cc8b6630ca6"));
+        assert_eq!(k128[4].to_vec(), unhex("a0fafe17"), "w4");
+        assert_eq!(k128[40..44].concat(), unhex("d014f9a8c9ee2589e13f0cc8b6630ca6"), "w40..w43");
+        assert_eq!(k128[44..].concat(), [0; 64], "AES-128 has 44 words");
         let k256 = expand_key(&unhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"));
-        assert_eq!(k256.len(), 15);
-        assert_eq!(k256[2].to_vec(), unhex("9ba354118e6925afa51a8b5f2067fcde"), "w8..w11");
-        assert_eq!(k256[14].to_vec(), unhex("fe4890d1e6188d0b046df344706c631e"), "w56..w59");
+        assert_eq!(k256[8..12].concat(), unhex("9ba354118e6925afa51a8b5f2067fcde"), "w8..w11");
+        assert_eq!(k256[56..].concat(), unhex("fe4890d1e6188d0b046df344706c631e"), "w56..w59");
     }
 
     /// The S-box of FIPS 197 figure 7, rebuilt here the slow way: the inverse by trying every byte,
@@ -588,5 +598,17 @@ mod tests {
         }
         assert_eq!(all, u64::MAX);
         assert_eq!(ROW0, 0x1111_1111_1111_1111);
+    }
+}
+
+/// The test that ties the rustc text above to the proved one. It is not in `mod tests`, which
+/// `stack/controls.py` reads for the failures that a planted bug causes.
+#[cfg(test)]
+mod proved {
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn text_is_that_of_aes_rt() {
+        crate::proved::same_text(include_str!("aes.rs"), include_str!("../aes/src/aes.rt"), "aes/src/aes.rt");
     }
 }

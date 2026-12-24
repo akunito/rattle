@@ -1,0 +1,154 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- MixColumns (FIPS 197, 5.1.3): `mix_columns` adds up digits of four rows; the byte that they make is the row of the
+-- standard's matrix times the column.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Mix {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+use Rattle.aes.crate.needs {𝓁} as needs
+use Rattle.aes.specs as specs
+from Rattle.aes.specs use ◌•◌
+from Rattle.aes.crate.proofs.Facts use fill, got, next
+from Rattle.aes.crate.proofs.Lanes {𝓁} use state-is, xor-step
+from Rattle.aes.crate.proofs.Sliced use always, always-holds
+from Rattle.aes.specs.Sliced use byte, each_block, lane, rest_of, state, sum_of, tabulate, turn
+from native.Bits use bit_xor_assoc, test_bit, test_bit-bit_xor
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use get_or, length
+from std.Bool use Bool, beq, cond, false, false≢true, not, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+infixl 65 ◌⊕◌
+abbrev ◌⊕◌ : Bool → Bool → Bool
+a ⊕ b = not (beq a b)
+
+-- The digits of a byte, the lowest first.
+abbrev eight : (ℕ → Bool) → List Bool
+eight a = [ a 0, a 1, a 2, a 3, a 4, a 5, a 6, a 7 ]
+
+-- The digits of its double, as the code has them: one place up, and digit 7 added at 0, 1, 3 and 4.
+abbrev doubled : (ℕ → Bool) → List Bool
+doubled a = [ a 7, a 0 ⊕ a 7, a 1, a 2 ⊕ a 7, a 3 ⊕ a 7, a 4, a 5, a 6 ]
+
+-- Checked for all 256 bytes: that it is the double, and that three times a byte is the double and the byte.
+abbrev double_right : List Bool → Bool
+double_right l =
+    eqb (byte (doubled (λ i. get_or l i false))) (2 • byte l) && eqb (bit_xor (2 • byte l) (byte l)) (3 • byte l)
+
+all-doubles : always 8 double_right ≡ true
+all-doubles = refl
+
+both-true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both-true true b h = (refl, h)
+both-true false b h = absurd (false≢true h)
+
+double-is : (a : ℕ → Bool) → byte (doubled a) ≡ 2 • byte (eight a)
+double-is a = (eqb-eq-true_iff _ _).0 (both-true _ _ (always-holds (eight a) double_right all-doubles)).0
+
+triple-is : (a : ℕ → Bool) → bit_xor (2 • byte (eight a)) (byte (eight a)) ≡ 3 • byte (eight a)
+triple-is a = (eqb-eq-true_iff _ _).0 (both-true _ _ (always-holds (eight a) double_right all-doubles)).1
+
+abbrev added : List Bool → List Bool → List Bool
+added (a ∷ x) (b ∷ y) = (a ⊕ b) ∷ added x y
+added _ _ = []
+
+byte-added : (x y : List Bool) → length x ≡ length y → byte (added x y) ≡ bit_xor (byte x) (byte y)
+byte-added [] [] same = refl
+byte-added [] (b ∷ y) same = absurd (omega same)
+byte-added (a ∷ x) [] same = absurd (omega same)
+byte-added (a ∷ x) (b ∷ y) same = rw (byte-added x y (omega same)) (xor-step a b (byte x) (byte y))
+
+exchange : (a b c d : Bool) → (a ⊕ b) ⊕ (c ⊕ d) ≡ (a ⊕ c) ⊕ (b ⊕ d)
+exchange true true c d = grind_qf
+exchange true false c d = grind_qf
+exchange false true c d = grind_qf
+exchange false false c d = grind_qf
+
+doubled-added : (a b : ℕ → Bool) → doubled (λ i. a i ⊕ b i) ≡ added (doubled a) (doubled b)
+doubled-added a b = rw (exchange (a 0) (b 0) (a 7) (b 7), exchange (a 2) (b 2) (a 7) (b 7), exchange (a 3) (b 3) (a 7) (b 7)) refl
+
+-- What `t` and `rest` of the code hold for one byte: a is its row, b, c and d the next three.
+abbrev row_of : (a b c d : ℕ) → ℕ
+row_of a b c d = bit_xor (bit_xor (2 • a) (3 • b)) (bit_xor c d)
+
+abbrev mixed : (a b c d : ℕ → Bool) → List Bool
+mixed a b c d = added (doubled (λ i. a i ⊕ b i)) (eight (λ i. (b i ⊕ c i) ⊕ d i))
+
+shuffle : (x y b c d : ℕ) → bit_xor (bit_xor x y) (bit_xor (bit_xor b c) d) ≡ bit_xor (bit_xor x (bit_xor y b)) (bit_xor c d)
+shuffle x y b c d = simp (bit_xor_assoc) refl
+
+mixed-is : (a b c d : ℕ → Bool)
+    → byte (mixed a b c d) ≡ row_of (byte (eight a)) (byte (eight b)) (byte (eight c)) (byte (eight d))
+mixed-is a b c d =
+    let A = byte (eight a) in
+    let B = byte (eight b) in
+    let C = byte (eight c) in
+    let D = byte (eight d) in
+    let rest : byte (eight (λ i. (b i ⊕ c i) ⊕ d i)) ≡ bit_xor (bit_xor B C) D =
+      byte-added (eight (λ i. b i ⊕ c i)) (eight d) refl ∙ ap (λ n. bit_xor n D) (byte-added (eight b) (eight c) refl) in
+    let twice : byte (doubled (λ i. a i ⊕ b i)) ≡ bit_xor (2 • A) (2 • B) =
+      ap byte (doubled-added a b) ∙ byte-added (doubled a) (doubled b) refl ∙ rw (double-is a, double-is b) refl in
+    byte-added (doubled (λ i. a i ⊕ b i)) (eight (λ i. (b i ⊕ c i) ⊕ d i)) refl
+    ∙ rw (twice, rest, ← triple-is b) (shuffle (2 • A) (2 • B) B C D)
+
+-- ---- From eight words to one lane of them.
+
+pub of-eight : (q : List ℕ) → length q ≡ 8
+    → q ≡ [ get_or q 0 0, get_or q 1 0, get_or q 2 0, get_or q 3 0, get_or q 4 0, get_or q 5 0, get_or q 6 0, get_or q 7 0 ]
+of-eight [] h = absurd (omega h)
+of-eight (a ∷ []) h = absurd (omega h)
+of-eight (a ∷ b ∷ []) h = absurd (omega h)
+of-eight (a ∷ b ∷ c ∷ []) h = absurd (omega h)
+of-eight (a ∷ b ∷ c ∷ d ∷ []) h = absurd (omega h)
+of-eight (a ∷ b ∷ c ∷ d ∷ e ∷ []) h = absurd (omega h)
+of-eight (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) h = absurd (omega h)
+of-eight (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ []) h = absurd (omega h)
+of-eight (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ []) _ = refl
+of-eight (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ l) long = absurd (omega long)
+
+lane-eight : (q : List ℕ) (j : ℕ) → length q ≡ 8 → lane q j ≡ byte (eight (λ i. test_bit (get_or q i 0) j))
+unfolding lane
+lane-eight q j len = ap (λ l. byte (map (λ w. test_bit w j) l)) (of-eight q len)
+
+mix-tabulate : (f : ℕ → ℕ)
+    → tabulate (λ j. row_of (f j) (f (turn 1 j)) (f (turn 2 j)) (f (turn 3 j))) 0 64
+      ≡ each_block specs.mix_columns (tabulate f 0 64)
+unfolding each_block
+mix-tabulate f = refl
+
+-- The words that `mix_columns` writes, from the two lists that its loop fills.
+abbrev pub written : (t rest : List ℕ) → List ℕ
+written t rest =
+    let a : ℕ → ℕ = λ i. get_or t i 0 in
+    let r : ℕ → ℕ = λ i. get_or rest i 0 in
+    [
+      bit_xor (a 7) (r 0), bit_xor (bit_xor (a 0) (a 7)) (r 1), bit_xor (a 1) (r 2), bit_xor (bit_xor (a 2) (a 7)) (r 3),
+      bit_xor (bit_xor (a 3) (a 7)) (r 4), bit_xor (a 4) (r 5), bit_xor (a 5) (r 6), bit_xor (a 6) (r 7)
+    ]
+
+pub state-mix : (q t rest : List ℕ) → length q ≡ 8
+    → ((m : ℕ) → m < 8 → sum_of q m (get_or t m 0))
+    → ((m : ℕ) → m < 8 → rest_of q m (get_or rest m 0))
+    → state (written t rest) ≡ each_block specs.mix_columns (state q)
+unfolding state
+state-mix q t rest len sums rests =
+    state-is (written t rest) (λ j. row_of (lane q j) (lane q (turn 1 j)) (lane q (turn 2 j)) (lane q (turn 3 j)))
+      (λ j lt.
+        let x : ℕ → ℕ → Bool = λ n i. test_bit (get_or q i 0) (turn n j) in
+        let a : ℕ → Bool = λ i. test_bit (get_or q i 0) j in
+        let mix : byte (eight (λ i. test_bit (get_or (written t rest) i 0) j))
+            ≡ row_of (byte (eight a)) (byte (eight (x 1))) (byte (eight (x 2))) (byte (eight (x 3))) =
+          rw (test_bit-bit_xor, test_bit-bit_xor, test_bit-bit_xor, test_bit-bit_xor, test_bit-bit_xor, test_bit-bit_xor,
+            test_bit-bit_xor, test_bit-bit_xor, test_bit-bit_xor, test_bit-bit_xor, test_bit-bit_xor,
+            sums 0 omega j lt, sums 1 omega j lt, sums 2 omega j lt, sums 3 omega j lt, sums 4 omega j lt, sums 5 omega j lt,
+            sums 6 omega j lt, sums 7 omega j lt, rests 0 omega j lt, rests 1 omega j lt, rests 2 omega j lt,
+            rests 3 omega j lt, rests 4 omega j lt, rests 5 omega j lt, rests 6 omega j lt, rests 7 omega j lt)
+          (mixed-is a (x 1) (x 2) (x 3)) in
+        lane-eight (written t rest) j refl
+        ∙ mix
+        ∙ rw (lane-eight q j len, lane-eight q (turn 1 j) len, lane-eight q (turn 2 j) len, lane-eight q (turn 3 j) len) refl)
+    ∙ mix-tabulate (lane q)

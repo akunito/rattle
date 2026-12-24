@@ -1,0 +1,260 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The way of 64 bytes into 8 words and back: digit j of word b is digit b of byte j.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Planes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.aes.crate.proofs.Sliced use map-get_or
+from Rattle.aes.specs.Sliced use byte, lane, lanes_of, plane_of, state, tabulate
+from Rattle.core.specs.Numbers.Bits use little_endian
+from native.Bits use
+    bit_and-two-pow-sub-one, eq_of_test_bit-eq, test_bit, test_bit-bit_or, test_bit-div-two-pow, test_bit-mod-two-pow,
+    test_bit-mul-two-pow, test_bit-suc, test_bit-zero,
+    test_bit_of_lt-two-pow, zero-test_bit
+from native.Bool use eqb, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Decide use dec_lt
+from native.List use
+    drop, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-eq_default, get_or-take, length, length-append,
+    length-take_of_le, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A lane, digit by digit.
+
+byte-digit : (l : List Bool) (i : ℕ) → test_bit (byte l) i ≡ get_or l i false
+byte-digit [] i = zero-test_bit i
+byte-digit (true ∷ l) zero =
+    let odd : (1 + 2 * byte l) % 2 ≡ 1 = omega in
+    test_bit-zero (1 + 2 * byte l) ∙ ap (λ n. eqb n 1) odd
+byte-digit (false ∷ l) zero =
+    let even : (0 + 2 * byte l) % 2 ≡ 0 = omega in
+    test_bit-zero (0 + 2 * byte l) ∙ ap (λ n. eqb n 1) even
+byte-digit (true ∷ l) (suc i) =
+    let half : (1 + 2 * byte l) / 2 ≡ byte l = omega in
+    test_bit-suc (1 + 2 * byte l) i ∙ ap (λ n. test_bit n i) half ∙ byte-digit l i
+byte-digit (false ∷ l) (suc i) =
+    let half : (0 + 2 * byte l) / 2 ≡ byte l = omega in
+    test_bit-suc (0 + 2 * byte l) i ∙ ap (λ n. test_bit n i) half ∙ byte-digit l i
+
+pub lane-digit : (q : List ℕ) (j i : ℕ) → test_bit (lane q j) i ≡ test_bit (get_or q i 0) j
+unfolding lane
+lane-digit q j i =
+    byte-digit (map (λ w. test_bit w j) q) i
+    ∙ ap (get_or (map (λ w. test_bit w j) q) i) (sym (zero-test_bit j))
+    ∙ sym (map-get_or (λ w. test_bit w j) q i 0)
+
+-- A lane of 8 words is the byte with those digits.
+pub lane-is : (q : List ℕ) (j v : ℕ)
+    → length q ≡ 8
+    → v < 256
+    → ((b : ℕ) → b < 8 → test_bit (get_or q b 0) j ≡ test_bit v b)
+    → lane q j ≡ v
+lane-is q j v eight small same =
+    eq_of_test_bit-eq (lane q j) v
+      (λ i. lane-digit q j i ∙ elim (dec_lt i 8) [
+        | yes lt ↦ same i lt
+        | no past ↦
+            ap (λ w. test_bit w j) (get_or-eq_default q 0 (omega (eight, past)))
+            ∙ zero-test_bit j
+            ∙ sym (test_bit_of_lt-two-pow 8 v i small (omega past))
+      ])
+
+tabulate-get : (s : List ℕ) (f : ℕ → ℕ) (n : ℕ)
+    → ((j : ℕ) → j < length s → f (n + j) ≡ get_or s j 0)
+    → tabulate f n (length s) ≡ s
+tabulate-get [] f n same = refl
+tabulate-get (x ∷ s) f n same =
+    let here : n ≡ n + 0 = omega in
+    let first : f n ≡ x = ap f here ∙ same 0 omega in
+    let after : tabulate f (suc n) (length s) ≡ s =
+      tabulate-get s f (suc n)
+        (λ j lt.
+          let there : suc n + j ≡ n + suc j = omega in
+          ap f there ∙ same (suc j) (omega lt)) in
+    rw (first, after) refl
+
+-- A state is known by its 64 lanes.
+pub state-of : (q s : List ℕ)
+    → length s ≡ 64
+    → ((j : ℕ) → j < 64 → lane q j ≡ get_or s j 0)
+    → state q ≡ s
+unfolding state
+state-of q s all same =
+    ap (tabulate (lane q) 0) (sym all)
+    ∙ tabulate-get s (lane q) 0
+      (λ j lt.
+        let there : 0 + j ≡ j = omega in
+        ap (lane q) there ∙ same j (omega (lt, all)))
+
+-- ---- Little-endian words, digit by digit.
+
+pub little_endian-digit : (n v m b : ℕ)
+    → m < n
+    → b < 8
+    → test_bit (get_or (little_endian n v) m 0) b ≡ test_bit v (8 * m + b)
+little_endian-digit zero v m b in_n lt = absurd (omega in_n)
+little_endian-digit (suc n) v zero b in_n lt =
+    let place : 8 * 0 + b ≡ b = omega in
+    let small : ltb b 8 ≡ true = (ltb-eq-true_iff _ _).1 lt in
+    test_bit-mod-two-pow 8 v b ∙ rw (small, place) refl
+little_endian-digit (suc n) v (suc m) b in_n lt =
+    let place : 8 + (8 * m + b) ≡ 8 * suc m + b = omega in
+    little_endian-digit n (v / 256) m b (omega in_n) lt
+    ∙ test_bit-div-two-pow 8 v (8 * m + b)
+    ∙ ap (test_bit v) place
+
+pub little_endian-below : (n v i : ℕ) → get_or (little_endian n v) i 0 < 256
+little_endian-below zero v i = omega
+little_endian-below (suc n) v zero = omega
+little_endian-below (suc n) v (suc i) = little_endian-below n (v / 256) i
+
+-- ---- One pass of the inner loops: 8 digits of w, from digit s on, go into a word at digit d.
+
+pub placed : (old w s d i : ℕ)
+    → i < 64
+    → test_bit (bit_or old (bit_and (w / 2 ^ s) 255 * 2 ^ d % 2 ^ 64)) i
+      ≡ (test_bit old i || (leb d i && (ltb (i - d) 8 && test_bit w (s + (i - d)))))
+placed old w s d i lt =
+    let small : ltb i 64 ≡ true = (ltb-eq-true_iff _ _).1 lt in
+    let low : bit_and (w / 2 ^ s) 255 ≡ w / 2 ^ s % 2 ^ 8 = bit_and-two-pow-sub-one 8 (w / 2 ^ s) in
+    rw (test_bit-bit_or, test_bit-mod-two-pow 64, small, low, test_bit-mul-two-pow d, test_bit-mod-two-pow 8,
+      test_bit-div-two-pow s) refl
+
+-- The digits below d are right; with the 8 new ones, those below d + 8 are.
+pub filled : (old new right : Bool) (d i : ℕ)
+    → old ≡ (ltb i d && right)
+    → (d ≤ i → i < d + 8 → new ≡ right)
+    → (old || (leb d i && (ltb (i - d) 8 && new))) ≡ (ltb i (d + 8) && right)
+filled old new right d i before here =
+    elim (dec_lt i d) [
+      | yes under ↦
+          let a : ltb i d ≡ true = (ltb-eq-true_iff _ _).1 under in
+          let b : leb d i ≡ false = (leb-eq-false_iff _ _).1 under in
+          let c : ltb i (d + 8) ≡ true = (ltb-eq-true_iff _ _).1 (omega under) in
+          rw (before, a, b, c) (grind_qf)
+      | no over ↦
+          let a : ltb i d ≡ false = (ltb-eq-false_iff _ _).1 (omega over) in
+          let b : leb d i ≡ true = (leb-eq-true_iff _ _).1 (omega over) in
+          elim (dec_lt i (d + 8)) [
+            | yes inside ↦
+                let c : ltb i (d + 8) ≡ true = (ltb-eq-true_iff _ _).1 inside in
+                let e : ltb (i - d) 8 ≡ true = (ltb-eq-true_iff _ _).1 (omega (inside, over)) in
+                rw (before, a, b, c, e) (here (omega over) inside)
+            | no past ↦
+                let c : ltb i (d + 8) ≡ false = (ltb-eq-false_iff _ _).1 (omega past) in
+                let e : ltb (i - d) 8 ≡ false = (ltb-eq-false_iff _ _).1 (omega (past, over)) in
+                rw (before, a, b, c, e) refl
+          ]
+    ]
+
+-- Zero has none of the digits, which is right before the first byte.
+pub empty : (j : ℕ) (right : Bool) → test_bit 0 j ≡ (ltb j 0 && right)
+empty j right =
+    let none : ltb j 0 ≡ false = (ltb-eq-false_iff _ _).1 omega in
+    zero-test_bit j ∙ ap (λ c. c && right) (sym none)
+
+-- One word of `to_planes`: digits 8k to 8k + 7 come from t, where digit 8b + m is digit b of byte 8k + m.
+pub plane-step : (bytes : List ℕ) (k b old t : ℕ)
+    → ((m : ℕ) → m < 8 → test_bit t (8 * b + m) ≡ test_bit (get_or bytes (8 * k + m) 0) b)
+    → plane_of bytes b (8 * k) old
+    → plane_of bytes b (8 * k + 8) (bit_or old (bit_and (t / 2 ^ (8 * b)) 255 * 2 ^ (8 * k) % 2 ^ 64))
+plane-step bytes k b old t digits before i lt =
+    let from = i - 8 * k in
+    placed old t (8 * b) (8 * k) i lt
+    ∙ filled (test_bit old i) (test_bit t (8 * b + from)) (test_bit (get_or bytes i 0) b) (8 * k) i (before i lt)
+      (λ above below.
+        let there : 8 * k + from ≡ i = omega above in
+        digits from (omega (above, below)) ∙ ap (λ n. test_bit (get_or bytes n 0) b) there)
+
+-- One word of `from_planes`: digits 8b to 8b + 7 are lanes 8k to 8k + 7 of word b.
+pub lanes-step : (q : List ℕ) (k b old w : ℕ)
+    → get_or q b 0 ≡ w
+    → lanes_of q k (8 * b) old
+    → lanes_of q k (8 * b + 8) (bit_or old (bit_and (w / 2 ^ (8 * k)) 255 * 2 ^ (8 * b) % 2 ^ 64))
+lanes-step q k b old w is before i lt =
+    let from = i - 8 * b in
+    placed old w (8 * k) (8 * b) i lt
+    ∙ filled (test_bit old i) (test_bit w (8 * k + from)) (test_bit (get_or q (i / 8) 0) (8 * k + i % 8)) (8 * b) i
+      (before i lt)
+      (λ above below.
+        let word : i / 8 ≡ b = omega (above, below) in
+        let digit : i % 8 ≡ from = omega (above, below) in
+        rw (word, digit, is) refl)
+
+-- ---- Eight bytes of a longer list, read and written.
+
+pub chunk-at : (bytes : List ℕ) (k m : ℕ)
+    → m < 8
+    → get_or (drop (8 * k) (take (8 * k + 8) bytes)) m 0 ≡ get_or bytes (8 * k + m) 0
+chunk-at bytes k m lt =
+    get_or-drop (8 * k) (take (8 * k + 8) bytes) m 0 ∙ get_or-take (8 * k + 8) bytes (8 * k + m) 0 (omega lt)
+
+-- t is the word x of eight bytes with rows and columns exchanged: digit 8b + m is digit b of byte m.
+pub chunk-digit : (chunk : List ℕ) (x t : ℕ)
+    → little_endian 8 x ≡ chunk
+    → ((j : ℕ) → j < 64 → test_bit t j ≡ test_bit x (8 * (j % 8) + j / 8))
+    → (b m : ℕ)
+    → b < 8
+    → m < 8
+    → test_bit t (8 * b + m) ≡ test_bit (get_or chunk m 0) b
+chunk-digit chunk x t is turned b m lb lm =
+    let column : (8 * b + m) % 8 ≡ m = omega lm in
+    let row : (8 * b + m) / 8 ≡ b = omega lm in
+    turned (8 * b + m) (omega (lb, lm))
+    ∙ rw (column, row) refl
+    ∙ sym (little_endian-digit 8 x m b lm lb)
+    ∙ ap (λ l. test_bit (get_or l m 0) b) is
+
+-- And back: byte m of the word y, which is t with rows and columns exchanged, is lane 8k + m.
+pub lane-byte : (q : List ℕ) (k t y m : ℕ)
+    → length q ≡ 8
+    → m < 8
+    → lanes_of q k 64 t
+    → ((j : ℕ) → j < 64 → test_bit y j ≡ test_bit t (8 * (j % 8) + j / 8))
+    → get_or (little_endian 8 y) m 0 ≡ lane q (8 * k + m)
+lane-byte q k t y m eight lm lanes turned =
+    sym (lane-is q (8 * k + m) (get_or (little_endian 8 y) m 0) eight (little_endian-below 8 y m)
+      (λ b lb.
+        let column : (8 * m + b) % 8 ≡ b = omega lb in
+        let row : (8 * m + b) / 8 ≡ m = omega lb in
+        let word : (8 * b + m) / 8 ≡ b = omega lm in
+        let digit : (8 * b + m) % 8 ≡ m = omega lm in
+        let inside : 8 * b + m < 64 = omega (lb, lm) in
+        let small : ltb (8 * b + m) 64 ≡ true = (ltb-eq-true_iff _ _).1 inside in
+        let read : test_bit t (8 * b + m) ≡ test_bit (get_or q b 0) (8 * k + m) =
+          lanes (8 * b + m) inside ∙ rw (small, word, digit) refl in
+        sym (little_endian-digit 8 y m b lm lb ∙ turned (8 * m + b) (omega (lb, lm)) ∙ rw (column, row) read)))
+
+abbrev written : (out bs : List ℕ) (n : ℕ) → List ℕ
+written out bs n = (take n (take (n + 8) out) ++ bs) ++ drop (n + 8) out
+
+front-length : (out : List ℕ) (n : ℕ) → n + 8 ≤ length out → length (take n (take (n + 8) out)) ≡ n
+front-length out n fits =
+    let whole : length (take (n + 8) out) ≡ n + 8 = length-take_of_le (n + 8) out fits in
+    length-take_of_le n (take (n + 8) out) (omega whole)
+
+-- Eight bytes written after the first n leave those as they were,
+pub written-before : (out bs : List ℕ) (n j : ℕ)
+    → n + 8 ≤ length out → j < n → get_or (written out bs n) j 0 ≡ get_or out j 0
+written-before out bs n j fits lt =
+    let front = take n (take (n + 8) out) in
+    let len : length front ≡ n = front-length out n fits in
+    get_or-append (front ++ bs) (drop (n + 8) out) 0 j (omega (length-append front bs, len, lt))
+    ∙ get_or-append front bs 0 j (omega (len, lt))
+    ∙ get_or-take n (take (n + 8) out) j 0 lt
+    ∙ get_or-take (n + 8) out j 0 (omega lt)
+
+-- and are the next eight.
+pub written-here : (out bs : List ℕ) (n m : ℕ)
+    → n + 8 ≤ length out → length bs ≡ 8 → m < 8 → get_or (written out bs n) (n + m) 0 ≡ get_or bs m 0
+written-here out bs n m fits eight lt =
+    let front = take n (take (n + 8) out) in
+    let len : length front ≡ n = front-length out n fits in
+    let place : n + m - length front ≡ m = omega len in
+    get_or-append (front ++ bs) (drop (n + 8) out) 0 (n + m) (omega (length-append front bs, len, eight, lt))
+    ∙ get_or-append_right front bs 0 (n + m) (omega len)
+    ∙ ap (λ i. get_or bs i 0) place

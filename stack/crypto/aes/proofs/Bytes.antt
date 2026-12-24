@@ -1,0 +1,127 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The goals of `to_planes` and `from_planes`: pass k of each works on bytes 8k to 8k + 7, one word at a time, and
+-- Planes.antt says where each digit goes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.aes.crate.needs {𝓁} as needs
+from Rattle.aes.crate.proofs.Facts use fill, got, next
+from Rattle.aes.crate.proofs.Planes use
+    chunk-at, chunk-digit, empty, lane-byte, lane-is, lanes-step, little_endian-below, plane-step, state-of, written-before,
+    written-here
+from Rattle.aes.specs.Sliced use lane, plane_of
+from Rattle.core.specs.Numbers.Bits use little_endian
+from RattleLanguage.Target use address_space
+from native.Bits use test_bit
+from native.Bool use ltb, ltb-eq-true_iff
+from native.Decide use dec_lt
+from native.List use get_or, get_or-replicate, get_or-set-ne, length
+from std.Bool use true, ◌&&◌
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub to_planes-loop-k-init : needs.to_planes-loop-k-init-goal
+to_planes-loop-k-init known =
+    (λ b small j _. rw (get_or-replicate {A = ℕ} 0 0 8 small) (empty j _), λ j below. absurd (omega below))
+
+-- Word b gets its digits of the next eight bytes.
+pub to_planes-loop-b-preserved : needs.to_planes-loop-b-preserved-goal
+to_planes-loop-b-preserved known =
+    let bytes = known.args.bytes.now in
+    let k = known.loop-k.k in
+    let b = known.loop-b.b in
+    let q = known.loop-b.q in
+    let lt : b < 8 = known.loop-b-test.is in
+    let step = next known.target b known.wide_words.address_space (omega lt) in
+    let inv = known.loop-b.invariant in
+    let chunk-is = known.from_le_bytes.ensures.value.1 ∙ known.copy_from_slice.ensures.value ∙ known.checked_subslice.ensures.picks in
+    let digits : (m : ℕ) → m < 8 → test_bit known.transpose8-t.result (8 * b + m) ≡ test_bit (get_or bytes (8 * k + m) 0) b =
+      λ m small.
+        chunk-digit _ known.from_le_bytes.result known.transpose8-t.result chunk-is known.transpose8-t.ensures.value b m lt small
+        ∙ ap (λ v. test_bit v b) (chunk-at bytes k m small) in
+    let word = rw (got q b _ known.element-q.is) at (inv.1 b omega lt) in
+    (fill (λ m w. plane_of bytes m (8 * k + 8) w) q b _ _ (omega (known.ranges-loop-b.q-length, lt)) inv.0
+        (plane-step bytes k b _ known.transpose8-t.result digits word) step,
+      λ m above small. rw (get_or-set-ne q b m _ 0 (λ e. omega (e, step, above))) (inv.1 m (omega (step, above)) small))
+
+pub to_planes-loop-k-preserved : needs.to_planes-loop-k-preserved-goal
+to_planes-loop-k-preserved known =
+    let bytes = known.args.bytes.now in
+    let k = known.loop-k.k in
+    let lt : k < 8 = known.loop-k-test.is in
+    let eight : known.loop-b.b ≡ 8 = omega (known.loop-b-test.is, known.loop-b.is-between) in
+    let step = next known.target k known.wide_words.address_space (omega lt) in
+    let size : 8 * ((k + 1) % address_space known.target) ≡ 8 * k + 8 = rw step omega in
+    let chunk-is = known.from_le_bytes.ensures.value.1 ∙ known.copy_from_slice.ensures.value ∙ known.checked_subslice.ensures.picks in
+    (λ b small. rw size (known.loop-b.invariant.0 b (omega (small, eight))),
+      λ j below. elim (dec_lt j (8 * k)) [
+        | yes before ↦ known.loop-k.invariant.1 j before
+        | no after ↦
+            let m = j - 8 * k in
+            let there : 8 * k + m ≡ j = omega after in
+            let inside : m < 8 = omega (after, below, size) in
+            let byte : get_or (little_endian 8 known.from_le_bytes.result) m 0 ≡ get_or bytes j 0 =
+              ap (λ l. get_or l m 0) chunk-is ∙ chunk-at bytes k m inside ∙ ap (λ i. get_or bytes i 0) there in
+            rw (← byte) (little_endian-below 8 known.from_le_bytes.result m)
+      ])
+
+pub to_planes-returns : needs.to_planes-returns-goal
+to_planes-returns known =
+    let bytes = known.args.bytes.now in
+    let inv = known.loop-k.invariant in
+    let eight : known.loop-k.k ≡ 8 = omega (known.loop-k-test.is, known.loop-k.is-between) in
+    state-of known.loop-k.q bytes known.ranges.bytes-length
+      (λ j lt.
+        let read : ltb j (8 * known.loop-k.k) ≡ true = (ltb-eq-true_iff _ _).1 (omega (lt, eight)) in
+        lane-is known.loop-k.q j (get_or bytes j 0) known.ranges-loop-k.q-length (inv.1 j (omega (lt, eight)))
+          (λ b small. inv.0 b small j lt ∙ ap (λ c. c && test_bit (get_or bytes j 0) b) read))
+
+pub from_planes-loop-b-init : needs.from_planes-loop-b-init-goal
+from_planes-loop-b-init known i _ = empty i _
+
+-- Lanes 8k to 8k + 7 of word b go into t.
+pub from_planes-loop-b-preserved : needs.from_planes-loop-b-preserved-goal
+from_planes-loop-b-preserved known =
+    let q = known.args.q.now in
+    let k = known.loop-k.k in
+    let b = known.loop-b.b in
+    let lt : b < 8 = known.loop-b-test.is in
+    let step = next known.target b known.wide_words.address_space (omega lt) in
+    let size : 8 * ((b + 1) % address_space known.target) ≡ 8 * b + 8 = rw step omega in
+    rw (size, known.t.is) (lanes-step q k b known.loop-b.t _ (got q b _ known.element-q.is) known.loop-b.invariant)
+
+pub from_planes-loop-k-preserved : needs.from_planes-loop-k-preserved-goal
+from_planes-loop-k-preserved known =
+    let q = known.args.q.now in
+    let k = known.loop-k.k in
+    let out = known.loop-k.bytes in
+    let y = known.transpose8.result in
+    let lt : k < 8 = known.loop-k-test.is in
+    let eight : 8 * known.loop-b.b ≡ 64 = omega (known.loop-b-test.is, known.loop-b.is-between) in
+    let step = next known.target k known.wide_words.address_space (omega lt) in
+    let fits : 8 * k + 8 ≤ length out = omega (known.ranges-loop-k.bytes-length, lt) in
+    let bytes-is = known.copy_from_slice.ensures.value ∙ known.to_le_bytes.ensures.value in
+    λ j below.
+      rw (known.checked_subslice.ensures.picks.1, bytes-is)
+        (elim (dec_lt j (8 * k)) [
+          | yes before ↦ written-before out (little_endian 8 y) (8 * k) j fits before ∙ known.loop-k.invariant j before
+          | no after ↦
+              let m = j - 8 * k in
+              let there : j ≡ 8 * k + m = omega after in
+              let inside : m < 8 = omega (after, below, step) in
+              rw there
+                (written-here out (little_endian 8 y) (8 * k) m fits refl inside
+                ∙ lane-byte q k known.loop-b.t y m known.ranges.q-length inside (rw eight at known.loop-b.invariant)
+                  known.transpose8.ensures.value)
+        ])
+
+pub from_planes-returns : needs.from_planes-returns-goal
+from_planes-returns known =
+    let bytes = known.loop-k.bytes in
+    let eight : known.loop-k.k ≡ 8 = omega (known.loop-k-test.is, known.loop-k.is-between) in
+    sym (state-of known.args.q.now bytes known.ranges-loop-k.bytes-length
+      (λ j lt. sym (known.loop-k.invariant j (omega (lt, eight)))))

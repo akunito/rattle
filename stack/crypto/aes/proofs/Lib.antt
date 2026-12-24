@@ -1,0 +1,22 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Blocks
+pub mod Bytes
+pub mod Facts
+pub mod Lanes
+pub mod Mix
+pub mod Planes
+pub mod Schedule
+pub mod Wires
+pub mod Sliced
+pub mod Steps
+pub mod Substitute
+pub mod Words
+
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub ruleset default_tactic = (auto)

@@ -1,0 +1,263 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Four blocks at once: a step on the state of 64 bytes is the step of FIPS 197 on each of its blocks of 16 bytes. So a
+-- pass of the loop of `encrypt_blocks` is one round on each block, and the end is `encrypt` on each.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Blocks {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.aes.crate.needs {𝓁} as needs
+use Rattle.aes.specs as specs
+from Rattle.aes.crate.proofs.Facts use back, front, got-key, next, within
+from Rattle.aes.crate.proofs.Steps {𝓁} use xor-append, xor-length
+from Rattle.aes.specs use cipher, encrypt, four, keyed, mix_columns, nk, round_key, rounds, schedule, shift_rows, sub_bytes, xor
+from Rattle.aes.specs.Sliced use each_block, state
+from RattleLanguage.Target use address_space
+from native.List use
+    drop, drop-drop, get_or, length, length-append, length-drop, length-take_of_le, take, take-append-drop,
+    take_of_length-le
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The four blocks of 64 bytes.
+
+each-on : (f : List ℕ → List ℕ) (a b c d : List ℕ)
+    → length a ≡ 16 → length b ≡ 16 → length c ≡ 16 → length d ≡ 16
+    → each_block f (a ++ (b ++ (c ++ d))) ≡ f a ++ (f b ++ (f c ++ f d))
+unfolding each_block
+each-on f a b c d ha hb hc hd =
+    let s : List ℕ = a ++ (b ++ (c ++ d)) in
+    let s1 : drop 16 s ≡ b ++ (c ++ d) = back a (b ++ (c ++ d)) 16 ha in
+    let s2 : drop 32 s ≡ c ++ d = sym (drop-drop 16 16 s) ∙ ap (drop 16) s1 ∙ back b (c ++ d) 16 hb in
+    let s3 : drop 48 s ≡ d = sym (drop-drop 16 32 s) ∙ ap (drop 16) s2 ∙ back c d 16 hc in
+    let p0 : take 16 s ≡ a = front a (b ++ (c ++ d)) 16 ha in
+    let p1 : take 16 (drop 16 s) ≡ b = ap (take 16) s1 ∙ front b (c ++ d) 16 hb in
+    let p2 : take 16 (drop 32 s) ≡ c = ap (take 16) s2 ∙ front c d 16 hc in
+    let p3 : take 16 (drop 48 s) ≡ d = ap (take 16) s3 ∙ take_of_length-le d {i = 16} (omega hd) in
+    rw (p0, p1, p2, p3) refl
+
+piece : (n : ℕ) (s : List ℕ) → take 16 (drop n s) ++ drop (n + 16) s ≡ drop n s
+piece n s = ap (λ r. take 16 (drop n s) ++ r) (sym (drop-drop 16 n s)) ∙ take-append-drop 16 (drop n s)
+
+part-length : (n : ℕ) (s : List ℕ) → length s ≡ 64 → n + 16 ≤ 64 → length (take 16 (drop n s)) ≡ 16
+part-length n s size fits = length-take_of_le 16 (drop n s) (omega (length-drop n s, size, fits))
+
+each-same : (s : List ℕ) → length s ≡ 64 → each_block (λ b. b) s ≡ s
+unfolding each_block
+each-same s size =
+    let last : take 16 (drop 48 s) ≡ drop 48 s =
+      take_of_length-le (drop 48 s) {i = 16} (omega (length-drop 48 s, size)) in
+    ap (λ r. take 16 s ++ (take 16 (drop 16 s) ++ (take 16 (drop 32 s) ++ r))) last
+    ∙ ap (λ r. take 16 s ++ (take 16 (drop 16 s) ++ r)) (piece 32 s)
+    ∙ ap (λ r. take 16 s ++ r) (piece 16 s)
+    ∙ take-append-drop 16 s
+
+-- A step on each block after another one that gives blocks.
+each-each : (f g : List ℕ → List ℕ) (s : List ℕ)
+    → ((b : List ℕ) → length b ≡ 16 → length (g b) ≡ 16)
+    → length s ≡ 64
+    → each_block f (each_block g s) ≡ each_block (λ b. f (g b)) s
+unfolding each_block
+each-each f g s whole size =
+    each-on f _ _ _ _
+      (whole _ (length-take_of_le 16 s (omega size)))
+      (whole _ (part-length 16 s size omega))
+      (whole _ (part-length 32 s size omega))
+      (whole _ (part-length 48 s size omega))
+
+sub-append : (s t : List ℕ) → sub_bytes (s ++ t) ≡ sub_bytes s ++ sub_bytes t
+sub-append [] t = refl
+sub-append (x ∷ s) t = ap (λ l. specs.sbox x ∷ l) (sub-append s t)
+
+pub sub-length : (s : List ℕ) → length (sub_bytes s) ≡ length s
+sub-length [] = refl
+sub-length (x ∷ s) = ap suc (sub-length s)
+
+each-sub : (g : List ℕ → List ℕ) (s : List ℕ) → sub_bytes (each_block g s) ≡ each_block (λ b. sub_bytes (g b)) s
+unfolding each_block
+each-sub g s =
+    let a : List ℕ = g (take 16 s) in
+    let b : List ℕ = g (take 16 (drop 16 s)) in
+    let c : List ℕ = g (take 16 (drop 32 s)) in
+    let d : List ℕ = g (take 16 (drop 48 s)) in
+    sub-append a (b ++ (c ++ d))
+    ∙ ap (λ l. sub_bytes a ++ l)
+      (sub-append b (c ++ d) ∙ ap (λ l. sub_bytes b ++ l) (sub-append c d))
+
+each-xor : (g : List ℕ → List ℕ) (s k : List ℕ)
+    → ((b : List ℕ) → length b ≡ 16 → length (g b) ≡ 16)
+    → length s ≡ 64
+    → length k ≡ 16
+    → xor (each_block g s) (four k) ≡ each_block (λ b. xor (g b) k) s
+unfolding each_block
+each-xor g s k whole size key =
+    let a : List ℕ = g (take 16 s) in
+    let b : List ℕ = g (take 16 (drop 16 s)) in
+    let c : List ℕ = g (take 16 (drop 32 s)) in
+    let d : List ℕ = g (take 16 (drop 48 s)) in
+    let ha : length a ≡ length k = whole _ (length-take_of_le 16 s (omega size)) ∙ sym key in
+    let hb : length b ≡ length k = whole _ (part-length 16 s size omega) ∙ sym key in
+    let hc : length c ≡ length k = whole _ (part-length 32 s size omega) ∙ sym key in
+    xor-append a (b ++ (c ++ d)) k (k ++ (k ++ k)) ha
+    ∙ ap (λ l. xor a k ++ l)
+      (xor-append b (c ++ d) k (k ++ k) hb ∙ ap (λ l. xor b k ++ l) (xor-append c d k k hc))
+
+-- ---- The rounds.
+
+-- The round keys 0 to n are whole.
+abbrev Whole : (w : List ℕ) (n : ℕ) → Type 0
+Whole w n = (r : ℕ) → r ≤ n → length (round_key w r) ≡ 16
+
+rounds-length : (w b : List ℕ) (n : ℕ) → Whole w n → length b ≡ 16 → length (rounds w b n) ≡ 16
+rounds-length w b zero keys size = xor-length b (round_key w 0) (size ∙ sym (keys 0 omega)) ∙ size
+rounds-length w b (suc n) keys size =
+    xor-length (mix_columns (shift_rows (sub_bytes (rounds w b n)))) (round_key w (suc n)) (sym (keys (suc n) omega))
+
+-- AddRoundKey of round 0.
+begin : (w s : List ℕ) → Whole w 0 → length s ≡ 64 → xor s (four (round_key w 0)) ≡ each_block (λ b. rounds w b 0) s
+begin w s keys size =
+    ap (λ l. xor l (four (round_key w 0))) (sym (each-same s size))
+    ∙ each-xor (λ b. b) s (round_key w 0) (λ b h. h) size (keys 0 omega)
+
+-- One round more.
+advance : (w s : List ℕ) (n : ℕ)
+    → Whole w (suc n)
+    → length s ≡ 64
+    → xor (each_block mix_columns (each_block shift_rows (sub_bytes (each_block (λ b. rounds w b n) s))))
+      (four (round_key w (suc n)))
+      ≡ each_block (λ b. rounds w b (suc n)) s
+advance w s n keys size =
+    let k : List ℕ = round_key w (suc n) in
+    let sub : List ℕ → List ℕ = λ b. sub_bytes (rounds w b n) in
+    let shift : List ℕ → List ℕ = λ b. shift_rows (sub b) in
+    let sub-whole : (b : List ℕ) → length b ≡ 16 → length (sub b) ≡ 16 =
+      λ b h. sub-length (rounds w b n) ∙ rounds-length w b n (λ r le. keys r (omega le)) h in
+    let mixed : each_block mix_columns (each_block shift_rows (sub_bytes (each_block (λ b. rounds w b n) s)))
+        ≡ each_block (λ b. mix_columns (shift b)) s =
+      ap (λ l. each_block mix_columns (each_block shift_rows l)) (each-sub (λ b. rounds w b n) s)
+      ∙ ap (each_block mix_columns) (each-each shift_rows sub s sub-whole size)
+      ∙ each-each mix_columns shift s (λ b h. refl) size in
+    ap (λ l. xor l (four k)) mixed
+    ∙ each-xor (λ b. mix_columns (shift b)) s k (λ b h. refl) size (keys (suc n) omega)
+
+-- The last round, without MixColumns.
+finish : (w s : List ℕ) (nr : ℕ)
+    → Whole w nr
+    → length s ≡ 64
+    → xor (each_block shift_rows (sub_bytes (each_block (λ b. rounds w b (nr - 1)) s))) (four (round_key w nr))
+      ≡ each_block (cipher nr w) s
+finish w s nr keys size =
+    let k : List ℕ = round_key w nr in
+    let sub : List ℕ → List ℕ = λ b. sub_bytes (rounds w b (nr - 1)) in
+    let sub-whole : (b : List ℕ) → length b ≡ 16 → length (sub b) ≡ 16 =
+      λ b h. sub-length (rounds w b (nr - 1)) ∙ rounds-length w b (nr - 1) (λ r le. keys r (omega le)) h in
+    ap (λ l. xor (each_block shift_rows l) (four k)) (each-sub (λ b. rounds w b (nr - 1)) s)
+    ∙ ap (λ l. xor l (four k)) (each-each shift_rows sub s sub-whole size)
+    ∙ each-xor (λ b. shift_rows (sub b)) s k (λ b h. refl) size (keys nr omega)
+
+-- ---- The keys that an `Aes` holds.
+
+state-length : (q : List ℕ) → length (state q) ≡ 64
+unfolding state
+state-length q = refl
+
+four-length : (k : List ℕ) → length (four k) ≡ length k + (length k + (length k + length k))
+four-length k =
+    length-append k (k ++ (k ++ k))
+    ∙ ap (λ n. length k + n)
+      (length-append k (k ++ k) ∙ ap (λ n. length k + n) (length-append k k))
+
+keys-whole : (count : ℕ) (keys : List (List ℕ)) (key : List ℕ) → keyed count keys key → Whole (schedule key) count
+keys-whole count keys key are r le =
+    let k : List ℕ = round_key (schedule key) r in
+    let total : 64 ≡ length k + (length k + (length k + length k)) =
+      sym (state-length (get_or keys r [])) ∙ ap length (are.1 r le) ∙ four-length k in
+    omega total
+
+encrypt-length : (count : ℕ) (keys : List (List ℕ)) (key block : List ℕ)
+    → keyed count keys key → length (encrypt key block) ≡ 16
+encrypt-length count keys key block are =
+    let nr : ℕ = nk key + 6 in
+    let last : length (round_key (schedule key) nr) ≡ 16 = keys-whole count keys key are nr (omega are.0) in
+    xor-length (shift_rows (sub_bytes (rounds (schedule key) block (nr - 1)))) (round_key (schedule key) nr) (sym last)
+
+pub impl-Aes-encrypt_blocks-loop-round-init : needs.impl-Aes-encrypt_blocks-loop-round-init-goal
+impl-Aes-encrypt_blocks-loop-round-init known key are =
+    let keys = known.args.self.now.round_keys in
+    let input = known.args.input.now in
+    let w = schedule key in
+    let k-is = got-key keys 0 _ known.element-self-round_keys.is in
+    let added = ap state (sym k-is) ∙ are.1 0 omega in
+    known.add_round_key.ensures.value
+    ∙ ap (λ s. xor s (state known.element-self-round_keys.value)) known.to_planes-q.ensures.value
+    ∙ ap (xor input) added
+    ∙ begin w input (λ r le. keys-whole _ keys key are r (omega le)) known.ranges.input-length
+
+pub impl-Aes-encrypt_blocks-loop-round-preserved : needs.impl-Aes-encrypt_blocks-loop-round-preserved-goal
+impl-Aes-encrypt_blocks-loop-round-preserved known key are =
+    let keys = known.args.self.now.round_keys in
+    let input = known.args.input.now in
+    let w = schedule key in
+    let round = known.loop-round.round in
+    let n : ℕ = round - 1 in
+    let found = known.element-self-round_keys-2.is in
+    let small : round < 64 = omega (within keys round _ found, known.ranges.self-round_keys-length) in
+    let step = next known.target round known.wide_words.address_space small in
+    let up : round ≡ suc n = omega known.loop-round.is-between in
+    let index : (round + 1) % address_space known.target - 1 ≡ suc n = rw step (omega up) in
+    let below : round < known.args.self.now.rounds = known.loop-round-test.is in
+    let added = ap state (sym (got-key keys round _ found)) ∙ are.1 round (omega below) ∙ ap (λ r. four (round_key w r)) up in
+    known.add_round_key-2.ensures.value
+    ∙ ap (λ s. xor s (state known.element-self-round_keys-2.value))
+      (known.mix_columns.ensures.value
+      ∙ ap (each_block mix_columns)
+        (known.shift_rows.ensures.value
+        ∙ ap (each_block shift_rows)
+          (known.sub_bytes.ensures.value ∙ ap sub_bytes (known.loop-round.invariant key are))))
+    ∙ ap (xor _) added
+    ∙ advance w input n (λ r le. keys-whole _ keys key are r (omega (le, below, up))) known.ranges.input-length
+    ∙ ap (λ m. each_block (λ b. rounds w b m) input) (sym index)
+
+pub impl-Aes-encrypt_blocks-returns : needs.impl-Aes-encrypt_blocks-returns-goal
+impl-Aes-encrypt_blocks-returns known key are =
+    let keys = known.args.self.now.round_keys in
+    let count = known.args.self.now.rounds in
+    let input = known.args.input.now in
+    let w = schedule key in
+    let round = known.loop-round.round in
+    let last : round - 1 ≡ count - 1 = omega (known.loop-round-test.is, known.loop-round.is-between, are.0) in
+    let added = ap state (sym (got-key keys count _ known.element-self-round_keys-2.is)) ∙ are.1 count omega in
+    known.from_planes.ensures.value
+    ∙ known.add_round_key-3.ensures.value
+    ∙ ap (λ s. xor s (state known.element-self-round_keys-2.value))
+      (known.shift_rows-2.ensures.value
+      ∙ ap (each_block shift_rows)
+        (known.sub_bytes-2.ensures.value
+        ∙ ap sub_bytes
+          (known.loop-round.invariant key are ∙ ap (λ m. each_block (λ b. rounds w b m) input) last)))
+    ∙ ap (xor _) added
+    ∙ finish w input count (keys-whole count keys key are) known.ranges.input-length
+    ∙ ap (λ nr. each_block (cipher nr w) input) are.0
+
+-- The first block of the four is the one that was asked for.
+first-block : (f : List ℕ → List ℕ) (block rest : List ℕ)
+    → length block ≡ 16
+    → length (f block) ≡ 16
+    → take 16 (each_block f (block ++ rest)) ≡ f block
+unfolding each_block
+first-block f block rest size whole =
+    let is : f (take 16 (block ++ rest)) ≡ f block = ap f (front block rest 16 size) in
+    front (f (take 16 (block ++ rest))) _ 16 (ap length is ∙ whole) ∙ is
+
+pub impl-Aes-encrypt_block-returns : needs.impl-Aes-encrypt_block-returns-goal
+impl-Aes-encrypt_block-returns known key are =
+    let keys = known.args.self.now.round_keys in
+    let count = known.args.self.now.rounds in
+    let block = known.args.block.now in
+    let input = known.checked_subslice.ensures.picks.1 ∙ ap (λ l. l ++ _) known.copy_from_slice.ensures.value in
+    known.copy_from_slice-2.ensures.value
+    ∙ known.checked_subslice-2.ensures.picks
+    ∙ ap (take 16) (known.encrypt_blocks-out.ensures.value key are ∙ ap (each_block (encrypt key)) input)
+    ∙ first-block (encrypt key) block _ known.ranges.block-length (encrypt-length count keys key block are)

@@ -9,8 +9,8 @@
 
 /// `rt` without what rustc can't read: its header (comments that start `//!`, and blank lines), the
 /// dialect and target lines, `ghost` imports, `#[total]` and `#[never_panics]`, loop labels, and each
-/// `requires` or `ensures` clause, to the line where its braces close. A `{` that is alone on its line
-/// goes back to the line before.
+/// `requires` or `ensures` clause, to the line where its braces close. A `{` that is alone on its line,
+/// also inside an `impl`, goes back to the line before.
 fn without_clauses(rt: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut depth = 0i64;
@@ -39,7 +39,7 @@ fn without_clauses(rt: &str) -> Vec<String> {
             continue;
         }
         after_attribute = false;
-        if line == "{" && !out.is_empty() {
+        if text == "{" && !out.is_empty() {
             out.last_mut().unwrap().push_str(" {");
             continue;
         }
