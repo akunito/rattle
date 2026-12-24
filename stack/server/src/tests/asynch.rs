@@ -240,6 +240,24 @@ fn a_streamed_response_gets_the_answer_of_the_thread_mode() {
     parity(&|_| sized(), &requests);
 }
 
+/// No panic is involved, so this test runs the same under rustc and Rattle.
+#[test]
+fn a_head_request_gets_no_body_after_a_body_error() {
+    // A malformed or short body: the thread mode answers a HEAD with its head only (it still knows the method),
+    // and this mode must send the same bytes.
+    let requests = bytes(&[
+        "HEAD /hi HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n0\r\n\r\n",
+        "HEAD /hi HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nab",
+    ]);
+    parity(&router, &requests);
+}
+
+#[test]
+fn a_head_request_gets_no_body_after_a_panicking_handler() {
+    // The thread mode catches the panic and answers a HEAD with its head only; this mode must send the same bytes.
+    quietly(|| parity(&router, &bytes(&["HEAD /panic HTTP/1.1\r\nHost: a\r\n\r\n"])));
+}
+
 #[test]
 fn a_panicking_handler_gets_500_and_the_server_keeps_serving() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -559,6 +577,8 @@ fn a_101_hands_the_socket_over_and_a_switch_that_cannot_be_served_is_refused() {
         let out = ask(server.address, request.as_bytes());
         assert_eq!(status(&out), "503", "{request}: {out}");
         assert!(out.contains("Connection: close"), "{out}");
+        // A refused switch still answers a HEAD with no body.
+        assert!(!request.starts_with("HEAD") || out.ends_with("\r\n\r\n"), "a HEAD gets no body: {out}");
     }
 }
 
