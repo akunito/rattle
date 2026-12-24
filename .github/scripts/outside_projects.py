@@ -112,6 +112,8 @@ def problems(data):
             if step[:1] not in (["build"], ["test"]) or not all(WORD.fullmatch(word) for word in step[1:]) \
                     or not any(word.startswith("//") for word in step[1:]):
                 out.append(f"{name}: a step is build or test, plain options and at least one label, not {step}")
+            elif "//..." in step and not project["rattle"].startswith("../"):
+                out.append(f"{name}: //... takes in the module too, which is in the project's folder, so name the project's own folders")
     if not names:
         out.append("there are no projects")
     for line in data.get("looked_at") or []:

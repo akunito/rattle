@@ -43,6 +43,9 @@ CONTROLS = [
     # A release goes on when no outside project ran at all.
     ("scripts/outside_projects.py", 'ran and not held', 'not held',
      "test_outside_projects", "test_when_nothing_ran_the_release_waits"),
+    # A project that holds the module in its folder builds all of Rattle's own packages, which fails.
+    ("scripts/outside_projects.py", '"//..." in step and not', '"//..." in step and False and not',
+     "test_outside_projects", "test_a_project_that_holds_the_module_names_its_own_folders"),
     # A look at one compiler lets every later one pass.
     ("scripts/outside_projects.py", 'for line in data["looked_at"] if line["new"] == new}', 'for line in data["looked_at"]}',
      "test_outside_projects", "test_somebody_who_looked_lets_this_compiler_go_on_and_no_other"),

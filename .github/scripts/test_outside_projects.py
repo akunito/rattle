@@ -81,6 +81,11 @@ class TheList(unittest.TestCase):
             self.refused("a step is", steps=[step])
         self.refused("no steps", steps=[])
 
+    def test_a_project_that_holds_the_module_names_its_own_folders(self):
+        for steps, wrong in (([["build", "//..."]], True), ([["build", "//lib/..."]], False)):
+            self.assertEqual(any("takes in the module" in it for it in op.problems(listed(rattle="third_party/rattle", steps=steps))), wrong)
+        self.assertEqual(op.problems(listed(steps=[["build", "//..."]])), [])
+
     def test_a_project_cannot_ask_for_more_time_than_its_job_has(self):
         self.refused("minutes", minutes=op.MOST_MINUTES + 1)
         limit = re.search(r"  project:\n(?:    .*\n)*?    timeout-minutes: (\d+)", WORKFLOW)

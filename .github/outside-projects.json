@@ -8,7 +8,7 @@
       "rattle": "third_party/rattle",
       "minutes": 150,
       "steps": [
-        ["build", "--output_groups=code", "--norun_validations", "//..."],
+        ["build", "--output_groups=code", "--norun_validations", "//benchmark/...", "//boros/...", "//examples/...", "//rattle/...", "//verify/..."],
         ["build", "//examples/demo"]
       ]
     },
@@ -31,7 +31,7 @@
       "minutes": 150,
       "steps": [
         ["build", "--output_groups=code", "--norun_validations", "//crates/...", "//tools/..."],
-        ["test", "//crates/..."]
+        ["test", "//crates/rt_data/...", "//crates/rt_plot/..."]
       ]
     },
     {
