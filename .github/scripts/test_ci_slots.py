@@ -70,6 +70,11 @@ FAILED = [{"name": "does this touch antt", "conclusion": "success", "runner_name
 NO_MACHINE = [{"name": "release build (macOS arm64)", "conclusion": "cancelled", "runner_name": "", "steps": []},
               {"name": "ci-ok", "conclusion": "failure", "runner_name": "r", "steps": [{}]}]
 
+MAC = {"name": "release build (macOS arm64)", "status": "queued", "labels": ["macos-latest"]}
+LINUX = {"name": "stack", "status": "queued", "labels": ["ubuntu-latest"]}
+OVER = dict(LINUX, status="completed")
+CI_OK = {"name": "ci-ok", "status": "queued", "labels": ["ubuntu-latest"]}
+
 
 class Admit(unittest.TestCase):
     def test_a_free_slot_lets_the_run_in(self):
@@ -121,21 +126,34 @@ class AdmitStep(Quiet):
             self.assertEqual(S.admit_main(self.env(tmp), self.full), 1)
             self.assertEqual(S.admit_main(self.env(tmp), lambda *a, **k: {"workflow_runs": []}), 0)
 
-    def test_runs_that_only_wait_for_a_mac_take_no_slot(self):
-        mac = {"name": "release build (macOS arm64)", "status": "queued", "labels": ["macos-latest"]}
-        linux = {"name": "stack", "status": "queued", "labels": ["ubuntu-latest"]}
-        ci_ok = {"name": "ci-ok", "status": "queued", "labels": ["ubuntu-latest"]}
-        over = dict(linux, status="completed")
-        self.assertTrue(S.only_waits_for_a_mac([mac, over, ci_ok]))
-        for jobs in ([], [over], [mac, linux], [dict(mac, status="in_progress")]):
-            self.assertFalse(S.only_waits_for_a_mac(jobs), jobs)
-        busy = S.in_the_way([run(1), run(2), done(3, "success")], {1: [mac], 2: [mac, linux]}.get)
-        self.assertEqual([r["id"] for r in busy], [2, 3])
-
-        def macs(path, *a, **k):
-            return {"jobs": [mac]} if "/jobs" in path else self.full(path)
+    def admitted(self, jobs):
+        """Whether ann's run is let in while bob's fill every slot and each has these jobs (None: GitHub fails)."""
+        def api(path, *args, check=True):
+            if "/jobs" not in path:
+                return self.full(path)
+            if jobs is None and check:
+                raise RuntimeError("HTTP 502")
+            return None if jobs is None else {"jobs": jobs}
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(S.admit_main(self.env(tmp), macs), 0)
+            return S.admit_main(self.env(tmp), api) == 0
+
+    def test_a_run_with_only_mac_jobs_left_takes_no_slot(self):
+        self.assertTrue(self.admitted([MAC, OVER, CI_OK]))
+        self.assertTrue(self.admitted([dict(MAC, status="in_progress"), OVER]))
+        self.assertTrue(self.admitted([dict(MAC, status="in_progress"), dict(MAC, labels=["macos-15"]), OVER]))
+        # ci-ok starts after every other job.
+        self.assertTrue(self.admitted([OVER, CI_OK]))
+
+    def test_a_mac_job_beside_a_linux_job_takes_a_slot(self):
+        for status in ("queued", "in_progress"):
+            self.assertFalse(self.admitted([MAC, dict(LINUX, status=status), CI_OK]))
+        # Between two jobs, before GitHub made the next one.
+        self.assertFalse(self.admitted([OVER]))
+        # The label says what a job runs on, not its name.
+        self.assertFalse(self.admitted([dict(LINUX, name=MAC["name"])]))
+
+    def test_a_run_whose_jobs_cannot_be_read_takes_a_slot(self):
+        self.assertFalse(self.admitted(None))
 
     def test_a_run_the_pump_started_is_let_in(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -159,11 +177,18 @@ class Pump(unittest.TestCase):
     def test_a_pusher_over_their_share_is_cancelled(self):
         # A pull request that took the admit step out of its own antt.yml.
         runs = [run(n, "greedy", age=30) for n in (1, 2, 3, 4)] + [run(5, "bob")]
-        self.assertEqual(S.over_share(runs, NOW, L), [3, 4])
+        self.assertEqual([r["id"] for r in S.over_share(runs, NOW, L)], [3, 4])
         # Not the runs the pump started, and not a push of a moment ago.
         runs = [run(1, "ann"), run(2, "ann", by=S.BOT), run(3, "ann", by=S.BOT), run(4, "ann"), run(5, "ann", age=2)]
         self.assertEqual(S.over_share(runs, NOW, L), [])
         self.assertEqual(S.over_share([done(n, "success", who="ann") for n in range(9)], NOW, L), [])
+
+    def test_a_run_that_holds_a_machine_ends_only_for_a_contributor_who_waits(self):
+        busy, idle = [{"status": "completed"}, {"status": "in_progress"}], [{"status": "queued"}]
+        jobs = {3: busy, 4: idle}.get
+        over = [run(3, "greedy"), run(4, "greedy")]
+        self.assertEqual(S.to_cancel(over, jobs, lambda who: False), [4])
+        self.assertEqual(S.to_cancel(over, jobs, lambda who: True), [3, 4])
 
     def test_a_run_that_waits_is_told_from_one_that_failed(self):
         self.assertEqual(S.why_stopped(DEFERRED), "deferred")
@@ -230,6 +255,73 @@ class Pump(unittest.TestCase):
         self.assertEqual(self.fair(S.waiting(prs, runs, L), [], confirm=confirm), [2, 3])
         # No more job lists are read than the budget allows.
         self.assertEqual(self.fair(S.waiting(prs, runs, L), [], confirm=confirm, reads=2), [2])
+
+    def cancelled(self, *others, jobs=None, prs=()):
+        """The runs one pass of the pump cancels when ann, a maintainer, has three that hold machines."""
+        mine = [run(n, "ann", sha=f"a{n}") for n in (1, 2, 3)]
+        open_prs = [pr(n, f"a{n}", "MEMBER") for n in (1, 2, 3)] + list(prs)
+        held = {"status": "in_progress", "name": "stack", "labels": ["ubuntu-latest"]}
+        asked = []
+
+        def api(path, *args, check=True):
+            if "-X" in args:
+                if path.endswith("/cancel"):
+                    asked.append(int(path.split("/")[-2]))
+                return {}
+            if "/pulls/" in path:
+                return {"mergeable": True}
+            if "/pulls?" in path:
+                return open_prs
+            if "/jobs?" in path:
+                return {"jobs": (jobs or {}).get(int(path.split("/")[-2]), [held])}
+            return {"workflow_runs": mine + list(others) if S.TESTS in path and path.endswith("&page=1") else []}
+
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(S, "load_budget", lambda text: (L, KINDS)):
+            S.pump("o/r", False, now=NOW, api=api)
+        return asked
+
+    def test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits(self):
+        self.assertEqual(self.cancelled(), [])
+        # A contributor's run that waits for a slot, and one whose tests failed and which waits for nothing.
+        self.assertEqual(self.cancelled(done(7, "failure", who="cy", sha="c"), prs=[pr(7, "c")],
+                                        jobs={7: DEFERRED}), [3])
+        self.assertEqual(self.cancelled(done(7, "failure", who="cy", sha="c"), prs=[pr(7, "c")],
+                                        jobs={7: FAILED}), [])
+        # A contributor's run that was let in and has no machine yet; a maintainer's does not count.
+        queued = [{"status": "queued", "name": "stack", "labels": ["ubuntu-latest"]}]
+        self.assertEqual(self.cancelled(run(7, "cy", sha="c", status="queued"), prs=[pr(7, "c")],
+                                        jobs={7: queued}), [3])
+        self.assertEqual(self.cancelled(run(7, "us", sha="c", status="queued"), prs=[pr(7, "c", "MEMBER")],
+                                        jobs={7: queued}), [])
+        # A run that holds nothing ends anyway, and one with only a Mac job left is no part of the share.
+        self.assertEqual(self.cancelled(jobs={3: queued}), [3])
+        self.assertEqual(self.cancelled(jobs={1: [MAC], 3: queued}), [])
+        self.assertEqual(self.cancelled(jobs={1: [dict(MAC, status="in_progress")], 3: queued}), [])
+
+    def test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left(self):
+        def started(jobs):
+            going = [run(n, who, sha=f"g{n}") for n, who in enumerate(("bob", "cy", "dee"), 1)]
+            waits = done(9, "cancelled", who="flo", sha="f")
+
+            def api(path, *args, check=True):
+                if "/pulls/" in path:
+                    return {"mergeable": True}
+                if "/pulls?" in path:
+                    return [pr(9, "f")]
+                if "/jobs?" in path:
+                    reads.append(path)
+                    return jobs and {"jobs": jobs}
+                return {"workflow_runs": going + [waits] if S.TESTS in path and path.endswith("&page=1") else []}
+
+            reads, out = [], io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(S, "load_budget", lambda text: (L, KINDS)):
+                S.pump("o/r", True, now=NOW, api=api)
+            self.assertEqual(len(reads), 3)  # one read for each run that is going
+            return "starting the tests of #9" in out.getvalue()
+
+        self.assertTrue(started([dict(MAC, status="in_progress"), CI_OK]))
+        self.assertFalse(started([MAC, LINUX]))
+        self.assertFalse(started(None))
 
     def started(self, conflicting=(), refused=()):
         """The pull requests whose tests one pass of the pump asks GitHub to start; two slots are free."""
