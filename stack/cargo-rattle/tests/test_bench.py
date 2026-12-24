@@ -448,7 +448,7 @@ class Running(unittest.TestCase):
 REAL = os.environ.get("RATTLE_COMPILER")
 
 
-@unittest.skipUnless(REAL and sys.platform.startswith("linux"),
+@unittest.skipUnless(REAL and sys.platform != "win32",
                      "set RATTLE_COMPILER to a compiler package (rattle and std/) to run these")
 class WithTheRealCompiler(unittest.TestCase):
     """A real build and a real timing of a program that uses the package's library."""
