@@ -694,7 +694,9 @@ async fn run(io: &Io, booking: &mut Booking) -> io::Result<End<Response>> {
                 _ if !reserve(&io.ctx.shared, booking) => Response::text(503, "too many switched connections"),
                 _ => return Ok(End::Switch(answer.response, buffer)),
             };
-            io.put(&closing(refusal).to_bytes()).await?;
+            // A refused switch still answers a `HEAD` with no body.
+            let refusal = closing(refusal);
+            io.put(&if answer.head { refusal.to_head_bytes() } else { refusal.to_bytes() }).await?;
             return Ok(End::Answered);
         }
         let response = if keep { answer.response } else { closing(answer.response) };
@@ -772,6 +774,10 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
     let keep = framing == Framing::Length(0) && !request.wants_close();
     let head = request.method == "HEAD";
     let answer = |response| Ok(Some(Answer { response, head, keep }));
+    // Past the parsing, an error still answers a `HEAD` with no body; the connection closes, since the body
+    // was not read in full or the handler panicked. `end` above is only for errors before the method could be
+    // read.
+    let failed = |response| Ok(Some(Answer { response, head, keep: false }));
     if length > MAX_BODY {
         return Ok(Some(Answer { response: Response::text(413, "body too large"), head, keep: false }));
     }
@@ -791,7 +797,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
     let body = if framing == Framing::Chunked {
         match read_chunked(io, buffer, &mut chunk, deadline).await? {
             Ok(body) => body,
-            Err(response) => return end(response),
+            Err(response) => return failed(response),
         }
     } else {
         let mut body = std::mem::take(buffer);
@@ -800,7 +806,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
             let want = (length - body.len()).min(chunk.len());
             let n = io.read(&mut chunk[..want], deadline).await?;
             if n == 0 {
-                return end(Response::text(400, "the body ended early"));
+                return failed(Response::text(400, "the body ended early"));
             }
             body.extend_from_slice(&chunk[..n]);
         }
@@ -823,7 +829,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
             let response = if version == (1, 0) { response.until_close() } else { response };
             Ok(Some(Answer { response, head, keep: !wants_close }))
         }
-        None => end(Response::text(500, "internal server error")),
+        None => failed(Response::text(500, "internal server error")),
     }
 }
 

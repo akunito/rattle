@@ -468,8 +468,8 @@ class Broken(unittest.TestCase):
     """A workflow that fails every time it runs is said aloud, once a day."""
 
     @staticmethod
-    def run_of(path, event, conclusion):
-        return {"path": f".github/workflows/{path}", "event": event, "conclusion": conclusion}
+    def run_of(path, event, conclusion, branch="main"):
+        return {"path": f".github/workflows/{path}", "event": event, "conclusion": conclusion, "head_branch": branch}
 
     def test_a_workflow_that_failed_every_time_is_named(self):
         r = self.run_of
@@ -481,6 +481,14 @@ class Broken(unittest.TestCase):
         self.assertEqual(S.broken(runs, L), [(".github/workflows/welcome.yml", "issues", 3)])
         self.assertIn("`.github/workflows/welcome.yml` on `issues`: 3 failed runs", S.broken_text(S.broken(runs, L)))
         self.assertIsNone(S.broken_text([]))
+
+    def test_a_trial_on_a_branch_says_nothing_about_the_workflow(self):
+        r = self.run_of
+        trial = [r("windows.yml", event, "failure", "windows-trial") for event in ("push", "workflow_dispatch")] * 4
+        self.assertEqual(S.broken(trial, L), [])
+        # Nor does a trial that passed excuse main.
+        runs = trial + [r("windows.yml", "push", "failure")] * 3 + [r("windows.yml", "push", "success", "windows-trial")]
+        self.assertEqual(S.broken(runs, L), [(".github/workflows/windows.yml", "push", 3)])
 
     def test_the_report_opens_and_closes_the_issue(self):
         calls = []
@@ -503,6 +511,8 @@ class Broken(unittest.TestCase):
         self.assertEqual(len(made), 1)
         self.assertIn("welcome.yml", " ".join(made[0]))
         self.assertNotIn("sweep.yml", " ".join(made[0]))
+        asked = [p for p, _ in calls if "status=failure" in p or "status=success" in p]
+        self.assertTrue(asked and all("&branch=main&" in p for p in asked), asked)
         calls.clear()
         self.passed = [self.run_of("welcome.yml", "issues", "success")]
         S.report("o/r", False, NOW, api)
