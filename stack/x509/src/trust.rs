@@ -26,7 +26,9 @@
 //! Signature schemes of `CertificateVerify` that are checked (RFC 9846 section 4.2.3), each only with the kind of
 //! key it names: `ecdsa_secp256r1_sha256` (a P-256 key), `ecdsa_secp384r1_sha384` (a P-384 key),
 //! `rsa_pss_rsae_sha256` and `rsa_pss_rsae_sha384` (an RSA key of 2048 to 4096 bits; a salt as long as the hash).
-//! PKCS#1 v1.5 and SHA-1 signatures are not allowed in TLS 1.3 and are not offered.
+//! PKCS#1 v1.5 and SHA-1 signatures are not allowed there in TLS 1.3 and are not offered. On a **certificate** PKCS#1 v1.5
+//! is allowed and common, so `CERTIFICATE_SCHEMES` names it, in `signature_algorithms_cert`: some servers end the
+//! handshake if no list of the client has the signature of their certificate.
 //!
 //! Path building and name constraints are `verify`'s, and everything here has them. The certificates after the
 //! server's may come in any order: `verify` builds the paths from the server's certificate up and takes the one that
@@ -49,6 +51,11 @@ use crate::verify::{self, TrustAnchor, UnixTime, Verifier, VerifyError};
 /// `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `rsa_pss_rsae_sha256` and `rsa_pss_rsae_sha384`
 /// (RFC 9846 section 4.2.3), in the order of preference.
 pub const SCHEMES: [u16; 4] = [0x0403, 0x0503, 0x0804, 0x0805];
+
+/// The schemes that `verify` checks on a certificate, in the order of preference: ECDSA with SHA-256 and SHA-384,
+/// and RSA PKCS#1 v1.5 with SHA-256, SHA-384 and SHA-512. A server that has only a chain with other signatures, or
+/// that takes the list of `SCHEMES` for its certificates when it gets no other, can tell from this what to send.
+pub const CERTIFICATE_SCHEMES: [u16; 5] = [0x0403, 0x0503, 0x0401, 0x0501, 0x0601];
 
 /// The most roots in one set: the system's bundles have about 150.
 pub const MAX_ROOTS: usize = 1024;
@@ -164,6 +171,10 @@ impl RootVerifier {
 impl CertVerifier for RootVerifier {
     fn schemes(&self) -> &[u16] {
         &SCHEMES
+    }
+
+    fn certificate_schemes(&self) -> &[u16] {
+        &CERTIFICATE_SCHEMES
     }
 
     fn verify(&self, presented: &Presented<'_>) -> Result<(), CertError> {

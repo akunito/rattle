@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Land a pull request the way AGENTS.md says, keeping the author's credit:
 #   1. bring main into the PR branch with a merge (never a rebase), and keep
-#      both sides of any FORK-CHANGES.yaml list conflict;
+#      both sides of a conflict in FORK-CHANGES.yaml, or of rows added to a list;
 #   2. refuse unless the PR head is the commit the maintainer reviewed
 #      (--reviewed SHA), so nothing pushed after the review can land and no
 #      unread script of the PR runs in the steps below;
@@ -10,8 +10,9 @@
 #   5. push to the PR branch (the author's fork when maintainers may edit it),
 #      record the owner's approval on that exact commit (the `owner-approved`
 #      commit status, which lets trusted-base pass on the owner's paths), wait
-#      until ci-ok and trusted-base pass on it, and merge that commit with a
-#      merge commit. It never merges over a required check;
+#      until ci-ok and trusted-base pass on it, read the reviews once more, and
+#      merge that commit with a merge commit. It never merges over a required
+#      check or a standing request for changes (review_hold.py);
 #   6. publish the web page to Cloudflare Pages when the PR changed it.
 # Any other conflict stops the script for a person to resolve.
 #
@@ -50,9 +51,13 @@ git fetch -q origin main
 git fetch -q https://github.com/anthropics/rattle.git main:refs/upstream/main
 git switch -q main && git merge -q --ff-only origin/main
 # main's own copy, kept aside: the PR's copy must not judge the PR.
-ci_ok=$(mktemp); trap 'rm -f "$ci_ok"' EXIT
+ci_ok=$(mktemp); keep_both=$(mktemp); review_hold=$(mktemp); roles=$(mktemp)
+trap 'rm -f "$ci_ok" "$keep_both" "$review_hold" "$roles"' EXIT
 cp tools/maintainer/ci_ok.py "$ci_ok"
+cp .github/scripts/keep_both.py "$keep_both"
+cp .github/scripts/review_hold.py "$review_hold"
 main_before=$(git rev-parse HEAD)
+git show "$main_before:MAINTAINERS" >"$roles"
 git branch -D "land-$pr" >/dev/null 2>&1 || true
 git fetch -q "https://github.com/$owner/$name.git" "$ref:land-$pr"
 git switch -q "land-$pr"
@@ -72,7 +77,13 @@ if ! git merge -q --no-edit origin/main; then
   # Three files resolve themselves: FORK-CHANGES.yaml keeps both sides' rows,
   # MISTAKES.yaml keeps both sides' lessons (mistakes.py --resolve stops when
   # both sides changed the same lesson), and REDTEST-CHECKLIST.yaml is
-  # regenerated just below, so either side does. Anything else is resolved by hand.
+  # regenerated just below, so either side does. Four lists keep both sides' new
+  # rows when neither side changed an old one. Anything else is resolved by hand.
+  for list in NAMING.yaml stack/README.md stack/test.sh stack/controls.py; do
+    if git diff --name-only --diff-filter=U | grep -qxF "$list"; then
+      python3 -B "$keep_both" "$list" || true  # what it leaves is still in conflict, and stops the landing below
+    fi
+  done
   conflicted=$(git diff --name-only --diff-filter=U)
   others=$(printf '%s\n' "$conflicted" | grep -vxF -e FORK-CHANGES.yaml -e MISTAKES.yaml -e REDTEST-CHECKLIST.yaml || true)
   if [ -n "$others" ]; then
@@ -113,6 +124,7 @@ python3 -B .github/scripts/windows_paths.py >/dev/null
 python3 -B .github/scripts/fork_changes.py refs/upstream/main
 python3 -B .github/scripts/md_links.py >/dev/null
 python3 -B .github/scripts/skill_models.py
+python3 -B .github/scripts/naming.py --check >/dev/null
 python3 -B .github/scripts/mistakes.py >/dev/null
 python3 -B .github/scripts/redtest_checklist.py --check >/dev/null
 [ ! -f antt/tools/american/american.py ] || python3 -B antt/tools/american/american.py --check >/dev/null
@@ -135,6 +147,12 @@ gh api -X POST "repos/$repo/statuses/$head" -f state=success -f context=owner-ap
 if ! python3 -B "$ci_ok" "$head" --wait || ! python3 -B "$ci_ok" "$head" --check trusted-base --rerun --wait; then
   git branch -D "land-$pr" >/dev/null
   echo "land-pr: #$pr is not merged: ci-ok and trusted-base have not both passed on $head" >&2; exit 1
+fi
+# Asked now and not earlier: a check that passed an hour ago knows no newer
+# review (MISTAKES: landed-over-a-request-for-changes).
+if ! python3 -B "$review_hold" "$repo" "$pr" "$head" "$roles" >&2; then
+  git branch -D "land-$pr" >/dev/null
+  echo "land-pr: #$pr is not merged: its reviews hold it, or could not be read" >&2; exit 1
 fi
 # Never with administrator rights: those pass over the required checks
 # (MISTAKES: admin-merge-skips-every-check). GitHub refuses when the head moved.

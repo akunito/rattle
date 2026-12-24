@@ -26,6 +26,9 @@
 //! There too a field that could end its line is refused before the app, and a
 //! bad event is answered and the next one served (`tests/clouds.rs`).
 //!
+//! `edge` is Lambda@Edge: a function that CloudFront calls with a request before
+//! its cache or the origin, or with an answer on its way back.
+//!
 //! Cloudflare Workers run wasm, not a native binary, so they are not this
 //! crate's: a stack app goes there once `ui-web`'s wasm build can host it.
 //!
@@ -34,6 +37,7 @@
 
 pub mod azure;
 mod base64;
+pub mod edge;
 mod event;
 pub mod google;
 #[cfg(unix)]

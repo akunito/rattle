@@ -755,17 +755,16 @@ fn an_answer_sent_before_the_body_was_read_still_counts() {
 
 #[test]
 fn refusals_timeouts_and_a_trickling_peer_are_told_apart() {
-    // Nothing listens: bind, note the port, close.
-    let (listener, address) = bind();
-    drop(listener);
-    assert!(matches!(send(&get(&format!("http://{address}/")), &options()), Err(Error::Connect(_))));
+    // Nobody listens at port 1, and the system hands it to no other test. (A URL cannot have port 0.)
+    let nobody = "http://127.0.0.1:1/";
+    assert!(matches!(send(&get(nobody), &options()), Err(Error::Connect(_))));
     // An https URL is read; whether it may be used depends on `Options.tls` (see `tests/tls.rs`).
     assert!(Request::new("GET", "https://h/").is_ok());
     assert!(matches!(Request::new("GET", "http://u@h/"), Err(Error::BadUrl(_))));
     assert!(matches!(get("http://h/").header("Host", "x"), Err(Error::BadRequest(_))));
 
     let endless = Options { timeout: Duration::MAX, ..options() };
-    assert!(matches!(send(&get(&format!("http://{address}/")), &endless), Err(Error::BadRequest(_))));
+    assert!(matches!(send(&get(nobody), &endless), Err(Error::BadRequest(_))));
 
     let quick = Options { timeout: Duration::from_millis(300), ..options() };
     // Accepts and says nothing until the caller has given up.

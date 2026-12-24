@@ -574,6 +574,18 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.outputs("pull_request", "7/merge", base=control, head=runner)
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
 
+    def test_a_pull_request_opens_a_browser_only_for_the_crates_it_reaches(self):
+        page = "from chrome import Chrome\n"
+        base = self.commit({"stack/b/test.py": page, "stack/c/test.py": page})
+        self.git("checkout", "-q", "-b", "topic")
+        for files, wanted in (({"stack/a/x.rs": "2"}, "b/test.py"), ({"docs/d.md": "3"}, ""),
+                              ({"stack/test.sh": STACK_TEST_SH + "\n"}, "b/test.py c/test.py"),
+                              ({".github/scripts/stack_browser.py": "2"}, "b/test.py c/test.py")):
+            head = self.commit(files)
+            stack = self.outputs("pull_request", "7/merge", base=base, head=head)["stack"]
+            self.assertEqual((self.all["stack_browser"], stack), (wanted, "true" if wanted else "false"), files)
+            base = head
+
     def move(self, old, new, **files):
         (self.dir / old).unlink()
         return self.commit({new: "// the same text\n", **files})
@@ -716,7 +728,20 @@ class Workflows(unittest.TestCase):
         # (a skipped required check reads as passed).
         self.assertIn("    if: always()\n", ci_ok)
         needs = re.search(r"^    needs: \[(.+)\]$", ci_ok, re.M)[1].split(", ")
-        self.assertLessEqual({"changes", "macos", "stack", "repo"}, set(needs))
+        self.assertLessEqual({"changes", "antt", "stack", "repo"}, set(needs))
+
+    def test_no_merge_waits_for_a_mac(self):
+        for name in ("antt.yml", "trusted-base.yml"):
+            for job, text in jobs(self.texts[name]).items():
+                self.assertNotRegex(text, r"(?i)runs-on:.*macos", f"{name}: {job}")
+        # The Mac build still runs, by the clock and for a release that calls it.
+        self.assertLessEqual({"schedule", "workflow_call"}, set(self.on["macos-build.yml"]))
+        mac = jobs(self.texts["macos-build.yml"])["macos"]
+        self.assertIn("    runs-on: macos-latest\n", mac)
+        linux = jobs(self.texts["antt.yml"])["antt"]
+        steps = re.compile(r"(?m)^        run: (.+)$")
+        self.assertEqual(steps.findall(mac), steps.findall(linux))
+        self.assertGreaterEqual(len(steps.findall(mac)), 4)
 
     def test_the_repo_checks_job_runs_these_tests(self):
         repo = jobs(self.texts["antt.yml"])["repo"]

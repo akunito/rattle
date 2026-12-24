@@ -167,7 +167,9 @@ whose app asked. A panel closes without an answer when that window's page starts
 
 ## Work that takes a while, and calls to a server
 
-A handler that waits holds up its page. `task::start` runs the work on a thread of its own and returns; when it is
+A handler that blocks holds up its page. What the page itself is to answer, a handler awaits with
+[`js::call_async`](../ui-web/README.md#call-javascript-with-typed-answers) in a future that it spawns; the window goes on
+meanwhile. For any other work, `task::start` runs the work on a thread of its own and returns; when it is
 done, the app gets an event with the name you give, on its root element, and takes the answer. That is how an app calls
 a server function of [`rpc`](../rpc/README.md), which blocks until the server answered
 ([#1160](https://github.com/openrattleorg/rattle/issues/1160)):
