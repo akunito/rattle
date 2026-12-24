@@ -7,16 +7,17 @@
 //! Every function is partial: no contract says what it does yet.
 
 use crate::ffi::{AsOsStr, RefOsStr};
-use crate::fs::AsPath;
-use crate::io::{self, Error, message};
+use crate::fs::{AsPath, File};
+use crate::io::{self, Error, PipeReader, PipeWriter, message};
+use crate::os::fd::OwnedFd;
 use crate::path::RefPath;
 use crate::process::child::{self, Child};
 use crate::process::status::ExitStatus;
+use crate::process::streams::{ChildStderr, ChildStdin, ChildStdout};
 use crate::slice::ToVec;
 use crate::vec::Vec;
 
 /// What a child's standard stream is joined to.
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Joined {
     /// The parent's own stream.
     Inherit,
@@ -24,11 +25,47 @@ pub(crate) enum Joined {
     Null,
     /// A pipe, of which the parent keeps the other end.
     Piped,
+    /// This open file. The command owns it and gives each child a copy, so it can start more than one.
+    Given(OwnedFd),
 }
 
-/// How to set up one of a child's standard streams.
-#[derive(Drop)]
-pub struct Stdio(pub(crate) Joined);
+/// How to set up one of a child's standard streams. It may own a descriptor, so only an unconfined function can
+/// drop one, or a `Command`.
+pub struct Stdio(Joined);
+
+macro_rules! closing_drop {
+    ($T:ident) => {
+        impl Drop for $T {
+            #[partial]
+            #[never_panics]
+            #[unconfined]
+            fn drop(&mut self);
+        }
+    };
+}
+
+closing_drop!(Joined);
+closing_drop!(Stdio);
+closing_drop!(Command);
+
+impl From<OwnedFd> for Stdio {
+    /// The child uses this open file.
+    fn from(descriptor: OwnedFd) -> Stdio {
+        Stdio(Joined::Given(descriptor))
+    }
+}
+
+macro_rules! stdio_from {
+    ($($T:ident)*) => {
+        $(impl From<$T> for Stdio {
+            fn from(owner: $T) -> Stdio {
+                Stdio::from(OwnedFd::from(owner))
+            }
+        })*
+    };
+}
+
+stdio_from!(File PipeReader PipeWriter ChildStdin ChildStdout ChildStderr);
 
 impl Stdio {
     /// The parent gets one end of a new pipe.
@@ -63,7 +100,6 @@ pub(crate) struct Change {
     pub(crate) value: Option<Vec<u8>>,
 }
 
-#[derive(Drop)]
 pub struct Command {
     pub(crate) program: Vec<u8>,
     pub(crate) arguments: Vec<Vec<u8>>,
@@ -193,20 +229,26 @@ impl Command {
     }
 
     #[partial]
-    pub fn stdin(&mut self, stream: Stdio) -> &mut Command {
-        self.input = Some(stream.0);
+    #[unconfined]
+    pub fn stdin<T: Into<Stdio>>(&mut self, stream: T) -> &mut Command {
+        let Stdio(joined) = stream.into();
+        self.input = Some(joined);
         self
     }
 
     #[partial]
-    pub fn stdout(&mut self, stream: Stdio) -> &mut Command {
-        self.output = Some(stream.0);
+    #[unconfined]
+    pub fn stdout<T: Into<Stdio>>(&mut self, stream: T) -> &mut Command {
+        let Stdio(joined) = stream.into();
+        self.output = Some(joined);
         self
     }
 
     #[partial]
-    pub fn stderr(&mut self, stream: Stdio) -> &mut Command {
-        self.errors = Some(stream.0);
+    #[unconfined]
+    pub fn stderr<T: Into<Stdio>>(&mut self, stream: T) -> &mut Command {
+        let Stdio(joined) = stream.into();
+        self.errors = Some(joined);
         self
     }
 

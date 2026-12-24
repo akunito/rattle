@@ -1,0 +1,9 @@
+the command keeps them: true
+no start: true true true
+a start that fails leaves nothing open: true
+the command closed them: true
+a stream that is set again closes the first: true
+an unused one is closed: true
+no start: true
+the pipe is at its end: true
+nothing is left open: true

@@ -3,7 +3,7 @@
 //! Starting processes. The exit code is 42, or the number of the first check that failed.
 
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::linux;
 use std::os::unix::process::ExitStatusExt;
@@ -156,9 +156,52 @@ fn sharing() -> u8 {
     0
 }
 
+/// Streams that are files and pipes of this program.
+#[unconfined]
+fn given() -> io::Result<u8> {
+    let path = format!("/tmp/rattle-given-streams-{}", std::process::id());
+    let mut file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+    fs::remove_file(&path)?;
+
+    // One file for both, and two children of one command, which go on where the last one ended.
+    let mut command = shell("echo out; echo bad >&2");
+    command.stdout(file.try_clone()?).stderr(file.try_clone()?);
+    if !command.status()?.success() || !command.status()?.success() { return Ok(70); }
+    let mut text = String::new();
+    file.seek(SeekFrom::Start(0))?;
+    file.read_to_string(&mut text)?;
+    if text != "out\nbad\nout\nbad\n" { return Ok(71); }
+
+    file.seek(SeekFrom::Start(4))?;
+    let output = Command::new("cat").stdin(file).output()?;
+    if output.stdout != b"bad\nout\nbad\n" { return Ok(72); }
+
+    // One child's output is the next one's input.
+    let mut first = shell("echo a; echo b").stdout(Stdio::piped()).spawn()?;
+    let Some(stream) = first.stdout.take() else { return Ok(73); };
+    let output = Command::new("tail").arg("-n1").stdin(stream).output()?;
+    if output.stdout != b"b\n" || !first.wait()?.success() { return Ok(74); }
+
+    // The reader sees the end once the child and the command are gone.
+    let (mut reader, writer) = io::pipe()?;
+    let mut command = shell("echo x");
+    command.stdout(writer);
+    let status = command.status()?;
+    drop(command);
+    text.clear();
+    reader.read_to_string(&mut text)?;
+    if !status.success() || text != "x\n" { return Ok(75); }
+    Ok(0)
+}
+
+#[unconfined]
+fn given_streams() -> u8 {
+    given().unwrap_or(76)
+}
+
 #[unconfined]
 fn main() -> u8 {
-    for check in [endings, input, killing, finding, surroundings, sharing] {
+    for check in [endings, input, killing, finding, surroundings, given_streams, sharing] {
         let failed = check();
         if failed != 0 { return failed; }
     }

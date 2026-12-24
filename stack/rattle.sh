@@ -47,7 +47,6 @@ cd "$(dirname "$0")"
 
 # The library does not build. Its dependents are not built either, and are not listed.
 KNOWN_LIBRARY=(
-  "lsp|Rattle's std::process::Stdio is not made from a File, so a child's output cannot go to one"
 )
 
 # The library builds, but its tests do not.
@@ -99,6 +98,11 @@ KNOWN_TEST_FAILS=(
   "server::tests::asynch::switched_connections_have_their_own_limit_and_do_not_count_in_the_connection_limit|it starts a process, which Rattle's std does not do yet"
   "server::tests::asynch::a_stop_ends_every_waiting_connection_whatever_their_number|it starts a process, which Rattle's std does not do yet"
   "server::tests::asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads|it starts a process, which Rattle's std does not do yet"
+  "lsp::tests::errors_come_from_the_text_in_the_editor_and_go_with_it|it starts a process, which Rattle's std does not do yet"
+  "lsp::tests::a_change_stops_the_check_of_the_old_text|it starts a process, which Rattle's std does not do yet"
+  "lsp::tests::a_check_that_can_not_run_says_so|it starts a process, which Rattle's std does not do yet"
+  "lsp::tests::the_editor_extension_shows_what_the_server_says|it starts a process, which Rattle's std does not do yet"
+  "lsp::tests::the_editor_grammar_knows_the_words_of_the_language|it starts a process, which Rattle's std does not do yet"
   "serverless::tests::edge::the_node_function_starts_the_program_and_never_lets_a_failed_event_go_on|it starts a process, which Rattle's std does not do yet"
   "ui_state::tests::selector::selecting_among_ten_thousand_rows_rerenders_only_the_two_that_change|a component that two functions render has two ids under Rattle, one for each (#1165)"
 )

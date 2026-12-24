@@ -38,9 +38,9 @@ impl Drop for Child {
 pub(crate) fn start(command: &Command, capture: bool) -> io::Result<Child> {
     let (unset_input, unset_output) =
         if capture { (Joined::Null, Joined::Piped) } else { (Joined::Inherit, Joined::Inherit) };
-    let (input, stdin) = ends(command.input.unwrap_or(unset_input), true)?;
-    let (output, stdout) = ends(command.output.unwrap_or(unset_output), false)?;
-    let (errors, stderr) = ends(command.errors.unwrap_or(unset_output), false)?;
+    let (input, stdin) = ends(command.input.as_ref().unwrap_or(&unset_input), true)?;
+    let (output, stdout) = ends(command.output.as_ref().unwrap_or(&unset_output), false)?;
+    let (errors, stderr) = ends(command.errors.as_ref().unwrap_or(&unset_output), false)?;
 
     let process = Process::start(command, &[input, output, errors])?;
     Ok(Child {
@@ -55,7 +55,7 @@ pub(crate) fn start(command: &Command, capture: bool) -> io::Result<Child> {
 /// What the child gets for a stream, or `None` for the parent's own, and the end of the pipe that the parent keeps.
 #[partial]
 #[unconfined]
-fn ends(joined: Joined, is_input: bool) -> io::Result<(Option<OwnedFd>, Option<OwnedFd>)> {
+fn ends(joined: &Joined, is_input: bool) -> io::Result<(Option<OwnedFd>, Option<OwnedFd>)> {
     match joined {
         Joined::Inherit => Ok((None, None)),
         Joined::Null => {
@@ -68,6 +68,8 @@ fn ends(joined: Joined, is_input: bool) -> io::Result<(Option<OwnedFd>, Option<O
             let (given, kept) = if is_input { (reader, writer) } else { (writer, reader) };
             Ok((Some(above_standard(given)?), Some(kept)))
         }
+        // A copy is above the standard streams.
+        Joined::Given(descriptor) => Ok((Some(descriptor.try_clone()?), None)),
     }
 }
 

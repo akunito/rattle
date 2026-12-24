@@ -200,6 +200,12 @@ impl<const N: usize> AsBytes for &[u8; N] {
     }
 }
 
+impl AsBytes for &&str {
+    fn as_bytes(&self) -> &[u8] {
+        (**self).as_bytes()
+    }
+}
+
 impl AsBytes for &Vec<u8> {
     fn as_bytes(&self) -> &[u8] {
         (*self).as_slice()

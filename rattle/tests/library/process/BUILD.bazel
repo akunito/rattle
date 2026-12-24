@@ -15,6 +15,14 @@ program_test(
 )
 
 program_test(
+    name = "given_streams",
+    srcs = ["given_streams.rs"],
+    output = "given_streams.stdout",
+    root = "given_streams.rs",
+    deps = ["//library/std"],
+)
+
+program_test(
     name = "hooks",
     srcs = ["hooks.rt"],
     output = "hooks.stdout",

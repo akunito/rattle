@@ -1,0 +1,7 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/third_party/rust/std/src/fs/arguments.rt", "change": "edited", "why": "`fs::write` takes a `&&str`, as Rust's does"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "A `Stdio` can be made from a file or a descriptor (#237)"}
+  - {"path": "rattle/tests/library/process/BUILD.bazel", "change": "edited", "why": "The test `given_streams` (#237)"}
