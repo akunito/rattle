@@ -39,7 +39,9 @@ PY = [sys.executable, "-B"]
 LONG_TESTS = {"antt", "antt-elab"}
 # How much of a failed step's output is shown: its end, and before that the lines that name what failed.
 END, NAMED = 40, 30
-NAMES_A_FAILURE = re.compile(r"(FAIL|ERROR|FAILED|MISSED)\b|error(\[\w+\])?:|test .* \.\.\. FAILED$")
+# (stack/controls.py says on the lines after its FAIL what went wrong, and what the tests that failed said)
+NAMES_A_FAILURE = re.compile(r"(FAIL|ERROR|FAILED|MISSED)\b|error(\[\w+\])?:|test .* \.\.\. FAILED$"
+                             r"|\s+(errored|undetected): |\S+ said:$|thread '.*' .*panicked at ")
 
 
 class Step:
