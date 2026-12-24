@@ -67,12 +67,12 @@ class Case(unittest.TestCase):
         self.root = Path(self._dir.name).resolve() / "module"
         (self.root / "lib" / "json").mkdir(parents=True)
         (self.root / "MODULE.bazel").write_text('module(name = "demo")\n')
-        self._run_bazel = cargo_rattle.run_bazel
-        self.addCleanup(setattr, cargo_rattle, "run_bazel", self._run_bazel)
+        self._run_bazel = cargo_rattle.bazel.run_bazel
+        self.addCleanup(setattr, cargo_rattle.bazel, "run_bazel", self._run_bazel)
 
     def fake(self, **kwargs):
         fake = FakeBazel(Path(self._dir.name), **kwargs)
-        cargo_rattle.run_bazel = fake
+        cargo_rattle.bazel.run_bazel = fake
         return fake
 
     def run_in(self, folder, *argv):
@@ -188,18 +188,18 @@ class NoRun(Case):
 
 class Logs(unittest.TestCase):
     def test_log_path(self):
-        self.assertEqual(cargo_rattle.test_log_path("/t", "//a/b:c"), Path("/t/a/b/c/test.log"))
-        self.assertEqual(cargo_rattle.test_log_path("/t", "//:c"), Path("/t/c/test.log"))
-        self.assertEqual(cargo_rattle.test_log_path("/t", "@dep//a:c"),
+        self.assertEqual(cargo_rattle.bazel.test_log_path("/t", "//a/b:c"), Path("/t/a/b/c/test.log"))
+        self.assertEqual(cargo_rattle.bazel.test_log_path("/t", "//:c"), Path("/t/c/test.log"))
+        self.assertEqual(cargo_rattle.bazel.test_log_path("/t", "@dep//a:c"),
                          Path("/t/external/dep/a/c/test.log"))
-        self.assertIsNone(cargo_rattle.test_log_path("/t", "not-a-label"))
+        self.assertIsNone(cargo_rattle.bazel.test_log_path("/t", "not-a-label"))
 
     def test_the_last_summary_line_counts(self):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / "test.log"
             log.write_text("1 passed, 0 failed\nnoise\n4 passed, 2 failed\nignored x\n")
-            self.assertEqual(cargo_rattle.read_test_log(log), (4, 2, 1))
-            self.assertIsNone(cargo_rattle.read_test_log(Path(folder) / "missing.log"))
+            self.assertEqual(cargo_rattle.bazel.read_test_log(log), (4, 2, 1))
+            self.assertIsNone(cargo_rattle.bazel.read_test_log(Path(folder) / "missing.log"))
 
 
 @unittest.skipIf(sys.platform == "win32", "the stand-in for Bazel is a shell script")
@@ -214,7 +214,7 @@ class RealRunBazel(unittest.TestCase):
             old = os.environ.get("BAZEL")
             os.environ["BAZEL"] = str(script)
             try:
-                status, out = cargo_rattle.run_bazel(["test", "--", "//a:b"], folder, capture=True)
+                status, out = cargo_rattle.bazel.run_bazel(["test", "--", "//a:b"], folder, capture=True)
             finally:
                 if old is None:
                     del os.environ["BAZEL"]
@@ -228,7 +228,7 @@ class RealRunBazel(unittest.TestCase):
         os.environ["BAZEL"] = "/nonexistent/bazel-for-test"
         try:
             with self.assertRaises(SystemExit) as caught:
-                cargo_rattle.run_bazel(["info"], ".")
+                cargo_rattle.bazel.run_bazel(["info"], ".")
         finally:
             if old is None:
                 del os.environ["BAZEL"]

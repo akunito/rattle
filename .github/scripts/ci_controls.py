@@ -36,7 +36,7 @@ CLOSED = "workflows/pr-closed.yml"
 SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 TOOL = "stack/cargo-rattle/"  # a file named from here is outside .github/, and its tests are in tests/
-R = TOOL + "cargo-rattle"
+PARTS = TOOL + "cargo_rattle/"
 
 CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
@@ -453,7 +453,7 @@ CONTROLS = [
     (ANTT, "    name: ci-ok\n    if: always()\n", "    name: ci-ok\n",
      "test_ci_queue", "test_the_required_checks_always_report"),
     # The last branch of a tree is drawn like one with more below it.
-    (R, "(chars[\"last\"] if last else chars[\"mid\"]) + text",
+    (PARTS + "dependency_tree.py", "(chars[\"last\"] if last else chars[\"mid\"]) + text",
      "chars[\"mid\"] + text",
      "test_tree", ("test_a_cycle_ends_at_the_mark",
                    "test_a_dependency_without_its_manifest_is_a_leaf_and_says_so",
@@ -464,268 +464,268 @@ CONTROLS = [
                    "test_the_reason_is_named_for_a_wrong_hash",
                    "test_the_tree_is_drawn_like_cargo_tree")),
     # A package that is not opened again is not marked, so its tree looks like all it has.
-    (R, "                    text += \" (*)\"\n",
+    (PARTS + "dependency_tree.py", "                    text += \" (*)\"\n",
      "                    pass\n",
      "test_tree", ("test_a_cycle_ends_at_the_mark",
                    "test_a_package_shown_before_is_marked_and_not_opened_again")),
     # A listed version that is too old for what needs it is drawn like any other.
-    (R, "edge[\"found\"] and edge[\"compatible\"] is False",
+    (PARTS + "dependency_tree.py", "edge[\"found\"] and edge[\"compatible\"] is False",
      "False",
      "test_tree", "test_a_requirement_that_no_package_meets_is_shown"),
     # A package whose manifest is not here looks like one that needs nothing.
-    (R, "        if node[\"dependencies\"] is None:\n            text +=",
+    (PARTS + "dependency_tree.py", "        if node[\"dependencies\"] is None:\n            text +=",
      "        if False:\n            text +=",
      "test_tree", ("test_a_dependency_without_its_manifest_is_a_leaf_and_says_so",
                    "test_the_reason_is_named_for_a_wrong_hash")),
     # An archive with another hash is read as if it were the one that the entry names.
-    (R, "        if sha256_file(path) != sha256:\n            return None, \"sha256-mismatch\"",
+    (PARTS + "dependencies.py", "        if safe_files.sha256_file(path) != sha256:\n            return None, \"sha256-mismatch\"",
      "        if False:\n            return None, \"sha256-mismatch\"",
      "test_metadata", "test_an_archive_with_another_hash_is_not_trusted"),
     # metadata prints many lines, so a program that reads one line gets a brace.
-    (R, "    if args.pretty:\n        print(json.dumps(graph, indent=2))",
+    (PARTS + "metadata.py", "    if args.pretty:\n        print(json.dumps(graph, indent=2))",
      "    if True:\n        print(json.dumps(graph, indent=2))",
      "test_metadata", "test_format_version_and_one_line"),
     # 0.1 and 0.2 count as compatible, as 1.1 and 1.2 are.
-    (R, "return h[:1] == w[:1] if w[0] > 0 else h[:2] == w[:2]",
+    (PARTS + "version_numbers.py", "return h[:1] == w[:1] if w[0] > 0 else h[:2] == w[:2]",
      "return h[:1] == w[:1]",
      "test_metadata", "test_version_satisfies_follows_the_rfc"),
     # vendor unpacks an archive with another hash.
-    (R, "    if digest != entry[\"sha256\"]:\n        return None, (\"the archive has",
+    (PARTS + "unpacking.py", "    if digest != entry[\"sha256\"]:\n        return None, (\"the archive has",
      "    if False:\n        return None, (\"the archive has",
      "test_vendor", ("test_a_sha256_that_does_not_match_is_refused_and_writes_nothing",
                      "test_a_wrong_archive_in_the_archives_folder_is_not_replaced_by_a_download")),
     # vendor deletes with --no-delete too.
-    (R, "if not args.no_delete:\n        keep",
+    (PARTS + "vendor.py", "if not args.no_delete:\n        keep",
      "if True:\n        keep",
      "test_vendor", "test_no_delete_keeps_the_package_that_no_entry_names"),
     # vendor deletes a folder that it did not write.
-    (R, "child.is_dir() and not child.is_symlink() \\\n                    and (child / CHECKSUM_FILE).is_file()",
+    (PARTS + "vendor.py", "child.is_dir() and not child.is_symlink() \\\n                    and (child / CHECKSUM_FILE).is_file()",
      "child.is_dir() and not child.is_symlink() \\\n                    and True",
      "test_vendor", ("test_a_folder_without_the_checksum_file_is_never_removed_or_replaced",
                      "test_a_package_that_no_entry_names_is_removed_and_other_files_stay")),
     # vendor opens a connection with --offline.
-    (R, "    elif offline:\n        return None, \"its archive is not here",
+    (PARTS + "unpacking.py", "    elif offline:\n        return None, \"its archive is not here",
      "    elif False:\n        return None, \"its archive is not here",
      "test_vendor", ("test_every_problem_is_listed_at_once",
                      "test_offline_without_the_archive_is_refused_and_writes_nothing")),
     # update moves to a version that was yanked.
-    (R, " and vers not in file.yanked\n\n\nclass _Resolver",
-     "\n\n\nclass _Resolver",
+    (PARTS + "version_numbers.py", " and vers not in file.yanked",
+     "",
      "test_update", "test_a_yanked_version_is_not_chosen"),
     # update writes with --dry-run.
-    (R, "    if args.dry_run:\n        print(\"cargo rattle: warning: not writing %s or %s,",
+    (PARTS + "update_dependencies.py", "    if args.dry_run:\n        print(\"cargo rattle: warning: not writing %s or %s,",
      "    if False:\n        print(\"cargo rattle: warning: not writing %s or %s,",
      "test_update", "test_dry_run_says_what_would_change_and_writes_nothing"),
     # --precise crosses to a version that is not compatible.
-    (R, "if not _same_line(precise, movable[name]):",
+    (PARTS + "update_dependencies.py", "if not version_numbers._same_line(precise, movable[name]):",
      "if False:",
      "test_update", "test_precise_refuses_another_first_number"),
     # install replaces a program that it did not put there.
-    (R, "if dest.exists() or dest.is_symlink():\n            die(\"%s exists and was not",
-     "if False:\n            die(\"%s exists and was not",
+    (PARTS + "install_program.py", "if dest.exists() or dest.is_symlink():\n            safe_files.die(\"%s exists and was not",
+     "if False:\n            safe_files.die(\"%s exists and was not",
      "test_install", "test_a_file_that_install_did_not_write_is_not_replaced_without_force"),
     # The installed program cannot be started.
-    (R, "os.chmod(temp, 0o755)\n        os.replace(temp, dest)",
+    (PARTS + "install_program.py", "os.chmod(temp, 0o755)\n        os.replace(temp, dest)",
      "os.replace(temp, dest)",
      "test_install", "test_the_copy_can_run_and_is_not_read_only"),
     # A failed build is taken for a good one, and what was built before is installed.
-    (R, "    if status != 0:\n        die(\"bazel build %s failed",
-     "    if False:\n        die(\"bazel build %s failed",
+    (PARTS + "install_program.py", "    if status != 0:\n        safe_files.die(\"bazel build %s failed",
+     "    if False:\n        safe_files.die(\"bazel build %s failed",
      "test_install", "test_a_failed_build_installs_nothing_and_keeps_the_old_program"),
     # A share is rounded, so 99.96% shows as 100.0%.
-    (R, "\"%.1f%%\" % ((total - missed) * 1000 // total / 10)",
+    (PARTS + "coverage_report.py", "\"%.1f%%\" % ((total - missed) * 1000 // total / 10)",
      "\"%.1f%%\" % ((total - missed) * 100 / total)",
      "test_coverage.Report", "test_a_share_is_rounded_down"),
     # The lines that no input reached count as reached in the LCOV file.
-    (R, "sum(ran > 0 for ran in lines.values())",
+    (PARTS + "coverage_report.py", "sum(ran > 0 for ran in lines.values())",
      "len(lines)",
      "test_coverage.Report", "test_lcov"),
     # A line on which one statement never ran counts as run.
-    (R, "lines[line] = max(before, count) if before and count else 0",
+    (PARTS + "coverage.py", "lines[line] = max(before, count) if before and count else 0",
      "lines[line] = max(before, count)",
      "test_coverage.Counts", "test_a_line_has_the_count_of_the_statement_that_ran_most_and_0_if_one_did_not_run"),
     # The table lists the lines that ran as well.
-    (R, "        if ran:\n            last = None\n        elif last is None:",
+    (PARTS + "coverage_report.py", "        if ran:\n            last = None\n        elif last is None:",
      "        if ran:\n            continue\n        elif last is None:",
      "test_coverage.Report", "test_the_table"),
     # An outlier is called severe from the inner fence on.
-    (R, "if x < q1 - 3 * iqr:",
+    (PARTS + "bench_statistics.py", "if x < q1 - 3 * iqr:",
      "if x < q1 - 1.5 * iqr:",
      "test_bench.Statistics", "test_a_mild_outlier_is_between_the_fences"),
     # The verdict takes noise for a change.
-    (R, "if p >= _BENCH_SIGNIFICANCE:",
+    (PARTS + "bench_statistics.py", "if p >= _BENCH_SIGNIFICANCE:",
      "if p > 1 - _BENCH_SIGNIFICANCE:",
      "test_bench.Statistics", "test_the_words_of_the_verdict_by_the_rules"),
     # The noise measured in the samples is not used.
-    (R, "noise = max([_BENCH_NOISE, measured, *seen])",
+    (PARTS + "bench_statistics.py", "noise = max([_BENCH_NOISE, measured, *seen])",
      "noise = max([_BENCH_NOISE, *seen])",
      "test_bench.Reports", "test_the_noise_measured_in_the_samples_decides_the_verdict"),
     # The warm-up ends after its first run.
-    (R, "if time.perf_counter() - began >= seconds_warming:",
+    (PARTS + "bench.py", "if time.perf_counter() - began >= seconds_warming:",
      "if True:",
      "test_bench.Running", "test_the_program_warms_up_until_the_time_is_over"),
     # The file of old results grows without a limit.
-    (R, "/ _mean(old) - 1)][-_BENCH_MOST_SEEN:]",
-     "/ _mean(old) - 1)]",
+    (PARTS + "bench.py", "/ bench_statistics._mean(old) - 1)][-_BENCH_MOST_SEEN:]",
+     "/ bench_statistics._mean(old) - 1)]",
      "test_bench.Running", "test_differences_of_one_program_are_kept_and_count_as_noise_after_a_change"),
     # The corpus grows without a limit.
-    (R, "if (ending not in seen or ran - reached) and len(corpus) < _FUZZ_MOST_CORPUS:",
+    (PARTS + "fuzz.py", "if (ending not in seen or ran - reached) and len(corpus) < _FUZZ_MOST_CORPUS:",
      "if ending not in seen or ran - reached:",
      "test_fuzz.Loop", "test_the_corpus_has_a_limit"),
     # An input that reaches a new statement is thrown away.
-    (R, "if (ending not in seen or ran - reached) and",
+    (PARTS + "fuzz.py", "if (ending not in seen or ran - reached) and",
      "if ending not in seen and",
      "test_fuzz.LoopWithMarks", ("test_an_input_is_kept_for_a_new_mark_and_not_for_new_output",
                                  "test_marks_that_other_inputs_had_together_are_not_new")),
     # change_byte may leave the byte as it was.
-    (R, "1 + rng.randrange(255)",
+    (PARTS + "fuzz_inputs.py", "1 + rng.randrange(255)",
      "rng.randrange(255)",
      "test_fuzz.Mutators", "test_flip_bit_changes_exactly_one_bit_and_change_byte_exactly_one_byte"),
     # A crash by another signal counts as the same crash while an input shrinks.
-    (R, "return \"signal %d\" % status",
+    (PARTS + "fuzz.py", "return \"signal %d\" % status",
      "return \"signal\"",
      "test_fuzz.Kinds", "test_what_has_to_stay_the_same_when_a_crash_shrinks"),
     # A seed that is longer than --max-len runs whole.
-    (R, "found = run(data[:max_len])",
+    (PARTS + "fuzz.py", "found = run(data[:max_len])",
      "found = run(data)",
      "test_fuzz.Loop", "test_a_seed_longer_than_max_len_is_cut"),
     # --locked passes a version that is too old.
-    (R, "elif version_satisfies(versions[dep], want) is not True:",
-     "elif version_satisfies(versions[dep], want) is None:",
+    (PARTS + "lockfile.py", "elif version_numbers.version_satisfies(versions[dep], want) is not True:",
+     "elif version_numbers.version_satisfies(versions[dep], want) is None:",
      "test_lock", "test_a_version_that_is_too_old_is_refused"),
     # --locked does not see that a package needs something else now.
-    (R, "for key in (\"version\", \"source\", \"requires\"):",
+    (PARTS + "lockfile.py", "for key in (\"version\", \"source\", \"requires\"):",
      "for key in (\"version\", \"source\"):",
      "test_lock", ("test_locked_reads_an_archive_that_is_here_and_it_has_to_agree",
                    "test_locked_refuses_a_path_package_whose_requires_changed")),
     # --locked does not see a package that is gone.
-    (R, "for name in sorted(have.keys() - want.keys()):\n        lines.append(\"%s is in the lock and not in",
+    (PARTS + "lockfile.py", "for name in sorted(have.keys() - want.keys()):\n        lines.append(\"%s is in the lock and not in",
      "for name in sorted(have.keys() - have.keys()):\n        lines.append(\"%s is in the lock and not in",
      "test_lock", ("test_locked_refuses_a_package_that_was_removed",
                    "test_vendor_locked_refuses_an_out_of_date_lock")),
     # --offline keeps the old source for other bytes of the same version.
-    (R, "                and old_source.get(\"sha256\") == node[\"source\"].get(\"sha256\")\n",
+    (PARTS + "lockfile.py", "                and old_source.get(\"sha256\") == node[\"source\"].get(\"sha256\")\n",
      "                and True\n",
      "test_lock", "test_offline_does_not_trust_the_old_lock_for_other_bytes_of_one_version"),
     # The problems of a package hide those of one whose name starts with its name.
-    (R, "p.startswith(name + \":\")",
+    (PARTS + "lockfile.py", "p.startswith(name + \":\")",
      "p.startswith(name)",
      "test_lock", "test_a_problem_of_one_package_does_not_hide_that_of_a_package_whose_name_it_starts_with"),
     # A member may be outside the root.
-    (R, "    if \"..\" in parts:\n",
+    (PARTS + "workspace.py", "    if \"..\" in parts:\n",
      "    if parts[0] == \"..\":\n",
      "test_workspace", "test_a_member_outside_the_root_is_refused"),
     # exclude is read and not used.
-    (R, "            if resolved in excluded:\n                continue\n",
+    (PARTS + "workspace.py", "            if resolved in excluded:\n                continue\n",
      "",
      "test_workspace", "test_an_exclude_removes_a_glob_match_and_a_path"),
     # A glob goes into hidden folders.
-    (R, "if path.is_dir() and (hidden or not any(p.startswith(\".\") for p in parts)):",
+    (PARTS + "workspace.py", "if path.is_dir() and (hidden or not any(p.startswith(\".\") for p in parts)):",
      "if path.is_dir():",
      "test_workspace", "test_a_glob_does_not_enter_a_hidden_folder"),
     # Two members may ask for one version from two addresses.
-    (R, "elif merged[name] != entry:",
+    (PARTS + "workspace.py", "elif merged[name] != entry:",
      "elif merged[name][\"version\"] != entry[\"version\"]:",
      "test_workspace", "test_the_same_version_from_another_url_is_a_disagreement_too"),
     # A folder below an excluded one still counts as part of the workspace.
-    (R, "if any(folder == e or e in folder.parents for e in ws.excluded):",
+    (PARTS + "workspace.py", "if any(folder == e or e in folder.parents for e in ws.excluded):",
      "if any(folder == e for e in ws.excluded):",
      "test_workspace", "test_a_folder_below_an_excluded_one_is_a_program_of_its_own"),
     # A toolchain with another SHA-256 is installed.
-    (R, "        if have != sha256:\n            die(\"the archive has the",
-     "        if False:\n            die(\"the archive has the",
+    (PARTS + "toolchain.py", "        if have != sha256:\n            safe_files.die(\"the archive has the",
+     "        if False:\n            safe_files.die(\"the archive has the",
      "test_toolchain", "test_another_sha256_installs_nothing"),
     # An archive may write outside its folder.
-    (R, "            and all(part not in (\"\", \".\", \"..\") for part in name.split(\"/\")))",
+    (PARTS + "toolchain.py", "            and all(part not in (\"\", \".\", \"..\") for part in name.split(\"/\")))",
      "            and name.split(\"/\")[0] not in (\"\", \".\", \"..\"))",
      "test_toolchain", "test_an_entry_outside_the_folder_a_link_or_a_double_is_refused"),
     # A linked toolchain, which has no hash, meets any pinned one.
-    (R, "        if have != pin[3]:\n",
+    (PARTS + "toolchain.py", "        if have != pin[3]:\n",
      "        if have is not None and have != pin[3]:\n",
      "test_toolchain", "test_a_linked_toolchain_has_no_sha256_to_match"),
     # An archive may unpack to any size.
-    (R, "if count > MOST_TOOLCHAIN_ENTRIES or total > MOST_TOOLCHAIN_UNPACKED:",
+    (PARTS + "toolchain.py", "if count > MOST_TOOLCHAIN_ENTRIES or total > MOST_TOOLCHAIN_UNPACKED:",
      "if count > MOST_TOOLCHAIN_ENTRIES:",
      "test_toolchain", "test_the_limits_on_entries_and_bytes"),
     # The project's file goes before the environment.
-    (R, "    elif os.environ.get(\"RATTLE_COMPILER\"):\n        return None, Path(",
+    (PARTS + "toolchain.py", "    elif os.environ.get(\"RATTLE_COMPILER\"):\n        return None, Path(",
      "    elif os.environ.get(\"RATTLE_COMPILER\") and not read_toolchain_file(start):\n        return None, Path(",
      "test_toolchain", "test_the_order_is_plus_the_environment_the_file_the_default"),
     # A git dependency may come over plain http.
-    (R, "    if not url.startswith(\"https://\"):\n        return \"has to start with",
+    (PARTS + "git_packages.py", "    if not url.startswith(\"https://\"):\n        return \"has to start with",
      "    if not url.startswith((\"https://\", \"http://\")):\n        return \"has to start with",
      "test_git.GitTests", "test_an_address_that_is_not_https_or_has_a_token_is_refused_before_git_runs"),
     # The caller's own GIT_DIR and its like reach git.
-    (R, "if k.upper() not in _GIT_LOCAL_ENV}",
+    (PARTS + "git_packages.py", "if k.upper() not in _GIT_LOCAL_ENV}",
      "}",
      "test_git.GitTests", "test_the_callers_own_repository_variables_are_not_used"),
     # A link in a git package is packed.
-    (R, "            if not mode.startswith(\"100\"):\n                raise",
+    (PARTS + "git_packages.py", "            if not mode.startswith(\"100\"):\n                raise",
      "            if mode == \"160000\":\n                raise",
      "test_git.GitTests", "test_a_link_and_a_submodule_are_refused"),
     # The lock may name a commit by a branch or a short hash.
-    (R, "    if not _COMMIT.fullmatch(entry[\"commit\"]):",
+    (PARTS + "git_packages.py", "    if not index_records._COMMIT.fullmatch(entry[\"commit\"]):",
      "    if not _GIT_REV.fullmatch(entry[\"commit\"]):",
      "test_git.GitTests", "test_vendor_checks_the_sha256_and_the_form_of_the_entry"),
     # A folder whose name starts with the package's is packed with it.
-    (R, "not path.startswith(folder + \"/\")",
+    (PARTS + "git_packages.py", "not path.startswith(folder + \"/\")",
      "not path.startswith(folder)",
      "test_git.GitTests", "test_a_folder_whose_name_starts_with_the_packages_is_not_in_the_archive"),
     # A settings file further up wins over the nearest one.
-    (R, "            if name not in config[\"alias\"]:\n",
+    (PARTS + "settings_file.py", "            if name not in config[\"alias\"]:\n",
      "            if True:\n",
      "test_config", "test_the_nearest_file_wins_key_by_key_and_home_is_last"),
     # The same for a registry's address.
-    (R, "config[\"registries\"].setdefault(name, index)",
+    (PARTS + "settings_file.py", "config[\"registries\"].setdefault(name, index)",
      "config[\"registries\"][name] = index",
      "test_config", "test_the_nearest_file_wins_for_a_registry_and_for_the_default"),
     # An alias replaces a command of cargo rattle.
-    (R, "while argv and argv[0] not in commands and argv[0] in aliases:",
+    (PARTS + "settings_file.py", "while argv and argv[0] not in commands and argv[0] in aliases:",
      "while argv and argv[0] in aliases and argv[0] not in seen:",
      "test_config", ("test_a_command_is_never_replaced",
                      "test_an_alias_that_goes_round")),
     # An alias of a project may name a file outside the project in an option's value.
-    (R, "PureWindowsPath(value if word.startswith(\"-\") else word)",
+    (PARTS + "settings_file.py", "PureWindowsPath(value if word.startswith(\"-\") else word)",
      "PureWindowsPath(word)",
      "test_config", "test_an_alias_of_a_project_may_not_leave_it_by_the_value_of_an_option"),
     # An alias of a project may name a compiler by a short form of the option.
-    (R, "any(o.startswith(option) for o in (\"--compiler\", \"--submit\"))",
+    (PARTS + "settings_file.py", "any(o.startswith(option) for o in (\"--compiler\", \"--submit\"))",
      "option in (\"--compiler\", \"--submit\")",
      "test_config", "test_an_alias_of_a_project_stays_in_the_project"),
     # A compile_fail example that builds passes.
-    (R, "    if \"compile_fail\" in test.flags:\n        if built.returncode == 0:",
+    (PARTS + "doc_tests.py", "    if \"compile_fail\" in test.flags:\n        if built.returncode == 0:",
      "    if \"compile_fail\" in test.flags:\n        if False:",
      "test_doc_tests.Running", "test_compile_fail_needs_a_build_that_fails_and_never_runs"),
     # A no_run example runs.
-    (R, "    if \"no_run\" in test.flags:\n        return \"ok\", \"\"\n",
+    (PARTS + "doc_tests.py", "    if \"no_run\" in test.flags:\n        return \"ok\", \"\"\n",
      "",
      "test_doc_tests.Running", "test_no_run_builds_and_never_runs"),
     # should_panic passes for any failure.
-    (R, "        if ran.returncode in _PANICKED:\n            return \"ok\", \"\"\n        return \"FAILED\", (\"test did not",
+    (PARTS + "doc_tests.py", "        if ran.returncode in terminal._PANICKED:\n            return \"ok\", \"\"\n        return \"FAILED\", (\"test did not",
      "        if ran.returncode != 0:\n            return \"ok\", \"\"\n        return \"FAILED\", (\"test did not",
      "test_doc_tests.Running", "test_should_panic_passes_on_a_panic_and_fails_on_anything_else"),
     # Two hashes hide a line.
-    (R, "        return lead + stripped[1:]\n    return line",
+    (PARTS + "doc_tests.py", "        return lead + stripped[1:]\n    return line",
      "        return line\n    return line",
      "test_doc_tests.Fences", "test_hidden_lines_stay_in_the_code_and_two_hashes_make_one"),
     # The word main anywhere in an example counts as its main function.
-    (R, "    if _MAIN.search(code):\n        return code\n",
+    (PARTS + "doc_tests.py", "    if _MAIN.search(code):\n        return code\n",
      "    if \"main\" in code:\n        return code\n",
      "test_doc_tests.Wrapper", "test_the_word_main_alone_is_not_a_main_function"),
     # clean deletes what a linked target folder points to.
-    (R, "    if target.is_symlink() or not target.is_dir():\n        target.unlink()",
+    (PARTS + "clean_target.py", "    if target.is_symlink() or not target.is_dir():\n        target.unlink()",
      "    if not target.is_dir():\n        target.unlink()",
      "test_build.Clean", "test_a_target_that_is_a_link_is_unlinked_and_what_it_points_to_stays"),
     # clean --release deletes the debug build too.
-    (R, "        target = own_path(target, root) / \"release\"",
-     "        target = own_path(target, root)",
+    (PARTS + "clean_target.py", "        target = safe_files.own_path(target, root) / \"release\"",
+     "        target = safe_files.own_path(target, root)",
      "test_build.Clean", "test_release_clean_leaves_debug"),
     # A test attribute that nothing would run is passed over.
-    (R, "                if line is not None:\n                    die(\"%s:%d has",
-     "                if False:\n                    die(\"%s:%d has",
+    (PARTS + "test_command.py", "                if line is not None:\n                    safe_files.die(\"%s:%d has",
+     "                if False:\n                    safe_files.die(\"%s:%d has",
      "test_package_targets", "test_a_test_attribute_is_refused_as_nothing_would_run_it"),
     # A wrong name after --test runs no test and passes.
-    (R, "        if wanted not in found:\n",
+    (PARTS + "test_command.py", "        if wanted not in found:\n",
      "        if False:\n",
      "test_package_targets", "test_a_name_the_filter_and_no_run"),
     # The files of fork-changes/ are not read, so a row in one counts for nothing.

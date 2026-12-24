@@ -43,22 +43,22 @@ class Targets(unittest.TestCase):
             package = Path(tmp).resolve()
             write(package, {"fuzz/fuzz_targets/zeta.rt": "", "fuzz/fuzz_targets/alpha.rs": "",
                             "fuzz/fuzz_targets/notes.txt": "", "fuzz/fuzz_targets/dir/main.rt": ""})
-            self.assertEqual([n for n, _ in cargo_rattle.fuzz_targets(package)],
+            self.assertEqual([n for n, _ in cargo_rattle.fuzz.fuzz_targets(package)],
                              ["alpha", "zeta"])
 
     def test_no_folder_is_no_targets_and_two_with_one_name_are_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp).resolve()
-            self.assertEqual(cargo_rattle.fuzz_targets(package), [])
+            self.assertEqual(cargo_rattle.fuzz.fuzz_targets(package), [])
             write(package, {"fuzz/fuzz_targets/a.rt": "", "fuzz/fuzz_targets/a.rs": ""})
             with self.assertRaises(SystemExit) as caught:
-                cargo_rattle.fuzz_targets(package)
+                cargo_rattle.fuzz.fuzz_targets(package)
             self.assertIn("two fuzz targets are named `a`", str(caught.exception))
 
 
 class Kinds(unittest.TestCase):
     def test_how_a_run_ended(self):
-        kind = cargo_rattle.fuzz_kind
+        kind = cargo_rattle.fuzz.fuzz_kind
         self.assertEqual(kind(0), "ok")
         self.assertEqual(kind(132), "panic")
         self.assertEqual(kind(-4), "panic")
@@ -68,7 +68,7 @@ class Kinds(unittest.TestCase):
         self.assertEqual(kind(101), "exit")
 
     def test_what_has_to_stay_the_same_when_a_crash_shrinks(self):
-        key = cargo_rattle.fuzz_crash_key
+        key = cargo_rattle.fuzz.fuzz_crash_key
         self.assertEqual(key("panic", 132), key("panic", -4))
         self.assertNotEqual(key("signal", -11), key("signal", -6))
         self.assertEqual(key("timeout", 0), "timeout")
@@ -80,21 +80,21 @@ class Mutators(unittest.TestCase):
     def test_each_mutator_changes_the_input_nearly_every_time(self):
         rng = random.Random(7)
         data = b"0123456789abcdef" * 2
-        for mutator in (cargo_rattle.mut_flip_bit, cargo_rattle.mut_change_byte,
-                        cargo_rattle.mut_insert_bytes, cargo_rattle.mut_delete_bytes,
-                        cargo_rattle.mut_interesting_integer):
+        for mutator in (cargo_rattle.fuzz_inputs.mut_flip_bit, cargo_rattle.fuzz_inputs.mut_change_byte,
+                        cargo_rattle.fuzz_inputs.mut_insert_bytes, cargo_rattle.fuzz_inputs.mut_delete_bytes,
+                        cargo_rattle.fuzz_inputs.mut_interesting_integer):
             changed = sum(mutator(data, rng, 4096, SAMPLES) != data for _ in range(100))
             self.assertGreaterEqual(changed, 95, mutator.__name__)
 
     def test_a_mutator_leaves_an_input_it_cannot_change_alone(self):
         rng = random.Random(7)
-        for mutator in (cargo_rattle.mut_flip_bit, cargo_rattle.mut_change_byte,
-                        cargo_rattle.mut_delete_bytes, cargo_rattle.mut_copy_inside):
+        for mutator in (cargo_rattle.fuzz_inputs.mut_flip_bit, cargo_rattle.fuzz_inputs.mut_change_byte,
+                        cargo_rattle.fuzz_inputs.mut_delete_bytes, cargo_rattle.fuzz_inputs.mut_copy_inside):
             self.assertEqual(mutator(b"", rng, 64, []), b"")
 
     def test_splice_and_copy_do_change_things_now_and_then(self):
         rng = random.Random(3)
-        for mutator in (cargo_rattle.mut_splice, cargo_rattle.mut_copy_inside):
+        for mutator in (cargo_rattle.fuzz_inputs.mut_splice, cargo_rattle.fuzz_inputs.mut_copy_inside):
             data = b"0123456789abcdef"
             self.assertGreater(sum(mutator(data, rng, 4096, SAMPLES) != data
                                    for _ in range(100)), 20, mutator.__name__)
@@ -102,23 +102,23 @@ class Mutators(unittest.TestCase):
     def test_flip_bit_changes_exactly_one_bit_and_change_byte_exactly_one_byte(self):
         rng = random.Random(1)
         for _ in range(50):
-            out = cargo_rattle.mut_flip_bit(b"\x55" * 8, rng, 64, [])
+            out = cargo_rattle.fuzz_inputs.mut_flip_bit(b"\x55" * 8, rng, 64, [])
             self.assertEqual(sum(bin(a ^ b).count("1") for a, b in zip(out, b"\x55" * 8)), 1)
-            out = cargo_rattle.mut_change_byte(b"\x55" * 8, rng, 64, [])
+            out = cargo_rattle.fuzz_inputs.mut_change_byte(b"\x55" * 8, rng, 64, [])
             self.assertEqual(sum(a != b for a, b in zip(out, b"\x55" * 8)), 1)
 
     def test_insert_and_delete_change_the_length_within_bounds(self):
         rng = random.Random(2)
         for _ in range(50):
-            self.assertGreater(len(cargo_rattle.mut_insert_bytes(b"abc", rng, 64, [])), 3)
-            self.assertLess(len(cargo_rattle.mut_delete_bytes(b"abcdefghij", rng, 64, [])), 10)
-        self.assertEqual(cargo_rattle.mut_insert_bytes(b"abc", rng, 3, []), b"abc")  # no room
+            self.assertGreater(len(cargo_rattle.fuzz_inputs.mut_insert_bytes(b"abc", rng, 64, [])), 3)
+            self.assertLess(len(cargo_rattle.fuzz_inputs.mut_delete_bytes(b"abcdefghij", rng, 64, [])), 10)
+        self.assertEqual(cargo_rattle.fuzz_inputs.mut_insert_bytes(b"abc", rng, 3, []), b"abc")  # no room
 
     def test_interesting_integers_write_known_values(self):
         rng = random.Random(5)
         seen = set()
         for _ in range(300):
-            out = cargo_rattle.mut_interesting_integer(b"\x01" * 16, rng, 64, [])
+            out = cargo_rattle.fuzz_inputs.mut_interesting_integer(b"\x01" * 16, rng, 64, [])
             seen.add(out)
         self.assertTrue(any(b"\xff\xff\xff\xff" in o for o in seen))
         self.assertTrue(any(b"\x00\x80" in o or b"\x80\x00" in o for o in seen))
@@ -127,20 +127,20 @@ class Mutators(unittest.TestCase):
         rng = random.Random(11)
         data = b"x" * 20
         for _ in range(400):
-            data = cargo_rattle.fuzz_mutate(data, SAMPLES, rng, 24)
+            data = cargo_rattle.fuzz_inputs.fuzz_mutate(data, SAMPLES, rng, 24)
             self.assertLessEqual(len(data), 24)
 
     def test_mutate_always_changes_the_input(self):
         rng = random.Random(13)
         for data in SAMPLES:
             for _ in range(100):
-                self.assertNotEqual(cargo_rattle.fuzz_mutate(data, SAMPLES, rng, 4096), data)
+                self.assertNotEqual(cargo_rattle.fuzz_inputs.fuzz_mutate(data, SAMPLES, rng, 4096), data)
 
     def test_one_seed_is_one_sequence_and_another_seed_is_another(self):
         def sequence(seed):
             rng, data, out = random.Random(seed), b"seed", []
             for _ in range(40):
-                data = cargo_rattle.fuzz_mutate(data, SAMPLES, rng, 64)
+                data = cargo_rattle.fuzz_inputs.fuzz_mutate(data, SAMPLES, rng, 64)
                 out.append(data)
             return out
         self.assertEqual(sequence(42), sequence(42))
@@ -150,36 +150,36 @@ class Mutators(unittest.TestCase):
 class Shrinking(unittest.TestCase):
     def test_it_cuts_down_to_what_the_crash_needs(self):
         data = b"junk-junk-ABC-junk-junk"
-        small = cargo_rattle.fuzz_shrink(data, lambda c: b"ABC" in c)
+        small = cargo_rattle.fuzz_inputs.fuzz_shrink(data, lambda c: b"ABC" in c)
         self.assertEqual(small, b"ABC")
 
     def test_it_zeroes_the_bytes_that_do_not_matter(self):
-        small = cargo_rattle.fuzz_shrink(b"\x01\x02\xff\x03", lambda c: len(c) == 4 and c[2] == 255)
+        small = cargo_rattle.fuzz_inputs.fuzz_shrink(b"\x01\x02\xff\x03", lambda c: len(c) == 4 and c[2] == 255)
         self.assertEqual(small, b"\x00\x00\xff\x00")
 
     def test_it_never_grows_and_gives_the_input_back_if_nothing_works(self):
         data = b"abcdef"
-        self.assertEqual(cargo_rattle.fuzz_shrink(data, lambda c: c == data), data)
+        self.assertEqual(cargo_rattle.fuzz_inputs.fuzz_shrink(data, lambda c: c == data), data)
         for needle in (b"a", b"f", b"cd", b"abcdef", b""):
-            small = cargo_rattle.fuzz_shrink(data, lambda c, n=needle: n in c)
+            small = cargo_rattle.fuzz_inputs.fuzz_shrink(data, lambda c, n=needle: n in c)
             self.assertLessEqual(len(small), len(data))
             self.assertIn(needle, small)
 
     def test_it_asks_no_more_often_than_it_may(self):
         calls = []
 
-        cargo_rattle.fuzz_shrink(b"x" * 500, lambda c: (calls.append(c), c.count(b'x') >= 499)[1], attempts=20)
+        cargo_rattle.fuzz_inputs.fuzz_shrink(b"x" * 500, lambda c: (calls.append(c), c.count(b'x') >= 499)[1], attempts=20)
         self.assertEqual(len(calls), 20)
 
     def test_a_crash_that_needs_the_empty_input_gets_it(self):
-        self.assertEqual(cargo_rattle.fuzz_shrink(b"abc", lambda c: True), b"")
+        self.assertEqual(cargo_rattle.fuzz_inputs.fuzz_shrink(b"abc", lambda c: True), b"")
 
 
 class Loop(unittest.TestCase):
     def loop(self, execute, seeds=(), seed=1, **kw):
         kept = []
         said = []
-        found, count = cargo_rattle.fuzz_loop(execute, list(seeds), random.Random(seed),
+        found, count = cargo_rattle.fuzz.fuzz_loop(execute, list(seeds), random.Random(seed),
                                               kw.pop("max_len", 64), say=said.append,
                                               keep=kept.append, **kw)
         return found, count, kept, said
@@ -233,9 +233,9 @@ class Loop(unittest.TestCase):
         self.assertEqual(len(kept), 2)
 
     def test_the_corpus_has_a_limit(self):
-        old = cargo_rattle._FUZZ_MOST_CORPUS
-        cargo_rattle._FUZZ_MOST_CORPUS = 10
-        self.addCleanup(setattr, cargo_rattle, "_FUZZ_MOST_CORPUS", old)
+        old = cargo_rattle.fuzz._FUZZ_MOST_CORPUS
+        cargo_rattle.fuzz._FUZZ_MOST_CORPUS = 10
+        self.addCleanup(setattr, cargo_rattle.fuzz, "_FUZZ_MOST_CORPUS", old)
         _, _, kept, _ = self.loop(lambda d: ("ok", 0, d.hex(), ""), runs=200)
         self.assertEqual(len(kept), 10)
 
@@ -260,7 +260,7 @@ class LoopWithMarks(unittest.TestCase):
             last[0] = data
             return ("ok" if statuses(data) == 0 else "exit", statuses(data), str(data), "")
 
-        cargo_rattle.fuzz_loop(execute, list(seeds), random.Random(3), 8, runs=runs,
+        cargo_rattle.fuzz.fuzz_loop(execute, list(seeds), random.Random(3), 8, runs=runs,
                                say=said.append, keep=kept.append, marks=lambda: reach(last[0]))
         return kept, said
 

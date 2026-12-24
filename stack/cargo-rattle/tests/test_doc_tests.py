@@ -27,25 +27,25 @@ from test_cargo_rattle import _cwd, cargo_rattle, no_compiler_around, run_cargo_
 def examples(source):
     """[(line, flags, code)] of every Rattle example in a source text."""
     found = []
-    for block in cargo_rattle.scan_doc_comments(textwrap.dedent(source))[0]:
-        found += cargo_rattle.fenced_examples(block)
+    for block in cargo_rattle.doc_tests.scan_doc_comments(textwrap.dedent(source))[0]:
+        found += cargo_rattle.doc_tests.fenced_examples(block)
     return found
 
 
 class Fences(unittest.TestCase):
     def test_a_bare_fence_and_rust_and_rattle_are_examples(self):
         for info in ("", "rust", "rattle", "rust,edition2021", "{.rust}"):
-            self.assertEqual(cargo_rattle.fence_flags(info), set(), info)
+            self.assertEqual(cargo_rattle.doc_tests.fence_flags(info), set(), info)
 
     def test_other_languages_are_not_examples(self):
         for info in ("text", "console", "antt", "python", "rust,notrust", "sh"):
-            self.assertIsNone(cargo_rattle.fence_flags(info), info)
+            self.assertIsNone(cargo_rattle.doc_tests.fence_flags(info), info)
 
     def test_the_attributes_are_read_in_any_order_and_with_commas_or_spaces(self):
-        self.assertEqual(cargo_rattle.fence_flags("should_panic,no_run"),
+        self.assertEqual(cargo_rattle.doc_tests.fence_flags("should_panic,no_run"),
                          {"should_panic", "no_run"})
-        self.assertEqual(cargo_rattle.fence_flags("rust compile_fail"), {"compile_fail"})
-        self.assertEqual(cargo_rattle.fence_flags("ignore-windows"), {"ignore"})
+        self.assertEqual(cargo_rattle.doc_tests.fence_flags("rust compile_fail"), {"compile_fail"})
+        self.assertEqual(cargo_rattle.doc_tests.fence_flags("ignore-windows"), {"ignore"})
 
     def test_only_fenced_code_is_an_example_and_its_line_is_the_fence(self):
         found = examples('''\
@@ -149,7 +149,7 @@ class LongComments(unittest.TestCase):
                          [(2, "let a = /* one */ 1;\n"), (6, "let b = 2;\n")])
 
     def test_it_is_named_by_its_item_and_an_inner_one_by_its_module(self):
-        blocks, _ = cargo_rattle.scan_doc_comments(textwrap.dedent('''\
+        blocks, _ = cargo_rattle.doc_tests.scan_doc_comments(textwrap.dedent('''\
             pub mod inner {
                 /*! The module. */
                 /** One. */
@@ -172,36 +172,36 @@ class LongComments(unittest.TestCase):
 
 class Wrapper(unittest.TestCase):
     def test_a_body_goes_into_main(self):
-        self.assertEqual(cargo_rattle.wrap_example("let a = 1;\n"), "fn main() {\nlet a = 1;\n}\n")
+        self.assertEqual(cargo_rattle.doc_tests.wrap_example("let a = 1;\n"), "fn main() {\nlet a = 1;\n}\n")
 
     def test_a_program_with_main_is_kept(self):
         code = "fn main() {\n    let a = 1;\n}\n"
-        self.assertEqual(cargo_rattle.wrap_example(code), code)
+        self.assertEqual(cargo_rattle.doc_tests.wrap_example(code), code)
 
     def test_the_word_main_alone_is_not_a_main_function(self):
         for code in ("let main = 1;\n", "// main\nf();\n", "domain_main();\n"):
-            self.assertEqual(cargo_rattle.wrap_example(code), "fn main() {\n" + code + "}\n")
+            self.assertEqual(cargo_rattle.doc_tests.wrap_example(code), "fn main() {\n" + code + "}\n")
 
     def test_inner_attributes_and_extern_crate_go_above_main(self):
-        wrapped = cargo_rattle.wrap_example("#![allow(unused)]\nextern crate x;\nlet a = 1;\n")
+        wrapped = cargo_rattle.doc_tests.wrap_example("#![allow(unused)]\nextern crate x;\nlet a = 1;\n")
         self.assertEqual(wrapped, "#![allow(unused)]\nextern crate x;\nfn main() {\nlet a = 1;\n}\n")
 
 
     def test_an_example_that_ends_with_a_result_may_use_a_question_mark(self):
         for end in ("Ok::<(), String>(())\n", "Ok::<(), String>(()) \n\n"):
-            wrapped = cargo_rattle.wrap_example("#![allow(unused)]\nf()?;\n" + end)
+            wrapped = cargo_rattle.doc_tests.wrap_example("#![allow(unused)]\nf()?;\n" + end)
             self.assertEqual(wrapped, "#![allow(unused)]\nfn main() {\n"
                              "fn _inner() -> core::result::Result<(), impl std::fmt::Debug> {\n"
                              "f()?;\n" + end + "}\n_inner().unwrap()\n}\n")
 
     def test_a_unit_result_in_the_middle_changes_nothing(self):
         code = "assert_eq!(f(), Ok(()));\nlet a = Some(());\n"
-        self.assertEqual(cargo_rattle.wrap_example(code), "fn main() {\n" + code + "}\n")
+        self.assertEqual(cargo_rattle.doc_tests.wrap_example(code), "fn main() {\n" + code + "}\n")
 
 
 class Names(unittest.TestCase):
     def blocks(self, source):
-        blocks, modules = cargo_rattle.scan_doc_comments(textwrap.dedent(source))
+        blocks, modules = cargo_rattle.doc_tests.scan_doc_comments(textwrap.dedent(source))
         return [(b.line, b.path) for b in blocks], modules
 
     def test_an_item_is_named_by_its_path(self):
@@ -255,9 +255,9 @@ class Names(unittest.TestCase):
         self.assertEqual(modules, [((), "one"), ((), "two"), (("inline",), "three")])
 
     def test_a_test_is_named_like_rustdoc_names_it(self):
-        test = cargo_rattle.DocTest("c", "src/lib.rt", 5, ("inner", "twice"), set(), "")
+        test = cargo_rattle.doc_tests.DocTest("c", "src/lib.rt", 5, ("inner", "twice"), set(), "")
         self.assertEqual(test.name, "src/lib.rt - inner::twice (line 5)")
-        test = cargo_rattle.DocTest("c", "src/lib.rt", 1, (), set(), "")
+        test = cargo_rattle.doc_tests.DocTest("c", "src/lib.rt", 1, (), set(), "")
         self.assertEqual(test.name, "src/lib.rt - (line 1)")
 
 
@@ -282,18 +282,18 @@ class Collect(unittest.TestCase):
                              "src/lib.rt": "//! ```\n//! let a = 1;\n//! ```\npub mod outer;\n",
                              "src/outer.rt": "pub mod deep;\n/// ```\n/// let b = 2;\n/// ```\npub fn f() {}\n",
                              "src/outer/deep.rt": "/// ```\n/// let c = 3;\n/// ```\npub fn g() {}\n"})
-        names = [t.name for t in cargo_rattle.collect_doc_tests(self.package)["tiny"]]
+        names = [t.name for t in cargo_rattle.doc_tests.collect_doc_tests(self.package)["tiny"]]
         self.assertEqual(names, ["src/lib.rt - (line 1)", "src/outer.rt - outer::f (line 2)",
                                  "src/outer/deep.rt - outer::deep::g (line 1)"])
 
     def test_a_package_without_examples_has_no_tests(self):
         write(self.package, {"Rattle.json": MANIFEST,
                              "src/lib.rt": "/// No example here.\n/// ```text\n/// x\n/// ```\npub fn f() {}\n"})
-        self.assertEqual(cargo_rattle.collect_doc_tests(self.package), {"tiny": []})
+        self.assertEqual(cargo_rattle.doc_tests.collect_doc_tests(self.package), {"tiny": []})
 
     def test_a_crate_without_a_library_root_is_left_out(self):
         write(self.package, {"Rattle.json": MANIFEST, "src/main.rt": "/// ```\n/// 1\n/// ```\nfn main() {}\n"})
-        self.assertEqual(cargo_rattle.collect_doc_tests(self.package), {})
+        self.assertEqual(cargo_rattle.doc_tests.collect_doc_tests(self.package), {})
 
 
 # The stand-in for `rattle build ... --output OUT ... app=EXAMPLE,...`. The example's text says
@@ -509,8 +509,8 @@ class AfterTheTargets(unittest.TestCase):
         self.root = Path(self._dir.name).resolve() / "tiny"
         write(self.root, {"MODULE.bazel": 'module(name = "tiny")\n', "Rattle.json": MANIFEST,
                           "src/lib.rt": "/// ```\n/// 1\n/// ```\nfn f() {}\n"})
-        self._run_bazel = cargo_rattle.run_bazel
-        self.addCleanup(setattr, cargo_rattle, "run_bazel", self._run_bazel)
+        self._run_bazel = cargo_rattle.bazel.run_bazel
+        self.addCleanup(setattr, cargo_rattle.bazel, "run_bazel", self._run_bazel)
         self.bazel_status = 0
 
         def fake(args, cwd, capture=False):
@@ -519,7 +519,7 @@ class AfterTheTargets(unittest.TestCase):
             if args[0] == "info":
                 return 0, str(Path(self._dir.name) / "logs") + "\n"
             return self.bazel_status, ""
-        cargo_rattle.run_bazel = fake
+        cargo_rattle.bazel.run_bazel = fake
         log = Path(self._dir.name) / "logs" / "t" / "test.log"
         log.parent.mkdir(parents=True)
         log.write_text("1 passed, 0 failed\n")

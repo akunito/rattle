@@ -34,13 +34,13 @@ class OneCompiler(Base):
 
         def app_command(compiler, *_):
             raise Found(compiler)
-        patch = mock.patch.object(cargo_rattle, "app_command", app_command)
+        patch = mock.patch.object(cargo_rattle.package_programs, "app_command", app_command)
         patch.start()
         self.addCleanup(patch.stop)
 
     def each_starts(self, compiler, *options, folder=None):
         """Each command and `build` start the program of `compiler`."""
-        exe = compiler / cargo_rattle.compiler_names()[0]
+        exe = compiler / cargo_rattle.compilers.compiler_names()[0]
         for command in COMMANDS:
             with self.subTest(command=command[0]):
                 with self.assertRaises(Found) as found:
@@ -66,7 +66,7 @@ class OneCompiler(Base):
             self.each_starts(self.compiler)
 
     def test_a_downloaded_package(self):
-        self.each_starts(make_compiler(self.tmp / "home/Downloads" / cargo_rattle.compiler_names()[1]))
+        self.each_starts(make_compiler(self.tmp / "home/Downloads" / cargo_rattle.compilers.compiler_names()[1]))
 
     def test_the_environment_before_the_path(self):
         other = make_compiler(self.tmp / "other")
@@ -74,19 +74,19 @@ class OneCompiler(Base):
             self.each_starts(other)
 
     def test_the_option_may_name_the_program_or_a_folder_from_here(self):
-        exe = self.compiler / cargo_rattle.compiler_names()[0]
+        exe = self.compiler / cargo_rattle.compilers.compiler_names()[0]
         self.each_starts(self.compiler, "--compiler", str(exe))
         with _cwd(self.folder / "src"):
             relative = os.path.relpath(self.compiler)
         self.each_starts(self.compiler, "--compiler", relative, folder=self.folder / "src")
 
     def test_a_package_beside_the_project_is_named_and_not_started(self):
-        name = cargo_rattle.compiler_names()[1]
+        name = cargo_rattle.compilers.compiler_names()[1]
         make_compiler(self.work / name)
         self.each_refuses("is not started on its own", str(self.work / name))
 
     def test_none_is_a_refusal_that_says_where_to_get_one(self):
-        self.each_refuses("no Rattle compiler found", cargo_rattle.RELEASES)
+        self.each_refuses("no Rattle compiler found", cargo_rattle.compilers.RELEASES)
 
 
 class OnWindows(Base):

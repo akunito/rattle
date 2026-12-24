@@ -72,8 +72,8 @@ class Case(unittest.TestCase):
         (self.module / "Rattle.json").write_text(
             json.dumps({"name": "demo", "version": "0.2.0", "crates": {}}))
         self.root = base / "root"
-        self._run_bazel = cargo_rattle.run_bazel
-        self.addCleanup(setattr, cargo_rattle, "run_bazel", self._run_bazel)
+        self._run_bazel = cargo_rattle.bazel.run_bazel
+        self.addCleanup(setattr, cargo_rattle.bazel, "run_bazel", self._run_bazel)
         patches = [mock.patch.object(urllib.request, "urlopen", no_network),
                    mock.patch.object(urllib.request, "urlretrieve", no_network),
                    mock.patch.object(socket, "create_connection", no_network),
@@ -86,7 +86,7 @@ class Case(unittest.TestCase):
 
     def fake(self, **kwargs):
         fake = FakeBazel(self._dir.name, **kwargs)
-        cargo_rattle.run_bazel = fake
+        cargo_rattle.bazel.run_bazel = fake
         return fake
 
     def install(self, *argv, code=0, root=True, cwd=None):
@@ -341,7 +341,7 @@ class Failures(Case):
         self.assertFalse(self.root.exists())
 
     def test_bazel_missing_is_a_refusal(self):
-        cargo_rattle.run_bazel = self._run_bazel
+        cargo_rattle.bazel.run_bazel = self._run_bazel
         with mock.patch.dict(os.environ, {"BAZEL": "no-such-bazel-here"}):
             _, err = self.install(code=1)
         self.assertIn("is not installed", err)
@@ -412,19 +412,19 @@ class FromTheIndex(Case):
 class Root(Case):
     def test_flag_beats_environment(self):
         os.environ["CARGO_INSTALL_ROOT"] = "/elsewhere"
-        self.assertEqual(cargo_rattle.install_root(str(self.root)), self.root.resolve())
+        self.assertEqual(cargo_rattle.install_program.install_root(str(self.root)), self.root.resolve())
 
     def test_cargo_install_root_beats_cargo_home(self):
         env = {"CARGO_INSTALL_ROOT": str(self.root / "a"), "CARGO_HOME": str(self.root / "b")}
-        self.assertEqual(cargo_rattle.install_root(None, env), (self.root / "a").resolve())
+        self.assertEqual(cargo_rattle.install_program.install_root(None, env), (self.root / "a").resolve())
 
     def test_cargo_home_then_dot_cargo(self):
-        self.assertEqual(cargo_rattle.install_root(None, {"CARGO_HOME": str(self.root)}),
+        self.assertEqual(cargo_rattle.install_program.install_root(None, {"CARGO_HOME": str(self.root)}),
                          self.root.resolve())
-        self.assertEqual(cargo_rattle.install_root(None, {}), (Path.home() / ".cargo").resolve())
+        self.assertEqual(cargo_rattle.install_program.install_root(None, {}), (Path.home() / ".cargo").resolve())
 
     def test_an_empty_variable_counts_as_unset(self):
-        self.assertEqual(cargo_rattle.install_root(None, {"CARGO_INSTALL_ROOT": ""}),
+        self.assertEqual(cargo_rattle.install_program.install_root(None, {"CARGO_INSTALL_ROOT": ""}),
                          (Path.home() / ".cargo").resolve())
 
     def test_the_variable_is_used_by_the_command(self):

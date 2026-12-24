@@ -45,6 +45,16 @@ The name follows Cargo's rule for extra commands: any program named
 on `PATH` (or link it into `~/.cargo/bin`), then run `cargo rattle add URL`.
 Without Cargo, run `cargo-rattle add URL` directly; both forms do the same.
 
+`cargo-rattle` is a small file that starts the code in the folder `cargo_rattle` beside it, so link to it, or
+copy both. For one file that can be copied anywhere, pack them, in `stack/cargo-rattle`:
+
+```console
+$ mkdir -p one && cp -R cargo_rattle one/
+$ python3 -m zipapp one -m cargo_rattle.cli:main -p "/usr/bin/env python3" -o one/cargo-rattle
+```
+
+That file looks for an unpacked compiler in the same places, except beside itself.
+
 **On Windows**, `cargo rattle` does not find the script. On Windows, Cargo looks
 on `PATH` (and in `~/.cargo/bin`) for a file named `cargo-rattle.exe`, and only
 for that: a `cargo-rattle.cmd`, `.bat` or `.py`, or the bare script, is not
@@ -66,8 +76,8 @@ then `python`, in the folders of `PATH` only and never one under the current fol
 project could fill; `launcher.rs` below does the same and skips empty and relative `PATH` entries). It cannot make `cargo rattle new hello` work, because Cargo does not find a
 `.cmd`. For that, build `cargo-rattle.exe` from [`windows/launcher.rs`](windows/launcher.rs), a
 one-file program of about 250 KB that starts the script:
-`rustc --edition 2021 -O -C panic=abort windows\launcher.rs -o cargo-rattle.exe`. Put it and the script in the
-same folder, on `PATH`. A Windows without Python needs one: either install it
+`rustc --edition 2021 -O -C panic=abort windows\launcher.rs -o cargo-rattle.exe`. Put it, the script and
+the folder `cargo_rattle` in the same folder, on `PATH`. A Windows without Python needs one: either install it
 (<https://www.python.org/downloads/>), or unpack the embeddable package of Python 3.11 or later
 into a folder `python` beside `cargo-rattle.exe`, which both files look for first (10 MB).
 Cargo itself is not needed for `cargo-rattle new hello`, only for `cargo rattle new hello`.
@@ -1277,6 +1287,11 @@ It refuses an input that does not crash.
   `fuzz/corpus` before you pack if you do not want them in the archive.
 
 ## Tests
+
+The code is in `cargo_rattle/`, one module for each responsibility; the first lines of each say what it owns and
+what it never does. `cli.py` has the arguments of every command. `tests/test_modules.py` checks that no two
+modules need each other, and that the command starts through a link, from a folder with a space in its name, and
+as one file.
 
 `tests/test_cargo_rattle.py` covers the paths that can fail quietly: packing a
 manifest-authored and a synthesised package, the 32 MiB refusal, the name

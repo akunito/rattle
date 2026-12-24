@@ -51,7 +51,7 @@ class SearchTests(unittest.TestCase):
             asked.append((url, most, missing_ok))
             return body
 
-        with mock.patch.object(cargo_rattle, "fetch", fake):
+        with mock.patch.object(cargo_rattle.network, "fetch", fake):
             out, err = self.run_search(*argv, code=code, index=index)
         return out, err, asked
 
@@ -174,7 +174,7 @@ class SearchTests(unittest.TestCase):
         out, _, asked = self.run_site(body, "parser")
         self.assertEqual(out, 'http = "0.1.1"    # A parser\n')
         self.assertEqual(asked, [("https://crates.openrattle.org/search.json",
-                                  cargo_rattle.MOST_SEARCH, True)])
+                                  cargo_rattle.search_index.MOST_SEARCH, True)])
 
     def test_names_of_one_rank_are_in_name_order_whatever_the_file_says(self):
         body = json.dumps([listing("ccc"), listing("aaa"), listing("bbb")]).encode()
@@ -206,7 +206,7 @@ class SearchTests(unittest.TestCase):
         body = json.dumps([listing("http", description="a\x1b[31mred" + "z" * 400)]).encode()
         out, _, _ = self.run_site(body)
         self.assertNotIn("\x1b", out)
-        self.assertEqual(len(out.splitlines()[0].split("# ")[1]), cargo_rattle.MOST_TEXT)
+        self.assertEqual(len(out.splitlines()[0].split("# ")[1]), cargo_rattle.index_records.MOST_TEXT)
         self.assertTrue(out.splitlines()[0].endswith("\u2026"))
 
     def test_a_search_json_over_the_most_is_refused_by_fetch(self):
@@ -220,7 +220,7 @@ class SearchTests(unittest.TestCase):
     # --- the pieces
 
     def test_search_address(self):
-        f = cargo_rattle.search_address
+        f = cargo_rattle.search_index.search_address
         self.assertEqual(f("https://crates.openrattle.org/index/"),
                          "https://crates.openrattle.org/search.json")
         self.assertEqual(f("https://o.github.io/crates-index/index"),
@@ -228,11 +228,11 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(f("https://example.org/"), "https://example.org/search.json")
 
     def test_text_that_the_terminal_cannot_show_becomes_a_question_mark(self):
-        self.assertEqual(cargo_rattle._printable("caf\u00e9", "ascii"), "caf?")
-        self.assertEqual(cargo_rattle._printable("caf\u00e9", None), "caf\u00e9")
+        self.assertEqual(cargo_rattle.terminal._printable("caf\u00e9", "ascii"), "caf?")
+        self.assertEqual(cargo_rattle.terminal._printable("caf\u00e9", None), "caf\u00e9")
 
     def test_the_default_index_is_the_sites(self):
-        self.assertEqual(cargo_rattle.SEARCH_INDEX, "https://crates.openrattle.org/index/")
+        self.assertEqual(cargo_rattle.search_index.SEARCH_INDEX, "https://crates.openrattle.org/index/")
 
 
 if __name__ == "__main__":

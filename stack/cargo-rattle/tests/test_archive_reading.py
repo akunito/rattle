@@ -53,8 +53,8 @@ class ArchiveReadingTests(unittest.TestCase):
         self.away.mkdir()
 
     def refused(self, data, code):
-        with self.assertRaises(cargo_rattle.Refusal) as caught:
-            cargo_rattle.read_archive(data)
+        with self.assertRaises(cargo_rattle.index_records.Refusal) as caught:
+            cargo_rattle.archive_reading.read_archive(data)
         self.assertEqual(caught.exception.code, code)
 
     def commands(self, data):
@@ -89,13 +89,13 @@ class ArchiveReadingTests(unittest.TestCase):
 
     def test_the_unpacker_does_not_rely_on_the_checks(self):
         data = archive()
-        manifest, files = cargo_rattle.read_archive(data)
+        manifest, files = cargo_rattle.archive_reading.read_archive(data)
         for rel in ("../away/x", str(self.away / "x"), "a/../../away/x"):
             stage = self.dir / "stage"
             stage.mkdir(exist_ok=True)
-            with unittest.mock.patch.object(cargo_rattle, "read_archive",
+            with unittest.mock.patch.object(cargo_rattle.archive_reading, "read_archive",
                                             lambda _: (manifest, [(rel, files[0][1])])):
-                why = cargo_rattle._vendor_unpack(data, "tiny", "0.1.0", stage)
+                why = cargo_rattle.unpacking._vendor_unpack(data, "tiny", "0.1.0", stage)
             self.assertTrue(why is not None or list(self.away.iterdir()) == [], rel)
             self.assertEqual(list(self.away.iterdir()), [])
 
@@ -108,10 +108,10 @@ class ArchiveReadingTests(unittest.TestCase):
         data = bytearray(archive([(TOP + "/big", b"", b"\0" * (64 << 20))]))
         at = data.rfind(b"PK\x01\x02")
         struct.pack_into("<I", data, at + 24, 10)
-        _, files = cargo_rattle.read_archive(bytes(data))
+        _, files = cargo_rattle.archive_reading.read_archive(bytes(data))
         import tracemalloc
         tracemalloc.start()
-        why = cargo_rattle._vendor_unpack(bytes(data), "tiny", "0.1.0", self.dir / "stage")
+        why = cargo_rattle.unpacking._vendor_unpack(bytes(data), "tiny", "0.1.0", self.dir / "stage")
         peak = tracemalloc.get_traced_memory()[1]
         tracemalloc.stop()
         self.assertIsNotNone(why)
@@ -134,7 +134,7 @@ class ArchiveReadingTests(unittest.TestCase):
                        unicode_path(TOP + "/Rattle.json", TOP + "/first.json"))
         file = self.dir / "a.zip"
         file.write_bytes(data)
-        manifest, status, note = cargo_rattle._archive_manifest(file, hashlib.sha256(data).hexdigest())
+        manifest, status, note = cargo_rattle.dependencies._archive_manifest(file, hashlib.sha256(data).hexdigest())
         self.assertEqual((manifest, status), (None, "unreadable"))
         self.assertIn("a second name", note)
 
@@ -148,12 +148,12 @@ class ArchiveReadingTests(unittest.TestCase):
         for data in (patched, badly_named):
             data = bytes(data)
             stage = self.dir / "stage"
-            why = cargo_rattle._vendor_unpack(data, "tiny", "0.1.0", stage)
+            why = cargo_rattle.unpacking._vendor_unpack(data, "tiny", "0.1.0", stage)
             self.assertIn("the archive", why or "")
-            self.assertFalse(cargo_rattle._holds_archive(stage, data))
+            self.assertFalse(cargo_rattle.projects._holds_archive(stage, data))
 
     def test_a_plain_archive_is_read_as_before(self):
-        manifest, files = cargo_rattle.read_archive(archive([(TOP + "/specs/", b"", "")]))
+        manifest, files = cargo_rattle.archive_reading.read_archive(archive([(TOP + "/specs/", b"", "")]))
         self.assertEqual(manifest["name"], "tiny")
         self.assertEqual([rel for rel, _ in files], ["Rattle.json", "src/lib.rt"])
 

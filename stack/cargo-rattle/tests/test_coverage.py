@@ -32,7 +32,7 @@ PATH = os.environ.get("PATH", "")
 def places(text, rust=False):
     """The text with a "@" where each mark goes, and "‹" and "›" where one gets its own braces."""
     added = []
-    for offset, _, end in cargo_rattle._Marks(text, rust).places:
+    for offset, _, end in cargo_rattle.marked_copy._Marks(text, rust).places:
         added.append((offset, 1, "@" if end is None else "‹@"))
         if end is not None:
             added.append((end, 0, "›"))
@@ -69,7 +69,7 @@ class Places(unittest.TestCase):
     def test_the_braces_of_nested_values_close_in_order(self):
         text = "fn f() { match a { b => |c| d, e => g // h\n } }"
         ran = "crate::rattle_coverage_marks::ran(%d); "
-        self.assertEqual(cargo_rattle.marked_text(text, cargo_rattle._Marks(text).places, 0),
+        self.assertEqual(cargo_rattle.marked_copy.marked_text(text, cargo_rattle.marked_copy._Marks(text).places, 0),
                          ("fn f() { " + ran + "match a { b => { " + ran + "|c| { " + ran + "d}}, e => { " + ran
                           + "g // h\n }} }") % (0, 1, 2, 3))
 
@@ -119,7 +119,7 @@ class Places(unittest.TestCase):
     def test_code_that_a_constant_may_run_and_assembly_get_none(self):
         text = "const fn f() { g(); }\nasm fn h() { nop; }\nfn i() { @const { j() }; }"
         self.check(text)
-        self.assertEqual(cargo_rattle._Marks(text.replace("@", "")).constant, 1)
+        self.assertEqual(cargo_rattle.marked_copy._Marks(text.replace("@", "")).constant, 1)
 
     def test_macros_get_none(self):
         self.check("macro_rules! a { ($b:expr) => { { $b; } } }\na! { fn c() { d(); } }\ne::g!(h);\nfn i() { @j!(|| { k(); }) }")
@@ -129,7 +129,7 @@ class Places(unittest.TestCase):
 
     def test_a_mark_goes_before_attributes_and_counts_for_the_line_of_the_statement(self):
         text = "fn f() {\n    #![allow(b)]\n    #[allow(c)]\n    let d = 1;\n}\n"
-        marks = cargo_rattle._Marks(text)
+        marks = cargo_rattle.marked_copy._Marks(text)
         self.assertEqual([(text[at:at + 2], line) for at, line, _ in marks.places], [("#[", 4)])
         self.check("fn f() { #![allow(b)] #[cfg(test)] c(); @d() }")
 
@@ -142,28 +142,28 @@ class Places(unittest.TestCase):
     def test_what_cannot_be_read_names_its_line(self):
         for text, line in (("fn f() {\n a(;\n}", 3), ("fn f() {", 1), ("\n}", 2), ("fn f() { \"", 1), ("\n/* ", 2),
                            ("fn f()\n requires { ", 2)):
-            with self.assertRaises(cargo_rattle.CannotMark) as caught:
-                cargo_rattle._Marks(text)
+            with self.assertRaises(cargo_rattle.marked_copy.CannotMark) as caught:
+                cargo_rattle.marked_copy._Marks(text)
             self.assertEqual(caught.exception.line, line, text)
 
     def test_very_deep_code_is_refused_in_words(self):
-        with self.assertRaises(cargo_rattle.CannotMark):
-            cargo_rattle._Marks("fn f() { " + "(" * 100000 + ")" * 100000 + " }")
+        with self.assertRaises(cargo_rattle.marked_copy.CannotMark):
+            cargo_rattle.marked_copy._Marks("fn f() { " + "(" * 100000 + ")" * 100000 + " }")
 
     def test_every_line_stays_where_it_was(self):
         text = "fn f() {\r\n    a();\n\n    if b { c(); }\n}"
-        marked = cargo_rattle.marked_text(text, cargo_rattle._Marks(text).places, 7)
+        marked = cargo_rattle.marked_copy.marked_text(text, cargo_rattle.marked_copy._Marks(text).places, 7)
         self.assertEqual(marked.count("\n"), text.count("\n"))
         self.assertEqual(marked.split("\n")[1], "    crate::rattle_coverage_marks::ran(7); a();")
 
     def test_the_folder_of_the_record_is_written_as_a_string(self):
-        self.assertIn('open("C:\\\\a \\"b\\"\\\\ran.txt")', cargo_rattle.marks_module(1, 0, 'C:\\a "b"\\ran.txt'))
+        self.assertIn('open("C:\\\\a \\"b\\"\\\\ran.txt")', cargo_rattle.marked_copy.marks_module(1, 0, 'C:\\a "b"\\ran.txt'))
 
 
 class Counts(unittest.TestCase):
     def ends(self, text):
         """The text with a "@" where the guard goes that writes the last counts."""
-        for start in reversed(cargo_rattle._Marks(text).mains):
+        for start in reversed(cargo_rattle.marked_copy._Marks(text).mains):
             text = text[:start] + "@" + text[start:]
         return text
 
@@ -174,12 +174,12 @@ class Counts(unittest.TestCase):
                      "#[cfg(test)]\nfn main() { a(); }\nfn mains() { b(); }"):
             self.assertEqual(self.ends(text.replace("@", "")), text)
         text = "fn main() { a(); }"
-        self.assertEqual(cargo_rattle.marked_text(text, [], 0, cargo_rattle._Marks(text).mains),
+        self.assertEqual(cargo_rattle.marked_copy.marked_text(text, [], 0, cargo_rattle.marked_copy._Marks(text).mains),
                          "fn main() { let _rattle_coverage_end = crate::rattle_coverage_marks::End; a(); }")
 
     def result(self, record, lines):
         with tempfile.TemporaryDirectory() as tmp:
-            made = cargo_rattle.Coverage.__new__(cargo_rattle.Coverage)
+            made = cargo_rattle.coverage.Coverage.__new__(cargo_rattle.coverage.Coverage)
             made.record, made.lines = write(Path(tmp) / "ran.txt", record), lines
             return made.result(), made.cut_short
 
@@ -198,7 +198,7 @@ class Counts(unittest.TestCase):
             self.assertEqual(self.result(record, [("a", 1)])[1], short, record)
 
     def test_the_source_with_its_counts(self):
-        text = cargo_rattle.counts_text({"a.rt": {2: 1200, 3: 0}}, {"a.rt": "fn f() {\n    g();\n    h();\n}\n", "b.rt": "x"})
+        text = cargo_rattle.coverage_report.counts_text({"a.rt": {2: 1200, 3: 0}}, {"a.rt": "fn f() {\n    g();\n    h();\n}\n", "b.rt": "x"})
         self.assertEqual(text, "a.rt\n                1  fn f() {\n      1200      2      g();\n"
                                "         0      3      h();\n                4  }\n")
 
@@ -207,20 +207,20 @@ class Report(unittest.TestCase):
     RESULT = {"src/a.rt": {3: True, 4: False, 7: False, 9: True, 11: False}, "src/b.rt": {1: True}}
 
     def test_the_table(self):
-        lines = cargo_rattle.coverage_report(self.RESULT).split("\n")
+        lines = cargo_rattle.coverage_report.coverage_report(self.RESULT).split("\n")
         self.assertEqual([line.split() for line in lines], [
             ["File", "Lines", "Missed", "Run", "Missed", "lines"],
             ["src/a.rt", "5", "3", "40.0%", "4-7,", "11"], ["src/b.rt", "1", "0", "100.0%"],
             ["Total", "6", "3", "50.0%"]])
 
     def test_a_share_is_rounded_down(self):
-        self.assertEqual(cargo_rattle._share(10000, 1), "99.9%")
-        self.assertEqual(cargo_rattle._share(3, 0), "100.0%")
+        self.assertEqual(cargo_rattle.coverage_report._share(10000, 1), "99.9%")
+        self.assertEqual(cargo_rattle.coverage_report._share(3, 0), "100.0%")
 
     def test_lcov(self):
-        text = cargo_rattle.lcov_text({"src/b.rt": {1: True, 2: False}}, Path("p"))
+        text = cargo_rattle.coverage_report.lcov_text({"src/b.rt": {1: True, 2: False}}, Path("p"))
         self.assertEqual(text, "TN:\nSF:%s\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nend_of_record\n" % (Path("p") / "src/b.rt"))
-        text = cargo_rattle.lcov_text({"b.rt": {1: 70, 2: 0, 3: 2}}, Path("p"))
+        text = cargo_rattle.coverage_report.lcov_text({"b.rt": {1: 70, 2: 0, 3: 2}}, Path("p"))
         self.assertIn("DA:1,70\nDA:2,0\nDA:3,2\nLF:3\nLH:2\n", text)
 
 
@@ -435,7 +435,7 @@ class Tests(Base):
             if command[1] == "test-list" and done[0] == 0:
                 write(Path(cwd) / command[command.index("--output") + 1], self.lists[name])
             return done
-        patcher = mock.patch.object(cargo_rattle, "run_compiler", compiler)
+        patcher = mock.patch.object(cargo_rattle.building, "run_compiler", compiler)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -549,7 +549,7 @@ class Tests(Base):
     def test_a_test_that_does_not_end_is_stopped(self):
         folder = self.app()
         self.runs["plain"] = self.case(a1="echo begun; exec /bin/sleep 60")
-        with mock.patch.object(cargo_rattle, "_TEST_SECONDS", 1):
+        with mock.patch.object(cargo_rattle.unit_tests, "_TEST_SECONDS", 1):
             code, out, _ = self.coverage(folder, "--", "one")
         self.assertEqual(code, 101)
         self.assertIn("one: still ran after 1 seconds ----\nbegun\n", out)
@@ -566,7 +566,7 @@ class WindowsTests(Base):
 
 class HowATestEnds(unittest.TestCase):
     def test_a_panic_and_its_message(self):
-        how = lambda status, err, text="boom": cargo_rattle.test_failure(
+        how = lambda status, err, text="boom": cargo_rattle.unit_tests.test_failure(
             "panics " + text.encode().hex(), status, err)
         self.assertIsNone(how(-4, "panicked: a boom\n"))
         self.assertIsNone(how(132, "thread 'x' panicked at a.rt:1:2:\na boom\n"))
@@ -575,11 +575,11 @@ class HowATestEnds(unittest.TestCase):
         self.assertIn("printed no message", how(-4, "boom\n"))
         self.assertIn("without a panic", how(-11, "panicked: boom"))
         self.assertIn("did not panic", how(50, ""))
-        self.assertIsNone(cargo_rattle.test_failure("panics", -4, ""))
-        self.assertEqual(cargo_rattle.test_failure("", -4, ""), "panicked")
-        self.assertEqual(cargo_rattle.test_failure("", -11, "panicked: no\n"), "panicked")
-        self.assertIn("ended early (signal: 11", cargo_rattle.test_failure("", -11, ""))
-        self.assertIsNone(cargo_rattle.test_failure("", 50, ""))
+        self.assertIsNone(cargo_rattle.unit_tests.test_failure("panics", -4, ""))
+        self.assertEqual(cargo_rattle.unit_tests.test_failure("", -4, ""), "panicked")
+        self.assertEqual(cargo_rattle.unit_tests.test_failure("", -11, "panicked: no\n"), "panicked")
+        self.assertIn("ended early (signal: 11", cargo_rattle.unit_tests.test_failure("", -11, ""))
+        self.assertIsNone(cargo_rattle.unit_tests.test_failure("", 50, ""))
 
 
 @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")

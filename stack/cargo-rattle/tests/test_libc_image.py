@@ -71,7 +71,7 @@ class ForeignBase(Base):
     def setUp(self):
         super().setUp()
         self.fake = Foreign()
-        patcher = mock.patch.object(cargo_rattle, "run_compiler", self.fake)
+        patcher = mock.patch.object(cargo_rattle.building, "run_compiler", self.fake)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.bin = self.tmp / "bin"
@@ -275,15 +275,15 @@ class NoCCompiler(ForeignBase):
         for name in ("clang", "gcc"):
             self.put_cc(name)
         os.unlink(self.bin / "cc")
-        self.assertEqual(cargo_rattle.find_c_compiler().name, "gcc")
+        self.assertEqual(cargo_rattle.compilers.find_c_compiler().name, "gcc")
         os.unlink(self.bin / "gcc")
-        self.assertEqual(cargo_rattle.find_c_compiler().name, "clang")
+        self.assertEqual(cargo_rattle.compilers.find_c_compiler().name, "clang")
         self.put_cc("cc")
-        self.assertEqual(cargo_rattle.find_c_compiler().name, "cc")
+        self.assertEqual(cargo_rattle.compilers.find_c_compiler().name, "cc")
 
     def test_the_search_is_the_one_of_the_rattle_compiler(self):
-        with mock.patch.object(cargo_rattle, "which_on_path", return_value=None) as search:
-            self.assertIsNone(cargo_rattle.find_c_compiler())
+        with mock.patch.object(cargo_rattle.system_programs, "which_on_path", return_value=None) as search:
+            self.assertIsNone(cargo_rattle.compilers.find_c_compiler())
         self.assertEqual([c.args[0] for c in search.call_args_list], ["cc", "gcc", "clang"])
 
 

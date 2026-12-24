@@ -12,26 +12,23 @@ Run: python3 -m unittest discover -s tests -v
 
 import contextlib
 import hashlib
-import importlib.machinery
-import importlib.util
 import io
 import json
 import nturl2path
 import os
+import sys
 import tempfile
 import unittest
 import unittest.mock
+import urllib.request
 import zipfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "cargo-rattle"
-LOADER = importlib.machinery.SourceFileLoader("cargo_rattle", str(SCRIPT))
-SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
-assert SPEC is not None and SPEC.loader is not None
-cargo_rattle = importlib.util.module_from_spec(SPEC)
-LOADER.exec_module(cargo_rattle)
+sys.path.insert(0, str(SCRIPT.parent))
+import cargo_rattle.cli  # noqa: E402  (and with it every module)
 # No test may see the toolchains of whoever runs it (test_toolchain.py sets a folder of its own).
-cargo_rattle._toolchains_home = lambda: SCRIPT.parent / "no-such-home" / ".rattle"
+cargo_rattle.toolchain._toolchains_home = lambda: SCRIPT.parent / "no-such-home" / ".rattle"
 
 
 def run_cargo_rattle(*argv, by_cargo=True):
@@ -40,14 +37,14 @@ def run_cargo_rattle(*argv, by_cargo=True):
     exit_code 0 means success, 1 means a `die()` refusal (the script's
     SystemExit path), and a missing SystemExit means success without exit.
     """
-    old_argv = cargo_rattle.sys.argv
+    old_argv = sys.argv
     old_cwd = os.getcwd()
     out, err = io.StringIO(), io.StringIO()
     code = 0
     try:
-        cargo_rattle.sys.argv = ["cargo-rattle", *(["rattle"] if by_cargo else []), *argv]
+        sys.argv = ["cargo-rattle", *(["rattle"] if by_cargo else []), *argv]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            cargo_rattle.main()
+            cargo_rattle.cli.main()
     except SystemExit as e:
         # die() is sys.exit("cargo rattle: ..."): the message IS the code, and a
         # string code means exit status 1. Fold it into err so tests read it.
@@ -57,7 +54,7 @@ def run_cargo_rattle(*argv, by_cargo=True):
         elif e.code is not None:
             code = e.code
     finally:
-        cargo_rattle.sys.argv = old_argv
+        sys.argv = old_argv
         os.chdir(old_cwd)
     return code, out.getvalue(), err.getvalue()
 
@@ -202,12 +199,12 @@ class PackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = make_package(Path(directory) / "pkg")
             (folder / "src" / "zeros.rt").write_bytes(b"0" * 5000)
-            old, cargo_rattle.MOST_BYTES = cargo_rattle.MOST_BYTES, 3000
+            old, cargo_rattle.safe_files.MOST_BYTES = cargo_rattle.safe_files.MOST_BYTES, 3000
             try:
                 with _cwd(folder):
                     code, _, err = run_cargo_rattle("pack")
             finally:
-                cargo_rattle.MOST_BYTES = old
+                cargo_rattle.safe_files.MOST_BYTES = old
             self.assertEqual(code, 1)
             self.assertIn("a package can have 3000", err)
 
@@ -372,9 +369,9 @@ class AddTests(unittest.TestCase):
     def test_file_url_path_turns_a_windows_drive_url_into_a_drive_path(self):
         # Runs on every OS: the Windows rule is borrowed from nturl2path.
         with unittest.mock.patch.object(
-                cargo_rattle.urllib.request, "url2pathname", nturl2path.url2pathname):
+                urllib.request, "url2pathname", nturl2path.url2pathname):
             self.assertEqual(
-                cargo_rattle.file_url_path("file:///C:/Users/a%20b/p.zip"),
+                cargo_rattle.safe_files.file_url_path("file:///C:/Users/a%20b/p.zip"),
                 "C:\\Users\\a b\\p.zip")
 
     def test_add_writes_the_program_manifest_with_unix_line_ends(self):
@@ -527,13 +524,13 @@ class ProofStatusTests(unittest.TestCase):
                 '[package]\nname = "demo"\nproved = true\n', encoding="utf-8")
             raw = io.BytesIO()
             pipe = io.TextIOWrapper(raw, encoding="cp1252", write_through=True)
-            old_argv = cargo_rattle.sys.argv
-            cargo_rattle.sys.argv = ["cargo-rattle", "proof-status"]
+            old_argv = sys.argv
+            sys.argv = ["cargo-rattle", "proof-status"]
             try:
                 with _cwd(root), contextlib.redirect_stdout(pipe):
-                    cargo_rattle.main()
+                    cargo_rattle.cli.main()
             finally:
-                cargo_rattle.sys.argv = old_argv
+                sys.argv = old_argv
             self.assertEqual(raw.getvalue().decode("cp1252").split(), ["demo", "proved"])
 
 

@@ -600,11 +600,11 @@ class TestCommand(Case):
         self.write("apps/a", {"name": "alpha", "version": "1.0.0", "crates": {}})
         self.write("apps/b", {"packages": {}})
         self.write("libs/core", {"name": "core", "version": "0.1.0", "crates": {}})
-        self._run_bazel = cargo_rattle.run_bazel
-        self.addCleanup(setattr, cargo_rattle, "run_bazel", self._run_bazel)
+        self._run_bazel = cargo_rattle.bazel.run_bazel
+        self.addCleanup(setattr, cargo_rattle.bazel, "run_bazel", self._run_bazel)
         self.fake = FakeBazel(self.dir, listed=self.TARGETS, logs={
             t: log_text(1, 0) for t in self.TARGETS})
-        cargo_rattle.run_bazel = self.fake
+        cargo_rattle.bazel.run_bazel = self.fake
 
     def run_scoped(self, folder, *argv, code=0):
         self.fake.calls.clear()

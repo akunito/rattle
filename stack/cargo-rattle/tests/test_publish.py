@@ -71,11 +71,11 @@ class FakeGh:
         self.stdin.append(stdin)
         self.snapshots.append(sys.stdout.getvalue() if hasattr(sys.stdout, "getvalue") else "")
         if self.fail_on and self.fail_on in " ".join(args):
-            raise cargo_rattle.Refusal("gh-failed", "`gh` failed: boom")
+            raise cargo_rattle.index_records.Refusal("gh-failed", "`gh` failed: boom")
         line = " ".join(args)
         if args == ["api", "user"]:
             if self.no_user:
-                raise cargo_rattle.Refusal("gh-missing", "`gh` is not signed in")
+                raise cargo_rattle.index_records.Refusal("gh-missing", "`gh` is not signed in")
             return json.dumps({"id": self.ident, "login": self.login})
         if line == "api -X POST repos/openrattleorg/crates-index/forks":
             return json.dumps({"full_name": "%s/crates-index" % self.login,
@@ -87,7 +87,7 @@ class FakeGh:
         if "/contents/" in line and "-X" not in args:
             path = args[1].split("/contents/")[1].split("?")[0]
             if path not in self.index_files:
-                raise cargo_rattle.Refusal("gh-failed", "`gh` failed: HTTP 404 Not Found")
+                raise cargo_rattle.index_records.Refusal("gh-failed", "`gh` failed: HTTP 404 Not Found")
             data = self.index_files[path]
             return json.dumps({"sha": "blob-" + path,
                                "content": base64.encodebytes(data).decode()})
@@ -110,19 +110,19 @@ class Case(unittest.TestCase):
         self.gh = FakeGh()
         self.fetched = []
         self.served = {}
-        self._run_gh, self._fetch = cargo_rattle.run_gh, cargo_rattle.fetch
-        cargo_rattle.run_gh = self.gh
-        cargo_rattle.fetch = self.fake_fetch
+        self._run_gh, self._fetch = cargo_rattle.publish.run_gh, cargo_rattle.network.fetch
+        cargo_rattle.publish.run_gh = self.gh
+        cargo_rattle.network.fetch = self.fake_fetch
         self.addCleanup(self.restore)
         self.addCleanup(self.tmp.cleanup)
 
     def restore(self):
-        cargo_rattle.run_gh, cargo_rattle.fetch = self._run_gh, self._fetch
+        cargo_rattle.publish.run_gh, cargo_rattle.network.fetch = self._run_gh, self._fetch
 
     def fake_fetch(self, url, most, missing_ok=False):
         self.fetched.append(url)
         if url not in self.served:
-            raise cargo_rattle.Refusal("dl-status", "%s answered 404" % url)
+            raise cargo_rattle.index_records.Refusal("dl-status", "%s answered 404" % url)
         return self.served[url]
 
     def snapshot(self, folder):
@@ -166,9 +166,9 @@ class Case(unittest.TestCase):
 
     def other_packages_allowed(self):
         """For the rules about `requires` that apply once crates.bzl takes it."""
-        old = cargo_rattle.CRATES_BZL_TAKES_OTHER_PACKAGES
-        cargo_rattle.CRATES_BZL_TAKES_OTHER_PACKAGES = True
-        self.addCleanup(setattr, cargo_rattle, "CRATES_BZL_TAKES_OTHER_PACKAGES", old)
+        old = cargo_rattle.publish.CRATES_BZL_TAKES_OTHER_PACKAGES
+        cargo_rattle.publish.CRATES_BZL_TAKES_OTHER_PACKAGES = True
+        self.addCleanup(setattr, cargo_rattle.publish, "CRATES_BZL_TAKES_OTHER_PACKAGES", old)
 
     def refused(self, result, code, *words):
         status, out, err = result
@@ -188,11 +188,11 @@ class BuilderVectors(unittest.TestCase):
         for case in cases:
             with self.subTest(case["id"]):
                 try:
-                    manifest = (cargo_rattle.read_manifest(case["manifest_text"])
+                    manifest = (cargo_rattle.index_records.read_manifest(case["manifest_text"])
                                 if "manifest_text" in case else case["manifest"])
-                    record = cargo_rattle.build_version(manifest, **case["args"])
-                    got = {"line": cargo_rattle.dumps_record(record) + "\n"}
-                except cargo_rattle.Refusal as refusal:
+                    record = cargo_rattle.index_records.build_version(manifest, **case["args"])
+                    got = {"line": cargo_rattle.index_records.dumps_record(record) + "\n"}
+                except cargo_rattle.index_records.Refusal as refusal:
                     got = {"status": "refuse", "code": refusal.code}
                 self.assertEqual(got, case["expect"])
 
@@ -625,23 +625,23 @@ class ArchiveRules(Case):
 
     def test_an_archive_that_is_too_big_to_hold_in_the_index(self):
         path = self.archive(["parser-0.1.0/a.rt"])
-        old = cargo_rattle.MOST_BYTES
-        cargo_rattle.MOST_BYTES = path.stat().st_size - 1
-        self.addCleanup(setattr, cargo_rattle, "MOST_BYTES", old)
+        old = cargo_rattle.safe_files.MOST_BYTES
+        cargo_rattle.safe_files.MOST_BYTES = path.stat().st_size - 1
+        self.addCleanup(setattr, cargo_rattle.safe_files, "MOST_BYTES", old)
         status, out, err = self.publish(path)
         self.assertEqual(status, 1)
         self.assertIn("a package can have", err)
 
     def test_the_size_that_the_index_allows(self):
-        self.assertEqual(cargo_rattle.MOST_BYTES, 32 << 20)
+        self.assertEqual(cargo_rattle.safe_files.MOST_BYTES, 32 << 20)
         for size, ok in ((21, False), (22, True), (32 << 20, True), ((32 << 20) + 1, False)):
             with self.subTest(size):
                 try:
-                    cargo_rattle.build_version(
+                    cargo_rattle.index_records.build_version(
                         {"name": "parser", "version": "0.1.0", "crates": {"parser": {}}},
                         url=url_of("parser"), sha256="0" * 64, size=size, license="MIT")
                     self.assertTrue(ok)
-                except cargo_rattle.Refusal as refusal:
+                except cargo_rattle.index_records.Refusal as refusal:
                     self.assertFalse(ok)
                     self.assertEqual(refusal.code, "size-range")
 
@@ -737,8 +737,8 @@ class Submit(Case):
 
     def test_a_missing_gh_says_how_to_install_it(self):
         def missing(args, stdin=None):
-            raise cargo_rattle.Refusal("gh-missing", "the GitHub command line, `gh`, is not on PATH")
-        cargo_rattle.run_gh = missing
+            raise cargo_rattle.index_records.Refusal("gh-missing", "the GitHub command line, `gh`, is not on PATH")
+        cargo_rattle.publish.run_gh = missing
         folder = self.package()
         with _cwd(folder):
             run_cargo_rattle("pack")
@@ -821,31 +821,31 @@ class Yank(Case):
 class Network(unittest.TestCase):
     def test_fetch_takes_only_https(self):
         for url in ("http://github.com/x", "file:///etc/passwd", "ftp://x/y"):
-            with self.assertRaises(cargo_rattle.Refusal) as caught:
-                cargo_rattle.fetch(url, 10)
+            with self.assertRaises(cargo_rattle.index_records.Refusal) as caught:
+                cargo_rattle.network.fetch(url, 10)
             self.assertEqual(caught.exception.code, "dl-scheme")
 
     def test_a_redirect_away_from_https_is_refused_and_there_are_few(self):
-        handler = cargo_rattle._Redirects()
+        handler = cargo_rattle.network._Redirects()
         request = urllib.request.Request("https://github.com/x")
-        with self.assertRaises(cargo_rattle.Refusal) as caught:
+        with self.assertRaises(cargo_rattle.index_records.Refusal) as caught:
             handler.redirect_request(request, None, 302, "Found", {}, "http://evil.example/x")
         self.assertEqual(caught.exception.code, "dl-scheme")
-        self.assertEqual(cargo_rattle._Redirects.max_redirections, 3)
+        self.assertEqual(cargo_rattle.network._Redirects.max_redirections, 3)
 
     def test_an_index_by_address_is_read_with_fetch(self):
         asked = []
-        old = cargo_rattle.fetch
-        cargo_rattle.fetch = lambda url, most, missing_ok=False: asked.append(
+        old = cargo_rattle.network.fetch
+        cargo_rattle.network.fetch = lambda url, most, missing_ok=False: asked.append(
             (url, missing_ok)) or None
-        self.addCleanup(setattr, cargo_rattle, "fetch", old)
-        index = cargo_rattle.IndexSource("https://crates.openrattle.org/index")
+        self.addCleanup(setattr, cargo_rattle.network, "fetch", old)
+        index = cargo_rattle.package_index.IndexSource("https://crates.openrattle.org/index")
         self.assertIsNone(index.read("packages/ht/http.json"))
         self.assertEqual(asked, [("https://crates.openrattle.org/index/packages/ht/http.json", True)])
         self.assertIsNone(index.names())
 
     def test_the_default_index_is_the_repository_main(self):
-        self.assertEqual(cargo_rattle.INDEX, "https://raw.githubusercontent.com/"
+        self.assertEqual(cargo_rattle.index_records.INDEX, "https://raw.githubusercontent.com/"
                          "openrattleorg/crates-index/main/")
 
 

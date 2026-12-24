@@ -573,7 +573,7 @@ rows:
     openrattle: "Yes"
     issue: 245
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/GUIDE.md]
+    evidence: [stack/cargo-rattle/cargo_rattle/test_command.py, stack/cargo-rattle/GUIDE.md]
     test_file: stack/cargo-rattle/tests/test_test_command.py
     test_name: test_runs_every_test_target_and_sums_the_counts
     reason: "cargo rattle test runs the rattle_test targets of a Bazel module. CI runs it against stand-ins for Bazel and the compiler, not the real ones."
@@ -585,7 +585,7 @@ rows:
     openrattle: "Yes"
     issue: 1366
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md]
+    evidence: [stack/cargo-rattle/cargo_rattle/package_programs.py, stack/cargo-rattle/README.md]
     test_file: stack/cargo-rattle/tests/test_package_targets.py
     test_name: test_bin_and_example_each_start_the_right_program
     reason: "A file of tests/ is a program with a main, not a set of #[test] functions; Bazel's rattle_test runs those. CI runs this test against a stand-in for the compiler; rattle-programs.yml builds and runs a sample package with the real one each week."
@@ -2665,7 +2665,7 @@ rows:
     openrattle: "Yes"
     issue: 880
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    evidence: [stack/cargo-rattle/cargo_rattle/bench.py, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
     test_file: stack/cargo-rattle/tests/test_bench.py
     test_name: test_a_program_is_built_with_the_library_and_timed_and_compared
     reason: "cargo rattle bench times whole programs in benches/, not one function, and measures its noise. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in."
@@ -2677,7 +2677,7 @@ rows:
     openrattle: "Yes"
     issue: 880
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    evidence: [stack/cargo-rattle/cargo_rattle/coverage.py, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
     test_file: stack/cargo-rattle/tests/test_coverage.py
     test_name: test_how_often_each_line_ran
     reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran and how often, also as lcov. With --test it runs the package's #[test] functions instead. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not there: branches and regions, HTML."
@@ -2689,7 +2689,7 @@ rows:
     openrattle: "Yes"
     issue: 880
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    evidence: [stack/cargo-rattle/cargo_rattle/fuzz.py, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
     test_file: stack/cargo-rattle/tests/test_fuzz.py
     test_name: test_coverage_leads_to_a_panic_behind_five_conditions
     reason: "cargo rattle fuzz, guided by which statements an input reaches. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not there: cmin, sanitizers, dictionaries, structured inputs, many inputs in one process."
@@ -2701,7 +2701,7 @@ rows:
     openrattle: "Yes"
     issue: 880
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    evidence: [stack/cargo-rattle/cargo_rattle/doc_tests.py, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
     test_file: stack/cargo-rattle/tests/test_doc_tests.py
     test_name: test_each_example_is_built_and_run
     reason: "cargo rattle test --doc. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not read: #[doc] attributes and doc comments from macros."
@@ -3198,7 +3198,7 @@ rows:
     rust: "cargo package"
     openrattle: "Yes"
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle]
+    evidence: [stack/cargo-rattle/cargo_rattle/pack.py]
     test_file: stack/cargo-rattle/tests/test_cargo_rattle.py
     test_name: test_pack_writes_archive_with_manifest_and_sha256
     achieved_at: 2026-12-20
@@ -3208,7 +3208,7 @@ rows:
     rust: "cargo add"
     openrattle: "Yes"
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle]
+    evidence: [stack/cargo-rattle/cargo_rattle/add_dependency.py]
     test_file: stack/cargo-rattle/tests/test_cargo_rattle.py
     test_name: test_add_writes_entry_and_rechecks_sha256
     achieved_at: 2026-12-20
@@ -3232,7 +3232,7 @@ rows:
     rust: "cargo tree"
     openrattle: "Yes"
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle]
+    evidence: [stack/cargo-rattle/cargo_rattle/dependency_tree.py]
     test_file: stack/cargo-rattle/tests/test_tree.py
     test_name: test_the_tree_is_drawn_like_cargo_tree
     achieved_at: 2026-12-22
@@ -3242,7 +3242,7 @@ rows:
     rust: "cargo vendor"
     openrattle: "Yes"
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle]
+    evidence: [stack/cargo-rattle/cargo_rattle/vendor.py]
     test_file: stack/cargo-rattle/tests/test_vendor.py
     test_name: test_every_package_is_copied_into_its_folder_and_the_paths_are_printed
     achieved_at: 2026-12-22
@@ -3266,7 +3266,7 @@ rows:
     rust: "cargo metadata"
     openrattle: "Yes"
     origin: fork
-    evidence: [stack/cargo-rattle/cargo-rattle]
+    evidence: [stack/cargo-rattle/cargo_rattle/metadata.py]
     test_file: stack/cargo-rattle/tests/test_metadata.py
     test_name: test_format_version_and_one_line
     achieved_at: 2026-12-22

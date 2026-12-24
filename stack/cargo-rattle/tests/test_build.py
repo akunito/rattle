@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -37,7 +38,7 @@ def make_compiler(folder):
     """A folder that looks like a compiler package: `rattle` and `std/` with a file for each crate."""
     folder = Path(folder)
     (folder / "std").mkdir(parents=True)
-    (folder / cargo_rattle.compiler_names()[0]).write_bytes(b"not a compiler")
+    (folder / cargo_rattle.compilers.compiler_names()[0]).write_bytes(b"not a compiler")
     for lib in STD:
         for ext in (".rti", ".rtc", ".rtg", ".rto", ".rts"):
             (folder / "std" / (lib + ext)).write_bytes(b"x")
@@ -88,7 +89,7 @@ class Base(unittest.TestCase):
     windows = False  # which compiler package the tests pretend to have: Linux's, whatever this system is
 
     def setUp(self):
-        system = mock.patch.object(cargo_rattle, "IS_WINDOWS", self.windows)
+        system = mock.patch.object(cargo_rattle.system_programs, "IS_WINDOWS", self.windows)
         system.start()
         self.addCleanup(system.stop)
         self._tmp = tempfile.TemporaryDirectory(prefix="cargo-rattle-build-")
@@ -98,7 +99,7 @@ class Base(unittest.TestCase):
         self.work = self.tmp / "work"
         self.work.mkdir()
         self.fake = Fake()
-        patcher = mock.patch.object(cargo_rattle, "run_compiler", self.fake)
+        patcher = mock.patch.object(cargo_rattle.building, "run_compiler", self.fake)
         patcher.start()
         self.addCleanup(patcher.stop)
         # no search outside the folders of the test: a real package in ~/Downloads must not be found
@@ -159,7 +160,7 @@ class New(Base):
         manifest = json.loads((self.work / "hello/Rattle.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest, {"name": "hello", "version": "0.1.0",
                                     "crates": {"hello": {"path": ".", "deps": ["std"]}}})
-        archive, read, synthesised = cargo_rattle.pack_folder(self.work / "hello")
+        archive, read, synthesised = cargo_rattle.pack.pack_folder(self.work / "hello")
         self.assertEqual((read["name"], synthesised), ("hello", False))
         self.assertNotIn(".gitignore", __import__("zipfile").ZipFile(archive).namelist())
         archive.unlink()
@@ -291,12 +292,12 @@ class FindingTheCompiler(Base):
 
     def found(self, folder, *argv):
         with _cwd(folder):
-            return cargo_rattle.locate_compiler(*argv)
+            return cargo_rattle.compilers.locate_compiler(*argv)
 
     def test_the_option_names_a_folder_or_the_program(self):
         folder = self.project_here()
-        self.assertEqual(self.found(folder, str(self.compiler)).exe, self.compiler / cargo_rattle.compiler_names()[0])
-        exe = self.compiler / cargo_rattle.compiler_names()[0]
+        self.assertEqual(self.found(folder, str(self.compiler)).exe, self.compiler / cargo_rattle.compilers.compiler_names()[0])
+        exe = self.compiler / cargo_rattle.compilers.compiler_names()[0]
         self.assertEqual(self.found(folder, str(exe)).std, self.compiler / "std")
 
     def test_an_option_that_names_no_compiler_stops_and_does_not_search_on(self):
@@ -321,12 +322,12 @@ class FindingTheCompiler(Base):
 
     def test_an_unpacked_package_in_downloads_is_found_even_when_it_was_unpacked_twice(self):
         folder = self.project_here()
-        name = cargo_rattle.compiler_names()[1]
+        name = cargo_rattle.compilers.compiler_names()[1]
         make_compiler(self.tmp / "home" / "Downloads" / name / name)
         self.assertEqual(self.found(folder, None).std, self.tmp / "home/Downloads" / name / name / "std")
 
     def test_a_package_in_the_current_folder_or_above_is_never_started_but_is_named(self):
-        name = cargo_rattle.compiler_names()[1]
+        name = cargo_rattle.compilers.compiler_names()[1]
         make_compiler(self.work / name)  # above the project: someone's clone has a compiler in it
         folder = self.project_here()
         make_compiler(folder / "rattle-here")
@@ -340,19 +341,19 @@ class FindingTheCompiler(Base):
             self.assertIn("is not started on its own", err)
         self.assertEqual(self.fake.calls, [])
         with _cwd(folder):
-            self.assertEqual(cargo_rattle.compiler_nearby().exe.parent, folder / name)
+            self.assertEqual(cargo_rattle.compilers.compiler_nearby().exe.parent, folder / name)
         _, _, err = self.run_in(folder, "build")
-        self.assertIn("--compiler %s" % cargo_rattle._quote_argument(str(folder / name)), err)
+        self.assertIn("--compiler %s" % cargo_rattle.compilers._quote_argument(str(folder / name)), err)
 
     def test_the_current_folder_is_not_on_the_path_whatever_the_system(self):
         folder = self.project_here()
-        exe_name = cargo_rattle.compiler_names()[0]
+        exe_name = cargo_rattle.compilers.compiler_names()[0]
         make_compiler(folder / "here")
         for item in (folder / "here" / exe_name, folder / "here" / "std"):
             shutil.move(str(item), str(folder / item.name))
         for path in ("", os.pathsep, ".", os.pathsep.join(["", "."]), "bin", os.curdir + os.sep):
             with mock.patch.dict(os.environ, {"PATH": path}):
-                self.assertIsNone(cargo_rattle.which_on_path(exe_name), path)
+                self.assertIsNone(cargo_rattle.system_programs.which_on_path(exe_name), path)
                 self.assertIsNone(self.found(folder, None), path)
         # an absolute entry is the user's own choice, and counts
         with mock.patch.dict(os.environ, {"PATH": str(folder)}):
@@ -366,7 +367,7 @@ class FindingTheCompiler(Base):
         with _cwd(folder), mock.patch.dict(os.environ, {"PATH": os.environ.get("SystemRoot", "C:\\Windows")}):
             os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
             self.assertIsNotNone(shutil.which("rattle.exe"))
-            self.assertIsNone(cargo_rattle.which_on_path("rattle.exe"))
+            self.assertIsNone(cargo_rattle.system_programs.which_on_path("rattle.exe"))
 
     def test_with_none_the_refusal_says_where_to_get_one_in_one_sentence(self):
         folder = self.project_here()
@@ -374,8 +375,8 @@ class FindingTheCompiler(Base):
         self.assertEqual(code, 1)
         self.assertEqual(err.count("\n"), 1)
         self.assertIn("no Rattle compiler found", err)
-        self.assertIn(cargo_rattle.RELEASES, err)
-        self.assertIn(cargo_rattle.compiler_names()[1], err)
+        self.assertIn(cargo_rattle.compilers.RELEASES, err)
+        self.assertIn(cargo_rattle.compilers.compiler_names()[1], err)
         self.assertEqual(self.fake.calls, [])
 
     def test_the_std_that_the_environment_names_is_used(self):
@@ -392,7 +393,7 @@ class Build(Base):
         self.assertEqual(code, 0, err)
         (command, cwd), = self.fake.calls
         self.assertEqual(cwd, folder)
-        self.assertEqual(command[:2], [str(self.compiler / cargo_rattle.compiler_names()[0]), "build"])
+        self.assertEqual(command[:2], [str(self.compiler / cargo_rattle.compilers.compiler_names()[0]), "build"])
         self.assertIn("--unproved", command)
         self.assertEqual(command[command.index("--crate-name") + 1], "hello")
         self.assertEqual(command[command.index("--library-crates") + 1], ",".join(STD))
@@ -463,7 +464,7 @@ class Build(Base):
         lines = err.splitlines()
         self.assertRegex(lines[0], r"^   Compiling hello v0\.1\.0 \(.+\)$")
         self.assertRegex(lines[1], r"^    Finished `dev` profile target\(s\) in \d+\.\d\ds$")
-        self.assertEqual(lines[2], cargo_rattle.NOT_PROVED)
+        self.assertEqual(lines[2], cargo_rattle.compilers.NOT_PROVED)
         self.assertEqual(len(lines), 3)
         self.assertEqual(out, "")
 
@@ -479,7 +480,7 @@ class Build(Base):
     def test_quiet_says_no_status_but_still_says_nothing_was_proved(self):
         folder = self.project()
         _, _, err = self.build(folder, "-q")
-        self.assertEqual(err.strip(), cargo_rattle.NOT_PROVED)
+        self.assertEqual(err.strip(), cargo_rattle.compilers.NOT_PROVED)
 
     def test_a_second_build_of_the_same_sources_runs_no_compiler(self):
         folder = self.project()
@@ -489,7 +490,7 @@ class Build(Base):
         self.assertEqual(len(self.fake.calls), 1)
         self.assertNotIn("Compiling", err)
         self.assertIn("Finished", err)
-        self.assertIn(cargo_rattle.NOT_PROVED, err)
+        self.assertIn(cargo_rattle.compilers.NOT_PROVED, err)
 
     def test_an_edited_source_a_dependency_or_another_compiler_builds_again(self):
         folder = self.two_crates()
@@ -525,7 +526,7 @@ class Build(Base):
         self.assertIn("expected `u8`, found `&str`", err)
         self.assertIn("error: could not compile `hello`", err)
         self.assertNotIn("Finished", err)
-        self.assertNotIn(cargo_rattle.NOT_PROVED, err)
+        self.assertNotIn(cargo_rattle.compilers.NOT_PROVED, err)
         if POSIX:
             self.assertEqual((folder / "target/debug/hello").read_bytes(), before)
         self.assertEqual([p.name for p in (folder / "target/debug").glob(".*.part*")], [])
@@ -540,7 +541,7 @@ class Build(Base):
             (Path(cwd) / "target/debug").mkdir(parents=True, exist_ok=True)
             (Path(cwd) / "target/debug/.hello.part").write_bytes(b"half")
             raise KeyboardInterrupt
-        with mock.patch.object(cargo_rattle, "run_compiler", interrupted):
+        with mock.patch.object(cargo_rattle.building, "run_compiler", interrupted):
             code, _, err = self.build(folder)
         self.assertEqual(code, 130)
         self.assertEqual([p.name for p in (folder / "target/debug").iterdir()], [])
@@ -595,7 +596,7 @@ class Build(Base):
     def test_verbose_shows_the_command(self):
         folder = self.project()
         _, _, err = self.build(folder, "-v")
-        self.assertIn("Running `%s build --unproved" % (self.compiler / cargo_rattle.compiler_names()[0]), err)
+        self.assertIn("Running `%s build --unproved" % (self.compiler / cargo_rattle.compilers.compiler_names()[0]), err)
 
     def test_the_project_is_found_from_a_folder_below_and_by_manifest_path(self):
         folder = self.project()
@@ -696,16 +697,16 @@ class Build(Base):
             "extra": {"path": ".", "deps": ["std"]}}}))
         write(source / "src/lib.rt", "pub fn e() {}\n")
         with _cwd(self.tmp):
-            archive, _, _ = cargo_rattle.pack_folder(source)
+            archive, _, _ = cargo_rattle.pack.pack_folder(source)
         archive = self.tmp / archive
-        digest = cargo_rattle.sha256_file(archive)
+        digest = cargo_rattle.safe_files.sha256_file(archive)
         url = "file:///" + archive.resolve().as_posix().lstrip("/")
         folder = self.project("hello", extra={"packages": {"extra": {
             "version": "1.2.3", "url": url, "sha256": digest}}})
         manifest = json.loads((folder / "Rattle.json").read_text())
         manifest["crates"]["hello"]["deps"] = ["std", "extra"]
         write(folder / "Rattle.json", json.dumps(manifest))
-        with mock.patch.object(cargo_rattle.urllib.request, "urlopen", side_effect=AssertionError("network")):
+        with mock.patch.object(urllib.request, "urlopen", side_effect=AssertionError("network")):
             code, _, err = self.build(folder)
         self.assertEqual(code, 0, err)
         self.assertIn("Downloading extra v1.2.3", err)
@@ -730,10 +731,10 @@ class Build(Base):
             "extra": {"path": ".", "deps": ["std"]}}}))
         write(source / "src/lib.rt", text)
         with _cwd(self.tmp):
-            archive, _, _ = cargo_rattle.pack_folder(source)
+            archive, _, _ = cargo_rattle.pack.pack_folder(source)
         archive = (self.tmp / archive).resolve()
         return {"version": version, "url": "file:///" + archive.as_posix().lstrip("/"),
-                "sha256": cargo_rattle.sha256_file(archive)}
+                "sha256": cargo_rattle.safe_files.sha256_file(archive)}
 
     def with_package(self, entry, name="extra"):
         folder = self.project("hello", extra={"packages": {name: entry}})
@@ -912,7 +913,7 @@ class Run(Base):
         def spy(command, *a, **k):
             started.append((command, k))
             return popen(command, *a, **k)
-        with mock.patch.object(cargo_rattle.subprocess, "Popen", spy):
+        with mock.patch.object(subprocess, "Popen", spy):
             self.run_in(folder, "run", "--compiler", str(self.compiler), "--", "x; echo hi")
         command, kwargs = started[-1]
         self.assertIsInstance(command, list)
@@ -982,6 +983,8 @@ class WindowsStarters(unittest.TestCase):
         self.tool = self.tmp / "tool"
         self.tool.mkdir()
         shutil.copy(SCRIPT, self.tool / "cargo-rattle")
+        shutil.copytree(SCRIPT.parent / "cargo_rattle", self.tool / "cargo_rattle",
+                        ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy(SCRIPT.parent / "cargo-rattle.cmd", self.tool / "cargo-rattle.cmd")
         self.project = self.tmp / "stranger"
         self.project.mkdir()
@@ -1011,7 +1014,7 @@ class WindowsStarters(unittest.TestCase):
     def test_the_cmd_takes_a_python_from_an_absolute_folder_of_path(self):
         done = self.start(self.tool / "cargo-rattle.cmd", self.path + ";" + str(Path(sys.executable).parent),
                           cwd=self.tool)
-        self.assertEqual((done.returncode, done.stdout.strip()), (0, "cargo rattle " + cargo_rattle.VERSION),
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "cargo rattle " + cargo_rattle.safe_files.VERSION),
                          done.stderr)
 
     def test_the_cmd_takes_the_python_beside_it_first(self):
@@ -1031,7 +1034,7 @@ class WindowsStarters(unittest.TestCase):
         for entry in (".", "", "..\\stranger"):
             self.refused(self.start(exe, self.path + ";" + entry))
         done = self.start(exe, self.path + ";" + str(Path(sys.executable).parent), cwd=self.tool)
-        self.assertEqual((done.returncode, done.stdout.strip()), (0, "cargo rattle " + cargo_rattle.VERSION),
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "cargo rattle " + cargo_rattle.safe_files.VERSION),
                          done.stderr)
 
 
@@ -1039,13 +1042,13 @@ class StartingTheCompiler(unittest.TestCase):
     def test_a_compiler_that_cannot_be_started_is_said_in_words_and_not_as_a_traceback(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(SystemExit) as stopped:
-                cargo_rattle.run_compiler([str(Path(tmp) / "no-such-rattle"), "build"], tmp)
+                cargo_rattle.building.run_compiler([str(Path(tmp) / "no-such-rattle"), "build"], tmp)
         self.assertIn("could not start the compiler", str(stopped.exception.code))
 
     def test_a_real_process_gives_its_status_and_both_streams(self):
         with tempfile.TemporaryDirectory() as tmp:
             code = "import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"
-            status, out, err = cargo_rattle.run_compiler([sys.executable, "-c", code], tmp)
+            status, out, err = cargo_rattle.building.run_compiler([sys.executable, "-c", code], tmp)
         self.assertEqual((status, out.strip(), err.strip()), (3, "out", "err"))
 
 
@@ -1059,8 +1062,8 @@ class Streams(Base):
         self.addCleanup(stderr.close)
         with mock.patch.object(sys, "stderr", stderr), mock.patch.object(sys, "stdout", stderr):
             with _cwd(folder):
-                cargo_rattle.sys.argv = ["cargo-rattle", "build", "--compiler", str(self.compiler)]
-                cargo_rattle.main()
+                sys.argv = ["cargo-rattle", "build", "--compiler", str(self.compiler)]
+                cargo_rattle.cli.main()
             stderr.flush()
 
 

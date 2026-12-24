@@ -27,7 +27,7 @@ The outputs below are real, with long paths and hashes shortened. They come from
 
 ## Install
 
-`cargo rattle` is the Python script [`cargo-rattle`](cargo-rattle) in this folder. It needs Python 3.11 or later and nothing else. Put it on `PATH` as `cargo-rattle`, and Cargo runs it as `cargo rattle`.
+`cargo rattle` is the Python script [`cargo-rattle`](cargo-rattle) in this folder, with its code in [`cargo_rattle`](cargo_rattle) beside it. It needs Python 3.11 or later and nothing else. Put it on `PATH` as `cargo-rattle`, and Cargo runs it as `cargo rattle`.
 
 On Windows, Cargo only finds `cargo-rattle.exe`: [the README](README.md#install) says how to make one, or run the script with Python instead. The first argument `rattle` that Cargo adds is optional:
 
