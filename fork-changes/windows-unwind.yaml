@@ -35,6 +35,7 @@ files:
   - {"path": "rattle/compiler/backend/codegen/optimizing/src/lib.rt", "change": "edited", "why": "The optimizing generator says that it states no frame (#294)"}
   - {"path": "rattle/compiler/backend/codegen/proofs/Answers/Output.antt", "change": "edited", "why": "The frame of each function goes from its generator into the batch (#294)"}
   - {"path": "rattle/compiler/backend/codegen/quick/BUILD.bazel", "change": "edited", "why": "The quick generator states the frame of the function that it compiled (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/proofs/Answers/Emit/Frame.antt", "change": "edited", "why": "The proof follows the prologue that also gives its frame (#294)"}
   - {"path": "rattle/compiler/backend/codegen/quick/proofs/Answers/Emit/ImplEmitterARun.antt", "change": "edited", "why": "The proof follows the prologue that also gives its frame (#294)"}
   - {"path": "rattle/compiler/backend/codegen/quick/proofs/Answers/Root.antt", "change": "edited", "why": "The proof follows the prologue that also gives its frame (#294)"}
   - {"path": "rattle/compiler/backend/codegen/quick/src/emit.rt", "change": "edited", "why": "The quick generator states the frame of the function that it compiled (#294)"}
