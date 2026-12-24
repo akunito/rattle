@@ -174,7 +174,7 @@ emit-frame-prologue-returns known = bridge.but known.above.result (
                   omega) in
             let taken =
               ((simp (known.above.is, known.size.is, known.end-e) at
-                  (bridge.beside known.above.result known.make_frame.ensures.value)).0)
+                  (bridge.beside known.above.result known.make_frame-end.ensures.value)).0)
                 (omega only (size, laid.is_small)) in
             let late =
               known.may_check_late-checks_late.ensures.value
@@ -201,21 +201,28 @@ emit-frame-take_frame-returns-then-size-le3072 known = λ small.
         (known.check_stack.ensures.value (omega only)))
 
 pub emit-frame-take_frame-returns : goal.emit-frame-take_frame-returns-goal
-emit-frame-take_frame-returns known = λ small.
-    let large = known.if-size-le3072.is in
-    let early : leb known.args.size 3072 ≡ false = grind_qf only large in
-    let offset : known.wrapping_neg.result ≡ 2 ^ 32 - known.args.size =
-      grind_qf only (known.wrapping_neg.ensures.value, known.wrapping_neg.range, large, small) in
-    let aims =
-      rw
-        (known.memory.ensures.value, offset, is_negated known.args.size (grind_qf only large) small)
-        at
-        (known.lea.ensures.value
-          (inr refl, omega only, grind_qf only known.memory.ensures.value)) in
-    rw early (
-      adds_then aims (
-        adds_then (known.check_stack-2.ensures.value (omega only))
-          (known.move_rsp-2.ensures.value (omega only, small))))
+emit-frame-take_frame-returns known = bridge.but known.args.out.new (
+    simp known.end-out
+      (λ small.
+          let large = known.if-size-le3072.is in
+          let early : leb known.args.size 3072 ≡ false = grind_qf only large in
+          let offset : known.wrapping_neg.result ≡ 2 ^ 32 - known.args.size =
+            grind_qf only
+              (known.wrapping_neg.ensures.value, known.wrapping_neg.range, large, small) in
+          let aims =
+            rw
+              (known.memory.ensures.value, offset,
+                is_negated known.args.size (grind_qf only large) small)
+              at
+              (known.lea.ensures.value
+                (inr refl, omega only, grind_qf only known.memory.ensures.value)) in
+          let moved =
+            ((simp known.end-out at
+                (bridge.beside known.args.out.new known.move_rsp-2.ensures.value)).0)
+              (omega only, small) in
+          rw early (
+            adds_then aims (adds_then (known.check_stack-2.ensures.value (omega only)) moved)),
+        refl))
 
 pub emit-frame-call_from_frame-returns : goal.emit-frame-call_from_frame-returns-goal
 emit-frame-call_from_frame-returns known =

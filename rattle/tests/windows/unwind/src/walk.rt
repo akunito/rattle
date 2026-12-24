@@ -3,6 +3,8 @@
 
 // Two threads that wait deep in a recursion, one that Windows started the program on and one that the program made, for
 // walk.py to walk their stacks. Each says so first. The program ends when its input does.
+#![dialect(Rust)]
+
 use std::io::Read;
 use std::thread;
 

@@ -16,8 +16,9 @@ from std.List use [], ◌∷◌
 from std.Logic use inl, inr
 from std.Path use refl, sym, ◌∙◌
 
-pub emit-impl-Emitter-a-run-prologue-requires : goal.emit-impl-Emitter-a-run-prologue-requires-goal
-emit-impl-Emitter-a-run-prologue-requires known =
+pub emit-impl-Emitter-a-run-prologue-frame-requires :
+    goal.emit-impl-Emitter-a-run-prologue-frame-requires-goal
+emit-impl-Emitter-a-run-prologue-frame-requires known =
     (record { is_shaped = known.requires.given.0; is_placed = known.requires.given.1 },
       known.requires.symbols)
 
@@ -28,7 +29,7 @@ emit-impl-Emitter-a-run-loop-position-init known = record {
   stays = grind_qf;
   holds =
       rw known.walking-walk.ensures.value
-        (begins _ _ _ refl known.clear.ensures.value known.prologue.ensures.value);
+        (begins _ _ _ refl known.clear.ensures.value known.prologue-frame.ensures.value);
 }
 
 pub emit-impl-Emitter-a-run-turn-walk-requires-clause-can :
@@ -39,8 +40,8 @@ emit-impl-Emitter-a-run-turn-walk-requires-clause-can known =
     let position-starts = position-loop.starts in
     let (shaped, placed, clear, count, zeros) = known.requires.given in
     may_turn _ _ known.loop-position.position known.loop-position.walk (omega only position-starts,
-        omega only
-          (known.loop-position-test.is, position-holds.count, known.prologue.ensures.value.others))
+        omega only (known.loop-position-test.is, position-holds.count,
+          known.prologue-frame.ensures.value.others))
       position-holds (record { is_shaped = shaped; is_placed = placed }, (clear, count, zeros),
         known.requires.symbols)
 
@@ -57,7 +58,7 @@ emit-impl-Emitter-a-run-loop-position-preserved known =
           goes_further _ _ _ known.loop-position.position known.loop-position.walk _
             (omega only position-starts,
               omega only (known.loop-position-test.is, position-holds.count,
-                known.prologue.ensures.value.others))
+                known.prologue-frame.ensures.value.others))
             position-holds known.turn-walk.ensures.same known.turn-walk.ensures.turns;
     })
 
@@ -76,7 +77,8 @@ emit-impl-Emitter-a-run-returns-clause-chooses known = elim known.after-if-is_re
                 known.loop-position.walk _ _
                 (omega only (position-stays, known.loop-position-test.is,
                   (simp (known.end-self, way.self-out-is) at
-                    (bridge.beside known.args.self.new known.prologue.ensures.value.others)).0))
+                    (bridge.beside known.args.self.new
+                      known.prologue-frame.ensures.value.others)).0))
                 ((simp (known.end-self, way.self-out-is) at
                   (bridge.beside known.args.self.new position-holds)).0)
                 (way.trap.ensures.value, inr refl) (omega only way.trap.ensures.value.grows)
@@ -93,7 +95,8 @@ emit-impl-Emitter-a-run-returns-clause-chooses known = elim known.after-if-is_re
                 known.loop-position.walk _ _
                 (omega only (position-stays, known.loop-position-test.is,
                   (simp (known.end-self, way.self-out-is) at
-                    (bridge.beside known.args.self.new known.prologue.ensures.value.others)).0))
+                    (bridge.beside known.args.self.new
+                      known.prologue-frame.ensures.value.others)).0))
                 ((simp (known.end-self, way.self-out-is) at
                   (bridge.beside known.args.self.new position-holds)).0)
                 (way.trap.ensures.value, inr refl) (omega only way.trap.ensures.value.grows)
@@ -111,7 +114,7 @@ emit-impl-Emitter-a-run-returns-clause-chooses known = elim known.after-if-is_re
               _ _
               (omega only (position-stays, known.loop-position-test.is,
                 (simp (known.end-self, way.self-out-is) at
-                  (bridge.beside known.args.self.new known.prologue.ensures.value.others)).0))
+                  (bridge.beside known.args.self.new known.prologue-frame.ensures.value.others)).0))
               ((simp (known.end-self, way.self-out-is) at
                 (bridge.beside known.args.self.new position-holds)).0)
               (adds_nothing _, inl refl)
@@ -124,7 +127,7 @@ pub emit-impl-Emitter-a-run-first_mark-first-requires :
 emit-impl-Emitter-a-run-first_mark-first-requires known =
     let (shaped, placed, _, count, zeros) = known.requires.given in
     let given : IsGiven known.args.self.old = record { is_shaped = shaped; is_placed = placed } in
-    let opens = known.prologue.ensures.value in
+    let opens = known.prologue-frame.ensures.value in
     ((still_given opens.tables given).0,
       record {
         count = rw (opens.others.0, opens.tables.0) count;
@@ -135,7 +138,7 @@ emit-impl-Emitter-a-run-first_mark-first-requires known =
 pub emit-impl-Emitter-a-run-turn-walk-requires-clause-marks :
     goal.emit-impl-Emitter-a-run-turn-walk-requires-clause-marks-goal
 emit-impl-Emitter-a-run-turn-walk-requires-clause-marks known =
-    let opened = known.prologue.ensures.value.tables in
+    let opened = known.prologue-frame.ensures.value.tables in
     let since = known.loop-position.invariant.holds.tables in
     still_first known.borrow-prologue.new known.loop-position.self
       (since.0 ∙ sym opened.0, since.1 ∙ sym opened.1, since.2 ∙ sym opened.2)

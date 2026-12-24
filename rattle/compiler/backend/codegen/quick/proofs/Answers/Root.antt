@@ -267,9 +267,9 @@ impl-Backend-finish-run-else-not-run-requires known =
     let (shortens, is_swept) = known.run-3.ensures.sweeps known.if-not-run-2.is in
     (shortens.is_shaped, is_swept, (known.run-3.ensures.exist known.if-not-run-2.is).0)
 
-pub impl-Backend-finish-run-4-requires-clause-given :
-    goal.impl-Backend-finish-run-4-requires-clause-given-goal
-impl-Backend-finish-run-4-requires-clause-given known =
+pub impl-Backend-finish-run-frame-requires-clause-given :
+    goal.impl-Backend-finish-run-frame-requires-clause-given-goal
+impl-Backend-finish-run-frame-requires-clause-given known =
     (rw known.run-else-not-run.ensures.same
         (known.run-3.ensures.sweeps known.if-not-run-2.is).0.is_shaped,
       known.run-else-not-run.ensures.placed known.if-not-run-else-not-run.is,
@@ -297,7 +297,7 @@ impl-Backend-finish-returns-clause-finishes known =
                   (bridge.beside known.args.self.new known.run-else-not-run.ensures.same)).0)
                 shortens)
               ((simp known.end-self at
-                (bridge.beside known.args.self.new known.run-4.ensures.chooses)).0)
+                (bridge.beside known.args.self.new known.run-frame.ensures.chooses)).0)
               known.finish-written.ensures.is_short known.finish-written.ensures.encodes
               known.finish-written.ensures.has_bytes),
           refl))

@@ -39,7 +39,7 @@ echo "OK   refused: an object with no frames"
 
 # The generator of `-O3` says that it does not state its frames, and the link passes that on.
 "$compiler" bodies --target x86_64-windows "${common[@]}" --output "$out/fast.bodies" "${options[@]}" "$here/src/walk.rt"
-object fast --target x86_64-windows -O3 "$out/fast.bodies"
+object fast --target x86_64-windows -O3 "$out/fast.bodies" "$lib"/*.bodies
 linked fast || { cat "$out/fast.stderr"; exit 1; }
 says fast "functions of this program don't state their frames"
 echo "OK   fast.exe: $(cat "$out/fast.stderr")"
