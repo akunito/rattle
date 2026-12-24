@@ -688,7 +688,12 @@ pub from Rattle.std.crate.proofs.System.Vectored.Transfers {𝓁} use
     io-vectored-write_vectored-by_hand, io-vectored-write_vectored-io-by_hand
 pub from Rattle.std.crate.proofs.System.Env.Answers {𝓁} use
     env-args-returns, env-environment-returns, env-var_text-returns,
-    env-var_text-returns-clause-unnamed-2, env-var_bytes-returns, env-var_bytes-returns-in-Some
+    env-var_text-returns-clause-unnamed-2, env-var_bytes-returns, env-var_bytes-returns-in-Some,
+    env-strings-vars_os-returns, env-strings-vars_os-returns-in-Some, env-value_at_start-returns,
+    env-value_at_start-returns-in-Some
 pub from Rattle.std.crate.proofs.System.Env.Block {𝓁} use
     env-address-by_hand, env-arguments_size-by_hand, env-argv_size-by_hand, env-block-by_hand,
     env-pointers-by_hand
+pub from Rattle.std.crate.proofs.System.Env.Changes {𝓁} use
+    env-changes-MayChange-threads-by_hand, env-changes-impl-Copy-for-MayChange-by_hand,
+    env-changes-impl-MayChange-check-by_hand, env-changes-impl-MayChange-new-by_hand
