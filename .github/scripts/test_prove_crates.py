@@ -109,6 +109,8 @@ class Target(unittest.TestCase):
         self.assertEqual(P.target("compiler/cli", library), ("_library", "//compiler/cli:cli"))
         hosted = "_hosted_binary rule //a:rattle\n_library rule //a:rattle.crate\n_binary rule //a:rattle.baseline\n"
         self.assertEqual(P.target("a", hosted), ("_library", "//a:rattle.crate"))
+        tested = "_library rule //a:a\n_binary rule //a:a_run_harness\n_binary rule //a:a_run_io_harness\n"
+        self.assertEqual(P.target("a", tested), ("_library", "//a:a"))
         program = "_library rule //a:verified.tests\n_binary rule //a:verified\n_verdict_test rule //a:verified_verdict_test\n"
         self.assertEqual(P.target("a", program), ("_binary", "//a:verified"))
 

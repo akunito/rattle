@@ -102,12 +102,13 @@ def target(crate, kinds):
     """The kind and the label of the one crate with proofs among what `bazel query --output=label_kind` lists of a package.
 
     A program that calls foreign code is linked from the library NAME.crate. NAME.tests is the crate once more.
+    A rattle_test runs the programs NAME_harness and NAME_io_harness, which have no proofs.
     """
     found = []
     for line in kinds.splitlines():
         kind, _, label = line.partition(" rule ")
         name = label.rpartition(":")[2]
-        if kind in ("_library", "_binary") and "." not in name.removesuffix(".crate"):
+        if kind in ("_library", "_binary") and "." not in name.removesuffix(".crate") and not name.endswith("_harness"):
             found.append((kind, label))
     if len(found) != 1:
         raise ValueError(f"rattle/{crate} has {len(found)} crates, and this needs one: {' '.join(label for _, label in found)}")
