@@ -5,7 +5,6 @@
 //! Never absorbs: checking a field before it becomes a line of the request,
 //! which is `request`'s; routing and answering, which are `server::handle`'s.
 
-use crate::base64;
 use crate::request::{is_field_byte, is_target, Request};
 use http::router::Router;
 use json::Value;
@@ -83,7 +82,7 @@ fn read(event: &Value) -> Result<(Request, Vec<u8>), BadEvent> {
     }
     let body = match (event.get("body"), event.get("isBase64Encoded")) {
         (None | Some(Value::Null), _) => Vec::new(),
-        (Some(Value::String(text)), Some(Value::Bool(true))) => base64::decode(text).ok_or(BadEvent::BadBody)?,
+        (Some(Value::String(text)), Some(Value::Bool(true))) => base64::decode(text).map_err(|_| BadEvent::BadBody)?,
         (Some(Value::String(text)), _) => text.as_bytes().to_vec(),
         (Some(_), _) => return Err(BadEvent::Missing("body")),
     };

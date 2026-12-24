@@ -8,7 +8,6 @@
 //! Owns: the port, and reading a CloudEvent (version 1.0, HTTP binding).
 //! Never absorbs: the meaning of an event's data, which is the app's.
 
-use crate::base64;
 use crate::event::BadEvent;
 use crate::request::refusal;
 use http::response::Response;
@@ -99,7 +98,7 @@ fn in_json(body: &[u8]) -> Result<Event, BadEvent> {
     let is_json = media.ends_with("/json") || media.ends_with("+json");
     let data = match (event.get("data"), event.get("data_base64")) {
         (None, None) => Vec::new(),
-        (None, Some(text)) => text.as_str().and_then(base64::decode).ok_or(BadEvent::BadBody)?,
+        (None, Some(text)) => text.as_str().and_then(|text| base64::decode(text).ok()).ok_or(BadEvent::BadBody)?,
         // Text of another type is the data itself, not JSON of it.
         (Some(Value::String(text)), None) if !is_json => text.as_bytes().to_vec(),
         (Some(value), None) => json::encode(value).into_bytes(),
