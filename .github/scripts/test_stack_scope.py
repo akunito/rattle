@@ -211,6 +211,14 @@ class Workflow(unittest.TestCase):
         self.assertEqual(out, f"stack_crates=\nstack_controls=true\nstack_parts={S.parts(total)}\n".replace(" ", "")
                          + f"stack_browser={' '.join(tests)}\n")
 
+    def test_a_stack_change_must_build_and_pass_with_rattle_before_it_merges(self):
+        text = (ROOT / ".github/workflows/antt.yml").read_text(encoding="utf-8")
+        job = text.split("\n  stack-rattle:\n")[1].split("\n  repo:\n")[0]
+        self.assertIn("needs.changes.outputs.stack == 'true'", job)
+        self.assertIn('stack/rattle.sh "$RUNNER_TEMP/rattle/package" $CRATES\n', job)
+        self.assertNotIn("continue-on-error", job)
+        self.assertRegex(text.split("\n  ci-ok:\n")[1], r"needs: \[.*\bstack-rattle\b.*\]")
+
     def test_antt_yml_feeds_the_stack_job_from_the_scope(self):
         text = (ROOT / ".github/workflows/antt.yml").read_text(encoding="utf-8")
         job = text[text.index("\n  stack:\n"):text.index("\n  repo:\n")]
