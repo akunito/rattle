@@ -47,6 +47,7 @@ fn main() {
     constants();
     tables();
     distances();
+    coroutines();
 }
 
 fn not_yet() {
@@ -151,6 +152,19 @@ fn branch(name: &str, count: u32) {
     show(name, &[], &[Ty::Bool, U64], &cond);
 }
 
+/// The body can lack a label that the entry counts. Its tag aborts.
+fn coroutines() {
+    println!("\ncoroutines:");
+    for (name, labels) in [("every label", 1), ("without the last label", 2)] {
+        let tag = Place {
+            pointer: NULL,
+            ty: U32,
+            projections: List::empty(),
+        };
+        show_from(name, Entry::Resume(tag, 0, labels), &[], &[U32], &Statement::Label(0));
+    }
+}
+
 fn unary(name: &str, op: UnaryOp, ty: Ty) {
     let value = Rvalue::Unary(op, ty, Copy(0));
     show(name, &[], &[ty], &Statement::Assign(0, value));
@@ -190,6 +204,17 @@ fn assign(name: &str, terms: &[Term<'_>], value: Rvalue<'_>) {
 
 /// Prints what comes of a program whose `main` has this statement.
 fn show(name: &str, terms: &[Term<'_>], variables: &[Ty], statement: &Statement<'_>) {
+    show_from(name, Entry::Start, terms, variables, statement);
+}
+
+/// The same for a `main` that starts at `entry`.
+fn show_from(
+    name: &str,
+    entry: Entry<'_>,
+    terms: &[Term<'_>],
+    variables: &[Ty],
+    statement: &Statement<'_>,
+) {
     let mut body = BodyBuf::new();
     body.push(statement);
     body.push(&Statement::Return(Constant(STATUS, 0)));
@@ -205,7 +230,7 @@ fn show(name: &str, terms: &[Term<'_>], variables: &[Ty], statement: &Statement<
         parameters: List::empty(),
         result: STATUS,
         variables: List::new(variables),
-        entry: Entry::Start,
+        entry,
         body: body.as_body(),
     });
     let functions = vec![Named::new(main_id(), Name::new("main"), function)];

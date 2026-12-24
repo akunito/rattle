@@ -2698,7 +2698,11 @@ fn generate(
             }
             li = li.wrapping_add(1);
         }
-        // Resuming at a tag with no label aborts, as after the coroutine has returned.
+        // Resuming at a tag with no label aborts, as after the coroutine has returned. So each label is here
+        // until the body gives it its place, and the body can lack one.
+        for lbl in &ctx.resume_labels {
+            ctx.b.bind(*lbl);
+        }
         ctx.b.jump_item(rt_key(RT_PANIC));
     }
 

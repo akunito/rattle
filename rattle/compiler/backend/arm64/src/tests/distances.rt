@@ -133,6 +133,47 @@ fn a_plain_branch_reaches_further() {
     assert!(field(buf.words[0], 0, 26) == TOO_FAR as i64);
 }
 
+/// Checks that the generator's own mistake is refused, and that no routine is made of the buffer.
+fn check_malformed(buf: &CodeBuf) {
+    assert!(matches!(buf.refused(), Some(Refusal::Malformed(_))));
+    assert!(Code::of_routine(buf, CanonTarget::Runtime(RT_START)).is_err());
+}
+
+#[test]
+fn a_label_without_a_place_is_refused() {
+    let mut buf = CodeBuf::new();
+    let label = buf.new_label();
+    buf.b(label);
+    assert!(buf.refused().is_none());
+    buf.resolve_labels();
+    check_malformed(&buf);
+}
+
+#[test]
+fn a_branch_outside_the_code_is_refused() {
+    let mut buf = CodeBuf::new();
+    let label = buf.new_label();
+    buf.bind(label);
+    buf.b(label);
+    buf.words.clear();
+    buf.resolve_labels();
+    check_malformed(&buf);
+}
+
+/// A coroutine's labels are at its abort until the body binds them.
+#[test]
+fn the_last_place_of_a_label_counts() {
+    let mut buf = CodeBuf::new();
+    let label = buf.new_label();
+    buf.b(label);
+    buf.bind(label);
+    buf.emit(NOP);
+    buf.bind(label);
+    buf.resolve_labels();
+    assert!(buf.refused().is_none());
+    assert!(field(buf.words[0], 0, 26) == 2);
+}
+
 /// What the generator says about its own distances holds, or nobody gets the code.
 #[test]
 fn a_cut_distance_is_refused() {
@@ -140,6 +181,5 @@ fn a_cut_distance_is_refused() {
     buf.emit_fit(ldur(Width::B64, X1, FP, -256));
     assert!(buf.refused().is_none());
     buf.emit_fit(ldur(Width::B64, X1, FP, -257));
-    assert!(matches!(buf.refused(), Some(Refusal::Malformed(_))));
-    assert!(Code::of_routine(&buf, CanonTarget::Runtime(RT_START)).is_err());
+    check_malformed(&buf);
 }

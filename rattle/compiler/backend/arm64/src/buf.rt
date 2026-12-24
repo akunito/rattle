@@ -89,8 +89,10 @@ struct BranchPatch {
     kind: BranchKind,
 }
 
-/// Only a mistake in the generator can ask for this.
+/// Only a mistake in the generator can ask for one of these.
 const CUT: &str = "a distance that its instruction can't hold";
+const NOWHERE: &str = "a branch to a label that has no place";
+const NO_BRANCH: &str = "a branch that is outside its function's code";
 
 /// Why a function has no code.
 #[derive(Clone, Copy)]
@@ -213,6 +215,7 @@ impl CodeBuf {
         id
     }
 
+    /// Puts the label here. If it had a place already, it moves.
     pub fn bind(&mut self, label: usize) {
         self.after_label = self.words.len();
         if let Some(slot) = self.labels.get_mut(label) {
@@ -277,32 +280,39 @@ impl CodeBuf {
     }
 
     /// Resolve all internal label branches inside this function/routine. A function can be so large that one
-    /// doesn't reach its label, and then it is refused.
+    /// doesn't reach its label, and then it is refused. So is one whose label has no place, and one that is
+    /// outside the code.
     #[partial]
     pub fn resolve_labels(&mut self) {
         let mut i: usize = 0;
         while i < self.patches.len() {
             if let Some(patch) = self.patches.get(i).copied() {
-                if let Some(Some(target_idx)) = self.labels.get(patch.label).copied() {
-                    let delta_words = (target_idx as i64).wrapping_sub(patch.word_idx as i64);
-                    let encoded = match patch.kind {
-                        BranchKind::B => b_rel(delta_words),
-                        BranchKind::Cond(c) => b_cond(c, delta_words),
-                        BranchKind::Cbz(rt) => cbz(rt, delta_words),
-                        BranchKind::Cbnz(rt) => cbnz(rt, delta_words),
-                        BranchKind::Test(true) => cbnz(X0, delta_words),
-                        BranchKind::Test(false) => cbz(X0, delta_words),
-                        BranchKind::Flags(bits) => b_cond(Cond::Eq, delta_words).map(|word| word | bits),
-                        BranchKind::Adr(rd) => adr(rd, delta_words.wrapping_mul(4)),
-                    };
-                    match (encoded, self.words.get_mut(patch.word_idx)) {
-                        (Some(word), Some(slot)) => *slot = word,
-                        (None, _) => self.note(Refusal::TooFar),
-                        (Some(_), None) => {}
-                    }
-                }
+                self.resolve(patch);
             }
             i = i.wrapping_add(1);
+        }
+    }
+
+    fn resolve(&mut self, patch: BranchPatch) {
+        let Some(target_idx) = self.labels.get(patch.label).copied().flatten() else {
+            self.malformed(NOWHERE);
+            return;
+        };
+        let delta_words = (target_idx as i64).wrapping_sub(patch.word_idx as i64);
+        let encoded = match patch.kind {
+            BranchKind::B => b_rel(delta_words),
+            BranchKind::Cond(c) => b_cond(c, delta_words),
+            BranchKind::Cbz(rt) => cbz(rt, delta_words),
+            BranchKind::Cbnz(rt) => cbnz(rt, delta_words),
+            BranchKind::Test(true) => cbnz(X0, delta_words),
+            BranchKind::Test(false) => cbz(X0, delta_words),
+            BranchKind::Flags(bits) => b_cond(Cond::Eq, delta_words).map(|word| word | bits),
+            BranchKind::Adr(rd) => adr(rd, delta_words.wrapping_mul(4)),
+        };
+        match (encoded, self.words.get_mut(patch.word_idx)) {
+            (Some(word), Some(slot)) => *slot = word,
+            (None, _) => self.note(Refusal::TooFar),
+            (Some(_), None) => self.malformed(NO_BRANCH),
         }
     }
 

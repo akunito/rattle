@@ -60,3 +60,7 @@ no such part: error: the table of a `dyn` value needs a type or method that can'
 distances:
 a short branch: it is built
 a branch over 1 MiB: error: the machine code of `main` is too large for ARM64, where some branches inside a function reach no further than 1 MiB; split the function into smaller ones
+
+coroutines:
+every label: it is built
+without the last label: it is built
