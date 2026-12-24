@@ -33,7 +33,7 @@ USES = {
     "heap": ["core", "os", "access", "alloc"],
     "std": ["core", "os", "access", "heap", "global", "alloc"],
 }
-MODULES = ["test_doc_tests", "test_bench", "test_fuzz", "test_build", "test_package_targets", "test_workspace_build"]
+MODULES = ["test_doc_tests", "test_bench", "test_fuzz", "test_coverage", "test_build", "test_package_targets", "test_workspace_build"]
 CLASSES = ("WithTheRealCompiler", "RealCompiler")
 
 
