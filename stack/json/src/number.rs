@@ -27,7 +27,8 @@ pub enum Form {
     Positive(u64),
     /// Below zero.
     Negative(i64),
-    /// Not whole, -0.0, or beyond `EXACT`. One that is not finite has no JSON
+    /// Not whole, -0.0, beyond `EXACT`, or rounded to a whole number from a
+    /// text that was not one. One that is not finite has no JSON
     /// form, and every format writes `null` for it.
     Float(f64),
 }
@@ -78,7 +79,9 @@ impl Number {
         if let Ok(n @ ..0) = text.parse::<i64>() {
             return Some(Number::from(n));
         }
-        text.parse::<f64>().ok().filter(|n| n.is_finite()).map(Number::from)
+        let n = text.parse::<f64>().ok().filter(|n| n.is_finite())?;
+        // 4503599627370497.5 has no f64 of its own and becomes a whole one.
+        Some(if is_whole(text) { Number::from(n) } else { Number(Form::Float(n)) })
     }
 
     pub fn form(self) -> Form {
@@ -91,7 +94,7 @@ impl Number {
         match self.0 {
             Form::Positive(n) => Some(n.into()),
             Form::Negative(n) => Some(n.into()),
-            Form::Float(n) => (n == 0.0).then_some(0),
+            Form::Float(n) => (n == 0.0 && n.is_sign_negative()).then_some(0),
         }
     }
 
@@ -103,6 +106,26 @@ impl Number {
             Form::Float(n) => n,
         }
     }
+}
+
+/// Whether the JSON number `text` is a whole number, from its digits: 5.0,
+/// 1e3 and 10e-1 are.
+fn is_whole(text: &str) -> bool {
+    let (digits, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let (before, after) = digits.split_once('.').unwrap_or((digits, ""));
+    let after = after.trim_end_matches('0');
+    // The place of the last digit that is not 0, counted from the point.
+    let last = if after.is_empty() {
+        let kept = before.trim_end_matches('0');
+        if kept.is_empty() {
+            return true;
+        }
+        (before.len() - kept.len()) as i64
+    } else {
+        -(after.len() as i64)
+    };
+    // An exponent too long for i64 is below zero: above, no f64 holds the number.
+    exponent.parse::<i64>().is_ok_and(|exponent| exponent.saturating_add(last) >= 0)
 }
 
 /// Compares without rounding `whole`. `None` when `float` is not a number.

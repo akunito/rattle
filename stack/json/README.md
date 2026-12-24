@@ -41,6 +41,7 @@ let back: Pin = json::from_str(&text)?;
 | A key the type does not have is refused | A typo in a field name fails loudly instead of being dropped |
 | A missing key is refused unless the field is an `Option<T>`; an explicit `null` is read normally | Optional fields stay optional, required ones stay required |
 | An integer keeps every digit, written and read, and is read only if it is whole and fits its type | An `id: u64` that lost its last digits on the way would be another id |
+| Whether a number is whole is read from its digits: `5.0` and `1e3` are, `4503599627370497.5` is not | The nearest `f64` of the last one is whole |
 | A number beyond ±(2^53 - 1) written with a point or an exponent is not read as an integer | It is an `f64`, and 2^53 + 1 as an `f64` is 2^53 |
 | A program in another language may round an integer beyond ±(2^53 - 1), as JavaScript's `JSON.parse` does | Send it a `String` instead |
 | An enum is its variant's name, spelled exactly | `"park"` is not `Park` |

@@ -49,6 +49,19 @@ fn a_float_that_may_have_been_rounded_is_no_integer() {
 }
 
 #[test]
+fn the_digits_say_whether_a_text_is_whole() {
+    // The nearest f64 of each is whole; the number is not.
+    let rounded = ["4503599627370497.5", "9007199254740992.5", "-4503599627370497.5", "0.99999999999999999999", "0.99999999999999999999e5", "1.00000000000000000001", "10000000000000000000001e-22", "1e-400", "1e-99999999999999999999"];
+    for text in rounded {
+        assert!(from_str::<u64>(text).is_err() && from_str::<i64>(text).is_err(), "{text}");
+        assert_eq!(from_str::<f64>(text), Ok(text.parse().unwrap()), "{text}");
+    }
+    for (text, n) in [("5.0", 5), ("1e3", 1000), ("1E+3", 1000), ("10e-1", 1), ("1.50e1", 15), ("1.5E1", 15), ("-120.0e-1", -12), ("0.000e-5", 0), ("-0e-9", 0), ("-0.0", 0), ("0e99999999999999999999", 0)] {
+        assert_eq!(from_str::<i64>(text), Ok(n), "{text}");
+    }
+}
+
+#[test]
 fn a_float_is_read_back_as_the_same_float() {
     for n in [-0.0, 0.1, 1e-7, 5e-324, TWO_53 as f64, 1e16, 12_345_678_901_234_567_168.0, 1e300, f64::MIN] {
         let text = encode(&Value::Number(n.into()));
