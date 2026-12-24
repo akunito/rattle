@@ -172,7 +172,7 @@ refuses 'would overwrite' object -O3 --profile ./missing.rtc --output missing.rt
 mkdir folder
 ln -s folder linked
 refuses 'would overwrite' object -O3 --profile folder/missing.rtc --output linked/missing.rtc app.rt
-refuses 'both outputs' interface --codegen-output ./both --output both app.rt
+refuses 'both outputs' interface --codegen-output ./both.rtc --output both.rtc app.rt
 cmp core.rtc core.codegen-interface
 [[ $(cat link.rtc) == "$(cat core.codegen-interface)" ]]
 [[ $(cat hard.rtc) == "$(cat core.codegen-interface)" ]]
