@@ -106,14 +106,9 @@ Rattle's runtime names 309 Linux system calls ([`calls.rt`](../../compiler/backe
 * **Absent**: 1 of them (`copy_file_range`) returns "Function not implemented" (`ENOSYS`), and `std` goes on without it.
 * **Refused**: a program that can reach one of the other 167 isn't built. The error names each such call and says why. Code that the program can't reach doesn't count.
 
-So a program that uses one of these parts of `std` isn't built for a Mac yet:
+So a program isn't built for a Mac yet if it uses the calls of `std::os::linux` that only Linux has or that aren't translated yet, such as `io_uring`, `epoll`, `inotify`, extended attributes, record locks, and mapping a file into memory.
 
-* **Processes**: `std::process::Command`, which needs `fork`, `execve` and `wait4`.
-* **`std::os::linux`**: calls that only Linux has or that aren't translated yet, such as `io_uring`, `epoll`, `inotify`, extended attributes, record locks, and mapping a file into memory.
-
-`std::env::current_exe` is built, but fails when it runs: it reads `/proc/self/exe`, which a Mac doesn't have.
-
-The mappings in `darwin.rt` and [`darwin_runtime.rt`](../../compiler/backend/arm64/src/darwin_runtime.rt) are machine code written by hand. New support for macOS goes into files `NAME.macos.rt` of `std`, which are Rattle code that calls `libSystem` as foreign functions, as `NAME.windows.rt` files do for Windows. The first is [`signal.macos.rt`](../../library/std/src/signal.macos.rt), which asks a `kqueue` for signals, since macOS has no signal descriptors. **Follow-up: move the older mappings into such files**, so that only the calls that every program needs stay in the backend.
+The mappings in `darwin.rt` and [`darwin_runtime.rt`](../../compiler/backend/arm64/src/darwin_runtime.rt) are machine code written by hand. New support for macOS goes into files `NAME.macos.rt` of `std`, which are Rattle code that calls `libSystem` as foreign functions, as `NAME.windows.rt` files do for Windows. [`signal.macos.rt`](../../library/std/src/signal.macos.rt) asks a `kqueue` for signals, since macOS has no signal descriptors, [`process/spawn.macos.rt`](../../library/std/src/process/spawn.macos.rt) starts processes for `std::process::Command`, and [`fs/program.macos.rt`](../../library/std/src/fs/program.macos.rt) finds the running program's file. **Follow-up: move the older mappings into such files**, so that only the calls that every program needs stay in the backend.
 
 ### Copies of code, and their limits
 

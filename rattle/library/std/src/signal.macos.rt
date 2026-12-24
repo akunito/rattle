@@ -28,6 +28,7 @@ use crate::fmt::Debug;
 use crate::io::{self, Error, ErrorKind, message};
 use crate::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use crate::os::linux;
+use crate::os::macos::last_error;
 use crate::thread;
 
 const EVFILT_SIGNAL: i16 = -6;
@@ -66,9 +67,6 @@ unsafe extern "C" {
 
     /// Takes the address of a handler, or `SIG_IGN`, and gives the earlier one, or `SIG_ERR`.
     fn signal(number: i32, handler: usize) -> usize;
-
-    /// Where the calling thread's `errno` is.
-    safe fn __error() -> *mut i32;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -223,9 +221,4 @@ fn signal_on_macos(number: usize) -> Option<Signal> {
         28 => Some(Signal::WindowChange),
         _ => None,
     }
-}
-
-/// The error of the call that just failed. Those that these calls give are below 35, where macOS has Linux's numbers.
-fn last_error() -> Error {
-    Error::from_raw_os_error(unsafe { *__error() })
 }

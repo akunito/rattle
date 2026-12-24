@@ -15,6 +15,7 @@
   "//tests/config:in_thread_fits_the_default*": "macOS allows a stack limit of at most 64 MiB, so this `ulimit -s` fails",
   "//tests/config:deeper_finishes*": "macOS allows a stack limit of at most 64 MiB, so this `ulimit -s` fails",
   "//tests/config:deeper_fits_the_default*": "macOS allows a stack limit of at most 64 MiB, so this `ulimit -s` fails",
+  "//library/std/tests/system/commands_refused:*": "the test checks that `Command` refuses to start a program on Linux, and on a Mac it starts one. bootstrap/macos/tests/processes checks that",
   "//library/std/tests/threads/left_stacks:*": "macOS has no limit on address space, so `ulimit -v` fails",
   "//library/std/tests/threads/released:*": "macOS has no limit on address space, so `ulimit -v` fails",
   "//tests/programs/linux/others:others*": "the test makes Linux's own system calls, such as tee and splice",

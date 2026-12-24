@@ -420,7 +420,7 @@ rows:
     rust: "std::process::Command"
     openrattle: "No"
     issue: 237
-    reason: "REFERENCE.md: the standard library can't start a process."
+    reason: "REFERENCE.md: the standard library can start a process only on a Mac. On Linux it waits for the RFC of #237."
   - id: lib-allocator-everywhere
     area: library
     feature: "String, maps, Rc and Arc take an allocator"

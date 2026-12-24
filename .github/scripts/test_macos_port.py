@@ -48,6 +48,15 @@ class Port(unittest.TestCase):
         script = (ROOT / "rattle/bootstrap/macos/rattle-macos").read_text(encoding="utf-8")
         self.assertIn(f'ARM64_NOTE = "{note[1]}"', script)
 
+    def test_the_macos_modules_of_std_are_the_shared_ones_and_one_more(self):
+        """Nothing else of `os.rt` may be missing on a Mac when a line is added to it."""
+        std = ROOT / "rattle/library/std/src"
+        shared, macos = ([line for line in (std / name).read_text(encoding="utf-8").splitlines()
+                          if not line.startswith("//")] for name in ("os.rt", "os.macos.rt"))
+        self.assertIn("pub(crate) mod macos;", macos)
+        macos.remove("pub(crate) mod macos;")
+        self.assertEqual(shared, macos)
+
     def test_every_system_call_has_one_fate_on_a_mac(self):
         """`lookup_syscall` maps a call, lets it return ENOSYS, or refuses the program that reaches it."""
         read = lambda path: (ROOT / "rattle" / path).read_text(encoding="utf-8")  # noqa: E731

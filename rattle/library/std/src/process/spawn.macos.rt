@@ -1,0 +1,307 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Starting a process, waiting for it and ending it, on macOS (the twin of `spawn.rt`, chosen for the target
+//! `arm64-macos`).
+//!
+//! `posix_spawnp` of `libSystem` makes the child in one step, so none of this program's code ever runs in it. As with
+//! Rust's `std`:
+//!
+//! - The child starts with no signal blocked. `SIGPIPE` ends it again, though the runtime ignores that signal here.
+//!   Any other signal that this process ignores, the child ignores too.
+//! - A name with no `/` is looked up in the `PATH` that the child gets.
+//! - With `current_dir`, a relative path to the program starts from that directory.
+//! - A descriptor that isn't closed on `execve` stays open in the child. macOS can't open a pipe with that mark in one
+//!   step, so a child that another thread starts at that moment may get the pipe too.
+
+use core::ptr;
+use crate::env::vars_os;
+use crate::io::{self, Error};
+use crate::os::fd::{AsRawFd, OwnedFd};
+use crate::os::macos::{error_of, last_error};
+use crate::process::command::Command;
+use crate::process::status::ExitStatus;
+use crate::slice::ToVec;
+use crate::vec::Vec;
+
+const SETSIGDEF: i16 = 4;
+const SETSIGMASK: i16 = 8;
+const SIGPIPE: u32 = 13;
+const SIGKILL: i32 = 9;
+const WNOHANG: i32 = 1;
+
+const NOT_FOUND: i32 = 2;
+const NOT_ALLOWED: i32 = 13;
+const NOT_A_DIRECTORY: i32 = 20;
+
+/// Where `execvp` looks if there is no `PATH` (`_PATH_DEFPATH` of `paths.h`).
+const USUAL_PATH: &[u8] = b"/usr/bin:/bin";
+
+// Functions of `libSystem`, which every program for macOS loads. Those of `posix_spawn` give an error's number, and
+// 0 for success. Their two kinds of settings are each one pointer.
+unsafe extern "C" {
+    #[unconfined]
+    fn posix_spawnp(
+        process: *mut i32,
+        program: *const u8,
+        actions: *const usize,
+        attributes: *const usize,
+        arguments: *const *const u8,
+        environment: *const *const u8,
+    ) -> i32;
+
+    fn posix_spawn_file_actions_init(actions: *mut usize) -> i32;
+    fn posix_spawn_file_actions_destroy(actions: *mut usize) -> i32;
+    fn posix_spawn_file_actions_adddup2(actions: *mut usize, from: i32, to: i32) -> i32;
+    fn posix_spawn_file_actions_addchdir_np(actions: *mut usize, directory: *const u8) -> i32;
+
+    fn posix_spawnattr_init(attributes: *mut usize) -> i32;
+    fn posix_spawnattr_destroy(attributes: *mut usize) -> i32;
+    fn posix_spawnattr_setflags(attributes: *mut usize, flags: i16) -> i32;
+    fn posix_spawnattr_setsigdefault(attributes: *mut usize, signals: *const u32) -> i32;
+    fn posix_spawnattr_setsigmask(attributes: *mut usize, signals: *const u32) -> i32;
+
+    /// Gives the child's number, 0 if it still runs, or -1.
+    #[unconfined]
+    fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
+
+    #[unconfined]
+    safe fn kill(process: i32, signal: i32) -> i32;
+}
+
+/// A child that nobody has waited for, so its number is its own.
+#[derive(Drop)]
+pub(crate) struct Process {
+    number: i32,
+}
+
+impl Process {
+    /// Starts `command` with `streams` as its standard input, output and error. `None` is the parent's own. Each
+    /// descriptor is above 2.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn start(command: &Command, streams: &[Option<OwnedFd>; 3]) -> io::Result<Process> {
+        let mut arguments = Strings::new();
+        arguments.push(command.program.as_slice());
+        for argument in &command.arguments {
+            arguments.push(argument.as_slice());
+        }
+        let environment = environment_of(command);
+        let actions = Actions::new(command, streams)?;
+        let attributes = Attributes::new()?;
+
+        let mut answer = NOT_FOUND;
+        for program in &programs(command, &environment).texts {
+            let mut number = 0;
+            let error = unsafe {
+                posix_spawnp(
+                    &raw mut number,
+                    program.as_ptr(),
+                    &raw const actions.0,
+                    &raw const attributes.0,
+                    arguments.pointers().as_ptr(),
+                    environment.pointers().as_ptr(),
+                )
+            };
+            match error {
+                0 => return Ok(Process { number }),
+                NOT_FOUND | NOT_A_DIRECTORY => {}
+                // Like `execvp`, look on, but say so if none of the others starts.
+                NOT_ALLOWED => answer = NOT_ALLOWED,
+                _ => return Err(error_of(error)),
+            }
+        }
+        Err(error_of(answer))
+    }
+
+    #[partial]
+    pub(crate) fn id(&self) -> u32 {
+        self.number.cast_unsigned()
+    }
+
+    /// Waits for the child. Its number is free after that, so this must be the last use of `self`.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
+        loop {
+            if let Some(status) = self.ask(0)? {
+                return Ok(status);
+            }
+        }
+    }
+
+    /// The same without waiting. `None` if the child still runs.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.ask(WNOHANG)
+    }
+
+    #[partial]
+    #[unconfined]
+    fn ask(&mut self, options: i32) -> io::Result<Option<ExitStatus>> {
+        let mut word = 0;
+        loop {
+            let answer = unsafe { waitpid(self.number, &raw mut word, options) };
+            if answer == 0 {
+                return Ok(None);
+            }
+            if answer == self.number {
+                return Ok(Some(ExitStatus::from_wait(word)));
+            }
+            last_error().unless_interrupted()?;
+        }
+    }
+
+    /// Sends `SIGKILL`.
+    #[partial]
+    #[unconfined]
+    pub(crate) fn kill(&mut self) -> io::Result<()> {
+        if kill(self.number, SIGKILL) == 0 { Ok(()) } else { Err(last_error()) }
+    }
+}
+
+/// Strings for C, each with its zero.
+#[derive(Drop)]
+struct Strings {
+    texts: Vec<Vec<u8>>,
+}
+
+impl Strings {
+    #[partial]
+    fn new() -> Strings {
+        Strings { texts: Vec::new() }
+    }
+
+    #[partial]
+    fn push(&mut self, text: &[u8]) {
+        let mut text = text.to_vec();
+        text.push(0);
+        self.texts.push(text);
+    }
+
+    /// Where each starts, and a null pointer. They hold while `self` is neither changed nor dropped.
+    #[partial]
+    fn pointers(&self) -> Vec<*const u8> {
+        let mut starts = Vec::new();
+        for text in &self.texts {
+            starts.push(text.as_ptr());
+        }
+        starts.push(ptr::null());
+        starts
+    }
+}
+
+/// `NAME=VALUE` for each variable that the child gets: the parent's, unless the command clears or changes them, and
+/// those that the command sets.
+#[partial]
+fn environment_of(command: &Command) -> Strings {
+    let mut entries = Strings::new();
+    if !command.clear {
+        for (name, value) in vars_os() {
+            let name = name.as_os_str().as_bytes();
+            if !command.changes.iter().any(|change| change.name.as_slice() == name) {
+                entries.push(entry(name, value.as_os_str().as_bytes()).as_slice());
+            }
+        }
+    }
+    for change in &command.changes {
+        if let Some(value) = &change.value {
+            entries.push(entry(change.name.as_slice(), value.as_slice()).as_slice());
+        }
+    }
+    entries
+}
+
+#[partial]
+fn entry(name: &[u8], value: &[u8]) -> Vec<u8> {
+    let mut text = name.to_vec();
+    text.push(b'=');
+    text.extend_from_slice(value);
+    text
+}
+
+/// The paths to try, in this order. Each has a `/`, so `posix_spawnp` looks nowhere else. We ask it and not
+/// `posix_spawn`, since it gives a file with no known format to the shell, as `execvp` does.
+#[partial]
+fn programs(command: &Command, environment: &Strings) -> Strings {
+    let program = command.program.as_slice();
+    let mut paths = Strings::new();
+    if program.contains(&b'/') {
+        paths.push(program);
+    } else if !program.is_empty() {
+        let mut path = USUAL_PATH;
+        for text in &environment.texts {
+            if let Some(value) = text.as_slice().strip_prefix(b"PATH=") {
+                path = value.split_at(value.len() - 1).0;
+            }
+        }
+        for directory in path.split(|byte| *byte == b':') {
+            let mut whole = if directory.is_empty() { b".".to_vec() } else { directory.to_vec() };
+            whole.push(b'/');
+            whole.extend_from_slice(program);
+            paths.push(whole.as_slice());
+        }
+    }
+    paths
+}
+
+/// `posix_spawn_file_actions_t`: what the child does before the program starts.
+struct Actions(usize);
+
+impl Actions {
+    #[partial]
+    fn new(command: &Command, streams: &[Option<OwnedFd>; 3]) -> io::Result<Actions> {
+        let mut actions = Actions(0);
+        checked(unsafe { posix_spawn_file_actions_init(&raw mut actions.0) })?;
+        for (at, stream) in streams.iter().enumerate() {
+            if let Some(stream) = stream {
+                let from = stream.as_raw_fd();
+                checked(unsafe { posix_spawn_file_actions_adddup2(&raw mut actions.0, from, at as i32) })?;
+            }
+        }
+        if let Some(directory) = &command.directory {
+            let mut text = directory.clone();
+            text.push(0);
+            checked(unsafe { posix_spawn_file_actions_addchdir_np(&raw mut actions.0, text.as_ptr()) })?;
+        }
+        Ok(actions)
+    }
+}
+
+impl Drop for Actions {
+    #[partial]
+    #[never_panics]
+    fn drop(&mut self) {
+        unsafe { posix_spawn_file_actions_destroy(&raw mut self.0) };
+    }
+}
+
+/// `posix_spawnattr_t`: how the child treats signals.
+struct Attributes(usize);
+
+impl Attributes {
+    #[partial]
+    fn new() -> io::Result<Attributes> {
+        let mut attributes = Attributes(0);
+        checked(unsafe { posix_spawnattr_init(&raw mut attributes.0) })?;
+        let (reset, blocked) = (1u32 << (SIGPIPE - 1), 0u32);
+        checked(unsafe { posix_spawnattr_setsigdefault(&raw mut attributes.0, &raw const reset) })?;
+        checked(unsafe { posix_spawnattr_setsigmask(&raw mut attributes.0, &raw const blocked) })?;
+        checked(unsafe { posix_spawnattr_setflags(&raw mut attributes.0, SETSIGDEF | SETSIGMASK) })?;
+        Ok(attributes)
+    }
+}
+
+impl Drop for Attributes {
+    #[partial]
+    #[never_panics]
+    fn drop(&mut self) {
+        unsafe { posix_spawnattr_destroy(&raw mut self.0) };
+    }
+}
+
+#[partial]
+fn checked(error: i32) -> io::Result<()> {
+    if error == 0 { Ok(()) } else { Err(error_of(error)) }
+}

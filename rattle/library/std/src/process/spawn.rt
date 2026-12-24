@@ -1,25 +1,51 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Starting a process: the one part of `process` that depends on the operating system, and so the file that a
-//! Windows twin, `spawn.windows.rt`, replaces.
+//! Starting a process, waiting for it and ending it: the one part of `process` that depends on the operating system.
+//! `spawn.macos.rt` is its twin for macOS.
 //!
 //! Linux can't start one yet. `fork`, `vfork`, `execve` and `wait4` are not among the system calls that a program
 //! may make (`logic/linux/calls`), since the compiler's theorem is about one process that runs one program. Until
 //! that changes, every start is refused, as Rust's own `std` does on a platform that has no processes.
 
+use core::convert::Infallible;
 use crate::io::{self, Error, message};
-use crate::process::child::Child;
+use crate::os::fd::OwnedFd;
 use crate::process::command::Command;
+use crate::process::status::ExitStatus;
 
-/// Starts `command`. A stream that the command doesn't set is the parent's, or, with `capture`, as `Command::output`
-/// wants it: the input is `/dev/null`, and the output and the error are pipes.
-#[partial]
-pub(crate) fn start(_command: &Command, _capture: bool) -> io::Result<Child> {
-    Err(unsupported())
-}
+/// A child. There is none on Linux, so nothing here can be called with one.
+#[derive(Drop)]
+pub(crate) struct Process(Infallible);
 
-#[partial]
-pub(crate) fn unsupported() -> Error {
-    Error::with_message(message!(Unsupported, "starting a process is not supported yet"))
+impl Process {
+    /// Starts `command` with `streams` as its standard input, output and error. `None` is the parent's own. Each
+    /// descriptor is above 2.
+    #[partial]
+    pub(crate) fn start(_command: &Command, _streams: &[Option<OwnedFd>; 3]) -> io::Result<Process> {
+        Err(Error::with_message(message!(Unsupported, "starting a process is not supported yet")))
+    }
+
+    #[partial]
+    pub(crate) fn id(&self) -> u32 {
+        match self.0 {}
+    }
+
+    /// Waits for the child. Its number is free after that, so this must be the last use of `self`.
+    #[partial]
+    pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
+        match self.0 {}
+    }
+
+    /// The same without waiting. `None` if the child still runs.
+    #[partial]
+    pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        match self.0 {}
+    }
+
+    /// Sends `SIGKILL`.
+    #[partial]
+    pub(crate) fn kill(&mut self) -> io::Result<()> {
+        match self.0 {}
+    }
 }

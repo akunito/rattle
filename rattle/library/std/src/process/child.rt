@@ -1,43 +1,189 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! A program that was started. No call starts one yet (see `spawn.rt`), so a `Child` can't exist, and these
-//! functions are the shape of the interface that the next change fills in.
+//! A program that was started: its standard streams, and how it ended. `spawn.rt` starts the process itself.
 
-use crate::io;
-use crate::process::command::Output;
-use crate::process::spawn;
+use crate::fs::OpenOptions;
+use crate::io::{self, Read, pipe};
+use crate::os::fd::{AsRawFd, OwnedFd};
+use crate::os::linux;
+use crate::process::command::{Command, Joined, Output};
+use crate::process::spawn::Process;
 use crate::process::status::ExitStatus;
+use crate::process::streams::{ChildStderr, ChildStdin, ChildStdout};
+use crate::vec::Vec;
 
-#[derive(Drop)]
+/// Dropping one neither ends the child nor waits for it.
 pub struct Child {
-    id: u32,
+    process: Process,
+    /// Set once the child was waited for. From then on its number may belong to another process.
+    status: Option<ExitStatus>,
+    /// Set if the stream is a pipe, as are the other two.
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildStdout>,
+    pub stderr: Option<ChildStderr>,
+}
+
+impl Drop for Child {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self);
+}
+
+/// Starts `command`. A stream that the command doesn't set is the parent's, or, with `capture`, as `Command::output`
+/// wants it: the input is `/dev/null`, and the output and the error are pipes.
+#[partial]
+#[unconfined]
+pub(crate) fn start(command: &Command, capture: bool) -> io::Result<Child> {
+    let (unset_input, unset_output) =
+        if capture { (Joined::Null, Joined::Piped) } else { (Joined::Inherit, Joined::Inherit) };
+    let (input, stdin) = ends(command.input.unwrap_or(unset_input), true)?;
+    let (output, stdout) = ends(command.output.unwrap_or(unset_output), false)?;
+    let (errors, stderr) = ends(command.errors.unwrap_or(unset_output), false)?;
+
+    let process = Process::start(command, &[input, output, errors])?;
+    Ok(Child {
+        process,
+        status: None,
+        stdin: stdin.map(ChildStdin::from),
+        stdout: stdout.map(ChildStdout::from),
+        stderr: stderr.map(ChildStderr::from),
+    })
+}
+
+/// What the child gets for a stream, or `None` for the parent's own, and the end of the pipe that the parent keeps.
+#[partial]
+#[unconfined]
+fn ends(joined: Joined, is_input: bool) -> io::Result<(Option<OwnedFd>, Option<OwnedFd>)> {
+    match joined {
+        Joined::Inherit => Ok((None, None)),
+        Joined::Null => {
+            let null = OpenOptions::new().read(is_input).write(!is_input).open("/dev/null")?;
+            Ok((Some(above_standard(OwnedFd::from(null))?), None))
+        }
+        Joined::Piped => {
+            let (reader, writer) = pipe()?;
+            let (reader, writer) = (OwnedFd::from(reader), OwnedFd::from(writer));
+            let (given, kept) = if is_input { (reader, writer) } else { (writer, reader) };
+            Ok((Some(above_standard(given)?), Some(kept)))
+        }
+    }
+}
+
+/// In a parent that has closed a standard stream, a new descriptor takes its number. The child would then lose it when
+/// that stream is set, so this moves it above them.
+#[partial]
+#[unconfined]
+fn above_standard(descriptor: OwnedFd) -> io::Result<OwnedFd> {
+    if descriptor.as_raw_fd() > 2 { Ok(descriptor) } else { descriptor.try_clone() }
 }
 
 impl Child {
     /// The child's process number.
     #[partial]
     pub fn id(&self) -> u32 {
-        self.id
+        self.process.id()
     }
 
+    /// Closes the child's input, so that a child that reads it to the end doesn't wait forever, and waits for the child.
     #[partial]
+    #[unconfined]
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
-        Err(spawn::unsupported())
+        drop(self.stdin.take());
+        if let Some(status) = self.status {
+            return Ok(status);
+        }
+        let status = self.process.wait()?;
+        self.status = Some(status);
+        Ok(status)
     }
 
+    /// `None` if the child still runs. This leaves its input open.
     #[partial]
+    #[unconfined]
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        Err(spawn::unsupported())
+        if self.status.is_none() {
+            self.status = self.process.try_wait()?;
+        }
+        Ok(self.status)
     }
 
+    /// Ends the child by force. One that was waited for is left alone, and this succeeds, as in Rust.
     #[partial]
+    #[unconfined]
     pub fn kill(&mut self) -> io::Result<()> {
-        Err(spawn::unsupported())
+        if self.status.is_some() { Ok(()) } else { self.process.kill() }
     }
 
+    /// Closes the child's input, reads its output and errors to their ends, and waits for it.
     #[partial]
-    pub fn wait_with_output(self) -> io::Result<Output> {
-        Err(spawn::unsupported())
+    #[unconfined]
+    pub fn wait_with_output(mut self) -> io::Result<Output> {
+        drop(self.stdin.take());
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        match (self.stdout.take(), self.stderr.take()) {
+            (None, None) => {}
+            (Some(mut output), None) => {
+                output.read_to_end(&mut stdout)?;
+            }
+            (None, Some(mut errors)) => {
+                errors.read_to_end(&mut stderr)?;
+            }
+            (Some(mut output), Some(mut errors)) => read_both(&mut output, &mut stdout, &mut errors, &mut stderr)?,
+        }
+        let status = self.wait()?;
+        Ok(Output { status, stdout, stderr })
+    }
+}
+
+const POLLIN: u8 = 1;
+const FOREVER: u32 = u32::MAX;
+
+/// Reads each as its bytes come. If one were read to its end first, the child could wait forever for room in the other.
+#[partial]
+#[unconfined]
+fn read_both(
+    output: &mut ChildStdout,
+    stdout: &mut Vec<u8>,
+    errors: &mut ChildStderr,
+    stderr: &mut Vec<u8>,
+) -> io::Result<()> {
+    loop {
+        let [a, b, c, d] = output.as_raw_fd().to_le_bytes();
+        let [e, f, g, h] = errors.as_raw_fd().to_le_bytes();
+        // Two `pollfd`s: the descriptor, what to wait for, and room for the answer.
+        let mut asked = [a, b, c, d, POLLIN, 0, 0, 0, e, f, g, h, POLLIN, 0, 0, 0];
+        if let Err(error) = io::described(io::decode(linux::poll(&mut asked, 2, FOREVER))) {
+            error.unless_interrupted()?;
+            continue;
+        }
+
+        // Any answer, such as the end or an error, means that a read doesn't wait.
+        if (asked[6] != 0 || asked[7] != 0) && !read_some(output, stdout)? {
+            errors.read_to_end(stderr)?;
+            return Ok(());
+        }
+        if (asked[14] != 0 || asked[15] != 0) && !read_some(errors, stderr)? {
+            output.read_to_end(stdout)?;
+            return Ok(());
+        }
+    }
+}
+
+/// Reads once. False at the end.
+#[partial]
+#[unconfined]
+fn read_some<R: Read>(reader: &mut R, bytes: &mut Vec<u8>) -> io::Result<bool> {
+    let mut buffer = [0; 4096];
+    match reader.read(&mut buffer) {
+        Ok(count) => {
+            bytes.extend_from_slice(&buffer[..count]);
+            Ok(count != 0)
+        }
+        Err(error) => {
+            error.unless_interrupted()?;
+            Ok(true)
+        }
     }
 }

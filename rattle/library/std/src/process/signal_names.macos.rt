@@ -1,0 +1,42 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The names of macOS's signals (the twin of `signal_names.rt`, chosen for the target `arm64-macos`).
+
+/// The name of a signal, with a space before it, or nothing for a number that has none.
+pub(super) fn signal_name(signal: i32) -> &'static str {
+    match signal {
+        1 => " (SIGHUP)",
+        2 => " (SIGINT)",
+        3 => " (SIGQUIT)",
+        4 => " (SIGILL)",
+        5 => " (SIGTRAP)",
+        6 => " (SIGABRT)",
+        7 => " (SIGEMT)",
+        8 => " (SIGFPE)",
+        9 => " (SIGKILL)",
+        10 => " (SIGBUS)",
+        11 => " (SIGSEGV)",
+        12 => " (SIGSYS)",
+        13 => " (SIGPIPE)",
+        14 => " (SIGALRM)",
+        15 => " (SIGTERM)",
+        16 => " (SIGURG)",
+        17 => " (SIGSTOP)",
+        18 => " (SIGTSTP)",
+        19 => " (SIGCONT)",
+        20 => " (SIGCHLD)",
+        21 => " (SIGTTIN)",
+        22 => " (SIGTTOU)",
+        23 => " (SIGIO)",
+        24 => " (SIGXCPU)",
+        25 => " (SIGXFSZ)",
+        26 => " (SIGVTALRM)",
+        27 => " (SIGPROF)",
+        28 => " (SIGWINCH)",
+        29 => " (SIGINFO)",
+        30 => " (SIGUSR1)",
+        31 => " (SIGUSR2)",
+        _ => "",
+    }
+}

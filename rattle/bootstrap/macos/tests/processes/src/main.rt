@@ -1,0 +1,166 @@
+#![targets("x86_64-linux")]
+
+//! Starting processes. The exit code is 42, or the number of the first check that failed.
+
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::linux;
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Command, ExitStatus, Stdio};
+use std::thread;
+
+fn shell(script: &str) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command.arg("-c").arg(script);
+    command
+}
+
+#[unconfined]
+fn code_of(mut command: Command) -> Option<i32> {
+    command.status().ok()?.code()
+}
+
+/// How the child ended, and what comes back through pipes.
+#[unconfined]
+fn endings() -> u8 {
+    let Ok(output) = Command::new("/bin/echo").arg("hello").arg("a b").output() else { return 1; };
+    if !output.status.success() || output.stdout != b"hello a b\n" || output.stderr.len() != 0 { return 2; }
+    let Ok(status) = shell("exit 7").status() else { return 3; };
+    if status.code() != Some(7) || status.success() || status.signal().is_some() { return 4; }
+    let Ok(output) = shell("echo out; echo bad >&2; cat; exit 1").output() else { return 5; };
+    if output.stdout != b"out\n" || output.stderr != b"bad\n" || output.status.code() != Some(1) { return 6; }
+
+    // More than a pipe holds, on both at once.
+    let script = "i=0; while [ $i -lt 3000 ]; do echo 0123456789012345678901234567890123456789; echo 0123456789012345678901234567890123456789 >&2; i=$((i+1)); done";
+    let Ok(output) = shell(script).output() else { return 7; };
+    if output.stdout.len() != 123_000 || output.stderr.len() != 123_000 { return 8; }
+
+    // The runtime ignores `SIGPIPE`, but the child does not.
+    let Ok(status) = shell("kill -PIPE $$; exit 9").status() else { return 9; };
+    if status.signal() != Some(13) { return 10; }
+    // The names are macOS's.
+    if format!("{status}") != "signal: 13 (SIGPIPE)" { return 11; }
+    if format!("{}", ExitStatus::from_raw(10)) != "signal: 10 (SIGBUS)" { return 12; }
+    0
+}
+
+/// The input is written while the child runs.
+#[unconfined]
+fn input() -> u8 {
+    let mut command = Command::new("cat");
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let Ok(mut child) = command.spawn() else { return 20; };
+    if child.id() == 0 || child.stderr.is_some() { return 21; }
+    let Some(stdin) = &mut child.stdin else { return 22; };
+    if stdin.write_all(b"one").is_err() { return 22; }
+    let mut three = [0; 3];
+    let Some(stdout) = &mut child.stdout else { return 23; };
+    if stdout.read_exact(&mut three).is_err() || &three != b"one" { return 23; }
+    if !matches!(child.try_wait(), Ok(None)) { return 24; }
+    // This closes the input, which ends `cat`.
+    let Ok(output) = child.wait_with_output() else { return 25; };
+    if !output.status.success() || output.stdout.len() != 0 { return 26; }
+
+    // An input that isn't set is empty.
+    let Ok(output) = Command::new("cat").output() else { return 27; };
+    if !output.status.success() { return 28; }
+    0
+}
+
+#[unconfined]
+fn killing() -> u8 {
+    let Ok(mut child) = Command::new("sleep").arg("100").spawn() else { return 30; };
+    if child.kill().is_err() { return 31; }
+    let Ok(status) = child.wait() else { return 32; };
+    if status.signal() != Some(9) || status.code().is_some() { return 33; }
+    // It was waited for, so its number is nobody's.
+    if !matches!(child.try_wait(), Ok(Some(_))) || child.kill().is_err() { return 34; }
+    if child.wait().ok() != Some(status) { return 35; }
+    0
+}
+
+#[unconfined]
+fn refusal(name: &str) -> Option<ErrorKind> {
+    Some(Command::new(name).status().err()?.kind())
+}
+
+/// Which program is found, and which error says why none is.
+#[unconfined]
+fn finding() -> u8 {
+    for name in ["no-such-program", "/no/such/program", ""] {
+        if refusal(name) != Some(ErrorKind::NotFound) { return 40; }
+    }
+    if refusal("/etc/hosts") != Some(ErrorKind::PermissionDenied) { return 41; }
+    if refusal("a\0b") != Some(ErrorKind::InvalidInput) { return 42; }
+    let mut command = Command::new("true");
+    command.current_dir("/no/such");
+    let Err(error) = command.status() else { return 43; };
+    if error.kind() != ErrorKind::NotFound { return 44; }
+
+    // It looks in the `PATH` that the child gets.
+    let mut command = shell("true");
+    command.env("PATH", "/no/such");
+    if code_of(command) != Some(0) { return 45; }
+    let mut command = Command::new("sh");
+    command.env("PATH", "/no/such").arg("-c").arg("true");
+    if code_of(command).is_some() { return 46; }
+    let mut command = Command::new("sh");
+    command.env("PATH", "/no/such::/bin").arg("-c").arg("true");
+    if code_of(command) != Some(0) { return 47; }
+    let mut command = Command::new("sh");
+    command.env_clear().arg("-c").arg("true");
+    if code_of(command) != Some(0) { return 48; }
+    // With a directory, a relative path starts there.
+    let mut command = Command::new("./sh");
+    command.current_dir("/bin").arg("-c").arg("true");
+    if code_of(command) != Some(0) { return 49; }
+    0
+}
+
+#[unconfined]
+fn surroundings() -> u8 {
+    let Ok(output) = Command::new("/usr/bin/env").env_clear().env("B", "2").env("A", "1").output() else { return 50; };
+    if output.stdout != b"A=1\nB=2\n" { return 51; }
+    let mut command = Command::new("/usr/bin/env");
+    let Ok(output) = command.env_remove("HOME").env("NEW", "x=y").output() else { return 52; };
+    let Ok(text) = String::from_utf8(output.stdout) else { return 52; };
+    if !text.lines().any(|line| line.starts_with("PATH=")) || !text.lines().any(|line| line == "NEW=x=y") { return 53; }
+    if text.lines().any(|line| line.starts_with("HOME=")) { return 53; }
+    let Ok(output) = Command::new("/bin/pwd").current_dir("/usr/bin").output() else { return 54; };
+    if output.stdout != b"/usr/bin\n" { return 55; }
+    let mut command = shell("read line");
+    command.stdin(Stdio::null());
+    if code_of(command) != Some(1) { return 56; }
+    0
+}
+
+/// Descriptors that this program opened stay its own, and threads may start children at the same time.
+#[unconfined]
+fn sharing() -> u8 {
+    let Ok(file) = fs::File::open("/etc/hosts") else { return 60; };
+    if code_of(shell(&format!("[ -e /dev/fd/{} ]", file.as_raw_fd()))) != Some(1) { return 61; }
+
+    let mut threads = Vec::new();
+    for number in 0..8 {
+        threads.push(thread::spawn(move || code_of(shell(&format!("exit {number}"))) == Some(number)));
+    }
+    for thread in threads {
+        if !thread.join() { return 62; }
+    }
+
+    // With no standard input, a new descriptor takes its number. It must not get lost on the way to the child.
+    unsafe { linux::close(0) };
+    let Ok(output) = shell("cat; echo x; echo y >&2").output() else { return 63; };
+    if output.stdout != b"x\n" || output.stderr != b"y\n" { return 64; }
+    0
+}
+
+#[unconfined]
+fn main() -> u8 {
+    for check in [endings, input, killing, finding, surroundings, sharing] {
+        let failed = check();
+        if failed != 0 { return failed; }
+    }
+    42
+}

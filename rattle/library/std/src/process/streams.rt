@@ -1,0 +1,131 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The parent's ends of the pipes that a child's standard streams are joined to. Only an unconfined function can use
+//! or drop one.
+
+use crate::fmt::{self, Debug, Formatter};
+use crate::io::{self, IoSlice, IoSliceMut, PipeReader, PipeWriter, Read, Write};
+use crate::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd, descriptor_impls};
+use crate::string::String;
+use crate::vec::Vec;
+
+/// What is written here, the child reads. It sees the end once this is dropped.
+pub struct ChildStdin(PipeWriter);
+
+/// What the child writes to its standard output.
+pub struct ChildStdout(PipeReader);
+
+/// What the child writes to its standard error.
+pub struct ChildStderr(PipeReader);
+
+descriptor_impls!(ChildStdin, PipeWriter);
+descriptor_impls!(ChildStdout, PipeReader);
+descriptor_impls!(ChildStderr, PipeReader);
+
+impl Drop for ChildStdin {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self);
+}
+
+impl Write for ChildStdin {
+    ghost write_gives = { λ _ bytes result _. specs.streams.AtMost bytes result };
+
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.write(bytes)
+    }
+
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.write_all(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn write_vectored(&mut self, buffers: &[IoSlice<'_>]) -> io::Result<usize> {
+        self.0.write_vectored(buffers)
+    }
+}
+
+impl Debug for ChildStdin {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("ChildStdin { .. }")
+    }
+}
+
+macro_rules! output_impls {
+    ($T:ident, $text:literal) => {
+        impl Drop for $T {
+            #[partial]
+            #[never_panics]
+            #[unconfined]
+            fn drop(&mut self);
+        }
+
+        impl Read for $T {
+            ghost read_gives = { λ _ old _ result _. specs.streams.AtMost old result };
+
+            ghost read_to_end_gives = { specs.streams.AppendsRest };
+
+            ghost read_to_string_gives = { specs.streams.AsText specs.streams.AppendsRest };
+
+            #[partial]
+            #[never_panics]
+            #[unconfined]
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                self.0.read(buffer)
+            }
+
+            #[partial]
+            #[never_panics]
+            #[unconfined]
+            fn read_to_end(&mut self, bytes: &mut Vec<u8>) -> io::Result<usize> {
+                self.0.read_to_end(bytes)
+            }
+
+            #[partial]
+            #[never_panics]
+            #[unconfined]
+            fn read_to_string(&mut self, text: &mut String) -> io::Result<usize> {
+                self.0.read_to_string(text)
+            }
+
+            #[partial]
+            #[never_panics]
+            #[unconfined]
+            fn read_vectored(&mut self, buffers: &mut [IoSliceMut<'_>]) -> io::Result<usize> {
+                self.0.read_vectored(buffers)
+            }
+
+            #[partial]
+            #[never_panics]
+            #[unconfined]
+            fn read_exact(&mut self, buffer: &mut [u8]) -> io::Result<()> {
+                self.0.read_exact(buffer)
+            }
+        }
+
+        impl Debug for $T {
+            #[partial]
+            fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+                f.write_str($text)
+            }
+        }
+    };
+}
+
+output_impls!(ChildStdout, "ChildStdout { .. }");
+output_impls!(ChildStderr, "ChildStderr { .. }");

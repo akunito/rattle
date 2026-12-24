@@ -1,0 +1,33 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the macOS files of `std` share. Only `os.macos.rt` names this module.
+
+use crate::io::Error;
+
+// A function of `libSystem`, which every program for macOS loads.
+unsafe extern "C" {
+    /// Where the calling thread's `errno` is.
+    safe fn __error() -> *mut i32;
+}
+
+/// The error of the call of `libSystem` that just failed.
+pub(crate) fn last_error() -> Error {
+    error_of(unsafe { *__error() })
+}
+
+/// The error with one of macOS's numbers. `std` keeps Linux's, which are the same below 35. Of the others this knows
+/// those that the calls of these files give.
+pub(crate) fn error_of(number: i32) -> Error {
+    Error::from_raw_os_error(match number {
+        // EAGAIN
+        35 => 11,
+        // ELOOP
+        62 => 40,
+        // ENAMETOOLONG
+        63 => 36,
+        // EBADARCH and EBADMACHO, a program for another processor or a broken one: ENOEXEC
+        86 | 88 => 8,
+        _ => number,
+    })
+}

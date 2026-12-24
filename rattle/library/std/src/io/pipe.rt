@@ -29,9 +29,9 @@ pub fn pipe() -> Result<(PipeReader, PipeWriter)> {
     Ok((PipeReader(reader), PipeWriter(writer)))
 }
 
-pub struct PipeReader(OwnedFd);
+pub struct PipeReader(pub(crate) OwnedFd);
 
-pub struct PipeWriter(OwnedFd);
+pub struct PipeWriter(pub(crate) OwnedFd);
 
 impl PipeReader {
     /// Another descriptor for the same end.

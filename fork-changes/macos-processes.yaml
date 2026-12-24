@@ -1,0 +1,13 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/std/src/fs.rt", "change": "edited", "why": "`mod program;`, the one file of `env::current_exe` for each system (#237)"}
+  - {"path": "rattle/library/std/src/fs/working.rt", "change": "edited", "why": "`current_exe` moved to `fs/program.rt`, so that Windows and macOS replace only that (#237)"}
+  - {"path": "rattle/library/std/src/env.rt", "change": "edited", "why": "`current_exe` comes from `fs/program.rt` (#237)"}
+  - {"path": "rattle/library/std/specs/Allows.antt", "change": "edited", "why": "The row of `current_exe` has its new path (#237)"}
+  - {"path": "rattle/library/std/src/io/pipe.rt", "change": "edited", "why": "`std` can make a child's streams of a pipe's ends (#237)"}
+  - {"path": "rattle/library/third_party/rust/std/src/process.rt", "change": "edited", "why": "The modules `signal_names` and `streams`, and `ChildStdin`, `ChildStdout` and `ChildStderr` (#237)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`process::Command` starts a program on a Mac (#237)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`std` can start a process only on a Mac (#237)"}
+  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "`std` can start a process only on a Mac (#237)"}

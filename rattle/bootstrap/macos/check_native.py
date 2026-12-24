@@ -19,6 +19,7 @@ OVERFLOW = -signal.SIGTRAP
 
 # Programs with the real library, and their exit codes. The comment at the top of each says what it checks.
 PROGRAMS = {
+    'processes/src/main.rt': 42,
     'remainder/src/main.rt': 55,
     'signals/src/main.rt': 42,
     'sockets/src/main.rt': 42,
