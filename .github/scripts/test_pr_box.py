@@ -31,6 +31,24 @@ class Box(unittest.TestCase):
     def test_the_printed_line_passes(self):
         self.assertIsNone(self.held("## Checklist\r\n\r\n" + B.receipt(SHA[:12]) + "\r\n" + NO_LLM))
 
+    def test_the_line_of_a_run_before_ci_counts(self):
+        line = B.receipt(SHA[:12], before_ci=True)
+        self.assertIn("`tools/check.py --before-ci` passed at", line)
+        self.assertIsNone(self.held(line + NO_LLM))
+        for wrong in (line.replace(SHA[:12], "COMMIT"), line.replace(f" passed at `{SHA[:12]}`", " passed"),
+                      line.replace(SHA[:12], "f" * 12), line.replace("[x]", "[ ]"), line.replace("passed", "failed")):
+            self.assertIsNotNone(self.held(wrong + NO_LLM), wrong)
+
+    def test_a_run_of_only_a_part_does_not_count(self):
+        for option in ("--quick", "--list", "--before-ci --list", "--before-cinema"):
+            line = B.receipt(SHA[:12]).replace("check.py", f"check.py {option}")
+            self.assertIn("only a part of the checks", self.held(line + NO_LLM) or "", option)
+
+    def test_the_author_may_add_what_else_ran(self):
+        for before_ci in (False, True):
+            line = B.receipt(SHA[:12], before_ci) + " (I also ran cargo test --release)"
+            self.assertIsNone(self.held(line + NO_LLM))
+
     def test_the_agent_declares_it_too(self):
         line = B.receipt(SHA[:12])
         agent = B.agent_line("Claude Code (claude-opus-5-5)")

@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 import rattle_compiler as R
+import tree_checks
 
 ROOT = Path(__file__).resolve().parents[2]
 SUM = hashlib.sha256
@@ -365,7 +366,7 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("secrets.", self.JOB)
 
     def test_the_repo_checks_read_the_file(self):
-        self.assertIn("        run: python3 -B .github/scripts/rattle_compiler.py check\n", self.TEXT.split("\n  repo:\n")[1])
+        self.assertIn(tree_checks.script("rattle_compiler.py", "check"), [check.cmd for check in tree_checks.CHECKS])
 
 
 if __name__ == "__main__":

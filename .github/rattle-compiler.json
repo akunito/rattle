@@ -46,6 +46,7 @@
     }
   ],
   "other_ways": {
-    ".github/actions/restore-compiler/action.yml": "a workflow that tests the compiler or its library needs the compiler of the checkout's own sources, which is kept in the cache under their name"
+    ".github/actions/restore-compiler/action.yml": "a workflow that tests the compiler or its library needs the compiler of the checkout's own sources, which is kept in the cache under their name",
+    ".github/workflows/last-compiler.yml": "builds the compiler of a named commit, and keeps it under the key of that commit's sources for prove-crates.yml"
   }
 }

@@ -28,6 +28,9 @@
 /fork-changes/
 /FUNCTIONALITY-CHECKLIST.yaml
 /REDTEST-CHECKLIST.yaml
+# Anyone may add an entry; the bot holds a pull request that removes or rewrites one.
+/MISTAKES.yaml
+/NAMING.yaml
 
 # The trusted base. The core-maintainers team, which only the owner can
 # change, is a second code owner on the core and on everything `*` covers:
@@ -69,6 +72,9 @@
 # Cryptography: a wrong cipher can pass its tests (rfcs/0398-https.md, step 0).
 /stack/crypto/                 @noler-projects @openrattleorg/core-maintainers
 /stack/tls/                    @noler-projects @openrattleorg/core-maintainers
+# What the cryptography above is built on: system calls and the event loop.
+/stack/foreign/                @noler-projects @openrattleorg/core-maintainers
+/stack/runtime/                @noler-projects @openrattleorg/core-maintainers
 /stack/controls.py             @noler-projects @openrattleorg/core-maintainers
 /stack/rattle.sh               @noler-projects @openrattleorg/core-maintainers
 /stack/rattle-std.sh           @noler-projects @openrattleorg/core-maintainers

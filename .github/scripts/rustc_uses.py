@@ -128,20 +128,33 @@ def places_of(ref):
     return json.loads(text)["places"] if text else []
 
 
-def git(*args, ok=(0,)):
-    done = subprocess.run(["git", *args], capture_output=True)
+def git_bytes(*args, ok=(0,), said=None):
+    done = subprocess.run(["git", *args], capture_output=True, input=said)
     if done.returncode not in ok:
         raise SystemExit(f"rustc_uses: git {args[0]} failed: {done.stderr.decode(errors='replace').strip()[:300]}")
-    return done.stdout.decode("utf-8", "replace")
+    return done.stdout
+
+
+def git(*args, ok=(0,)):
+    return git_bytes(*args, ok=ok).decode("utf-8", "replace")
+
+
+def texts(ref, paths):
+    """The files of a commit, read by one git for all of them: one each costs seconds in a check that every landing waits for."""
+    out = git_bytes("cat-file", "--batch", said="".join(f"{ref}:{path}\n" for path in paths).encode())
+    at = 0
+    for path in paths:
+        head = out.index(b"\n", at)
+        at = head + 1 + int(out[at:head].split()[-1]) + 1  # "HASH blob SIZE", the bytes, a line end
+        yield path, out[head + 1:at - 1].decode("utf-8", "replace")
 
 
 def tree(ref, under=""):
     """path -> its calls, for every tracked file of a commit; only the files that name one are read."""
     found = {f: [] for f in git("ls-tree", "-rz", "--name-only", ref).split("\0") if f.startswith(under) and f}
-    for line in git("grep", "-lIzE", "rustc|cargo", ref, ok=(0, 1)).split("\0"):
-        path = line.partition(":")[2]
-        if path in found and not path.startswith(EXEMPT):
-            found[path] = calls(path, git("show", f"{ref}:{path}"))
+    named = [line.partition(":")[2] for line in git("grep", "-lIzE", "rustc|cargo", ref, ok=(0, 1)).split("\0")]
+    for path, text in texts(ref, [p for p in named if p in found and not p.startswith(EXEMPT)]):
+        found[path] = calls(path, text)
     return found
 
 

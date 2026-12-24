@@ -31,6 +31,7 @@ Q = "scripts/ci_queue.py"
 G = "scripts/automerge_gate.py"
 ANTT = "workflows/antt.yml"
 CLOSED = "workflows/pr-closed.yml"
+CHECK = "../tools/check.py"
 SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 
@@ -204,7 +205,8 @@ CONTROLS = [
      "test_stack_scope", "test_a_new_control_opens_no_browser"),
     # A test with its own way to find Chrome is never picked, and nothing says so.
     ("scripts/stack_scope.py", '|\\bbrowser\\(\\)", re.M)', '", re.M)',
-     "test_stack_scope", "test_the_browser_tests_are_found_by_what_they_say"),
+     "test_stack_scope", ("test_the_browser_tests_are_found_by_what_they_say",
+                          "test_no_script_that_speaks_of_chrome_is_overlooked")),
     # A changed runner of the browser tests is not tried out by its own pull request.
     ("scripts/stack_scope.py", ', ".github/scripts/stack_browser.py"}', "}",
      "test_stack_scope", "test_shared_files_and_the_runner_run_everything"),
@@ -226,6 +228,33 @@ CONTROLS = [
     ("scripts/stack_browser.py", "return 1 if bad else 0", "return 1 if set(bad) & set(tests) else 0",
      "test_stack_browser", ("test_a_test_that_misses_the_planted_bug_is_red", "test_a_failure_for_another_reason_does_not_count_as_caught",
                             "test_a_planted_bug_that_no_longer_fits_is_red")),
+    # A step that --before-ci leaves to CI is gone from CI, so nothing runs it (MISTAKES.yaml tests-that-no-job-runs).
+    (ANTT, "        run: python3 -B -m unittest discover -s stack/cargo-rattle/tests\n", "        run: 'true'\n",
+     "test_check.SameAsCi", ("test_ci_runs_what_check_runs", "test_every_folder_of_python_tests_in_stack_has_a_step")),
+    (ANTT, "          python3 -B .github/scripts/stack_browser.py $TESTS\n", "          echo $TESTS\n",
+     "test_check.SameAsCi", ("test_ci_runs_what_check_runs", "test_the_browser_tests_of_ci_run_here")),
+    # A failure of a step that is left to CI no longer counts there.
+    (ANTT, "        run: python3 -B ../.github/scripts/first_proof.py target/release/antt\n",
+     "        run: python3 -B ../.github/scripts/first_proof.py target/release/antt || true\n",
+     "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
+    # The job that runs them can be red and ci-ok still green.
+    (ANTT, "needs: [changes, antt, stack, stack-rattle, repo]", "needs: [changes, antt, stack-rattle, repo]",
+     "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
+    # --before-ci leaves out a step that no job of CI runs.
+    (CHECK, '"--all", "--check"], "antt", cargo)', '"--all", "--check"], "antt", cargo, job="antt")',
+     "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
+    # --before-ci also skips the merge with main, which CI needs before it can start.
+    (CHECK, "if not base or tree.returncode:", "if not base or (tree.returncode and not args.before_ci):",
+     "test_check.Report", "test_a_branch_that_conflicts_with_main_gets_no_line"),
+    # The line of the lighter run says that the whole check ran.
+    (CHECK, "pr_box.receipt(head, args.before_ci)", "pr_box.receipt(head)",
+     "test_check.Report", "test_before_ci_runs_no_stack_step"),
+    # A run of the quick checks alone counts as the whole check.
+    ("scripts/pr_box.py", '(?!{BEFORE_CI[2:]}\\b)[a-z]', '(?!{BEFORE_CI[2:]}\\b)[A-Z]',
+     "test_pr_box", "test_a_run_of_only_a_part_does_not_count"),
+    # A true line is sent back for an option of another command in the author's own words after it.
+    ("scripts/pr_box.py", '(?![^\\n`]*\\s--', '(?![^\\n]*\\s--',
+     "test_pr_box", "test_the_author_may_add_what_else_ran"),
     # A cfg(windows) change no longer counts, so a pull request that can break Windows skips the lane.
     ("scripts/platform_lanes.py", "(windows|unix|target_os", "(unix|target_os",
      "test_platform_lanes", "test_a_changed_line_that_names_a_platform_builds"),
@@ -367,11 +396,50 @@ CONTROLS = [
     ("scripts/mistakes.py", "return None if name in named else", "return None if named else",
      "test_mistakes", "test_a_workflow_ref_names_a_step_or_a_job_that_is_there"),
     # The merge bot looks at a pull request's own tree, not at what the merge would make.
-    ("scripts/automerge_bot.py", 'tree = G.merge_result("origin/main", head, ROOT)', 'tree = head',
+    ("scripts/automerge_bot.py", '    return not passed\n', '    return False\n',
      "test_automerge_bot", "test_two_changes_that_only_break_together_are_held"),
+    # The quick checks run on the pull request alone and not on what the merge makes (MISTAKES.yaml green-apart-red-together).
+    ("scripts/tree_checks.py", 'tree = git("merge-tree", "--write-tree", "--name-only", "--no-messages", base, head, cwd=root).split()[0]',
+     'tree = git("rev-parse", head + "^{tree}", cwd=root)', "test_tree_checks.Merged",
+     ("test_two_changes_that_are_green_apart_fail_together", "test_a_conflict_is_no_pass")),
+    # A head that nobody reviewed runs its own scripts in the merge bot.
+    ("scripts/tree_checks.py", '        if reviewed:\n', '        if True:\n',
+     "test_tree_checks.Merged", "test_only_a_reviewed_head_runs_its_own_scripts"),
+    # A check leaves the list, and its step in the workflow is still there.
+    ("scripts/tree_checks.py", '    Check("names follow Rust", script("naming.py", "--check")),\n', "",
+     "test_tree_checks.OneList.test_a_lesson_that_names_the_step_has_its_program_in_the_list",
+     "test_a_lesson_that_names_the_step_has_its_program_in_the_list"),
+    # The landing asks nothing when main moved while it waited for the checks.
+    ("../tools/maintainer/land-pr.sh", 'if [ "$(git rev-parse origin/main)" != "$main_before" ] &&', "if false &&",
+     "test_land_pr.Landing.test_main_that_moved_while_the_checks_ran_is_checked_with_the_pull_request",
+     "test_main_that_moved_while_the_checks_ran_is_checked_with_the_pull_request"),
     # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
     ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
      "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
+    # An approval of an older commit lets a newer one merge.
+    (G, ' and r.get("commit_id") == head:', ':',
+     "test_automerge_gate", "test_an_approval_of_an_older_commit_does_not_free_an_owned_path"),
+    # An author who is a core maintainer approves their own work.
+    (G, "if who in core - author_side and", "if who in core and",
+     "test_automerge_gate", "test_nobody_approves_their_own_work"),
+    # A core maintainer's approval opens the paths that are the owner's alone.
+    (G, 'for f in files) and not pr.get("approved_by_owner"):', "for f in files) and False:",
+     "test_automerge_gate", "test_the_owners_own_paths_need_the_owner_too"),
+    # The bot merges proved Rattle code that no proof run has read.
+    (G, '        reasons.add("unproved")\n', "        pass\n",
+     "test_automerge_gate", "test_proved_code_waits_for_its_proof_run_whoever_approved"),
+    # A lesson loses the test that guards it, and nobody looks.
+    (G, "    if path in SHARED_LISTS and removed_lines(f):\n", "    if False:\n",
+     "test_automerge_gate", "test_a_lesson_that_loses_its_guard_is_held"),
+    # A check that passed hides the failure of another run of the same name.
+    (G, 'return [c for c in checks if c.get("conclusion") != "cancelled"', 'return [c for c in checks if c.get("conclusion") == "success"',
+     "test_automerge_gate", "test_a_newer_run_of_that_name_does_not_hide_a_failure"),
+    # GitHub lists only some of the commits, and one of their authors approves.
+    ("scripts/automerge_bot.py", "    if count != len(commits):\n", "    if False:\n",
+     "test_automerge_bot", "test_an_incomplete_list_of_commits_approves_nothing"),
+    # The comment promises that an approval is enough where a proof run is missing.
+    ("scripts/automerge_bot.py", "if set(reasons) <= G.BY_APPROVAL else", "if True else",
+     "test_automerge_bot", "test_the_comment_offers_an_approval_only_where_one_is_enough"),
     # The merge bot merges unsafe Rust that a crate's own ban on it does not see.
     (G, '    if path.endswith(".rs") and any(', '    if False and any(',
      "test_automerge_gate", ("test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held",
@@ -501,10 +569,11 @@ CONTROLS = [
      "test_ci_slots", "test_the_sweep_pumps_and_watches_from_main"),
     # Any commit will do, so one line can be copied from pull request to pull request.
     ("scripts/pr_box.py", "if len(commits) < LISTED and not any(", "if not commits and not any(",
-     "test_pr_box", "test_a_commit_of_another_pull_request_is_sent_back"),
+     "test_pr_box", ("test_a_commit_of_another_pull_request_is_sent_back", "test_the_line_of_a_run_before_ci_counts")),
     # The box alone counts, so a tick with no run behind it starts CI.
     ("scripts/pr_box.py", 'return ("The description does not say', 'return None and ("The description does not say',
-     "test_pr_box", ("test_a_tick_without_a_commit_is_sent_back",
+     "test_pr_box", ("test_a_tick_without_a_commit_is_sent_back", "test_the_line_of_a_run_before_ci_counts",
+                     "test_a_run_of_only_a_part_does_not_count",
                      "test_the_template_asks_for_the_line_and_does_not_pass_as_it_stands",
                      "test_who_says_the_checks_are_red_is_told_to_make_them_green_first")),
     # Anyone's /ci starts a change to protected files.
@@ -673,10 +742,18 @@ def run(control):
                         ignore=shutil.ignore_patterns("__pycache__"))  # root_yaml.py reads with its reader
         shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
         (base / "stack").mkdir()
-        for name in ("test.sh", "controls.py", "rattle.sh"):  # stack_scope.py reads the first two, test_rustc_uses.py the lists of the third
+        for name in ("test.sh", "rattle.sh"):  # stack_scope.py reads the first and the scripts below, test_rustc_uses.py both
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
+        for source in (ROOT / "stack").rglob("*.py"):
+            copy = base / source.relative_to(ROOT)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, copy)
+        example = "stack/ui-web/examples/settings.rs"  # test_stack_browser.py plants its bug there
+        (base / example).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / example, base / example)
         shutil.copytree(ROOT / "tools/maintainer", base / "tools/maintainer",
                         ignore=shutil.ignore_patterns("__pycache__"))  # test_land_pr.py runs the landing script
+        shutil.copy2(ROOT / "tools/check.py", base / "tools/check.py")
         apply(base, rel, old, new)
         out = subprocess.run(
             [sys.executable, "-B", "-m", "unittest", module],
