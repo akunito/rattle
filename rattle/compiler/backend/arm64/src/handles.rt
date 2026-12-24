@@ -1,4 +1,4 @@
-// Copyright 2026 The Open Rattle Authors
+// Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
 //! Questions about a type by its handle.
@@ -13,6 +13,11 @@ use mir::Generics;
 /// What a message says about a handle that its table has no type for.
 pub(crate) fn unknown_type(_: Error) -> String {
     String::from("arm64: a type that means nothing")
+}
+
+/// The same for a type whose fields nobody knows.
+pub(crate) fn no_shape() -> String {
+    String::from("arm64: a type without the fields that it should have")
 }
 
 pub(crate) fn view(types: &Types<'_>, c: Concrete) -> Result<View, Error> {

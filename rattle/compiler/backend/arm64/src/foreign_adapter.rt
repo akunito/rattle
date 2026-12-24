@@ -10,7 +10,7 @@ use crate::arm64::*;
 use crate::buf::*;
 use crate::bytes::align_up;
 use crate::emit::is_word_type;
-use crate::handles;
+use crate::handles::{self, no_shape};
 use foreign::Crossing;
 use layout::{Concrete, Types, View};
 use mir::{Format, IntTy, Ty};
@@ -61,72 +61,55 @@ pub(crate) fn parameter_home(index: usize) -> Result<i64, String> {
     Ok(if index < 6 { (-16i64).wrapping_sub(slots) } else { slots.wrapping_sub(32) })
 }
 
-fn scalar_float_format(types: &Types<'_>, c: Concrete) -> Option<bool> {
-    match handles::view(types, c).ok()? {
+/// Whether a float has 64 bits, and nothing for any other type.
+pub(crate) fn scalar_float_format(types: &Types<'_>, c: Concrete) -> Result<Option<bool>, String> {
+    Ok(match handles::view(types, c).map_err(handles::unknown_type)? {
         View::Scalar(Ty::Float(Format::Binary32) | Ty::MaybeNan(Format::Binary32)) => Some(false),
         View::Scalar(Ty::Float(Format::Binary64) | Ty::MaybeNan(Format::Binary64)) => Some(true),
         _ => None,
-    }
+    })
 }
 
 /// Detect an AAPCS64 Homogeneous Floating-Point Aggregate (1..=4 fields all of `f32` or all of `f64`,
 /// packed without non-float fields or padding).
 #[partial]
-fn detect_hfa(types: &mut Types<'_>, root: Concrete, total_size: u64) -> Option<(bool, u32)> {
-    if total_size == 0 || total_size > 32 {
-        return None;
-    }
-    if scalar_float_format(types, root).is_some() {
-        return None;
+pub(crate) fn detect_hfa(
+    types: &mut Types<'_>,
+    root: Concrete,
+    total_size: u64,
+) -> Result<Option<(bool, u32)>, String> {
+    if scalar_float_format(types, root)?.is_some() || total_size == 0 || total_size > 32 {
+        return Ok(None);
     }
     let mut stack: Vec<(u64, Concrete)> = Vec::new();
     stack.push((0, root));
-    let mut is_double_opt: Option<bool> = None;
+    let mut found: Option<bool> = None;
     let mut count: u32 = 0;
 
     while let Some((off, ty)) = stack.pop() {
-        let sz = handles::layout_of(types, ty).ok()?.size();
-        if sz == 0 {
+        if handles::layout_of(types, ty).map_err(handles::unknown_type)?.size() == 0 {
             continue;
         }
-        match handles::view(types, ty).ok()? {
-            View::Scalar(Ty::Float(Format::Binary32) | Ty::MaybeNan(Format::Binary32)) => {
-                if let Some(d) = is_double_opt {
-                    if d {
-                        return None;
-                    }
-                } else {
-                    is_double_opt = Some(false);
-                }
-                count = count.wrapping_add(1);
-                if count > 4 {
-                    return None;
-                }
+        if let Some(is_double) = scalar_float_format(types, ty)? {
+            if found.is_some_and(|before| before != is_double) || count == 4 {
+                return Ok(None);
             }
-            View::Scalar(Ty::Float(Format::Binary64) | Ty::MaybeNan(Format::Binary64)) => {
-                if let Some(d) = is_double_opt {
-                    if !d {
-                        return None;
-                    }
-                } else {
-                    is_double_opt = Some(true);
-                }
-                count = count.wrapping_add(1);
-                if count > 4 {
-                    return None;
-                }
-            }
+            found = Some(is_double);
+            count = count.wrapping_add(1);
+            continue;
+        }
+        match handles::view(types, ty).map_err(handles::unknown_type)? {
             View::Scalar(_) | View::Simd(..) | View::Const(_) | View::Witness(_) => {
-                return None;
+                return Ok(None);
             }
             View::MaybeUninit(inner) => {
                 stack.push((off, inner));
             }
             View::Array(elem, len) => {
                 if len > 4 {
-                    return None;
+                    return Ok(None);
                 }
-                let elem_sz = handles::layout_of(types, elem).ok()?.size();
+                let elem_sz = handles::layout_of(types, elem).map_err(handles::unknown_type)?.size();
                 let mut k = len;
                 while k > 0 {
                     k = k.wrapping_sub(1);
@@ -134,34 +117,24 @@ fn detect_hfa(types: &mut Types<'_>, root: Concrete, total_size: u64) -> Option<
                 }
             }
             View::Instance(_) => {
-                let Some(shape) = types.try_shape(ty) else {
-                    return None;
-                };
+                let shape = types.try_shape(ty).ok_or_else(no_shape)?;
                 if shape.variant_count() != 1 || shape.tag().size() != 0 {
-                    return None;
+                    return Ok(None);
                 }
-                let Some(fc) = shape.field_count(0) else {
-                    return None;
-                };
-                let mut k = fc;
+                let mut k = shape.field_count(0).ok_or_else(no_shape)?;
                 while k > 0 {
                     k = k.wrapping_sub(1);
-                    let Some((foff, fty)) = shape.field(0, k) else {
-                        return None;
-                    };
+                    let (foff, fty) = shape.field(0, k).ok_or_else(no_shape)?;
                     stack.push((off.wrapping_add(foff), fty));
                 }
             }
         }
     }
 
-    let is_double = is_double_opt?;
-    let elem_sz: u64 = if is_double { 8 } else { 4 };
-    if count >= 1 && count <= 4 && total_size == (count as u64).wrapping_mul(elem_sz) {
-        Some((is_double, count))
-    } else {
-        None
-    }
+    Ok(found.and_then(|is_double| {
+        let elem_sz: u64 = if is_double { 8 } else { 4 };
+        (total_size == (count as u64).wrapping_mul(elem_sz)).then_some((is_double, count))
+    }))
 }
 
 /// Load `size` bytes (`1..=8`) from `[base + off]` into `dst` without reading past `base + off + size`.
@@ -296,7 +269,7 @@ pub fn emit_foreign_adapter(
             .map_err(|_| String::from("arm64: foreign adapter param layout failed"))?;
         let sz = layout.size();
         let nat_align = layout.align().max(1);
-        let param_is_word = is_word_type(types, concrete);
+        let param_is_word = is_word_type(types, concrete).map_err(handles::unknown_type)?;
 
         if crossing.is_slice(r_idx) {
             for part in [0i64, 8] {
@@ -320,7 +293,7 @@ pub fn emit_foreign_adapter(
             }
         } else if sz == 0 {
             // Skip ZST
-        } else if let Some(is_double) = scalar_float_format(types, concrete) {
+        } else if let Some(is_double) = scalar_float_format(types, concrete)? {
             let w = if is_double { Width::B64 } else { Width::B32 };
             let src = WordSrc::RattleWord { home, width: w };
             if nsrn < 8 {
@@ -341,7 +314,7 @@ pub fn emit_foreign_adapter(
                 });
                 nsaa = nsaa.saturating_add(slot);
             }
-        } else if let Some((is_double, count)) = detect_hfa(types, concrete, sz) {
+        } else if let Some((is_double, count)) = detect_hfa(types, concrete, sz)? {
             let elem_sz: u64 = if is_double { 8 } else { 4 };
             let elem_w = if is_double { Width::B64 } else { Width::B32 };
             if nsrn.wrapping_add(count) <= 8 {
@@ -502,14 +475,11 @@ pub fn emit_foreign_adapter(
     let ret_layout = handles::layout_of(types, ret_concrete)
         .map_err(|_| String::from("arm64: foreign adapter result layout failed"))?;
     let ret_sz = ret_layout.size();
-    let ret_is_word = is_word_type(types, ret_concrete);
-    let ret_is_bool = matches!(handles::view(types, ret_concrete), Ok(View::Scalar(Ty::Bool)));
-    let ret_float = scalar_float_format(types, ret_concrete);
-    let ret_hfa = if ret_float.is_none() {
-        detect_hfa(types, ret_concrete, ret_sz)
-    } else {
-        None
-    };
+    let ret_is_word = is_word_type(types, ret_concrete).map_err(handles::unknown_type)?;
+    let ret_view = handles::view(types, ret_concrete).map_err(handles::unknown_type)?;
+    let ret_is_bool = matches!(ret_view, View::Scalar(Ty::Bool));
+    let ret_float = scalar_float_format(types, ret_concrete)?;
+    let ret_hfa = detect_hfa(types, ret_concrete, ret_sz)?;
     let ret_indirect_x8 = ret_sz > 16 && ret_hfa.is_none();
 
     let c_stack_frame = align_up(nsaa, 16);

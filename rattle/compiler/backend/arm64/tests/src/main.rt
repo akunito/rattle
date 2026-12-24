@@ -15,9 +15,9 @@ use declared::{declarations, forwarding, holder, no_constants, no_method, no_par
 use limits::CompilationConfig;
 use mir::Operand::{Constant, Copy};
 use mir::{
-    BinaryOp, BodyBuf, Entry, Format, Function, FunctionRef, Generics, GenericArg, IntTy, Intrinsic,
-    List, Mode, Operand, Ordering, PackedFunction, Place, Projection, Rvalue, Statement, Term,
-    TermBuf, Ty, UnaryOp, VectorOp,
+    BinaryOp, BodyBuf, BulkOp, Entry, Format, Function, FunctionRef, Generics, GenericArg, IntTy, Intrinsic,
+    List, Mode, Operand, Ordering, PackedFunction, Place, Projection, Rvalue, Statement, SystemCall,
+    Term, TermBuf, Ty, UnaryOp, VectorOp, WideOp,
 };
 
 const STATUS: Ty = Ty::Int(IntTy::U8);
@@ -43,6 +43,7 @@ fn main() {
     not_yet();
     vectors();
     operations();
+    operands();
     places();
     types();
     constants();
@@ -109,6 +110,43 @@ fn operations() {
     show("atomic product", &[], &[U32], &Statement::Assign(0, product));
 }
 
+/// An operation that lacks an operand, or has one that it can't take, must not be left out.
+fn operands() {
+    println!("\noperands:");
+    let shown = [
+        ("wide sum", Intrinsic::Wide(WideOp::OverflowingAdd, TERM)),
+        ("choice", Intrinsic::Select(U32)),
+        ("repeated value", Intrinsic::Repeat(U32)),
+        ("offset", Intrinsic::Offset),
+        ("atomic load", Intrinsic::AtomicLoad(Ordering::SeqCst, U32)),
+        ("atomic store", Intrinsic::AtomicStore(Ordering::SeqCst, U32)),
+        ("wait", Intrinsic::Wait),
+        ("wake", Intrinsic::Wake),
+        ("funnel shift", Intrinsic::FunnelShl),
+    ];
+    for (name, intrinsic) in shown {
+        assign(&format!("{} of nothing", name), &[], Rvalue::Intrinsic(intrinsic, List::empty()));
+    }
+    lanes("offset of nothing in lanes", VectorOp::EachLane(Rvalue::Intrinsic(Intrinsic::Offset, List::empty())));
+    show("copy of nothing", &[], &[U32], &Statement::Bulk(0, BulkOp::CopyBytes, List::empty()));
+
+    let one = [Copy(0)];
+    assign("number of equal lanes", &[], Rvalue::Intrinsic(Intrinsic::Repeat(U32), List::new(&one)));
+    let seven = [Copy(0); 7];
+    let call = Intrinsic::SystemCall(SystemCall::new(b"getpid"));
+    show("system call with too much", &[], &[Ty::Usize], &Statement::Assign(0, Rvalue::Intrinsic(call, List::new(&seven))));
+    let fetch = Intrinsic::Fetch(BinaryOp::Add(Mode::Wrapping), Ordering::SeqCst, F32);
+    let two = [NULL, Copy(0)];
+    show("atomic sum of floats", &[], &[F32], &Statement::Assign(0, Rvalue::Intrinsic(fetch, List::new(&two))));
+    assign("cast of nothing", &[], Rvalue::Cast(Ty::Unit, U32, Constant(Ty::Unit, 0)));
+    assign("wide cast of nothing", &[], Rvalue::Cast(Ty::Unit, U128, Constant(Ty::Unit, 0)));
+
+    let pair = [Term::FixedArray(U32, 2)];
+    assign("part of a constant", &pair, Rvalue::Extract(Constant(TERM, 0), 0, 0));
+    assign("variant of a constant", &[Term::MaybeUninit(U32)], Rvalue::VariantOf(Constant(TERM, 0)));
+    assign("pointer for C", &[], Rvalue::CFunctionPointer(main_id()));
+}
+
 fn places() {
     println!("\nplaces:");
     assign("no such local", &[], Rvalue::Operand(Copy(7)));
@@ -138,6 +176,9 @@ fn types() {
     let callee = FunctionRef::Function(main_id(), List::new(&from_table));
     let call = Statement::Call(0, callee, List::empty());
     show("argument from a table", &[], &[STATUS], &call);
+    let callee = FunctionRef::Function(main_id(), List::new(&from_table));
+    let pointer = Statement::Assign(0, Rvalue::FunctionPointer(callee));
+    show("argument of a pointer from a table", &[], &[Ty::NonNull], &pointer);
 }
 
 fn constants() {
@@ -147,6 +188,8 @@ fn constants() {
     read("of no such impl", Term::Impl(ItemId::root("nowhere"), List::empty()));
     read("of an impl without any", Term::Impl(no_constants(), List::empty()));
     read("that is itself", Term::Impl(forwarding(), List::empty()));
+    let from_table = Statement::ReadConstant(0, GenericArg::FromTable(NULL), declared::trait_id(), 0);
+    show("of an impl from a table", &[], &[U32], &from_table);
 }
 
 fn tables() {

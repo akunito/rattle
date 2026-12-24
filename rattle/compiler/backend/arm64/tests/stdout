@@ -38,6 +38,27 @@ sizes: internal error: the ARM64 generator was given this operation on each lane
 fences: internal error: the ARM64 generator was given this operation on each lane of a vector, which no checked program has
 atomic product: internal error: the ARM64 generator was given this operation in one atomic step, which no checked program has
 
+operands:
+wide sum of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+choice of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+repeated value of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+offset of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+atomic load of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+atomic store of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+wait of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+wake of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+funnel shift of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+offset of nothing in lanes: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+copy of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+number of equal lanes: internal error: the ARM64 generator was given a repeated value whose type has no elements, which no checked program has
+system call with too much: internal error: the ARM64 generator was given a system call with more than six arguments, which no checked program has
+atomic sum of floats: internal error: the ARM64 generator was given an operation for integers on something else, which no checked program has
+cast of nothing: internal error: the ARM64 generator was given a cast of something that is no number, which no checked program has
+wide cast of nothing: internal error: the ARM64 generator was given a cast of something that is no number, which no checked program has
+part of a constant: internal error: the ARM64 generator was given a part of a constant, which no checked program has
+variant of a constant: internal error: the ARM64 generator was given a part of a constant, which no checked program has
+pointer for C: error: the program needs a pointer for C to a function, which the compiler can't make for ARM64 yet
+
 places:
 no such local: internal error: the ARM64 generator was given a local that its function doesn't have, which no checked program has
 no such exit: internal error: the ARM64 generator was given a jump to a place that its function doesn't have, which no checked program has
@@ -53,7 +74,8 @@ no such term: internal error: the ARM64 generator was given a type that means no
 no such type: internal error: the ARM64 generator was given a type or impl that is declared nowhere, which no checked program has
 alignment of three: internal error: the ARM64 generator was given a type whose `repr` can't be followed, which no checked program has
 two of each at every level: error: a type of the program holds more types than the compiler can lay out
-argument from a table: internal error: the ARM64 generator was given a direct call with a type that only the running program knows, which no checked program has
+argument from a table: internal error: the ARM64 generator was given a function for a type that only the running program knows, which no checked program has
+argument of a pointer from a table: internal error: the ARM64 generator was given a function for a type that only the running program knows, which no checked program has
 
 constants:
 type as a number: internal error: the ARM64 generator was given a constant whose value is a type, which no checked program has
@@ -61,6 +83,7 @@ of a type: internal error: the ARM64 generator was given a constant of something
 of no such impl: internal error: the ARM64 generator was given a constant of an impl that is declared nowhere, which no checked program has
 of an impl without any: internal error: the ARM64 generator was given a constant that its impl doesn't have, which no checked program has
 that is itself: internal error: the ARM64 generator was given a constant that is defined as itself, which no checked program has
+of an impl from a table: internal error: the ARM64 generator was given a constant of an impl that only the running program knows, which no checked program has
 
 tables:
 no such type: error: the table of a `dyn` value needs a type or method that can't be made

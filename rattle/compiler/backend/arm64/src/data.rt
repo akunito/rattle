@@ -4,7 +4,7 @@
 //! Statics, descriptors, vtables (dyn tables), thread locals, interning, and pointer relocations.
 
 use crate::buf::*;
-use crate::handles;
+use crate::handles::{self, no_shape};
 use base::ItemId;
 use layout::{Concrete, Environment, Types, View};
 use mir::{Constant, Declaration, Generics, Static};
@@ -227,9 +227,10 @@ pub fn encode_constant(
             let layout = handles::layout_of(types, ty)
                 .map_err(|_| String::from("arm64: static scalar layout failed"))?;
             let sz = layout.size() as usize;
-            if sz > 0 && sz <= 16 {
-                write_le(buf, base, sz, *bits);
+            if sz > 16 {
+                return Err(String::from("arm64: a number of more than 16 bytes"));
             }
+            write_le(buf, base, sz, *bits);
             Ok(())
         }
         Constant::Static(id, addend) => {
@@ -332,7 +333,8 @@ pub fn encode_constant(
             }
             let _ = handles::layout_of(types, ty)
                 .map_err(|_| String::from("arm64: aggregate layout failed"))?;
-            if let Ok(View::MaybeUninit(inner)) = handles::view(types, ty) {
+            let view = handles::view(types, ty).map_err(handles::unknown_type)?;
+            if let View::MaybeUninit(inner) = view {
                 for field_const in fields.clone() {
                     encode_constant(types, env, inner, &field_const, buf, base, relocs, interner)?;
                     break;
@@ -345,18 +347,14 @@ pub fn encode_constant(
                 Option<u64>,
                 Vec<(u64, Concrete)>,
             ) = {
-                let Some(shape) = types.try_shape(ty) else {
-                    return Ok(());
-                };
+                let shape = types.try_shape(ty).ok_or_else(no_shape)?;
                 let t = shape.tag();
                 let tv = shape.tag_of_variant(*variant);
-                let fcount = shape.field_count(*variant).unwrap_or(0);
+                let fcount = shape.field_count(*variant).ok_or_else(no_shape)?;
                 let mut specs = Vec::with_capacity(fcount as usize);
                 let mut fi: u64 = 0;
                 while fi < fcount {
-                    if let Some(pair) = shape.field(*variant, fi) {
-                        specs.push(pair);
-                    }
+                    specs.push(shape.field(*variant, fi).ok_or_else(no_shape)?);
                     fi = fi.wrapping_add(1);
                 }
                 (t.offset(), t.size(), tv, specs)
@@ -375,18 +373,17 @@ pub fn encode_constant(
 
             let mut fi: usize = 0;
             for field_const in fields.clone() {
-                if let Some(&(foff, fty)) = field_specs.get(fi) {
-                    encode_constant(
-                        types,
-                        env,
-                        fty,
-                        &field_const,
-                        buf,
-                        base.wrapping_add(foff as usize),
-                        relocs,
-                        interner,
-                    )?;
-                }
+                let (foff, fty) = field_specs.get(fi).copied().ok_or_else(no_shape)?;
+                encode_constant(
+                    types,
+                    env,
+                    fty,
+                    &field_const,
+                    buf,
+                    base.wrapping_add(foff as usize),
+                    relocs,
+                    interner,
+                )?;
                 fi = fi.wrapping_add(1);
             }
             Ok(())

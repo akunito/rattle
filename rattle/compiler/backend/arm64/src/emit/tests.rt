@@ -72,3 +72,24 @@ fn lanes_of_constants() {
     assert!(matches!(lanes(8).pick(vector, 2), Ok(0)));
     assert!(matches!(lanes(8).pick(vector, u64::MAX), Ok(0)));
 }
+
+/// A constant of an odd size is stored in parts, and none reaches past its end.
+#[test]
+fn parts_of_constants() {
+    for size in 1..40u64 {
+        let mut left = size;
+        while left > 0 {
+            let (width, bits) = widest(left);
+            assert!(width.bytes() <= left);
+            assert!(bits as u64 == width.bytes() * 8);
+            left -= width.bytes();
+        }
+    }
+}
+
+#[test]
+fn missing_operands() {
+    let given = [Operand::Copy(3)];
+    assert!(matches!(operand(&given, 0), Ok(Operand::Copy(3))));
+    assert!(matches!(operand(&given, 1), Err(Stop::Failed(Refusal::Malformed(_)))));
+}

@@ -7,6 +7,19 @@ use crate::arm64::*;
 use crate::buf::*;
 use mir::{BinaryOp, Format, IntTy, Mode, Rounding, Ty, UnaryOp, WideOp};
 
+const NO_NUMBER: &str = "a cast of something that is no number";
+
+/// The integer that a register holds for a value of the type.
+pub fn int_ty_of(ty: Ty) -> Option<IntTy> {
+    match ty {
+        Ty::Int(i) => Some(i),
+        Ty::Usize | Ty::RawPointer | Ty::NonNull => Some(IntTy::U64),
+        Ty::Isize => Some(IntTy::I64),
+        Ty::Bool => Some(IntTy::U8),
+        Ty::Unit | Ty::Float(_) | Ty::MaybeNan(_) | Ty::Term(_) => None,
+    }
+}
+
 pub fn int_width(ity: IntTy) -> Width {
     match ity {
         IntTy::U8 | IntTy::I8 => Width::B8,
@@ -1483,11 +1496,8 @@ pub fn emit_cast_scalar(b: &mut CodeBuf, from: Ty, to: Ty, saturating: bool) {
         (Some(ff), None) => {
             // Float -> Int (ARM64 FCVTZS / FCVTZU already saturate on NaN->0 and out-of-range!)
             let d = matches!(ff, Format::Binary64);
-            let ity = match to {
-                Ty::Int(i) => i,
-                Ty::Usize => IntTy::U64,
-                Ty::Isize => IntTy::I64,
-                _ => IntTy::U64,
+            let Some(ity) = int_ty_of(to) else {
+                return b.malformed(NO_NUMBER);
             };
             b.emit(fmov_from_gpr(d, 0, X0));
             if ity.is_signed() {
@@ -1513,11 +1523,8 @@ pub fn emit_cast_scalar(b: &mut CodeBuf, from: Ty, to: Ty, saturating: bool) {
         (None, Some(tf)) => {
             // Int -> Float
             let d = matches!(tf, Format::Binary64);
-            let ity = match from {
-                Ty::Int(i) => i,
-                Ty::Usize => IntTy::U64,
-                Ty::Isize => IntTy::I64,
-                _ => IntTy::U64,
+            let Some(ity) = int_ty_of(from) else {
+                return b.malformed(NO_NUMBER);
             };
             extend_int(b, X0, X0, ity);
             if ity.is_signed() {
@@ -1529,56 +1536,43 @@ pub fn emit_cast_scalar(b: &mut CodeBuf, from: Ty, to: Ty, saturating: bool) {
         }
         (None, None) => {
             // Int / Bool / Ptr -> Int / Bool / Ptr
-            let from_ity = match from {
-                Ty::Int(i) => Some(i),
-                Ty::Usize | Ty::RawPointer | Ty::NonNull => Some(IntTy::U64),
-                Ty::Isize => Some(IntTy::I64),
-                Ty::Bool => Some(IntTy::U8),
-                _ => None,
+            let (Some(fi), Some(ti)) = (int_ty_of(from), int_ty_of(to)) else {
+                return b.malformed(NO_NUMBER);
             };
-            let to_ity = match to {
-                Ty::Int(i) => Some(i),
-                Ty::Usize | Ty::RawPointer | Ty::NonNull => Some(IntTy::U64),
-                Ty::Isize => Some(IntTy::I64),
-                Ty::Bool => Some(IntTy::U8),
-                _ => None,
-            };
-            if let (Some(fi), Some(ti)) = (from_ity, to_ity) {
-                if saturating {
-                    extend_int(b, X0, X0, fi);
-                    if fi.is_signed() && !ti.is_signed() {
-                        b.emit(cmp_imm(X0, 0));
-                        b.emit(csel(X0, XZR, X0, Cond::Lt));
-                        if int_bits(ti) < 64 {
-                            b.load_imm(X9, unsigned_max(ti));
-                            b.emit(cmp_reg(X0, X9));
-                            b.emit(csel(X0, X9, X0, Cond::Hi));
-                        }
-                    } else if !fi.is_signed() && ti.is_signed() {
-                        b.load_imm(X9, signed_max(ti));
-                        b.emit(cmp_reg(X0, X9));
-                        b.emit(csel(X0, X9, X0, Cond::Hi));
-                    } else if fi.is_signed() && ti.is_signed() {
-                        if int_bits(ti) < int_bits(fi) {
-                            b.load_imm(X9, signed_max(ti));
-                            b.emit(cmp_reg(X0, X9));
-                            b.emit(csel(X0, X9, X0, Cond::Gt));
-                            b.load_imm(X9, signed_min(ti));
-                            b.emit(cmp_reg(X0, X9));
-                            b.emit(csel(X0, X9, X0, Cond::Lt));
-                        }
-                    } else if int_bits(ti) < int_bits(fi) {
+            if saturating {
+                extend_int(b, X0, X0, fi);
+                if fi.is_signed() && !ti.is_signed() {
+                    b.emit(cmp_imm(X0, 0));
+                    b.emit(csel(X0, XZR, X0, Cond::Lt));
+                    if int_bits(ti) < 64 {
                         b.load_imm(X9, unsigned_max(ti));
                         b.emit(cmp_reg(X0, X9));
                         b.emit(csel(X0, X9, X0, Cond::Hi));
                     }
-                    mask_int(b, X0, X0, ti);
-                } else {
-                    if int_bits(ti) > int_bits(fi) {
-                        extend_int(b, X0, X0, fi);
+                } else if !fi.is_signed() && ti.is_signed() {
+                    b.load_imm(X9, signed_max(ti));
+                    b.emit(cmp_reg(X0, X9));
+                    b.emit(csel(X0, X9, X0, Cond::Hi));
+                } else if fi.is_signed() && ti.is_signed() {
+                    if int_bits(ti) < int_bits(fi) {
+                        b.load_imm(X9, signed_max(ti));
+                        b.emit(cmp_reg(X0, X9));
+                        b.emit(csel(X0, X9, X0, Cond::Gt));
+                        b.load_imm(X9, signed_min(ti));
+                        b.emit(cmp_reg(X0, X9));
+                        b.emit(csel(X0, X9, X0, Cond::Lt));
                     }
-                    mask_int(b, X0, X0, ti);
+                } else if int_bits(ti) < int_bits(fi) {
+                    b.load_imm(X9, unsigned_max(ti));
+                    b.emit(cmp_reg(X0, X9));
+                    b.emit(csel(X0, X9, X0, Cond::Hi));
                 }
+                mask_int(b, X0, X0, ti);
+            } else {
+                if int_bits(ti) > int_bits(fi) {
+                    extend_int(b, X0, X0, fi);
+                }
+                mask_int(b, X0, X0, ti);
             }
         }
     }
@@ -1589,15 +1583,6 @@ pub fn emit_cast_scalar(b: &mut CodeBuf, from: Ty, to: Ty, saturating: bool) {
 // Input in X0 (and X1 for a 128-bit source), result in X0 (and X1 for a 128-bit result). They use X0..X7 and
 // X9..X14, touch no memory and take no branch. A float to an integer clamps and gives 0 for a NaN, which is also
 // right where the language leaves such a cast undefined.
-
-fn int_ty_of(ty: Ty) -> IntTy {
-    match ty {
-        Ty::Int(i) => i,
-        Ty::Isize => IntTy::I64,
-        Ty::Bool => IntTy::U8,
-        _ => IntTy::U64,
-    }
-}
 
 fn is_128(ty: Ty) -> bool {
     matches!(ty, Ty::Int(IntTy::U128 | IntTy::I128))
@@ -1631,7 +1616,9 @@ pub fn emit_cast_128(b: &mut CodeBuf, from: Ty, to: Ty, saturating: bool) {
         match to_f {
             Some(tf) => emit_128_to_float(b, signed, matches!(tf, Format::Binary64)),
             None => {
-                let ti = int_ty_of(to);
+                let Some(ti) = int_ty_of(to) else {
+                    return b.malformed(NO_NUMBER);
+                };
                 if saturating {
                     // First to the range of 64 bits, with the sign of the target, then to the target.
                     if !signed {
@@ -1663,7 +1650,9 @@ pub fn emit_cast_128(b: &mut CodeBuf, from: Ty, to: Ty, saturating: bool) {
         match from_f {
             Some(ff) => emit_float_to_128(b, matches!(ff, Format::Binary64), matches!(to, Ty::Int(IntTy::I128))),
             None => {
-                let fi = int_ty_of(from);
+                let Some(fi) = int_ty_of(from) else {
+                    return b.malformed(NO_NUMBER);
+                };
                 extend_int(b, X0, X0, fi);
                 if !fi.is_signed() {
                     b.emit(movz(X1, 0, 0));
