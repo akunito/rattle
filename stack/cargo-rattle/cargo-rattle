@@ -4039,22 +4039,6 @@ def collect_doc_tests(package):
     return tests
 
 
-def find_compiler(option):
-    """The folder with `rattle` and `std/`, from --compiler or the toolchain that is active in
-    this folder (see `active_toolchain`), or None."""
-    if option:
-        folder = Path(option)
-    else:
-        active = active_toolchain(Path.cwd().resolve())
-        if active is None:
-            return None
-        folder = active[1]
-    if not (folder / "rattle").is_file() or not (folder / "std" / "std.rti").is_file():
-        die("%s has no `rattle` and `std/std.rti`: --compiler names the folder of a compiler "
-            "package (see stack/rattle.sh)" % folder)
-    return folder.resolve()
-
-
 def _crate_closure(name, crates):
     """`name` and the crates of the package below it, the ones that it needs first."""
     order = []
@@ -4081,10 +4065,10 @@ def build_command(compiler, crates, test, example, output):
 def app_command(compiler, crates, direct, example, output):
     """The `rattle build` command line for a program, `example`, that uses the crates `direct`
     of the package (each one's own crates below it are built first)."""
-    libraries = [lib for lib in _DOC_LIBRARIES if (compiler / "std" / (lib + ".rti")).is_file()]
-    command = [str(compiler / "rattle"), "build", "--unproved", "--crate-name", "app",
+    libraries = compiler.libraries()
+    command = [str(compiler.exe), "build", "--unproved", "--crate-name", "app",
                "--output", str(output), "--library-crates", ",".join(libraries)]
-    command += ["%s=%s" % (lib, compiler / "std" / (lib + ".rti")) for lib in libraries]
+    command += ["%s=%s" % (lib, compiler.std / (lib + ".rti")) for lib in libraries]
     order = []
     for name in direct:
         order += [c for c in _crate_closure(name, crates) if c not in order]
@@ -4164,14 +4148,14 @@ def run_doc_tests(package, args):
     crates = {name: (root, deps) for name, root, deps in doc_crates(package)}
     chosen_of = {name: [t for t in found if not args.filter or args.filter in t.name]
                  for name, found in tests.items()}
-    # A pinned toolchain that is not installed is an error only when something needs it.
-    compiler = find_compiler(args.compiler) if args.compiler or any(chosen_of.values()) else None
-    for name, chosen in chosen_of.items():  # refuse before the first line of output
-        todo = [t for t in chosen if t.flags.isdisjoint({"ignore", "test_harness"})]
-        if todo and compiler is None:
-            die("%d doc test%s in `%s`, and no compiler to run them: name a compiler package "
-                "(`rattle` and `std/`) with --compiler or $RATTLE_COMPILER, choose one with "
-                "`cargo rattle toolchain`, or leave them out with --no-doc" % (len(todo), "" if len(todo) == 1 else "s", name))
+    todo_of = {name: [t for t in chosen if t.flags.isdisjoint({"ignore", "test_harness"})]
+               for name, chosen in chosen_of.items()}
+    # No compiler, or a pinned toolchain that is not installed, is an error only when something needs it.
+    count = sum(map(len, todo_of.values()))
+    compiler = (compiler_for_programs(args.compiler, " to run %d doc test%s (--no-doc leaves them out)"
+                                      % (count, "" if count == 1 else "s"))
+                if args.compiler or count else None)
+    for name, todo in todo_of.items():  # refuse before the first line of output
         unknown = [d for d in crates[name][1] if d not in crates and d not in _DOC_LIBRARIES]
         if todo and unknown:
             die("`%s` depends on %s, which is not a crate of this package or of the compiler's "
@@ -4222,7 +4206,10 @@ _BENCH_RUN_SECONDS = 600
 _BENCH_RESAMPLES = 2000  # bootstrap resamples: criterion takes 100,000, and a run here is slow
 _BENCH_CONFIDENCE = 0.95
 _BENCH_SIGNIFICANCE = 0.05  # criterion's significance level
-_BENCH_NOISE = 0.02  # a change smaller than this is noise (criterion's guide: +-2%)
+_BENCH_NOISE = 0.02  # the least noise that is assumed (criterion's guide: +-2%)
+_BENCH_BLOCKS = 5  # the parts of a run, in time order, whose means show its noise
+_BENCH_T = 2.776  # Student's t, two-sided 95%, for _BENCH_BLOCKS - 1 degrees of freedom
+_BENCH_MOST_SEEN = 5  # how many differences between runs of one program are kept
 _BENCH_LEAST_SAMPLES = 10  # criterion refuses fewer
 _BENCH_FOLDER = ("target", "rattle-bench")  # where the programs and the saved samples go
 _BENCH_FORMAT = 1
@@ -4336,13 +4323,32 @@ def bench_change(new, old, seed=1):
     return min(low, change), change, max(high, change), as_large / _BENCH_RESAMPLES
 
 
-def bench_verdict(low, high, p):
-    """The sentence criterion prints under a change line."""
+def bench_noise(new, old=None):
+    """How far apart (0.03 is 3%) the means of two runs of ONE program can be by chance, 95 times
+    in 100, as measured in these samples; without `old`, for a second run like `new`.
+
+    The bootstrap takes the samples as independent. Runs that follow each other are not: the
+    machine gets warm or busy for a while, and all of them are slower. So the samples are cut, in
+    the order they were taken, into _BENCH_BLOCKS parts, and the spread of the parts' means is
+    used ("batch means"). It cannot see what changes only between one command and the next."""
+    def variance_of_mean(samples):
+        count = min(_BENCH_BLOCKS, len(samples))
+        ends = [len(samples) * i // count for i in range(count + 1)]
+        means = [_mean(samples[a:b]) for a, b in zip(ends, ends[1:])]
+        middle = _mean(means)
+        return sum((x - middle) ** 2 for x in means) / (count - 1) / count
+
+    old = new if old is None else old
+    return _BENCH_T * math.sqrt(variance_of_mean(new) + variance_of_mean(old)) / _mean(old)
+
+
+def bench_verdict(low, high, p, noise=_BENCH_NOISE):
+    """The sentence criterion prints under a change line, with `noise` as its threshold."""
     if p >= _BENCH_SIGNIFICANCE:
         return "No change in performance detected."
-    if low > _BENCH_NOISE and high > _BENCH_NOISE:
+    if low > noise and high > noise:
         return "Performance has regressed."
-    if low < -_BENCH_NOISE and high < -_BENCH_NOISE:
+    if low < -noise and high < -noise:
         return "Performance has improved."
     return "Change within noise threshold."
 
@@ -4360,20 +4366,30 @@ def format_percent(fraction):
     return "%+.3f%%" % (fraction * 100)
 
 
-def bench_report(name, samples, saved, micro="\u00b5"):
+def bench_report(name, samples, saved, micro="\u00b5", same_program=False, seen=()):
     """The lines for one benchmark, as criterion prints them: the time, the change against `saved`
-    (a list of times, or None), and the outliers."""
+    (a list of times, or None), and the outliers; and between them the noise, which criterion does
+    not print. `same_program` says that `saved` are times of this very program; `seen` are the
+    differences that earlier pairs of runs of one program had."""
     low, mean, high = bench_estimate(samples)
     lines = [] if len(name) < 24 else [name]  # a long name has a line of its own
     lines.append("%stime:   [%s %s %s]" % (
         name.ljust(24) if len(name) < 24 else " " * 24,
         format_time(low, micro), format_time(mean, micro), format_time(high, micro)))
+    measured = bench_noise(samples, saved)
+    noise = max([_BENCH_NOISE, measured, *seen])
+    lines.append("%snoise:  %.2f%% (this run%s: %.2f%%%s; at least %.0f%%)" % (
+        " " * 24, noise * 100, " and the last" if saved else "", measured * 100,
+        "; the same program before: %.2f%%" % (max(seen) * 100) if seen else "",
+        _BENCH_NOISE * 100))
     if saved:
         lo, ch, hi, p = bench_change(samples, saved)
         lines.append("%schange: [%s %s %s] (p = %.2f %s %.2f)" % (
             " " * 24, format_percent(lo), format_percent(ch), format_percent(hi), p,
             "<" if p < _BENCH_SIGNIFICANCE else ">", _BENCH_SIGNIFICANCE))
-        lines.append(" " * 24 + bench_verdict(lo, hi, p))
+        lines.append(" " * 24 + (
+            "The program is the same as in the last run: this difference is noise."
+            if same_program else bench_verdict(lo, hi, p, noise)))
     counts = bench_outliers(samples)
     total = sum(counts.values())
     if total:
@@ -4388,9 +4404,14 @@ def _saved_path(package, name):
     return package.joinpath(*_BENCH_FOLDER, name + ".json")
 
 
-def read_saved_samples(path):
-    """(samples in nanoseconds, None) from a file of an earlier run, (None, None) when there is
-    none, and (None, why) when it is there and cannot be used."""
+def _is_time(x):
+    return type(x) in (int, float) and math.isfinite(x) and x > 0
+
+
+def read_saved_run(path):
+    """({"samples": nanoseconds, "program": SHA-256 or None, "seen": differences}, None) from the
+    file of an earlier run, (None, None) when there is none, and (None, why) when it is there and
+    cannot be used. A file from before the noise was measured has no `program` and no `seen`."""
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -4403,15 +4424,20 @@ def read_saved_samples(path):
         return None, "not JSON (%s)" % error
     samples = data.get("samples_ns") if type(data) is dict else None
     if (type(data) is not dict or data.get("format") != _BENCH_FORMAT or type(samples) is not list
-            or len(samples) < 2
-            or not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in samples)):
+            or len(samples) < 2 or not all(map(_is_time, samples))):
         return None, "not a list of at least two times of format %d" % _BENCH_FORMAT
-    return [float(x) for x in samples], None
+    program, seen = data.get("program_sha256"), data.get("same_program_differences", [])
+    if (type(program) not in (str, type(None)) or type(seen) is not list
+            or not all(x == 0 or _is_time(x) for x in seen)):
+        return None, "its program or its differences are not what this command writes"
+    return {"samples": [float(x) for x in samples], "program": program,
+            "seen": [float(x) for x in seen]}, None
 
 
-def write_saved_samples(path, name, samples):
+def write_saved_run(path, name, samples, program, seen):
     record = {"format": _BENCH_FORMAT, "bench": name, "unit": "ns",
-              "samples_ns": [max(1, round(x)) for x in samples]}
+              "samples_ns": [max(1, round(x)) for x in samples],
+              "program_sha256": program, "same_program_differences": seen}
     write_own(path, path.parent, json.dumps(record, indent=1) + "\n")
 
 
@@ -4453,13 +4479,19 @@ def run_bench(name, program, package, seconds_warming, size, micro):
     except subprocess.TimeoutExpired:
         return "the benchmark ran for more than %d seconds" % _BENCH_RUN_SECONDS
     path = _saved_path(package, name)
-    saved, why = read_saved_samples(path)
+    saved, why = read_saved_run(path)
     if why:
         print("cargo rattle: the saved samples %s are unusable (%s); no change is shown"
               % (path, why), file=sys.stderr)
-    for line in bench_report(name, samples, saved, micro):
+    digest = hashlib.sha256(program.read_bytes()).hexdigest()
+    old, seen, same = None, [], False
+    if saved:
+        old, seen, same = saved["samples"], saved["seen"], saved["program"] == digest
+    for line in bench_report(name, samples, old, micro, same, seen):
         print(line)
-    write_saved_samples(path, name, samples)
+    if same:  # what two runs of one program really differed by, for the runs after a change
+        seen = [*seen, abs(_mean(samples) / _mean(old) - 1)][-_BENCH_MOST_SEEN:]
+    write_saved_run(path, name, samples, digest, seen)
     return None
 
 
@@ -4486,12 +4518,8 @@ def cmd_bench(args):
             package, " match %r" % args.filter if args.filter and targets else ""))
         return
     crates = {name: (root, deps) for name, root, deps in doc_crates(package)}
-    compiler = find_compiler(args.compiler)
-    if compiler is None:
-        die("%d benchmark%s, and no compiler to build them: name a compiler package (`rattle` and "
-            "`std/`) with --compiler or $RATTLE_COMPILER, or choose one with `cargo rattle "
-            "toolchain`" % (len(chosen), "" if len(chosen) == 1
-                                                              else "s"))
+    compiler = compiler_for_programs(args.compiler, " to build %d benchmark%s"
+                                     % (len(chosen), "" if len(chosen) == 1 else "s"))
     unknown = sorted({d for _, _, deps in doc_crates(package) for d in deps
                       if d not in crates and d not in _DOC_LIBRARIES})
     if unknown:
@@ -4537,11 +4565,12 @@ def cmd_bench(args):
 # program, as `cargo fuzz`'s targets are, that reads ONE input from the file named by its first
 # argument (`std::env::args().nth(1)`, then `std::fs::read`), so that any input can be replayed by
 # hand. It is built once against the package's libraries (as a doc test is) and then run once for
-# each generated input. This fuzzer is black box: the compiler has no coverage counters (row
-# `tool-coverage`), so nothing here sees which code an input reached. What it can see is how the
-# program ended, and what it printed. A crash is a panic (_PANICKED), a signal, a Windows
-# exception, or a run over --timeout. An input joins the corpus only when the pair (how the
-# program ended, hash of its standard output) is new. The layout and names are `cargo fuzz`'s
+# each generated input. The compiler has no coverage counters (row `tool-coverage`), so `run` builds
+# the target and the package's crates from the copy with marks that `coverage` makes (`Coverage`), and
+# an input joins the corpus when it runs a statement that no input ran before, or ends the program
+# with a new status. Without marks (--no-coverage, or a copy that does not build) it is black box: an
+# input joins when the pair (how the program ended, hash of its standard output) is new. A crash is
+# a panic (_PANICKED), a signal, a Windows exception, or a run over --timeout. The layout and names are `cargo fuzz`'s
 # (its book, "Tutorial": `fuzz/fuzz_targets/NAME.rs`, `fuzz/artifacts/NAME/crash-HASH`; the hash
 # here is SHA-1, as libFuzzer's).
 
@@ -4704,12 +4733,13 @@ def fuzz_mutate(data, corpus, rng, max_len):
 # --- The loop.
 
 def fuzz_loop(execute, seeds, rng, max_len, runs=None, until=None, clock=time.monotonic,
-              say=print, keep=lambda data: None):
+              say=print, keep=lambda data: None, marks=None):
     """Run every seed once, then mutated inputs until `runs` executions, the time `until` (on
     `clock`), or a crash. `execute(data)` returns (kind, status, digest, stderr). New inputs (a new
-    pair of kind and status, and digest) are passed to `keep`. Returns (crash, runs) where crash
-    is None or (data, kind, status, stderr)."""
-    corpus, seen, count = [], set(), 0
+    status, or a mark that no run had; without `marks` a new pair of status and digest) are passed
+    to `keep`. `marks()` returns the set of the marks that the last run had. Returns (crash, runs)
+    where crash is None or (data, kind, status, stderr)."""
+    corpus, seen, reached, count = [], set(), set(), 0
     queue = list(seeds) or [b""]
 
     def run(data):
@@ -4718,14 +4748,18 @@ def fuzz_loop(execute, seeds, rng, max_len, runs=None, until=None, clock=time.mo
         kind, status, digest, text = execute(data)
         if fuzz_crash_key(kind, status):
             return (data, kind, status, text)
-        mark = (status, digest)
-        if mark not in seen and len(corpus) < _FUZZ_MOST_CORPUS:
-            seen.add(mark)
+        ending, ran, shown = (status, digest), set(), ""
+        if marks is not None:
+            ending, ran = status, marks()
+            shown = "\tcov: %d" % len(reached | ran)
+        if (ending not in seen or ran - reached) and len(corpus) < _FUZZ_MOST_CORPUS:
+            seen.add(ending)
+            reached.update(ran)
             corpus.append(data)
             keep(data)
-            say("#%d\tNEW\tcorp: %d\tlen: %d" % (count, len(corpus), len(data)))
+            say("#%d\tNEW%s\tcorp: %d\tlen: %d" % (count, shown, len(corpus), len(data)))
         elif count & (count - 1) == 0:
-            say("#%d\tpulse\tcorp: %d" % (count, len(corpus)))
+            say("#%d\tpulse%s\tcorp: %d" % (count, shown, len(corpus)))
         return None
 
     for data in queue:
@@ -4791,14 +4825,11 @@ def _fuzz_target(package, name):
         % (name, package, ", ".join(n for n, _ in targets) or "none"))
 
 
-def _fuzz_build(package, name, file, args):
-    """Build the target; returns the program's path."""
+def _fuzz_build(package, name, file, args, marked=False):
+    """Build the target; returns the program's path, and with `marked` its marks, or None for them
+    when there are none or when the marked copy does not build."""
     crates = {n: (root, deps) for n, root, deps in doc_crates(package)}
-    compiler = find_compiler(args.compiler)
-    if compiler is None:
-        die("the fuzz target `%s` needs a compiler to build it: name a compiler package (`rattle` "
-            "and `std/`) with --compiler or $RATTLE_COMPILER, or choose one with `cargo rattle "
-            "toolchain`" % name)
+    compiler = compiler_for_programs(args.compiler, " to build the fuzz target `%s`" % name)
     unknown = sorted({d for _, _, deps in doc_crates(package) for d in deps
                       if d not in crates and d not in _DOC_LIBRARIES})
     if unknown:
@@ -4809,17 +4840,26 @@ def _fuzz_build(package, name, file, args):
     work = package.joinpath(*_FUZZ_WORK, name)
     program = own_file(work / "target.bin", package)
     work.mkdir(parents=True, exist_ok=True)
-    command = app_command(compiler, crates, sorted(crates), file, program)
-    try:
-        built = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, encoding="utf-8", errors="replace",
-                               timeout=_DOC_BUILD_SECONDS, check=False)
-    except subprocess.TimeoutExpired:
-        die("the build took more than %d seconds" % _DOC_BUILD_SECONDS)
+
+    def build(crates, file, program):
+        command = app_command(compiler, crates, sorted(crates), file, program)
+        try:
+            return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, encoding="utf-8", errors="replace",
+                                  timeout=_DOC_BUILD_SECONDS, check=False)
+        except subprocess.TimeoutExpired:
+            die("the build took more than %d seconds" % _DOC_BUILD_SECONDS)
+
+    if marked:
+        marks = _FuzzMarks(package, work, crates, file)
+        with_marks = own_file(work / "marked.bin", package)
+        if marks.lines and build(marks.crates, marks.file, with_marks).returncode == 0:
+            return with_marks, marks
+    built = build(crates, file, program)
     if built.returncode != 0:
         print("the fuzz target did not compile:\n" + _output_of(built))
         sys.exit(FAILED)
-    return program
+    return program, None
 
 
 def _fuzz_read_dir(folder, max_len):
@@ -4864,16 +4904,21 @@ def cmd_fuzz_run(args):
         die("--timeout has to be more than 0")
     if args.runs is not None and args.runs < 0:
         die("--runs cannot be negative")
-    program = _fuzz_build(package, args.target, file, args)
-    work = program.parent
-
-    def execute(data):
-        return fuzz_run_input(program, work, data, args.timeout)
-
     files = [Path(p) for p in args.path if Path(p).is_file()]
     folders = [Path(p) for p in args.path if not Path(p).is_file()]
     for missing in [p for p in folders if not p.is_dir()]:
         die("%s is neither a file nor a folder" % missing)
+    guided = not files and not args.no_coverage
+    program, marks = _fuzz_build(package, args.target, file, args, guided)
+    work = program.parent
+
+    def execute(data):
+        if marks is None:
+            return fuzz_run_input(program, work, data, args.timeout)
+        marks.forget()
+        kind, status, digest, text = fuzz_run_input(program, work, data, args.timeout)
+        return kind, status, digest, marks.original(text)
+
     if files:  # replay: no mutation, no new corpus
         for one in files:
             data = one.read_bytes()
@@ -4894,6 +4939,11 @@ def cmd_fuzz_run(args):
     print("INFO: Seed: %d" % seed)
     print("INFO: %d seed input%s in %s" % (len(seeds), "" if len(seeds) == 1 else "s",
                                            corpus_folder.relative_to(package).as_posix()))
+    if marks is not None:
+        print("INFO: guided by coverage: %d marks" % len(marks.lines))
+    elif guided:
+        print("cargo rattle: the copy with marks for coverage has none or does not build, so this "
+              "run does not see which code an input reaches", file=sys.stderr)
     known = {hashlib.sha1(s).hexdigest() for s in seeds}
     began = time.monotonic()
 
@@ -4905,7 +4955,7 @@ def cmd_fuzz_run(args):
     until = began + args.max_total_time if args.max_total_time is not None else None
     try:
         found, count = fuzz_loop(execute, seeds, random.Random(seed), args.max_len, args.runs,
-                                 until, keep=keep)
+                                 until, keep=keep, marks=None if marks is None else marks.ran)
     except KeyboardInterrupt:
         print("\nINFO: interrupted")
         sys.exit(130)
@@ -4930,7 +4980,7 @@ def cmd_fuzz_tmin(args):
     start = Path(args.file)
     if not start.is_file():
         die("%s is not a file" % start)
-    program = _fuzz_build(package, args.target, file, args)
+    program, _ = _fuzz_build(package, args.target, file, args)
     data = start.read_bytes()
 
     def outcome(candidate):
@@ -5765,7 +5815,8 @@ class Compiler:
     """A compiler package: `exe` is the compiler, `std` the folder of the standard library."""
 
     def __init__(self, exe, std):
-        self.exe, self.std = Path(exe), Path(std)
+        # whole paths, since a step may run in another folder than the one that a user named them from
+        self.exe, self.std = Path(exe).absolute(), Path(std).absolute()
         self.target = compiler_names()[2]
 
     @property
@@ -5881,7 +5932,7 @@ def locate_compiler(option):
         return _named_compiler(option, "--compiler")
     if _plus_toolchain is None and os.environ.get("RATTLE_COMPILER"):
         return _named_compiler(os.environ["RATTLE_COMPILER"], "$RATTLE_COMPILER")
-    active = active_toolchain(Path.cwd().resolve())  # the same choice as `test`, `bench` and `fuzz`
+    active = active_toolchain(Path.cwd().resolve())
     if active is not None:
         return _named_compiler(str(active[1]), "the toolchain %s (%s)" % (active[0], active[2]))
     on_path = which_on_path(compiler_names()[0])
@@ -5903,20 +5954,29 @@ def _quote_argument(text):
     return '"%s"' % text if IS_WINDOWS else "'%s'" % text.replace("'", "'\\''")
 
 
-def compiler_or_die(option):
+def compiler_or_die(option, use=""):
+    """The Compiler that `locate_compiler` finds. `use` says in the refusal what needs one."""
     found = locate_compiler(option)
     if found is None:
         near = compiler_nearby()
         if near is not None:
-            die("no Rattle compiler found, and a package in %s is not started on its own, since a "
+            die("no Rattle compiler found%s, and a package in %s is not started on its own, since a "
                 "project must not supply its own compiler: if you trust it, run again with "
-                "--compiler %s" % (near.exe.parent, _quote_argument(str(near.exe.parent))))
+                "--compiler %s" % (use, near.exe.parent, _quote_argument(str(near.exe.parent))))
         name = compiler_names()[1] + (".zip" if IS_WINDOWS else ".tar.gz")
-        die("no Rattle compiler found: download %s from %s, unpack it, and name its folder "
+        die("no Rattle compiler found%s: download %s from %s, unpack it, and name its folder "
             "with --compiler or $RATTLE_COMPILER (or leave it in ~/Downloads or ~/.rattle)%s"
-            % (name, RELEASES, "" if sys.platform in ("linux", "win32") else
+            % (use, name, RELEASES, "" if sys.platform in ("linux", "win32") else
                "; there is none for this system yet, only for Linux and Windows on x86-64"))
     return found
+
+
+def compiler_for_programs(option, use):
+    """The compiler that builds doc tests, benchmarks and fuzz targets: the one that `build` takes."""
+    compiler = compiler_or_die(option, use)
+    if compiler.windows:
+        die("doc tests, benchmarks and fuzz targets are not built on Windows yet, only on Linux")
+    return compiler
 
 
 # --- the project -----------------------------------------------------------
@@ -6355,6 +6415,7 @@ class Build:
         self.out = own_path(self.target / ("check" if mode == "check" else self.profile), self.root)
         self.started = time.monotonic()
         self.announced = []
+        self.marked = set()  # the crates that have marks: see `Coverage`
         self.secret = _build_secret()
 
     # the options that every step of one build shares
@@ -6677,7 +6738,9 @@ class Build:
 
         stem = "%s.run_%s" % (crate.name, kind)
         source = self.made(stem + ".rt")
-        text = _TEST_PROGRAM % (kind, " always io { ⊤ }" if kind == "io_tests" else "")
+        text = _TEST_PROGRAM % (kind, " always io { ⊤ }" if kind == "io_tests" else "",
+                                "\n    let _end = ::%s::%s::End;" % (crate.name, _COVER_MODULE)
+                                if crate.name in self.marked else "")
         write_own(source, self.root, text)
         key = self.key(order, ["run", kind, text])
         runner = Crate(_TEST_CRATE, source, self.out, "bin", [], crate.package)
@@ -6941,7 +7004,9 @@ def end_with(code, shown):
 # crates into target/coverage/marked, puts a call before each statement of the copy, and before the
 # value of each match arm and closure without braces, on the same line, and builds that copy as `build`
 # does. A mark that runs for the first time adds its number to a file, at once: an abort or
-# `std::process::exit` loses nothing.
+# `std::process::exit` does not lose that a line ran. How often it ran is written in steps, as each
+# write opens the file: up to 32 every time, from there on when the count has grown by a 32nd to a
+# 16th. The rest follows when `main` ends; a program that ends in another way leaves it out.
 
 _COVER_MODULE = "rattle_coverage_marks"
 _COVER_TOKEN = re.compile(r'''
@@ -6955,6 +7020,7 @@ _COVER_TOKEN = re.compile(r'''
   | (?P<number>\d\w*(?:\.\d\w*)?)
   | (?P<sign>::|->|=>|==|!=|<=|>=|&&|\|\||\.\.=|\.\.\.|\.\.|.)
 ''', re.X | re.S)
+_COVER_HIT = re.compile(r"([0-9]{1,9})(?:\+([0-9]{1,19}))?")
 _COVER_CLAUSES = ("always", "canceled", "panics_only_if", "spec", "total_if")
 _COVER_ITEMS = ("pub", "final", "fn", "struct", "enum", "trait", "impl", "type", "static", "mod",
                 "ghost", "use", "extern")
@@ -7013,13 +7079,14 @@ class _Marks:
 
     "places": [offset, line, end] for each statement, and for the value of a match arm or a closure
     that has no braces: a mark needs a pair there, and "end" is where it closes (else None).
-    "modules": (folders, name, path) of each "mod x;"; "constant": how many "const fn"s have no marks."""
+    "modules": (folders, name, path) of each "mod x;"; "constant": how many "const fn"s have no marks;
+    "mains": where the body of each "fn main" outside of any braces starts."""
 
     def __init__(self, text, rust=False):  # "rust": a .rs file, which has no contracts and no antt
         self.text, self.tokens, self.rust = text, [], rust
-        self.places, self.modules = [], []
+        self.places, self.modules, self.mains = [], [], []
         self.constant = 0
-        self.at, self.inside = 0, []
+        self.at, self.inside, self.nested = 0, [], 0
         self.quiet = 0  # above 0 in code that is read and not marked
         self.scan()
         try:
@@ -7218,7 +7285,9 @@ class _Marks:
                 self.next()
             else:
                 self.expect("{")
+                self.nested += 1
                 self.items("}")
+                self.nested -= 1
         elif word in ("struct", "enum", "union"):
             self.header()
             self.group()
@@ -7253,6 +7322,7 @@ class _Marks:
 
     def function(self, constant, assembly):
         self.next()
+        main = self.word() == "main" and not (self.nested or self.inside or self.quiet)
         self.next()
         self.header()
         if self.word() == ";":
@@ -7262,18 +7332,24 @@ class _Marks:
         if constant and not self.quiet:
             self.constant += 1
         self.quiet += constant
-        self.block()
+        self.block(main)
         self.quiet -= constant
 
     # statements and expressions
-    def block(self):
+    def block(self, main=False):
         self.expect("{")
+        self.nested += 1
+        start = self.tokens[self.at - 1][2] + 1
         while self.word() == "#" and self.word(1) == "!":  # and no further: the next ones are a statement's
             self.next()
             self.next()
             self.group()
+            start = self.tokens[self.at - 1][2] + 1
+        if main:
+            self.mains.append(start)
         while self.word() != "}":
             self.statement()
+        self.nested -= 1
         self.next()
 
     def statement(self):
@@ -7485,9 +7561,11 @@ class _Marks:
         self.next()
 
 
-def marked_text(text, places, first):
-    """"text" with a mark before each place, numbered from "first". No line moves."""
+def marked_text(text, places, first, mains=()):
+    """"text" with a mark before each place, numbered from "first", and at each of "mains" what
+    writes the last counts when that body ends. No line moves."""
     added = [(end, 0, "}") for _, _, end in places if end is not None]
+    added += [(start, 0, " let _rattle_coverage_end = crate::%s::End;" % _COVER_MODULE) for start in mains]
     for number, (offset, _, end) in enumerate(places, first):
         added.append((offset, 1, "%scrate::%s::ran(%d); " % ("" if end is None else "{ ", _COVER_MODULE, number)))
     out, last = [], 0
@@ -7497,21 +7575,68 @@ def marked_text(text, places, first):
     return "".join(out) + text[last:]
 
 
-def marks_module(count, base, record):
-    """The module that a marked crate ends with. "record": the file that gets the numbers."""
+def marks_module(count, base, record, below=()):
+    """The module that a marked crate ends with. "record": the file that gets the numbers. A line "7"
+    there is one more hit of mark 7, and "7+4" is four more; "start" and "end" stand there once for
+    each process and crate. "below": the crates that this one uses and that have such a module too."""
     name = str(record).replace("\\", "\\\\").replace('"', '\\"')
     return """
-mod %s {
+pub mod %s {
     use ::std::io::Write;
-    use ::std::sync::atomic::{AtomicBool, Ordering};
-    static RAN: [AtomicBool; %d] = [const { AtomicBool::new(false) }; %d];
+    use ::std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    static HITS: [AtomicU64; %d] = [const { AtomicU64::new(0) }; %d];
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    static FINISHED: AtomicBool = AtomicBool::new(false);
+    const ENDED: u64 = 1 << 63; // a counter from there on was written by "end"
+    fn in_steps(hits: u64) -> u64 {
+        if hits < 32 {
+            return hits;
+        }
+        let low = 59 - hits.leading_zeros();
+        (hits >> low) << low
+    }
     pub fn ran(mark: usize) {
-        if RAN[mark].load(Ordering::Relaxed) || RAN[mark].swap(true, Ordering::Relaxed) {
+        let before = HITS[mark].fetch_add(1, Ordering::Relaxed);
+        let more = if before >= ENDED { 1 } else { in_steps(before + 1) - in_steps(before) };
+        if more == 0 {
             return;
         }
-        let line = ::std::format!("{}\\n", mark + %d);
+        let mut text = ::std::string::String::new();
+        if before == 0 && !STARTED.swap(true, Ordering::Relaxed) {
+            text.push_str("start\\n");
+        }
+        add(&mut text, mark, more);
+        write(&text);
+    }
+    fn add(text: &mut ::std::string::String, mark: usize, more: u64) {
+        if more == 1 {
+            text.push_str(&::std::format!("{}\\n", mark + %d));
+        } else {
+            text.push_str(&::std::format!("{}+{}\\n", mark + %d, more));
+        }
+    }
+    pub fn end() {
+        if !FINISHED.swap(true, Ordering::Relaxed) && STARTED.load(Ordering::Relaxed) {
+            let mut text = ::std::string::String::new();
+            for mark in 0..HITS.len() {
+                let hits = HITS[mark].swap(ENDED, Ordering::Relaxed);
+                if hits < ENDED && hits > in_steps(hits) {
+                    add(&mut text, mark, hits - in_steps(hits));
+                }
+            }
+            text.push_str("end\\n");
+            write(&text);
+        }%s
+    }
+    pub struct End;
+    impl Drop for End {
+        fn drop(&mut self) {
+            end();
+        }
+    }
+    fn write(text: &str) {
         let written = match ::std::fs::OpenOptions::new().append(true).open("%s") {
-            Ok(mut file) => file.write_all(line.as_bytes()).is_ok(),
+            Ok(mut file) => file.write_all(text.as_bytes()).is_ok(),
             Err(_) => false,
         };
         if !written {
@@ -7519,7 +7644,8 @@ mod %s {
         }
     }
 }
-""" % (_COVER_MODULE, count, count, base, name)
+""" % (_COVER_MODULE, count, count, base, base,
+       "".join("\n        ::%s::%s::end();" % (crate, _COVER_MODULE) for crate in below), name)
 
 
 def _module_files(root, name, marks, files):
@@ -7541,10 +7667,7 @@ class Coverage:
     """The marked copy of a project's own crates, and which line each mark stands for."""
 
     def __init__(self, job, order):
-        self.job, self.lines = job, []  # for each mark: (file, line)
-        self.constant = 0
-        self.unread = []
-        self.record = job.made("ran.txt")
+        self.begin(job, job.made("ran.txt"))
         folder = own_path(job.out / "marked", job.root)
         if folder.exists():
             shutil.rmtree(folder)
@@ -7553,6 +7676,14 @@ class Coverage:
             if crate.package is job.project.package:
                 self.mark(crate, folder / name)
         job.project.package.folder = folder  # what "source_files" lets the copies lie in
+
+    def begin(self, job, record):
+        self.job, self.record = job, record
+        self.lines = []  # for each mark: (file, line)
+        self.constant = 0
+        self.unread, self.texts = [], {}  # "texts": {file as in "lines": its source}
+        self.modules = set()  # the crates that end with "marks_module"
+        self.cut_short = False  # whether a process ended before it wrote its last counts
 
     def mark(self, crate, folder):
         files = source_files(crate.sources, crate.package.folder)
@@ -7570,30 +7701,82 @@ class Coverage:
                 self.unread.append("%s:%s" % (shown, getattr(error, "line", 1)))
                 texts[name] = None
                 continue
-            texts[name] = marked_text(text, marks.places, len(self.lines) - base)
+            self.texts[shown] = text
+            mains = marks.mains if name == root and crate.kind == "bin" and marks.places else ()
+            texts[name] = marked_text(text, marks.places, len(self.lines) - base, mains)
             self.lines += [(shown, line) for _, line, _ in marks.places]
             self.constant += marks.constant
             todo += _module_files(root, name, marks, files)
         count = len(self.lines) - base
-        if count:  # so the root was read: a file is reached only through it
-            texts[root] += marks_module(count, base, self.record)
+        below = [dep for dep in crate.deps if dep in self.modules]
+        if count or (below and texts[root] is not None):  # with "count" the root was read
+            texts[root] += marks_module(count, base, self.record, below)
+            self.modules.add(crate.name)
+            self.job.marked = self.modules
         for name, path in files.items():
             text = texts.get(name)
             data = path.read_bytes() if text is None else text.encode("utf-8")
             write_own(folder / "src" / name, self.job.root, data)
         crate.root, crate.folder, crate.sources = folder / "src" / root, folder, folder / "src"
 
-    def result(self):
-        """{file: {line: whether every statement that starts on it ran}}"""
-        ran = set()
+    def hits(self):
+        """How often each mark was reached."""
+        hits, open_ends = [0] * len(self.lines), 0
         for line in self.record.read_text(encoding="ascii", errors="replace").splitlines():
-            if line.isdecimal() and int(line) < len(self.lines):
-                ran.add(int(line))
+            hit = _COVER_HIT.fullmatch(line)
+            if hit and int(hit[1]) < len(hits):
+                hits[int(hit[1])] += int(hit[2] or 1)
+            open_ends += {"start": 1, "end": -1}.get(line, 0)
+        self.cut_short = open_ends > 0 and max(hits, default=0) > 32
+        return hits
+
+    def ran(self):
+        """The numbers of the marks that ran."""
+        return {number for number, count in enumerate(self.hits()) if count}
+
+    def result(self):
+        """{file: {line: how often it ran}}: 0 when a statement that starts on it did not run, else
+        the count of the one that ran most."""
+        hits = self.hits()
         found = {}
-        for number, (file, line) in enumerate(self.lines):
+        for (file, line), count in zip(self.lines, hits):
             lines = found.setdefault(file, {})
-            lines[line] = lines.get(line, True) and number in ran
+            before = lines.get(line, count)
+            lines[line] = max(before, count) if before and count else 0
         return {file: dict(sorted(found[file].items())) for file in sorted(found)}
+
+
+class _FuzzMarks(Coverage):
+    """The marked copy of a fuzz target and of the package's crates, for `fuzz run`."""
+
+    def __init__(self, package, work, crates, file):
+        self.begin(argparse.Namespace(root=package, path=str), work / "ran.txt")
+        folder = own_path(work / "marked", package)
+        if folder.exists():
+            shutil.rmtree(folder)
+        self.folders, self.crates = [], {}  # (a folder of the copy, the one it stands for)
+        whole = Package("", "", package, "path")
+        for name, (root, deps) in crates.items():
+            crate = Crate(name, root.parent.parent, root, "lib", deps, whole)
+            self.crates[name] = (self.copy(crate, folder / "crates" / name), deps)
+        target = Crate("app", file.parent, file, "bin", [], whole)
+        target.sources = file.parent
+        self.file = self.copy(target, folder / "target")
+
+    def copy(self, crate, folder):
+        sources = crate.sources
+        self.mark(crate, folder)
+        self.folders.append((str(crate.sources), str(sources)))
+        return crate.root
+
+    def forget(self):
+        write_own(self.record, self.job.root, b"")
+
+    def original(self, text):
+        """`text`, a program's message, with the names of the package's files and not the copies'."""
+        for copy, source in self.folders:
+            text = text.replace(copy, source)
+        return text
 
 
 def _line_ranges(lines):
@@ -7622,19 +7805,30 @@ def coverage_report(result):
     return "\n".join(("%-*s  %6s  %6s  %7s  %s" % ((width,) + row)).rstrip() for row in rows)
 
 
+def counts_text(result, texts):
+    """The source of each file with how often each of its lines ran; the others have no number."""
+    out = []
+    for file, lines in result.items():
+        out.append(file)
+        source = texts[file].split("\n")
+        for number, line in enumerate(source[:-1] if source[-1] == "" else source, 1):
+            out.append(("%10s  %5d  %s" % (lines.get(number, ""), number, line)).rstrip())
+        out.append("")
+    return "\n".join(out)
+
+
 def _share(total, missed):
     """Rounded down, so that 100% means every line."""
     return "%.1f%%" % ((total - missed) * 1000 // total / 10) if total else "-"
 
 
 def lcov_text(result, folder):
-    """The report as lcov's "genhtml" and the coverage sites read it. The compiler has no counters,
-    so a line has 1 or 0, not how often it ran."""
+    """The report as lcov's "genhtml" and the coverage sites read it."""
     out = []
     for file, lines in result.items():
         out += ["TN:", "SF:%s" % (folder / file)]
         out += ["DA:%d,%d" % (line, ran) for line, ran in lines.items()]
-        out += ["LF:%d" % len(lines), "LH:%d" % sum(lines.values()), "end_of_record"]
+        out += ["LF:%d" % len(lines), "LH:%d" % sum(ran > 0 for ran in lines.values()), "end_of_record"]
     return "".join(line + "\n" for line in out)
 
 
@@ -7679,7 +7873,7 @@ impl Outcome for u8 {
 }
 
 fn main() -> u8%s
-{
+{%s
     the_tests!(run_requested)
 }
 """
@@ -7825,12 +8019,17 @@ def cmd_coverage(args):
         code, shown = start_program(job, program, args.rest)
     result = marked.result()
     sys.stdout.flush()
+    if args.counts:
+        print(counts_text(result, marked.texts))
     print(coverage_report(result))
     if args.lcov:
         try:
             Path(args.lcov).write_text(lcov_text(result, job.project.folder), encoding="utf-8")
         except OSError as e:
             die("cannot write %s: %s" % (args.lcov, e))
+    if marked.cut_short and (args.counts or args.lcov):
+        print("note: a process did not end by returning from `main`: a count above 32 can be up to a "
+              "16th too low", file=sys.stderr)
     if marked.constant:
         print("note: %d `const fn` functions are not counted" % marked.constant, file=sys.stderr)
     for where in marked.unread:
@@ -8554,7 +8753,7 @@ def main():
                    help="do not run the doc tests after the test targets")
     p.add_argument("--compiler", metavar="DIR",
                    help="the folder with `rattle` and `std/` that builds the doc tests "
-                        "(default: the active toolchain)")
+                        "(default: the one that `build` takes)")
     p.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1), metavar="N",
                    help="build this many doc tests at once (default: %(default)s)")
     p.set_defaults(fn=cmd_test)
@@ -8578,14 +8777,13 @@ def main():
                         "(default: %(default)s)")
     p.add_argument("--compiler", metavar="DIR",
                    help="the folder with `rattle` and `std/` that builds the benchmarks "
-                        "(default: the active toolchain)")
+                        "(default: the one that `build` takes)")
     p.set_defaults(fn=cmd_bench)
 
     p = sub.add_parser(
         "fuzz", help="feed the fuzz targets generated inputs, as `cargo fuzz` does",
         description="Fuzz the programs in fuzz/fuzz_targets/ of the package that you are in. "
-                    "Each reads one input from the file named by its first argument. The fuzzer "
-                    "is black box (the compiler has no coverage counters).")
+                    "Each reads one input from the file named by its first argument.")
     fz = p.add_subparsers(dest="fuzz_cmd", required=True)
     q = fz.add_parser("list", help="the names of the fuzz targets")
     q.set_defaults(fn=cmd_fuzz_list)
@@ -8601,8 +8799,10 @@ def main():
                    "the target is deterministic")
     q.add_argument("--timeout", type=float, default=_FUZZ_TIMEOUT, metavar="SECONDS",
                    help="one run that takes longer is a crash (default: %(default)s)")
+    q.add_argument("--no-coverage", action="store_true", help="do not look at which statements an "
+                   "input reaches, only at the exit status and the output")
     q.add_argument("--compiler", metavar="DIR", help="the folder with `rattle` and `std/` "
-                   "(default: the active toolchain)")
+                   "(default: the one that `build` takes)")
     q.set_defaults(fn=cmd_fuzz_run)
     q = fz.add_parser("tmin", help="shrink a crashing input")
     q.add_argument("target")
@@ -8611,7 +8811,7 @@ def main():
                    help="the most attempts (default: %(default)s)")
     q.add_argument("--timeout", type=float, default=_FUZZ_TIMEOUT, metavar="SECONDS")
     q.add_argument("--compiler", metavar="DIR", help="the folder with `rattle` and `std/` "
-                   "(default: the active toolchain)")
+                   "(default: the one that `build` takes)")
     q.set_defaults(fn=cmd_fuzz_tmin)
 
     p = sub.add_parser(
@@ -8754,13 +8954,16 @@ def main():
         description="Copy the package's own crates into target/coverage, put a mark before each "
                     "statement and match arm of the copy, build and run it, and print which lines ran. A "
                     "line counts when one of those starts on it, and it ran when all of them did. "
+                    "With --counts or --lcov you also see how often. "
                     "Nothing is proved. Arguments after `--` go to the program, whose exit status is "
                     "this command's. With --test they choose tests by parts of their names.")
     build_flags(p, programs=False)
     p.add_argument("--bin", metavar="NAME", help="the program to run, or with --test to test")
     p.add_argument("--test", action="store_true",
                    help="run the #[test] functions of the package's crates, not a program")
-    p.add_argument("--lcov", metavar="FILE", help="also write the lines to FILE as lcov does")
+    p.add_argument("--counts", action="store_true",
+                   help="also print the source, with how often each line ran")
+    p.add_argument("--lcov", metavar="FILE", help="also write the lines and their counts to FILE as lcov does")
     p.set_defaults(fn=cmd_coverage)
 
     p = sub.add_parser(
