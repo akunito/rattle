@@ -211,6 +211,14 @@ class Workflow(unittest.TestCase):
         self.assertEqual(out, f"stack_crates=\nstack_controls=true\nstack_parts={S.parts(total)}\n".replace(" ", "")
                          + f"stack_browser={' '.join(tests)}\n")
 
+    def test_a_stack_change_must_build_and_pass_with_rattle_before_it_merges(self):
+        text = (ROOT / ".github/workflows/antt.yml").read_text(encoding="utf-8")
+        job = text.split("\n  stack-rattle:\n")[1].split("\n  repo:\n")[0]
+        self.assertIn("needs.changes.outputs.stack == 'true'", job)
+        self.assertIn('stack/rattle.sh "$RUNNER_TEMP/rattle/package" $CRATES\n', job)
+        self.assertNotIn("continue-on-error", job)
+        self.assertRegex(text.split("\n  ci-ok:\n")[1], r"needs: \[.*\bstack-rattle\b.*\]")
+
     def test_antt_yml_feeds_the_stack_job_from_the_scope(self):
         text = (ROOT / ".github/workflows/antt.yml").read_text(encoding="utf-8")
         job = text[text.index("\n  stack:\n"):text.index("\n  repo:\n")]
@@ -222,7 +230,7 @@ class Workflow(unittest.TestCase):
                               r"needs\.changes\.outputs\.stack_browser != '' \}\}\n"
                               r"\s+env:\n\s+TESTS: \$\{\{ needs\.changes\.outputs\.stack_browser \}\}\n")
         self.assertRegex(job, r"rustup target add wasm32-unknown-unknown\n(\s+#.*\n)?\s+python3 -B \.github/scripts/stack_browser\.py \$TESTS")
-        changes = text[text.index("\n  changes:\n"):text.index("\n  macos:\n")]
+        changes = text[text.index("\n  changes:\n"):text.index("\n  antt:\n")]
         self.assertIn("stack_browser: ${{ steps.diff.outputs.stack_browser }}", changes)
         self.assertIn('stack_scope.py --base "$BASE" $all', changes)
         self.assertEqual(len(re.findall(r"stack_scope\.py", changes)), 3, "outputs comment, everything(), the diff")

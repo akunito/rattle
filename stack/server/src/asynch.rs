@@ -291,7 +291,7 @@ enum Stop {
 /// stopping, first.
 async fn guarded<T>(gate: &Gate, stopping: Option<&AtomicBool>, until: Option<Instant>, fut: impl Future<Output = T>) -> Result<T, Stop> {
     let mut fut = std::pin::pin!(fut);
-    let mut timer = std::pin::pin!(until.map(runtime::sleep_until));
+    let mut timer = until.map(runtime::sleep_until);
     std::future::poll_fn(move |cx| {
         // The waker first, then the flags: a cut that comes in between has set its flag before it wakes.
         gate.register(cx.waker());
@@ -304,8 +304,8 @@ async fn guarded<T>(gate: &Gate, stopping: Option<&AtomicBool>, until: Option<In
         if stopping.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             return Poll::Ready(Err(Stop::Stopping));
         }
-        if let Some(timer) = timer.as_mut().as_pin_mut() {
-            if timer.poll(cx).is_ready() {
+        if let Some(timer) = &mut timer {
+            if std::pin::Pin::new(timer).poll(cx).is_ready() {
                 return Poll::Ready(Err(Stop::Timeout));
             }
         }
