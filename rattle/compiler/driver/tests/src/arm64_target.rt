@@ -35,6 +35,7 @@ const REFUSE_IT: &[&[&str]] = &[
     &["object", "-O3", "app.bodies"],
     &["imports", "app.object"],
     &["link", "--unproved", "app.object"],
+    &["archive", "--unproved", "app.object"],
     &["interpret", "app.mir"],
     &["logic"],
     &["contracts", "main.rt"],
