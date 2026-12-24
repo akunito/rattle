@@ -581,6 +581,9 @@ CONTROLS = [
     # A push that changes antt leaves main without a compiler of its own.
     ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
      "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),
+    # The programs are built with whatever compiler is in the cache, and fail for want of a newer one.
+    ("workflows/rattle-programs.yml", "          fail-on-cache-miss: true\n", "          restore-keys: compiler-Linux-\n",
+     "test_compiler_key.Workflows", "test_the_programs_run_only_with_the_compiler_of_these_sources"),
     # With an empty cache the job would build from source until its time is up.
     ("scripts/bootstrap_half.py", "elif compiler.is_file():", "elif True:",
      "test_bootstrap_half.Given", "test_without_a_compiler_nothing_is_built"),

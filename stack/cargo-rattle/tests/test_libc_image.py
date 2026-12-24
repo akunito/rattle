@@ -347,7 +347,8 @@ def have_cc():
                if os.path.isabs(d) for n in ("cc", "gcc", "clang"))
 
 
-@unittest.skipUnless(REAL and POSIX and have_cc(), "needs $RATTLE_COMPILER (a Linux package) and cc")
+@unittest.skipUnless(REAL and sys.platform.startswith("linux") and have_cc(),
+                     "needs $RATTLE_COMPILER (a Linux package) and cc")
 class RealCompiler(unittest.TestCase):
     """The real compiler and the real C compiler: getpid, then errno, at the dev level and at -O3."""
 
