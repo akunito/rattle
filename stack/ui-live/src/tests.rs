@@ -1,14 +1,16 @@
-use crate::Live;
+use crate::{id, Live, MAX_MESSAGE};
 use client::websocket::{connect, connect_with};
 use client::Options;
 use http::router::Router;
 use json::Value;
-use std::net::TcpListener;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 use ui::diff::{apply, Patch};
 use ui::element::{Element, Node};
+use ui_state::events::{Control, Event};
 use ui_state::runtime::{App, Outbox};
 use ws::blocking::Socket;
 use ws::decode::Message;
@@ -52,6 +54,10 @@ const ADD: [usize; 1] = [0];
 const BOOM: [usize; 1] = [2];
 
 fn serve(live: Live<Counter>) -> (String, Arc<Live<Counter>>) {
+    serve_app(live)
+}
+
+fn serve_app<A: App<State = u32> + 'static>(live: Live<A>) -> (String, Arc<Live<A>>) {
     let live = Arc::new(live);
     let router = Router::new().route("GET", "/live", live.handler());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -182,6 +188,9 @@ fn a_stale_event_gets_the_whole_tree_and_does_not_run() {
     assert_eq!(browser.shown, Counter::view(&1), "and is not run");
     browser.click(&ADD).unwrap();
     assert_eq!(browser.shown, Counter::view(&2));
+    let frame = browser.click_as_of(&ADD, first + 1).unwrap();
+    assert!(frame.get("tree").is_some(), "one frame behind is stale, however many came before");
+    assert_eq!(browser.shown, Counter::view(&2));
 }
 
 #[test]
@@ -252,4 +261,176 @@ fn the_client_imports_only_what_the_renderer_it_is_served_with_exports() {
         assert!(exported.contains(name), "live.js imports {name}, which ui.js does not export: {exported:?}");
     }
     assert!(crate::CLIENT.contains("from \"./ui.js\""));
+}
+
+/// An app with a listener that answers for the browser, and one that never
+/// settles.
+struct Odd;
+
+struct Again;
+
+impl App for Odd {
+    type State = u32;
+    type Msg = Again;
+
+    fn update(count: &mut u32, _: Again, send: &mut Outbox<Again>) {
+        *count += 1;
+        send.send(Again);
+    }
+
+    fn view(count: &u32) -> Element {
+        let button = |on: &str| Element::node(Node::new("button").unwrap().attr("data-on-click", on).unwrap());
+        let shown = Element::node(Node::new("span").unwrap().child(Element::text(&count.to_string())).unwrap());
+        Element::node(Node::new("div").unwrap().with_children([button("stop"), button("prevent"), button("again"), shown]).unwrap())
+    }
+
+    fn message(_: &str) -> Option<Again> {
+        Some(Again)
+    }
+
+    fn on_event(count: &mut u32, name: &str, _: Event<'_>, control: &mut Control, send: &mut Outbox<Again>) {
+        match name {
+            "stop" => control.stop_propagation(),
+            "prevent" => control.prevent_default(),
+            _ => Odd::update(count, Again, send),
+        }
+    }
+}
+
+#[test]
+fn a_frame_says_whether_the_handler_stopped_or_prevented_the_event() {
+    let (address, _live) = serve_app::<Odd>(Live::new(|| 0));
+    let mut browser = Browser::open(&address, None);
+    for (path, stop, prevent) in [([0], true, false), ([1], false, true)] {
+        let frame = browser.click(&path).unwrap();
+        assert_eq!(frame.get("stop"), Some(&Value::Bool(stop)));
+        assert_eq!(frame.get("prevent"), Some(&Value::Bool(prevent)));
+    }
+}
+
+#[test]
+fn an_event_that_never_settles_gets_the_whole_tree_and_the_session_goes_on() {
+    let (address, live) = serve_app::<Odd>(Live::new(|| 0));
+    let mut browser = Browser::open(&address, None);
+    let before = browser.seq;
+    let frame = browser.click(&[2]).unwrap();
+    assert!(frame.get("tree").is_some());
+    assert_eq!(browser.seq, before + 1);
+    assert_eq!(browser.shown, Odd::view(&0), "the tree that was shown");
+    assert!(browser.click(&[0]).unwrap().get("patches").is_some(), "the next event is in step");
+    assert_eq!(live.sessions(), 1);
+}
+
+#[test]
+fn an_id_is_32_lowercase_hex_digits_and_no_two_are_the_same() {
+    let ids: std::collections::HashSet<String> = (0..200).map(|_| id::new()).collect();
+    assert_eq!(ids.len(), 200);
+    assert!(ids.iter().all(|id| id::is_id(id)), "{ids:?}");
+    let good = "0123456789abcdef0123456789abcdef";
+    assert!(id::is_id(good));
+    for bad in ["", &good[1..], &format!("{good}0"), &good.to_uppercase(), &good.replace('f', "g"), &good.replace('0', "-")] {
+        assert!(!id::is_id(bad), "{bad}");
+    }
+}
+
+#[test]
+fn a_message_that_is_no_event_changes_nothing() {
+    let (address, _live) = serve(Live::new(|| 0));
+    let mut browser = Browser::open(&address, None);
+    browser.socket.send_text("add").unwrap();
+    browser.socket.send_binary(&[0, 0, 0]).unwrap();
+    // The right seq, then an event of a kind that does not exist.
+    browser.socket.send_binary(&[0, 0, 0, 0, 99, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+    assert!(browser.click(&ADD).unwrap().get("patches").is_some(), "the next event is answered, and only it");
+    assert_eq!(browser.shown, Counter::view(&1));
+}
+
+#[test]
+fn a_message_past_the_limit_ends_the_connection_and_one_at_it_does_not() {
+    let (address, _live) = serve(Live::new(|| 0));
+    let mut browser = Browser::open(&address, None);
+    // Of an unknown kind, so it is read and ignored.
+    browser.socket.send_binary(&vec![0xff; MAX_MESSAGE]).unwrap();
+    browser.click(&ADD).unwrap();
+    assert_eq!(browser.shown, Counter::view(&1));
+    let _ = browser.socket.send_binary(&vec![0xff; MAX_MESSAGE + 1]);
+    assert_eq!(browser.click(&ADD), None);
+}
+
+#[test]
+fn a_connection_that_lost_its_session_does_not_end_it_by_leaving() {
+    // Nothing that was left is kept, so a session marked as left is gone at the next hello.
+    let (address, live) = serve(Live::new(|| 0).limits(Duration::ZERO, 10));
+    let first = Browser::open(&address, None);
+    let mut second = Browser::open(&address, Some(&first.session));
+    assert_eq!(second.session, first.session);
+    drop(first);
+    thread::sleep(Duration::from_millis(200));
+    let _third = Browser::open(&address, None);
+    assert_eq!(live.sessions(), 2);
+    second.click(&ADD).unwrap();
+    assert_eq!(second.shown, Counter::view(&1));
+}
+
+#[test]
+fn a_session_that_came_back_is_kept_past_the_time_it_was_left_for() {
+    let keep = Duration::from_secs(2);
+    let (address, live) = serve(Live::new(|| 0).limits(keep, 10));
+    let first = Browser::open(&address, None);
+    let session = first.session.clone();
+    drop(first);
+    thread::sleep(Duration::from_millis(200));
+    let mut back = Browser::open(&address, Some(&session));
+    assert_eq!(back.session, session);
+    thread::sleep(keep);
+    let _other = Browser::open(&address, None);
+    assert_eq!(live.sessions(), 2);
+    back.click(&ADD).unwrap();
+    assert_eq!(back.shown, Counter::view(&1));
+}
+
+#[test]
+fn a_full_server_says_so_and_a_dropped_session_keeps_its_place() {
+    let (address, _live) = serve(Live::new(|| 0).limits(Duration::from_secs(60), 1));
+    let browser = Browser::open(&address, None);
+    let session = browser.session.clone();
+    drop(browser);
+    thread::sleep(Duration::from_millis(200));
+    let mut full = connect(&format!("ws://{address}/live"), &[], &Options::default()).unwrap().socket;
+    full.get_ref().set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    full.send_text("{}").unwrap();
+    // A close frame with code 1013, "try again later", and the reason.
+    let mut frame = [0; 21];
+    full.into_inner().read_exact(&mut frame).unwrap();
+    assert_eq!(&frame, b"\x88\x13\x03\xf5too many sessions");
+    assert_eq!(Browser::open(&address, Some(&session)).session, session);
+}
+
+#[test]
+fn only_a_page_of_this_host_and_port_may_open_the_socket() {
+    let (address, _live) = serve(Live::new(|| 0));
+    let port = address.rsplit(':').next().unwrap();
+    let opens = |origin: &str| connect_with(&format!("ws://{address}/live"), &[], &[("origin", origin)], &Options::default()).is_ok();
+    assert!(opens(&format!("http://{address}")));
+    assert!(opens(&format!("https://{address}")));
+    for origin in ["null", "http://127.0.0.1", &address, &format!("ftp://{address}"), &format!("http://127.0.0.1.example:{port}")] {
+        assert!(!opens(origin), "{origin}");
+    }
+}
+
+#[test]
+fn what_is_no_handshake_is_answered_with_its_reason() {
+    let (address, _live) = serve(Live::new(|| 0));
+    let status = |headers: &str| {
+        let mut stream = TcpStream::connect(&address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        write!(stream, "GET /live HTTP/1.1\r\nHost: {address}\r\n{headers}\r\n").unwrap();
+        let mut start = [0; 12];
+        stream.read_exact(&mut start).unwrap();
+        String::from_utf8(start.to_vec()).unwrap()
+    };
+    let upgrade = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    assert_eq!(status(""), "HTTP/1.1 400");
+    assert_eq!(status(&format!("{upgrade}Sec-WebSocket-Version: 12\r\n")), "HTTP/1.1 426");
+    assert_eq!(status(&format!("{upgrade}Sec-WebSocket-Version: 13\r\n")), "HTTP/1.1 101");
 }
