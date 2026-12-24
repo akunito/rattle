@@ -1,7 +1,7 @@
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
-//! Reaches code that the ARM64 generator can't make yet, so it isn't built. x86-64 has it.
+//! Finds a `dyn Named` in a `dyn Shape` with two types behind it. The exit code is 3.
 
 trait Named {
     fn name(&self) -> u8;

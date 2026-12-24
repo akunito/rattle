@@ -167,7 +167,13 @@ impl CodeBuf {
         self.refused
     }
 
-    /// Takes back the instructions from `start` on. Nothing before them may branch to a label among them.
+    /// For what takes back the code that something was refused in.
+    pub fn set_refused(&mut self, refused: Option<Refusal>) {
+        self.refused = refused;
+    }
+
+    /// Takes back the instructions from `start` on. The only branches to a label among them that can be left
+    /// are those that resume a coroutine there. They become no-ops, since it can't have stopped there.
     #[partial]
     pub fn take_back(&mut self, start: usize) {
         self.words.truncate(start);
@@ -176,6 +182,11 @@ impl CodeBuf {
         }
         while matches!(self.patches.last(), Some(patch) if patch.word_idx >= start) {
             let _ = self.patches.pop();
+        }
+        for label in self.labels.iter_mut() {
+            if matches!(*label, Some(place) if place > start) {
+                *label = None;
+            }
         }
         self.after_label = start;
     }
@@ -188,6 +199,10 @@ impl CodeBuf {
         let id = self.labels.len();
         self.labels.push(None);
         id
+    }
+
+    pub fn is_bound(&self, label: usize) -> bool {
+        matches!(self.labels.get(label), Some(Some(_)))
     }
 
     pub fn bind(&mut self, label: usize) {

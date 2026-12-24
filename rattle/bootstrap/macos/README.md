@@ -115,15 +115,17 @@ So a program that uses one of these parts of `std` isn't built for a Mac yet:
 
 The mappings in `darwin.rt` and [`darwin_runtime.rt`](../../compiler/backend/arm64/src/darwin_runtime.rt) are machine code written by hand. New support for macOS goes into files `NAME.macos.rt` of `std`, which are Rattle code that calls `libSystem` as foreign functions, as `NAME.windows.rt` files do for Windows. **Follow-up: move the older mappings into such files**, so that only the calls that every program needs stay in the backend.
 
-### Code that the generator can't make yet
+### Copies of code, and their limits
 
-A program that can reach one of these isn't built for ARM64, and the error names it. Nothing else is put in its place.
+x86-64 makes types as the program runs. ARM64 makes a copy of a function for each set of types. Code that needs the type behind a `dyn` value has a copy for each type behind that trait in the program, and compares the value's table to find the right one. Examples are a call of a generic method, or a `&dyn Named` made from a `&dyn Shape` when `Shape: Named`.
 
-* Opening the type that a `dyn` value hides, for example to turn a `&dyn Shape` into a `&dyn Named` when `Shape: Named`.
-* A `dyn` value whose trait has a generic method.
-* One generic function with more than 65,536 sets of types. x86-64 makes types as the program runs, and ARM64 makes a copy of the function for each set. A function that calls itself with two types made from its own can need that many.
+A program that can reach code past one of these limits isn't built for ARM64, and the error names the limit. Nothing else is put in its place.
 
-The generator also has no code for the SHA-256 instructions, for carry-less multiplication and for the bits that a mask picks, but so far the front end makes none of these for ARM64. `compiler/backend/arm64/tests` checks that they are refused too, as is MIR that means nothing.
+* One generic function can have 65,536 sets of types. A function that calls itself with two types made from its own can need more.
+* A trait whose `dyn` values are opened like this can have 4,096 types behind it.
+* A function that opens `dyn` values inside one another can have 65,536 copies of what is inside. With two types behind the trait, that is about 15 values at once.
+
+The generator also has no code for the SHA-256 instructions, for carry-less multiplication, for the bits that a mask picks, and for an `await` where a `dyn` value is open. So far the front end makes none of these for ARM64. `compiler/backend/arm64/tests` checks that they are refused too, as is MIR that means nothing.
 
 A type can have 128 levels, and a type argument 256. A program that gets past that aborts, as on x86-64.
 

@@ -1,6 +1,6 @@
 #![targets("x86_64-linux")]
 
-//! Has a `dyn` value whose trait has a generic method, so the ARM64 generator can't make it yet. x86-64 has it.
+//! Calls a generic method of a `dyn` value. The exit code is 10.
 
 use core::mem::size_of;
 

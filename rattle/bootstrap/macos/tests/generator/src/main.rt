@@ -1,28 +1,20 @@
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
-//! Has code that the ARM64 generator can't make yet, but `main` can't reach it. The exit code is 55.
+//! Has code that the ARM64 generator would need too many copies of, but `main` can't reach it. The exit code is 55.
 
-trait Named {
-    fn name(&self) -> u8;
+/// `many_copies.rt` calls this.
+pub fn count<T>(level: u32) -> u8 {
+    if level == 0 {
+        return 1;
+    }
+    count::<(T, u8)>(level - 1).wrapping_add(count::<(u8, T)>(level - 1))
 }
 
-trait Shape: Named {}
-
-/// This opens the type that `shape` hides, to find its `Named`.
-pub fn named(shape: &dyn Shape) -> &dyn Named {
-    shape
+pub fn unused() -> u8 {
+    count::<u8>(3)
 }
-
-struct Circle(u8);
-
-impl Named for Circle {
-    fn name(&self) -> u8 { self.0 }
-}
-
-impl Shape for Circle {}
 
 fn main() -> u8 {
-    let circle: &dyn Shape = &Circle(55);
-    circle.name()
+    55
 }

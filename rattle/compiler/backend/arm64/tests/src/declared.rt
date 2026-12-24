@@ -35,6 +35,11 @@ pub fn forwarding() -> ItemId {
     ItemId::root("forwarding")
 }
 
+/// An impl for each type: `impl<T> Trait for T`.
+pub fn for_any() -> ItemId {
+    ItemId::root("for_any")
+}
+
 pub fn no_method() -> ItemId {
     ItemId::root("no_method")
 }
@@ -61,6 +66,8 @@ pub fn declarations() -> Vec<Named<PackedDeclaration>> {
     let generics = Generics { parameter_count: 0, terms: own.as_list() };
     let constant = ImplConstant::Forwarded(0, trait_id(), 0);
     add_impl(&mut all, forwarding(), generics, &[], &[constant], &[]);
+    let any = Generics { parameter_count: 1, terms: List::empty() };
+    add_impl(&mut all, for_any(), any, &[], &[], &[]);
     let method = Method { function: ItemId::root("app").child("main"), arguments: List::new(&[9]) };
     add_impl(&mut all, no_method(), closed(), &[], &[], &[method]);
     add_impl(&mut all, no_part(), closed(), &[9], &[], &[]);

@@ -3,7 +3,11 @@
 
 //! Monomorphizing ARM64 MIR function code generator.
 
+mod opening;
+
+use self::opening::{add_homes, check_arms, open_environment};
 use crate::arm64::*;
+use crate::behind::Behind;
 use crate::buf::*;
 use crate::bytes::align_up;
 use crate::data::Interner;
@@ -18,15 +22,18 @@ use mir::{
 use std::collections::HashSet;
 
 /// Why a statement or a function has no code of its own.
+#[derive(Drop)]
 enum Stop {
     /// A type in it nests too deeply or is too large, so the program aborts when it gets there.
     TypeOverflow,
+    /// It means nothing, so no checked program gets there.
+    Malformed(&'static str),
     /// There is no program.
     Failed(String),
 }
 
 fn malformed(what: &'static str) -> Stop {
-    Stop::Failed(Refusal::Malformed(what).message())
+    Stop::Malformed(what)
 }
 
 /// What it means that a term has no value, or a type no layout.
@@ -49,6 +56,37 @@ pub(crate) fn type_overflow() -> CodeBuf {
     let mut b = CodeBuf::new();
     b.jump_item(rt_key(RT_OVERFLOW));
     b
+}
+
+/// The code of a function that no program calls.
+#[partial]
+fn never_called() -> CodeBuf {
+    let mut b = CodeBuf::new();
+    b.emit(brk(3));
+    b
+}
+
+/// What the code of a function depends on besides the function itself.
+#[derive(Clone, Copy)]
+pub(crate) struct Setting<'a> {
+    pub(crate) foreign_adapters: &'a HashSet<u64>,
+    pub(crate) behind: &'a Behind,
+    /// Only code that opened a `dyn` value may need the function, so its types may not fit together, see
+    /// `opening`.
+    pub(crate) after_opening: bool,
+    /// Emit ARMv8.0-A LL/SC atomics (`ldaxr`/`stlxr`) instead of ARMv8.1 LSE.
+    pub(crate) armv80_atomics: bool,
+    pub(crate) short_branches: bool,
+}
+
+/// The function that a call goes to.
+#[derive(Clone, Copy)]
+enum Callee {
+    Item(ItemKey),
+    /// Its code's address is in X16.
+    Address,
+    /// A generic method of the `dyn` value whose table is in X16.
+    Hidden,
 }
 
 /// Stack slot info for a local variable or parameter.
@@ -95,6 +133,7 @@ fn constant_depth(depth: u64, size: u64) -> u64 {
 #[partial]
 fn measure_body(
     types: &mut Types<'_>,
+    behind: &Behind,
     env: &Environment,
     body: &Body<'_>,
     cur_depth: u64,
@@ -112,7 +151,7 @@ fn measure_body(
                 if next_depth > *max_depth {
                     *max_depth = next_depth;
                 }
-                measure_body(types, env, &inner, next_depth, max_depth, max_call_extra);
+                measure_body(types, behind, env, &inner, next_depth, max_depth, max_call_extra);
             }
             Statement::Call(_, _, args) => {
                 let n = args.len() as u64;
@@ -139,17 +178,29 @@ fn measure_body(
                 }
             }
             Statement::Cond(_, t, f) => {
-                measure_body(types, env, &t, cur_depth, max_depth, max_call_extra);
-                measure_body(types, env, &f, cur_depth, max_depth, max_call_extra);
+                measure_body(types, behind, env, &t, cur_depth, max_depth, max_call_extra);
+                measure_body(types, behind, env, &f, cur_depth, max_depth, max_call_extra);
             }
             Statement::Switch(_, arms, otherwise) => {
                 for arm in arms.clone() {
-                    measure_body(types, env, &arm.body, cur_depth, max_depth, max_call_extra);
+                    measure_body(types, behind, env, &arm.body, cur_depth, max_depth, max_call_extra);
                 }
-                measure_body(types, env, &otherwise, cur_depth, max_depth, max_call_extra);
+                measure_body(types, behind, env, &otherwise, cur_depth, max_depth, max_call_extra);
             }
             Statement::Block(inner) | Statement::Loop(inner) => {
-                measure_body(types, env, &inner, cur_depth, max_depth, max_call_extra);
+                measure_body(types, behind, env, &inner, cur_depth, max_depth, max_call_extra);
+            }
+            Statement::WithWitness(_, trait_id, terms, variables, inner) => {
+                for &witness in behind.witnesses(trait_id) {
+                    let Ok(env) = open_environment(types, env, witness, &terms) else {
+                        continue;
+                    };
+                    let mut homes = Vec::new();
+                    if let Ok(depth) = add_homes(types, &env, &variables, &mut homes, cur_depth) {
+                        *max_depth = depth.max(*max_depth);
+                        measure_body(types, behind, &env, &inner, depth, max_depth, max_call_extra);
+                    }
+                }
             }
             _ => {}
         }
@@ -163,6 +214,7 @@ struct FnCtx<'a, 'b> {
     env: Environment,
     interner: &'a mut Interner,
     foreign_adapters: &'a HashSet<u64>,
+    behind: &'a Behind,
     homes: Vec<Home>,
     result_ty: Concrete,
     result_size: u64,
@@ -177,16 +229,29 @@ struct FnCtx<'a, 'b> {
 }
 
 impl<'a, 'b> FnCtx<'a, 'b> {
+    #[partial]
+    fn table_key(&mut self, table: Concrete) -> ItemKey {
+        ItemKey { kind: KIND_TABLE, id: self.interner.intern_table(table), extra: 0 }
+    }
+
+    #[partial]
+    fn function_key(&mut self, id: ItemId, arguments: Vec<Concrete>) -> ItemKey {
+        ItemKey { kind: KIND_FUNCTION, id: self.interner.intern_callee(id, arguments), extra: 0 }
+    }
+
+    /// Loads into X0 a function pointer, which points just after the function's descriptor.
+    #[partial]
+    fn load_function_pointer(&mut self, id: ItemId, arguments: Vec<Concrete>) {
+        let descriptor = self.interner.intern_descriptor(id, arguments);
+        let key = ItemKey { kind: KIND_DESCRIPTOR, id: descriptor, extra: 0 };
+        self.b.load_item_addr(X0, key, 8);
+    }
+
     fn load_generic_table(&mut self, arg: GenericArg, rd: u32) -> Result<(), Stop> {
         match arg {
             GenericArg::Known(idx) => {
                 let c = self.term(idx)?;
-                let tid = self.interner.intern_table(c);
-                let key = ItemKey {
-                    kind: KIND_TABLE,
-                    id: tid,
-                    extra: 0,
-                };
+                let key = self.table_key(c);
                 self.b.load_item_addr(rd, key, 0);
                 Ok(())
             }
@@ -515,91 +580,72 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         Ok(())
     }
 
-    /// Resolve a `FunctionRef` into either a direct `ItemKey` or code address loaded into `X16`.
+    /// The generic arguments of a function that is known here.
     #[partial]
-    fn resolve_callee(&mut self, fref: &FunctionRef<'_>) -> Result<Option<ItemKey>, Stop> {
+    fn known_arguments(&self, arguments: &List<'_, GenericArg>) -> Result<Vec<Concrete>, Stop> {
+        let mut known = Vec::with_capacity(arguments.len());
+        for argument in arguments.clone() {
+            match argument {
+                GenericArg::Known(index) => known.push(self.term(index)?),
+                _ => {
+                    return Err(malformed("a direct call with a type that only the running program knows"));
+                }
+            }
+        }
+        Ok(known)
+    }
+
+    /// The function that an impl has for a method, and its generic arguments: the impl's, then the call's.
+    #[partial]
+    fn method_of(
+        &mut self,
+        witness: Concrete,
+        trait_id: ItemId,
+        index: u32,
+        arguments: &List<'_, GenericArg>,
+    ) -> Result<(ItemId, Vec<Concrete>), Stop> {
+        let (function, mut all) = self.types.method(witness, trait_id, index).map_err(no_value)?;
+        all.extend(self.known_arguments(arguments)?);
+        Ok((function, all))
+    }
+
+    /// Finds the function that a call goes to, and loads what is needed of it into `X16`.
+    #[partial]
+    fn resolve_callee(&mut self, fref: &FunctionRef<'_>) -> Result<Callee, Stop> {
         match fref {
-            FunctionRef::Function(id, gargs) => {
+            FunctionRef::Function(id, arguments) => {
                 // Check if this is an extern foreign adapter call (`foreign_id(...)`)!
                 if self.foreign_adapters.contains(&id.to_bits()) {
                     let fid = self.interner.intern_foreign(*id);
-                    let key = ItemKey {
-                        kind: KIND_FOREIGN_ADAPTER,
-                        id: fid,
-                        extra: 0,
-                    };
-                    return Ok(Some(key));
+                    return Ok(Callee::Item(ItemKey { kind: KIND_FOREIGN_ADAPTER, id: fid, extra: 0 }));
                 }
-                let mut concrete_args = Vec::new();
-                for ga in gargs.clone() {
-                    match ga {
-                        GenericArg::Known(idx) => {
-                            let c = self.term(idx)?;
-                            concrete_args.push(c);
-                        }
-                        _ => {
-                            return Err(malformed("a direct call with a type that only the running program knows"));
-                        }
-                    }
-                }
-                let cid = self.interner.intern_callee(*id, concrete_args);
-                let key = ItemKey {
-                    kind: KIND_FUNCTION,
-                    id: cid,
-                    extra: 0,
-                };
-                Ok(Some(key))
+                let arguments = self.known_arguments(arguments)?;
+                Ok(Callee::Item(self.function_key(*id, arguments)))
             }
-            FunctionRef::Method(witness_arg, trait_id, method_idx, extra_args) => {
-                match *witness_arg {
-                    GenericArg::Known(widx) => {
-                        let witness = self.term(widx)?;
-                        let (fn_id, mut fn_args) = self
-                            .types
-                            .method(witness, *trait_id, *method_idx)
-                            .map_err(no_value)?;
-                        for ea in extra_args.clone() {
-                            if let GenericArg::Known(idx) = ea {
-                                let c = self.term(idx)?;
-                                fn_args.push(c);
-                            }
-                        }
-                        let cid = self.interner.intern_callee(fn_id, fn_args);
-                        let key = ItemKey {
-                            kind: KIND_FUNCTION,
-                            id: cid,
-                            extra: 0,
-                        };
-                        Ok(Some(key))
-                    }
-                    GenericArg::FromTable(tab_op) => {
-                        // Load descriptor ptr from `[table + 16 * method_idx]`, then code ptr from `[desc - 8]`!
-                        self.load_word(tab_op, X16);
-                        let off = (*method_idx as i64).wrapping_mul(16);
-                        self.b.load_at(Width::B64, X16, X16, off);
-                        self.b.emit(ldur(Width::B64, X16, X16, -8));
-                        Ok(None)
-                    }
-                    GenericArg::TablePart(tab_op, part_idx) => {
-                        self.load_word(tab_op, X16);
-                        let poff = (part_idx as i64).wrapping_mul(16).wrapping_add(8);
-                        self.b.load_at(Width::B64, X16, X16, poff);
-                        let moff = (*method_idx as i64).wrapping_mul(16);
-                        self.b.load_at(Width::B64, X16, X16, moff);
-                        self.b.emit(ldur(Width::B64, X16, X16, -8));
-                        Ok(None)
-                    }
+            FunctionRef::Method(GenericArg::Known(witness), trait_id, index, arguments) => {
+                let witness = self.term(*witness)?;
+                let (id, arguments) = self.method_of(witness, *trait_id, *index, arguments)?;
+                Ok(Callee::Item(self.function_key(id, arguments)))
+            }
+            FunctionRef::Method(hidden, _, index, arguments) => {
+                self.load_generic_table(*hidden, X16)?;
+                if arguments.len() > 0 {
+                    return Ok(Callee::Hidden);
                 }
+                // The table has a function pointer, and the code's address is just before what it points to.
+                self.b.load_at(Width::B64, X16, X16, (*index as i64).wrapping_mul(16));
+                self.b.emit(ldur(Width::B64, X16, X16, -8));
+                Ok(Callee::Address)
             }
             FunctionRef::Indirect(op) => {
                 // Function pointer points to `descriptor + 8`; code pointer is at `[desc - 8]`!
                 self.load_word(*op, X16);
                 self.b.emit(ldur(Width::B64, X16, X16, -8));
-                Ok(None)
+                Ok(Callee::Address)
             }
             FunctionRef::IndirectC(op) => {
                 self.load_word(*op, X16);
-                Ok(None)
+                Ok(Callee::Address)
             }
         }
     }
@@ -608,67 +654,25 @@ impl<'a, 'b> FnCtx<'a, 'b> {
     #[partial]
     fn eval_function_pointer(&mut self, fref: &FunctionRef<'_>) -> Result<(), Stop> {
         match fref {
-            FunctionRef::Function(id, gargs) => {
-                let mut concrete_args = Vec::new();
-                for ga in gargs.clone() {
-                    if let GenericArg::Known(idx) = ga {
-                        let c = self.term(idx)?;
-                        concrete_args.push(c);
-                    }
+            FunctionRef::Function(id, arguments) => {
+                let arguments = self.known_arguments(arguments)?;
+                self.load_function_pointer(*id, arguments);
+            }
+            FunctionRef::Method(GenericArg::Known(witness), trait_id, index, arguments) => {
+                let witness = self.term(*witness)?;
+                let (id, arguments) = self.method_of(witness, *trait_id, *index, arguments)?;
+                self.load_function_pointer(id, arguments);
+            }
+            FunctionRef::Method(hidden, trait_id, index, arguments) => {
+                self.load_generic_table(*hidden, X9)?;
+                if arguments.len() > 0 {
+                    return self.point_to_generic_method(*trait_id, *index, arguments);
                 }
-                let cid = self.interner.intern_descriptor(*id, concrete_args);
-                let key = ItemKey {
-                    kind: KIND_DESCRIPTOR,
-                    id: cid,
-                    extra: 0,
-                };
-                self.b.load_item_addr(X0, key, 8);
-                Ok(())
+                self.b.load_at(Width::B64, X0, X9, (*index as i64).wrapping_mul(16));
             }
-            FunctionRef::Method(witness_arg, trait_id, method_idx, extra_args) => {
-                match *witness_arg {
-                    GenericArg::Known(widx) => {
-                        let witness = self.term(widx)?;
-                        let (fn_id, mut fn_args) = self
-                            .types
-                            .method(witness, *trait_id, *method_idx)
-                            .map_err(no_value)?;
-                        for ea in extra_args.clone() {
-                            if let GenericArg::Known(idx) = ea {
-                                let c = self.term(idx)?;
-                                fn_args.push(c);
-                            }
-                        }
-                        let cid = self.interner.intern_descriptor(fn_id, fn_args);
-                        let key = ItemKey {
-                            kind: KIND_DESCRIPTOR,
-                            id: cid,
-                            extra: 0,
-                        };
-                        self.b.load_item_addr(X0, key, 8);
-                        Ok(())
-                    }
-                    GenericArg::FromTable(tab_op) => {
-                        self.load_word(tab_op, X0);
-                        let off = (*method_idx as i64).wrapping_mul(16);
-                        self.b.load_at(Width::B64, X0, X0, off);
-                        Ok(())
-                    }
-                    GenericArg::TablePart(tab_op, part_idx) => {
-                        self.load_word(tab_op, X0);
-                        let poff = (part_idx as i64).wrapping_mul(16).wrapping_add(8);
-                        self.b.load_at(Width::B64, X0, X0, poff);
-                        let moff = (*method_idx as i64).wrapping_mul(16);
-                        self.b.load_at(Width::B64, X0, X0, moff);
-                        Ok(())
-                    }
-                }
-            }
-            FunctionRef::Indirect(op) | FunctionRef::IndirectC(op) => {
-                self.load_word(*op, X0);
-                Ok(())
-            }
+            FunctionRef::Indirect(op) | FunctionRef::IndirectC(op) => self.load_word(*op, X0),
         }
+        Ok(())
     }
 
     /// Resolve an `ImplConstant` on witness `w` and write it into local `to`.
@@ -2243,7 +2247,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         }
 
         // Dynamic calls need X16 before argument setup. Direct calls need no scratch.
-        let direct = self.resolve_callee(&fref)?;
+        let callee = self.resolve_callee(&fref)?;
 
         // Load stack args (index >= 6) into [SP + 8*(i - 6)]
         ai = 6;
@@ -2286,10 +2290,12 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         if !rh.is_word && rh.size > 0 {
             self.b.sub_const(RES_REG, FP, rh.depth);
         }
-        if let Some(key) = direct {
-            self.b.call_item(key);
-        } else {
-            self.b.emit(blr(X16));
+        match (callee, fref) {
+            (Callee::Item(key), _) => self.b.call_item(key),
+            (Callee::Hidden, FunctionRef::Method(_, trait_id, index, arguments)) => {
+                self.call_generic_method(*trait_id, *index, arguments)?;
+            }
+            _ => self.b.emit(blr(X16)),
         }
         if rh.is_word && rh.size > 0 {
             self.store_word(to, X0);
@@ -2385,7 +2391,10 @@ impl<'a, 'b> FnCtx<'a, 'b> {
 
     #[partial]
     #[inline(never)]
-    fn emit_constant_of(&mut self, to: Local, witness: TermIndex, index: u32) -> Result<(), Stop> {
+    fn emit_constant_of(&mut self, to: Local, witness: GenericArg, index: u32) -> Result<(), Stop> {
+        let GenericArg::Known(witness) = witness else {
+            return Err(malformed("a constant of a type that only the running program knows"));
+        };
         let witness = self.term(witness)?;
         self.emit_read_constant(to, witness, index, 0)
     }
@@ -2432,11 +2441,9 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     let made = self.emit_call(*to, fref, args, cur_depth);
                     self.settle(start, made)?;
                 }
-                Statement::ReadConstant(to, warg, _, idx) => {
-                    if let GenericArg::Known(widx) = warg {
-                        let made = self.emit_constant_of(*to, *widx, *idx);
-                        self.settle(start, made)?;
-                    }
+                Statement::ReadConstant(to, witness, _, idx) => {
+                    let made = self.emit_constant_of(*to, *witness, *idx);
+                    self.settle(start, made)?;
                 }
                 Statement::WithStorage(ptr_local, ty, inner) => {
                     let made = self.emit_storage(*ptr_local, *ty, cur_depth);
@@ -2444,8 +2451,8 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     let next_depth = self.settle(start, made)?.unwrap_or(cur_depth);
                     self.emit_body(inner, next_depth)?;
                 }
-                Statement::WithWitness(..) => {
-                    self.b.refuse("the type that a `dyn` value hides");
+                Statement::WithWitness(table, trait_id, terms, variables, inner) => {
+                    self.emit_opening(*table, *trait_id, terms, variables, inner, cur_depth)?;
                 }
                 Statement::Cond(test, t_body, f_body) => {
                     let end = self.b.new_label();
@@ -2509,6 +2516,10 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                 }
                 Statement::Label(n) => {
                     match self.resume_labels.get(*n as usize) {
+                        // Only an opened body has more than one copy.
+                        Some(&lbl) if self.b.is_bound(lbl) => {
+                            self.b.refuse("an `await` where the type that a `dyn` value hides is open");
+                        }
                         Some(&lbl) => self.b.bind(lbl),
                         None => self.b.malformed("a jump to a place that its function doesn't have"),
                     }
@@ -2531,25 +2542,23 @@ impl<'a, 'b> FnCtx<'a, 'b> {
 
 /// Compile one monomorphized MIR `Function` at `generic_args` into an ARM64 `CodeBuf`.
 #[partial]
-pub fn compile_function(
+pub(crate) fn compile_function(
     types: &mut Types<'_>,
     func: &Function<'_>,
     generic_args: &[Concrete],
     interner: &mut Interner,
-    foreign_adapters: &HashSet<u64>,
-    armv80_atomics: bool,
-    short_branches: bool,
+    setting: Setting<'_>,
 ) -> Result<CodeBuf, String> {
-    // A table of methods has a generic method without the arguments that only a call knows.
+    // A table has each generic method without the arguments that only a call knows. Such calls don't go
+    // through that row: `call_generic_method` finds the method that they need.
     if generic_args.len() < func.generics.parameter_count as usize {
-        return Err(Refusal::NotYet("the generic methods of a `dyn` value").message());
+        return Ok(never_called());
     }
-    let made = generate(
-        types, func, generic_args, interner, foreign_adapters, armv80_atomics, short_branches,
-    );
-    match made {
+    match generate(types, func, generic_args, interner, setting) {
         Ok(code) => Ok(code),
         Err(Stop::TypeOverflow) => Ok(type_overflow()),
+        Err(Stop::Malformed(_)) if setting.after_opening => Ok(never_called()),
+        Err(Stop::Malformed(what)) => Err(Refusal::Malformed(what).message()),
         Err(Stop::Failed(why)) => Err(why),
     }
 }
@@ -2560,10 +2569,9 @@ fn generate(
     func: &Function<'_>,
     generic_args: &[Concrete],
     interner: &mut Interner,
-    foreign_adapters: &HashSet<u64>,
-    armv80_atomics: bool,
-    short_branches: bool,
+    setting: Setting<'_>,
 ) -> Result<CodeBuf, Stop> {
+    check_arms(setting.behind, &func.body)?;
     let env = types
         .instantiate(&func.generics, generic_args).map_err(no_value)?;
     let result_ty = env
@@ -2574,48 +2582,17 @@ fn generate(
     let result_is_word = is_word_type(types, result_ty);
 
     // Lay out local homes starting at depth 64 below FP
-    let mut cursor: u64 = 64;
     let mut homes: Vec<Home> = Vec::new();
     let param_count = func.parameters.len();
-    for pty in func.parameters.clone() {
-        let c = env
-            .resolve(pty).map_err(no_value)?;
-        let l = types
-            .layout(c).map_err(no_value)?;
-        let sz = l.size();
-        let al = l.align().max(8).min(16);
-        cursor = align_up(cursor.wrapping_add(sz.max(8)), al);
-        homes.push(Home {
-            depth: cursor,
-            size: sz,
-            align: al,
-            ty: c,
-            is_word: is_word_type(types, c),
-        });
-    }
-    for vty in func.variables.clone() {
-        let c = env
-            .resolve(vty).map_err(no_value)?;
-        let l = types
-            .layout(c).map_err(no_value)?;
-        let sz = l.size();
-        let al = l.align().max(8).min(16);
-        cursor = align_up(cursor.wrapping_add(sz.max(8)), al);
-        homes.push(Home {
-            depth: cursor,
-            size: sz,
-            align: al,
-            ty: c,
-            is_word: is_word_type(types, c),
-        });
-    }
+    let parameters_end = add_homes(types, &env, &func.parameters, &mut homes, 64)?;
+    let mut cursor = add_homes(types, &env, &func.variables, &mut homes, parameters_end)?;
 
     // Reserve 16-byte scratch slot right after homes
     cursor = align_up(cursor.wrapping_add(16), 16);
     let scratch_depth = cursor;
     let mut max_depth = cursor;
     let mut max_call_extra: u64 = 0;
-    measure_body(types, &env, &func.body, cursor, &mut max_depth, &mut max_call_extra);
+    measure_body(types, setting.behind, &env, &func.body, cursor, &mut max_depth, &mut max_call_extra);
 
     let frame_total = align_up(max_depth.wrapping_add(max_call_extra.wrapping_mul(8)), 16);
 
@@ -2623,7 +2600,8 @@ fn generate(
         types,
         env,
         interner,
-        foreign_adapters,
+        foreign_adapters: setting.foreign_adapters,
+        behind: setting.behind,
         homes,
         result_ty,
         result_size,
@@ -2632,11 +2610,11 @@ fn generate(
         exits: Vec::new(),
         resume_labels: Vec::new(),
         scratch_depth,
-        armv80_atomics,
+        armv80_atomics: setting.armv80_atomics,
     };
 
     // ---- Prologue: stack limit check, frame setup, then arguments directly to homes.
-    ctx.b.short_branches = short_branches;
+    ctx.b.short_branches = setting.short_branches;
     let ok_stack = ctx.b.new_label();
     ctx.b.sub_const(X9, SP, frame_total.wrapping_add(16));
     ctx.b.emit(cmp_reg(X9, LIMIT_REG));
@@ -2705,8 +2683,10 @@ fn generate(
     }
 
     ctx.emit_body(&func.body, cursor)?;
-    if let Some(refusal) = ctx.b.refused() {
-        return Err(Stop::Failed(refusal.message()));
+    match ctx.b.refused() {
+        Some(Refusal::Malformed(what)) => return Err(Stop::Malformed(what)),
+        Some(refusal) => return Err(Stop::Failed(refusal.message())),
+        None => {}
     }
     let ranges: Vec<(u64, u64)> = ctx.homes.iter().map(|h| (h.depth, h.size)).collect();
     ctx.b.promote(entry, &ranges);

@@ -56,3 +56,9 @@ tables:
 no such type: error: the table of a `dyn` value needs a type or method that can't be made
 no such method: error: the table of a `dyn` value needs a type or method that can't be made
 no such part: error: the table of a `dyn` value needs a type or method that can't be made
+
+openings:
+one type: it is built
+the most types: it is built
+too many types: error: the program has more than 4096 types behind one `dyn` trait, and on ARM64 the code that opens it has a copy for each
+await with two types: error: the program needs an `await` where the type that a `dyn` value hides is open, which the compiler can't make for ARM64 yet

@@ -11,7 +11,7 @@ mod declared;
 use arm64_macos::{Arm64Cpu, Arm64Os, Program, compile_program};
 use base::{ItemId, Name};
 use codegen::{Named, Unit};
-use declared::{declarations, forwarding, holder, no_constants, no_method, no_part, uneven};
+use declared::{declarations, for_any, forwarding, holder, no_constants, no_method, no_part, uneven};
 use limits::CompilationConfig;
 use mir::Operand::{Constant, Copy};
 use mir::{
@@ -46,6 +46,7 @@ fn main() {
     types();
     constants();
     tables();
+    openings();
 }
 
 fn not_yet() {
@@ -132,6 +133,35 @@ fn tables() {
     table("no such part", Term::Impl(no_part(), List::empty()));
 }
 
+/// The front end puts no `await` where it opens a `dyn` value.
+fn openings() {
+    println!("\nopenings:");
+    let size = Statement::Assign(0, Rvalue::SizeOf(TERM));
+    opening("one type", 1, Entry::Start, &size);
+    opening("the most types", 4096, Entry::Start, &size);
+    opening("too many types", 4097, Entry::Start, &size);
+    let tag = Place { pointer: NULL, ty: U32, projections: List::empty() };
+    opening("await with two types", 2, Entry::Resume(tag, 0, 1), &Statement::Label(0));
+}
+
+/// Opens a value of a trait that so many types are behind.
+fn opening(name: &str, types: u32, entry: Entry<'_>, statement: &Statement<'_>) {
+    let arguments: Vec<[u32; 1]> = (0..types).map(|n| [n * 2]).collect();
+    let mut terms = Vec::new();
+    let mut body = BodyBuf::new();
+    for argument in &arguments {
+        terms.push(Term::FixedArray(U32, argument[0] as u64));
+        terms.push(Term::Impl(for_any(), List::new(argument)));
+        body.push(&Statement::Assign(1, Rvalue::TablePointer(argument[0] + 1)));
+    }
+    let mut opened = BodyBuf::new();
+    opened.push(statement);
+    let table = Copy(1);
+    let (none, open) = (List::empty(), opened.as_body());
+    body.push(&Statement::WithWitness(table, declared::trait_id(), none, List::empty(), open));
+    show_body(name, &terms, &[Ty::Usize, Ty::RawPointer], entry, body);
+}
+
 fn unary(name: &str, op: UnaryOp, ty: Ty) {
     let value = Rvalue::Unary(op, ty, Copy(0));
     show(name, &[], &[ty], &Statement::Assign(0, value));
@@ -173,6 +203,11 @@ fn assign(name: &str, terms: &[Term<'_>], value: Rvalue<'_>) {
 fn show(name: &str, terms: &[Term<'_>], variables: &[Ty], statement: &Statement<'_>) {
     let mut body = BodyBuf::new();
     body.push(statement);
+    show_body(name, terms, variables, Entry::Start, body);
+}
+
+/// Prints what comes of a program whose `main` has this body, and then returns.
+fn show_body(name: &str, terms: &[Term<'_>], variables: &[Ty], entry: Entry<'_>, mut body: BodyBuf) {
     body.push(&Statement::Return(Constant(STATUS, 0)));
     let mut buffer = TermBuf::new();
     for term in terms {
@@ -186,7 +221,7 @@ fn show(name: &str, terms: &[Term<'_>], variables: &[Ty], statement: &Statement<
         parameters: List::empty(),
         result: STATUS,
         variables: List::new(variables),
-        entry: Entry::Start,
+        entry,
         body: body.as_body(),
     });
     let functions = vec![Named::new(main_id(), Name::new("main"), function)];

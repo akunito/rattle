@@ -50,6 +50,8 @@ pub struct Interner {
     pub foreign_adapters: Vec<ItemId>,
     pub worklist: Vec<ItemKey>,
     queued: HashMap<ItemKey, bool>,
+    /// The bits of the traits whose `dyn` values the code opens.
+    pub opened: Vec<u64>,
 }
 
 impl Interner {
@@ -65,6 +67,14 @@ impl Interner {
             foreign_adapters: Vec::new(),
             worklist: Vec::new(),
             queued: HashMap::new(),
+            opened: Vec::new(),
+        }
+    }
+
+    pub fn note_opened(&mut self, trait_id: ItemId) {
+        let bits = trait_id.to_bits();
+        if !self.opened.contains(&bits) {
+            self.opened.push(bits);
         }
     }
 
@@ -431,12 +441,34 @@ pub fn encode_static(
 /// Why a table can't be made. A program without this entry would jump to nowhere.
 const NO_ENTRY: &str = "error: the table of a `dyn` value needs a type or method that can't be made";
 
+/// What a table has in one place.
+#[derive(Drop)]
+enum Entry<T> {
+    Made(T),
+    /// The program aborts if it needs this, which it may never do.
+    Overflow,
+    /// The table is only for a copy of code that never runs, see `emit::opening`.
+    Unused,
+}
+
+fn entry<T>(found: Result<T, layout::Error>, after_opening: bool) -> Result<Entry<T>, String> {
+    match found {
+        Ok(it) => Ok(Entry::Made(it)),
+        Err(layout::Error::TooDeep | layout::Error::TooLarge) => Ok(Entry::Overflow),
+        Err(layout::Error::TooComplex) => Err(String::from(NO_ENTRY)),
+        Err(_) if after_opening => Ok(Entry::Unused),
+        Err(_) => Err(String::from(NO_ENTRY)),
+    }
+}
+
 /// Encode a `Table` item for a concrete `Concrete` (either a `Witness(impl_id)` vtable or a type `[size, align]`).
+/// After a `dyn` value was opened, its types may not fit together.
 #[partial]
 pub fn encode_table(
     types: &mut Types<'_>,
     target: Concrete,
     interner: &mut Interner,
+    after_opening: bool,
 ) -> Result<EncodedData, String> {
     if let View::Witness(impl_id) = types.view(target) {
         if let Some(Declaration::Impl(imp)) = types.declaration(impl_id) {
@@ -446,27 +478,41 @@ pub fn encode_table(
             let rows = mcount.max(pcount).wrapping_add(1);
             let mut bytes = vec![0u8; rows.wrapping_mul(16)];
             let mut relocs = Vec::new();
+            // Where the table has a descriptor of the code that aborts, for methods that have no type.
+            let aborts = bytes.len() as u64;
             let mut i: usize = 0;
             while i < rows {
                 let row_off = (i as u64).wrapping_mul(16);
                 if i < mcount {
-                    let (fn_id, fn_args) = types
-                        .method(target, trait_id, i as u32)
-                        .map_err(|_| String::from(NO_ENTRY))?;
-                    let cid = interner.intern_descriptor(fn_id, fn_args);
-                    relocs.push(PtrReloc {
-                        offset: row_off,
-                        target: ItemKey {
-                            kind: KIND_DESCRIPTOR,
-                            id: cid,
-                            extra: 0,
-                        },
-                        addend: 8,
-                    });
+                    let method = types.method(target, trait_id, i as u32);
+                    let descriptor = match entry(method, after_opening)? {
+                        Entry::Made((fn_id, fn_args)) => {
+                            Some((KIND_DESCRIPTOR, interner.intern_descriptor(fn_id, fn_args), 0))
+                        }
+                        Entry::Overflow => {
+                            if bytes.len() as u64 == aborts {
+                                bytes.resize(bytes.len().wrapping_add(16), 0);
+                                relocs.push(PtrReloc {
+                                    offset: aborts,
+                                    target: rt_key(RT_OVERFLOW),
+                                    addend: 0,
+                                });
+                            }
+                            Some((KIND_TABLE, interner.intern_table(target), aborts))
+                        }
+                        Entry::Unused => None,
+                    };
+                    if let Some((kind, id, at)) = descriptor {
+                        relocs.push(PtrReloc {
+                            offset: row_off,
+                            target: ItemKey { kind, id, extra: 0 },
+                            addend: at.wrapping_add(8),
+                        });
+                    }
                 }
                 if i < pcount {
-                    match types.part(target, i as u32) {
-                        Ok(part) => {
+                    match entry(types.part(target, i as u32), after_opening)? {
+                        Entry::Made(part) => {
                             let tid = interner.intern_table(part);
                             relocs.push(PtrReloc {
                                 offset: row_off.wrapping_add(8),
@@ -478,9 +524,8 @@ pub fn encode_table(
                                 addend: 0,
                             });
                         }
-                        // The program aborts if it needs this part, which it may never do.
-                        Err(layout::Error::TooDeep | layout::Error::TooLarge) => {}
-                        Err(_) => return Err(String::from(NO_ENTRY)),
+                        // The code that needs this part checks that it is there.
+                        Entry::Overflow | Entry::Unused => {}
                     }
                 }
                 i = i.wrapping_add(1);
@@ -495,14 +540,13 @@ pub fn encode_table(
     }
 
     let mut bytes = vec![0u8; 16];
-    match types.layout(target) {
-        Ok(layout) => {
+    match entry(types.layout(target), after_opening)? {
+        Entry::Made(layout) => {
             write_le(&mut bytes, 0, 8, layout.size() as u128);
             write_le(&mut bytes, 8, 8, layout.align() as u128);
         }
         // No layout has an alignment of zero. The program aborts if it needs this one.
-        Err(layout::Error::TooDeep | layout::Error::TooLarge) => {}
-        Err(_) => return Err(String::from(NO_ENTRY)),
+        Entry::Overflow | Entry::Unused => {}
     }
     Ok(EncodedData {
         bytes,

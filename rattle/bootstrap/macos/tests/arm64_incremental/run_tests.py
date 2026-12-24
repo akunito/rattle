@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Automated correctness, error-recovery, and non-regression suite for ARM64 `--incremental`.
 
-Verifies across 11 consecutive rounds in a single `--incremental` session:
+Verifies across 14 consecutive rounds in a single `--incremental` session:
   0. Cold initial build
   1. Edit 1: Function body edit (changed arithmetic + return/exit code)
   2. Edit 2: New concrete + generic helper functions added & called
@@ -15,6 +15,9 @@ Verifies across 11 consecutive rounds in a single `--incremental` session:
   8. Recovery: Valid edit -> `ok`, runnable binary matching fresh full build 100%
   9. Error 3: A system call that ARM64 programs can't make -> `failed` with the call's name, NO stale output binary
   10. Recovery: The call is gone -> `ok`, runnable binary matching fresh full build 100%
+  11. Code that opens a `dyn` value with one type behind it
+  12. A second type behind it: the code is made again, though its own function hasn't changed
+  13. The second type is gone again
 
 After every good round, the executable has the same bytes as a clean build's.
 
@@ -311,6 +314,43 @@ fn main() -> ExitCode {
 SRC_ERR_REFUSED_CALL = SRC_V8_RECOVERED.replace("fn main()", "#[unconfined]\nfn main()").replace(
     "    let val =", "    std::os::linux::getrusage(0, &mut [0u8; 144]);\n    let val =")
 
+SRC_ONE_BEHIND = """#![targets("x86_64-linux")]
+
+use core::mem::size_of;
+use std::process::ExitCode;
+
+trait Measured {
+    fn size_with<T>(&self) -> usize;
+}
+
+struct Pair(u16);
+
+struct Single(u8);
+
+impl Measured for Pair {
+    fn size_with<T>(&self) -> usize {
+        size_of::<T>() + self.0 as usize
+    }
+}
+
+impl Measured for Single {
+    fn size_with<T>(&self) -> usize {
+        size_of::<T>() * self.0 as usize
+    }
+}
+
+fn size(value: &dyn Measured) -> usize {
+    value.size_with::<u64>()
+}
+
+fn main() -> ExitCode {
+    println!("{}", size(&Pair(2)));
+    ExitCode::from(21)
+}
+"""
+
+SRC_TWO_BEHIND = SRC_ONE_BEHIND.replace("    ExitCode::from(21)", '    println!("{}", size(&Single(3)));\n    ExitCode::from(22)')
+
 SQLITE_V0 = """#![targets("x86_64-linux")]
 
 use std::ffi::{c_char, c_int, c_void};
@@ -433,7 +473,7 @@ def run_fresh_and_exec(
 
 
 def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | None, jobs: int) -> None:
-    print(f"=== Running 11-round incremental correctness + error-recovery suite ({target}) ===", flush=True)
+    print(f"=== Running 14-round incremental correctness + error-recovery suite ({target}) ===", flush=True)
     with tempfile.TemporaryDirectory(prefix=f"rattle-arm64-inc-{target}-") as tmp:
         tmp_dir = Path(tmp)
         if std_cache is not None:
@@ -470,6 +510,9 @@ def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | 
             ("R8-recover-valid", SRC_V8_RECOVERED, True, 18, "banner=v8-recovered-cleanly id=5 label=phoenix val=58\n"),
             ("R9-refused-call", SRC_ERR_REFUSED_CALL, False, None, "`getrusage`: "),
             ("R10-recover-valid", SRC_V8_RECOVERED, True, 18, "banner=v8-recovered-cleanly id=5 label=phoenix val=58\n"),
+            ("R11-one-type-behind-dyn", SRC_ONE_BEHIND, True, 21, "10\n"),
+            ("R12-two-types-behind-dyn", SRC_TWO_BEHIND, True, 22, "10\n24\n"),
+            ("R13-one-type-again", SRC_ONE_BEHIND, True, 21, "10\n"),
         ]
 
         for idx, (label, text, expect_ok, expect_rc, expect_out) in enumerate(rounds):

@@ -6,6 +6,7 @@
 //! differ only in what the cache holds.
 
 use crate::Crossing;
+use crate::behind::Behind;
 use crate::buf::*;
 use crate::canon::{Canon, CanonTarget, KnownTypes};
 use crate::data::{self, Interner};
@@ -196,6 +197,9 @@ impl Linker {
             refused: Vec::new(),
             routines: HashMap::new(),
             copies: HashMap::new(),
+            behind: Behind::new(),
+            after_opening: false,
+            openers: Vec::new(),
         };
         round.walk()?;
         round.image()
@@ -282,6 +286,11 @@ struct Round<'a, 'c> {
     routines: HashMap<u64, Code>,
     /// How many copies of each function were reached.
     copies: HashMap<ItemId, u32>,
+    behind: Behind,
+    /// Whether the walk has got to what only the openings of `dyn` values need.
+    after_opening: bool,
+    /// The reached functions that open `dyn` values. What they need waits until everything else is reached.
+    openers: Vec<u32>,
 }
 
 impl<'a, 'c> Round<'a, 'c> {
@@ -293,9 +302,16 @@ impl<'a, 'c> Round<'a, 'c> {
             self.work.add(CanonTarget::Runtime(id));
         }
         let mut next: usize = 0;
-        while let Some(&target) = self.work.items.get(next) {
-            self.visit(target)?;
-            next = next.wrapping_add(1);
+        loop {
+            while let Some(&target) = self.work.items.get(next) {
+                self.visit(target)?;
+                next = next.wrapping_add(1);
+            }
+            self.after_opening = true;
+            self.add_openers()?;
+            if next == self.work.items.len() {
+                break;
+            }
         }
         if !self.refused.is_empty() {
             return Err(format!(
@@ -329,6 +345,8 @@ impl<'a, 'c> Round<'a, 'c> {
                     let table = self.encode_table(id)?;
                     fill(&mut self.cache.tables, id, table);
                 }
+                let table = self.cache.canon.concrete(id, &mut self.types, &mut self.known)?;
+                self.behind.add(&self.types, id, table);
             }
             CanonTarget::Static(id) => {
                 if !self.cache.statics.contains_key(&id) {
@@ -367,7 +385,11 @@ impl<'a, 'c> Round<'a, 'c> {
         match target {
             CanonTarget::Function(callee) => {
                 if let Some(code) = slot(&self.cache.functions, callee) {
-                    self.work.add_all(&code.needs);
+                    if code.opened.is_empty() {
+                        self.work.add_all(&code.needs);
+                    } else {
+                        self.openers.push(callee);
+                    }
                 }
             }
             CanonTarget::Descriptor(_) | CanonTarget::Table(_) | CanonTarget::Static(_) => {
@@ -376,6 +398,28 @@ impl<'a, 'c> Round<'a, 'c> {
                 self.reached.add_data(target, data.section);
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    /// Adds what the functions that open `dyn` values need now. Their code has a copy for each table that is
+    /// reached, so it is made again if there are new ones since, and it can bring in more tables itself.
+    #[partial]
+    fn add_openers(&mut self) -> Result<(), String> {
+        let mut next: usize = 0;
+        while let Some(&callee) = self.openers.get(next) {
+            let current = match slot(&self.cache.functions, callee) {
+                Some(code) => self.behind.is_current(&code.opened),
+                None => false,
+            };
+            if !current {
+                let code = self.compile_function(callee)?;
+                fill(&mut self.cache.functions, callee, code);
+            }
+            if let Some(code) = slot(&self.cache.functions, callee) {
+                self.work.add_all(&code.needs);
+            }
+            next = next.wrapping_add(1);
         }
         Ok(())
     }
@@ -415,19 +459,25 @@ impl<'a, 'c> Round<'a, 'c> {
             &function.get(),
             &arguments,
             &mut interner,
-            self.index.adapters(),
-            matches!(self.cpu, Arm64Cpu::Armv80A),
-            self.short_branches,
+            emit::Setting {
+                foreign_adapters: self.index.adapters(),
+                behind: &self.behind,
+                after_opening: self.after_opening,
+                armv80_atomics: matches!(self.cpu, Arm64Cpu::Armv80A),
+                short_branches: self.short_branches,
+            },
         )?;
         let mentions = self.cache.canon.mentions(&interner, &self.types, &mut self.known)?;
-        Code::of_function(&buf, mentions)
+        Code::of_function(&buf, mentions, self.behind.opened(&interner.opened))
     }
 
     #[partial]
     fn encode_table(&mut self, id: u32) -> Result<Data, String> {
         let table: Concrete = self.cache.canon.concrete(id, &mut self.types, &mut self.known)?;
         let mut interner = Interner::new();
-        let encoded = data::encode_table(&mut self.types, table, &mut interner)?;
+        let encoded = data::encode_table(
+            &mut self.types, table, &mut interner, self.after_opening,
+        )?;
         let mentions = self.cache.canon.mentions(&interner, &self.types, &mut self.known)?;
         Data::new(encoded, mentions)
     }
