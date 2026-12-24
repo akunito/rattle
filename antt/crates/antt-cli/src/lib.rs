@@ -1932,6 +1932,7 @@ fn run_project(
             return Err(ExitCode::from(2));
         }
     };
+    let outside_before = project.outside_dependencies();
     say_unread_keys(&project);
     // (first remove temporaries left in the cache by interrupted checks)
     if let Some(cache) = &opts.cache {
@@ -1980,8 +1981,9 @@ fn run_project(
             });
             tell_where_names_are(|| Some(project.clone()), stack, modules);
             // (a library that is checked by its own folder is held in full, whoever wrote it)
-            for lib in project.outside_dependencies() {
-                if only != Some(lib) {
+            let outside_after = project.outside_dependencies();
+            for lib in outside_before {
+                if only != Some(lib) && outside_after.contains(&lib) {
                     (checked.session).count_by_use(&project.libraries[lib].name);
                 }
             }

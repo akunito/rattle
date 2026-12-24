@@ -35,7 +35,7 @@ Usage: outside_projects.py check                  the list is well formed
        outside_projects.py pick [NEW [LAST]]      the two runs of bootstrap.yml that hold the compilers
        outside_projects.py run NAME SIDE COMMIT COMPILER OUT
                                                   one project with one compiler (a Linux runner only)
-       outside_projects.py say FOLDER NEW         the table, from the files that "run" wrote
+       outside_projects.py say FOLDER NEW LIST    the table, from the files that "run" wrote; LIST is main's
 """
 import hashlib
 import json
@@ -86,6 +86,11 @@ def module_folder(project):
     return "/".join(parts) if parts and parts != [project["name"]] else None
 
 
+def is_a_reason(because):
+    """Whether it can stand in a row of the table."""
+    return isinstance(because, str) and bool(because.strip()) and not set(because) & set("|\n")
+
+
 def problems(data):
     """What is wrong with the list."""
     out, names, must = [], set(), False
@@ -118,8 +123,7 @@ def problems(data):
                 out.append(f"{name}: //... takes in the module too, which is in the project's folder, so name the project's own folders")
         because = project["known_to_fail"]
         must = must or because is None
-        # The reason stands in a row of a table.
-        if because is not None and not (isinstance(because, str) and because.strip() and not set(because) & set("|\n")):
+        if because is not None and not is_a_reason(because):
             out.append(f"{name}: known_to_fail is null, or the reason on one line without a |")
     if not names:
         out.append("there are no projects")
@@ -134,6 +138,16 @@ def load(path=LIST):
     if found:
         sys.exit("\n".join(f"{path.name}: {line}" for line in found))
     return data
+
+
+def as_judged_by(data, path):
+    """The list, with `known_to_fail` as the list in path has it for the same commit of a project. Its other fields may differ."""
+    rows = {(row.get("name"), row.get("commit")): row for row in json.loads(path.read_text(encoding="utf-8"))["projects"]}
+    projects = []
+    for project in data["projects"]:
+        because = rows.get((project["name"], project["commit"]), {}).get("known_to_fail", project["known_to_fail"])
+        projects.append({**project, "known_to_fail": because if is_a_reason(because) else None})
+    return {**data, "projects": projects}
 
 
 # ---------- the two compilers ----------
@@ -300,7 +314,7 @@ def say(data, results, new):
         last = last if last and last["commit"] == project["commit"] else None
         now = now if now and now["commit"] == project["commit"] and now["compiler"] == new else None
         found_out = verdict(project, now)
-        by_verdict.setdefault(found_out, []).append(name)
+        by_verdict.setdefault(found_out, []).append(f"{name} at {project['commit']}")
         words = {"passed": "passed", "held": "**must pass, and did not**", "mended": "**passes now**",
                  "known": f"known to fail: {project['known_to_fail']}"}[found_out]
         rows.append(f"| {name} | {words} | {compare(last, now)} | {how_far(project, last)} | {how_far(project, now)} |")
@@ -308,9 +322,11 @@ def say(data, results, new):
              "| --- | --- | --- | --- | --- |", *rows, ""]
     held, mended = by_verdict.get("held", []), by_verdict.get("mended", [])
     if held:
-        lines.append(f"**The release waits.** These must pass with the new compiler, and did not: {', '.join(held)}. Either the "
-                     "compiler gets fixed, or the project's row in `.github/outside-projects.json` (its commit, its steps, or "
-                     "the reason in `known_to_fail` if the fault is the project's own).")
+        lines.append(f"**The release waits.** These must pass with the new compiler, and did not: {', '.join(held)}. If the fault is "
+                     "the project's own, `known_to_fail` in its row of `.github/outside-projects.json` on `main` gets the reason, "
+                     "and then the failed jobs are re-run. If the compiler has to be fixed, or the row gets another commit or other steps, "
+                     "start again: a re-run keeps this compiler and this commit. If a project's log shows a failed download or lost "
+                     "memory, re-run the job of that project within two days, while this run still has both compilers.")
     else:
         lines.append("Every project that must pass did.")
     if mended:
@@ -348,9 +364,9 @@ def main(argv):
         result = run(Runner(), project, side, commit, compiler)
         Path(out).write_text(json.dumps(result), encoding="utf-8")
         print(f"{name} with the {side} compiler: {how_far(project, result)}")
-    elif command == "say" and len(rest) == 2:
+    elif command == "say" and len(rest) == 3:
         results = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(Path(rest[0]).rglob("*.json"))]
-        text, may_go_on = say(load(), results, rest[1])
+        text, may_go_on = say(as_judged_by(load(), Path(rest[2])), results, rest[1])
         print(text)
         summary(text)
         if not may_go_on:

@@ -33,10 +33,15 @@ ANTT = "workflows/antt.yml"
 CLOSED = "workflows/pr-closed.yml"
 SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
+N = "scripts/nightly.py"
 
 CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
 CONTROLS = [
+    # A test program that was killed looks like one whose bug broke the module. (The text is in two parts,
+    # because it stands in this file.)
+    ("scripts/ci_controls.py", "out.returncode" " < 0", "out.returncode > 128",
+     "test_ci_controls", "test_tests_ended_from_outside_give_no_verdict"),
     # The result calls a project the same though it comes less far with the new compiler.
     ("scripts/outside_projects.py", 'return "better" if new["passed"] > last["passed"] else "worse"', 'return "better" if new["passed"] > last["passed"] else "same"',
      "test_outside_projects", "test_the_result_says_what_changed_and_where_each_stopped"),
@@ -51,6 +56,16 @@ CONTROLS = [
     # Every outside project is known to fail, so nothing holds a release.
     ("scripts/outside_projects.py", "must = must or because is None", "must = True",
      "test_outside_projects", "test_at_least_one_project_must_pass"),
+    # What main says about a project that failed is not read, so a release waits for ever.
+    ("scripts/outside_projects.py", 'because = rows.get((project["name"], project["commit"]), {}).get("known_to_fail", project["known_to_fail"])',
+     'because = project["known_to_fail"]', "test_outside_projects", "test_mains_list_says_which_project_is_known_to_fail"),
+    # A reason that main gives for one commit of a project lets another commit of it fail.
+    ("scripts/outside_projects.py", '(row.get("name"), row.get("commit")): row for row in',
+     '(row.get("name"), it["commit"]): row for it in data["projects"] for row in',
+     "test_outside_projects", "test_mains_list_says_which_project_is_known_to_fail"),
+    # An empty reason on main lets a project fail.
+    ("scripts/outside_projects.py", "because if is_a_reason(because) else None", "because",
+     "test_outside_projects", "test_only_a_reason_that_says_something_lets_a_project_fail"),
     # A run that left no compiler, or whose compiler is gone, is picked, and nothing can be fetched from it.
     ("scripts/source_build.py", ' if not it["expired"]}', '}',
      "test_source_build.Held", "test_what_is_gone_or_of_another_commit_is_not_there"),
@@ -68,6 +83,9 @@ CONTROLS = [
     # The code of outside projects runs beside a token that can read the repository's runs.
     ("workflows/outside-projects.yml", "    permissions: {}\n", "    permissions:\n      actions: read\n",
      "test_outside_projects", "test_the_job_that_runs_their_code_has_no_right_and_no_secret"),
+    # The question whether a change needs every platform crashes, and the builds are skipped with a green gate.
+    ("workflows/platforms.yml", "        shell: bash   # with pipefail, so a crash of the question is red\n", "",
+     "test_workflow_steps", "test_an_answer_that_goes_through_a_pipe_fails_with_its_program"),
     # Of two equal ids in a list the second goes unseen, or only the lists at the top are read.
     ("scripts/root_yaml.py", "            seen.add(one)", "            seen = {one}",
      "test_root_yaml", "test_an_id_used_twice_with_another_between_is_refused"),
@@ -261,7 +279,8 @@ CONTROLS = [
      "test_automerge_bot", "test_two_changes_that_only_break_together_are_held"),
     # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
     ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
-     "test_automerge_bot", "test_a_refused_checklist_fails_the_run_after_the_merging"),
+     "test_automerge_bot", ("test_a_refused_checklist_fails_the_run_after_the_merging",
+                            "test_a_refused_checklist_still_starts_main_gates_and_is_reported")),
     # An approval of an older commit lets a newer one merge.
     (G, ' and r.get("commit_id") == head:', ':',
      "test_automerge_gate", "test_an_approval_of_an_older_commit_does_not_free_an_owned_path"),
@@ -346,10 +365,34 @@ CONTROLS = [
      "test_ci_slots", "test_people_who_are_not_maintainers_go_first"),
     # A run over its pusher's share is cancelled only past the whole budget.
     (S, 'if seen[pusher(run)] > limits["author_runs"] and', 'if seen[pusher(run)] > limits["slots"] and',
-     "test_ci_slots", "test_a_pusher_over_their_share_is_cancelled"),
-    # A run that has only a Mac to wait for keeps a slot while GitHub has no Mac.
-    (S, 'return bool(left) and all(', 'return False and all(',
-     "test_ci_slots", "test_runs_that_only_wait_for_a_mac_take_no_slot"),
+     "test_ci_slots", ("test_a_pusher_over_their_share_is_cancelled",
+                       "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
+    # The sweep cancels a run that holds machines though no contributor waits for one.
+    (S, 'if not holds_a_machine(jobs_of(r["id"])) or contributor_waits(pusher(r))', 'if True',
+     "test_ci_slots", ("test_a_run_that_holds_a_machine_ends_only_for_a_contributor_who_waits",
+                       "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
+    # A run that only waits for a Mac lets the next one in, and the sweep then cancels that one.
+    (S, 'over = over_share(going, now, limits)', 'over = over_share(tests, now, limits)',
+     "test_ci_slots", "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits"),
+    # A run with only a Mac job left keeps a slot as soon as the Mac starts, though it uses none of our machines.
+    (S, 'left = [j for j in jobs if j.get("status") != "completed"]\n    return bool(left) and all(',
+     'left = [j for j in jobs if j.get("status") != "completed"]\n'
+     '    return bool(left) and all(j.get("status") == "queued" for j in left) and all(',
+     "test_ci_slots", ("test_a_run_with_only_mac_jobs_left_takes_no_slot",
+                       "test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left",
+                       "test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits")),
+    # One Mac job gives a run its slot back while its Linux jobs still hold machines.
+    (S, 'return bool(left) and all(', 'return bool(left) and any(',
+     "test_ci_slots", ("test_a_mac_job_beside_a_linux_job_takes_a_slot",
+                       "test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left")),
+    # A run whose jobs GitHub does not tell passes for one that takes no slot.
+    (S, 'return bool(left) and all(', 'return all(',
+     "test_ci_slots", ("test_a_run_whose_jobs_cannot_be_read_takes_a_slot",
+                       "test_a_mac_job_beside_a_linux_job_takes_a_slot",
+                       "test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left")),
+    # The admit step counts by a rule of its own.
+    (S, 'in_the_way(runs["workflow_runs"], jobs_of), limits)', 'runs["workflow_runs"], limits)',
+     "test_ci_slots", "test_a_run_with_only_mac_jobs_left_takes_no_slot"),
     # A cancelled job beside a failed one makes the pump start failed tests again, for ever.
     (S, 'return "no-machine" if cancelled and not failed else "real"', 'return "no-machine" if cancelled else "real"',
      "test_ci_slots", "test_a_run_that_waits_is_told_from_one_that_failed"),
@@ -515,6 +558,29 @@ CONTROLS = [
     ("scripts/fork_changes.py", "for name, part in found[1:] for m in part_problems(name, part)]",
         "for name, part in found[:0] for m in part_problems(name, part)]",
      "test_fork_changes_parts", "test_a_line_the_reader_would_skip_is_refused"),
+    # A scheduled run that a person stopped is taken for a red one, so an issue opens for nothing.
+    (N, 'if said == "cancelled" and S.ended_by_limit(text, jobs_of(run["id"])):', 'if said == "cancelled":',
+     "test_nightly", "test_a_cancelled_run_opens_nothing_and_closes_nothing"),
+    # A job that its time limit ended is taken for one that a person stopped, so nobody hears of it.
+    (S, "and minutes(job)[0] >= limit\n", "and minutes(job)[0] > limit\n",
+     "test_nightly", "test_a_run_its_time_limit_ended_is_red"),
+    # Runs without an answer count as green, so a stopped run closes the issue.
+    (N, "return bool(red), red", "return True, red",
+     "test_nightly", "test_a_cancelled_run_opens_nothing_and_closes_nothing"),
+    # A red commit is not tried again, and its skipped run closes the issue as if it were green.
+    (N, '"status=success&per_page=1"', '"status=completed&per_page=1"',
+     "test_nightly", "test_a_new_commit_a_red_one_and_an_unknown_one_run"),
+    # A workflow that the clock starts is on nobody's list.
+    ("workflows/nightly.yml", "slow-kernel, ", "", "test_nightly", "test_every_workflow_that_runs_by_the_clock_is_watched"),
+    # The long daily job runs whatever the question's answer is.
+    ("workflows/windows-tests.yml", " && needs.ready.outputs.go != 'false')", ")",
+     "test_nightly", "test_a_long_daily_job_asks_whether_it_is_needed"),
+    # No answer skips the long job, and the scheduled run is green.
+    ("workflows/windows-tests.yml", "needs.ready.outputs.go != 'false'", "needs.ready.outputs.go == 'true'",
+     "test_nightly", "test_a_question_that_crashes_is_red_and_only_a_no_skips_the_job"),
+    # A crash of the question is hidden by the program that prints its answer.
+    ("workflows/crypto-proofs.yml", "        shell: bash   # with pipefail, so a crash of the question is red\n", "",
+     "test_nightly", "test_a_question_that_crashes_is_red_and_only_a_no_skips_the_job"),
     # A compiler is found under sources that it was not built from.
     ("scripts/compiler_key.py", 'FOLDERS = ("antt", "rattle", "x86-model")', 'FOLDERS = ("antt", "rattle")',
      "test_compiler_key.Key", "test_the_key_changes_with_a_source_and_not_with_a_page"),
@@ -524,6 +590,9 @@ CONTROLS = [
     # A push that changes antt leaves main without a compiler of its own.
     ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
      "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),
+    # The programs are built with whatever compiler is in the cache, and fail for want of a newer one.
+    ("workflows/rattle-programs.yml", "          fail-on-cache-miss: true\n", "          restore-keys: compiler-Linux-\n",
+     "test_compiler_key.Workflows", "test_the_programs_run_only_with_the_compiler_of_these_sources"),
     # With an empty cache the job would build from source until its time is up.
     ("scripts/bootstrap_half.py", "elif compiler.is_file():", "elif True:",
      "test_bootstrap_half.Given", "test_without_a_compiler_nothing_is_built"),
@@ -585,6 +654,18 @@ def run(control):
             [sys.executable, "-B", "-m", "unittest", module],
             cwd=base / ".github" / "scripts", capture_output=True, text=True, timeout=600,
         )
+    return verdict(module, out)
+
+
+def verdict(module, out):
+    """The tests of module that failed and those that errored, from the finished process out.
+
+    Tests that something ended from outside, such as a Mac short of memory,
+    say nothing about any planted bug, so the script stops there.
+    """
+    if out.returncode < 0:
+        raise SystemExit(f"ci-controls: {module} was ended from outside by signal {-out.returncode}, "
+                         "so this run says nothing about the planted bugs; run it again")
     found = RESULT.findall(out.stderr)
     fails = {name for what, name in found if what == "FAIL"}
     errors = {name for what, name in found if what == "ERROR"}

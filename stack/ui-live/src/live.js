@@ -19,18 +19,21 @@ export function connect(host, url, {retry = 1000} = {}) {
     let socket = null;
     let waiting = false;
     let stopped = false;
+    let timer = null;
     let edited = null;
     const queue = [];
     const encoder = new TextEncoder();
 
     function open() {
+        timer = null;
+        if (stopped) return;
         socket = new WebSocket(url);
         socket.binaryType = "arraybuffer";
         socket.onopen = () => socket.send(JSON.stringify(session ? {session} : {}));
         socket.onmessage = message => receive(JSON.parse(message.data));
         socket.onclose = () => {
             waiting = false;
-            if (!stopped) setTimeout(open, retry);
+            if (!stopped) timer = setTimeout(open, retry);
         };
     }
 
@@ -99,6 +102,8 @@ export function connect(host, url, {retry = 1000} = {}) {
     open();
     return function stop() {
         stopped = true;
+        clearTimeout(timer);
+        timer = null;
         for (const type of KINDS) host.removeEventListener(type, handle);
         socket.close();
     };

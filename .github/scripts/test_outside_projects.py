@@ -212,7 +212,7 @@ class TheResult(unittest.TestCase):
             for new in ((1, "failed"), (0, "failed"), (1, "slow")):
                 text, may_go_on = self.say(result("last", *last), result("new", *new))
                 self.assertIn("| one | **must pass, and did not** |", text)
-                self.assertIn("did not: one.", text)
+                self.assertIn(f"did not: one at {THEIRS}.", text)
                 self.assertFalse(may_go_on)
 
     def test_a_project_that_must_pass_and_has_no_result_is_red(self):
@@ -244,7 +244,7 @@ class TheResult(unittest.TestCase):
     def test_the_result_says_when_one_that_is_known_to_fail_passes(self):
         text, may_go_on = self.say(result("last", 1, "failed"), result("new", 2, "passed"), because="its own proof is wrong")
         self.assertIn("| one | **passes now** | better |", text)
-        self.assertIn("passes now: one. Set `known_to_fail` to null", text)
+        self.assertIn(f"passes now: one at {THEIRS}. Set `known_to_fail` to null", text)
         self.assertTrue(may_go_on)
 
     def test_the_result_says_what_changed_and_where_each_stopped(self):
@@ -253,6 +253,38 @@ class TheResult(unittest.TestCase):
             self.assertIn(f" | {word} | ", self.say(result("last", *last), result("new", *new))[0])
         text, _ = self.say(result("last", 1, "failed"), result("new", 1, "failed"))
         self.assertEqual(text.count("failed in `bazel test //:tests`"), 2)
+
+    def test_the_result_of_the_last_attempt_counts(self):
+        self.assertIn("name: result-${{ matrix.name }}-${{ matrix.side }}-${{ github.run_attempt }}\n", WORKFLOW)
+        with tempfile.TemporaryDirectory() as folder:
+            for side, attempt, passed, end in (("last", 1, 2, "passed"), ("new", 1, 1, "failed"), ("new", 2, 2, "passed")):
+                path = Path(folder) / f"result-one-{side}-{attempt}" / f"one-{side}.json"
+                path.parent.mkdir()
+                path.write_text(json.dumps(result(side, passed, end)))
+            (Path(folder) / "list").write_text(json.dumps(listed()))
+            with mock.patch.object(op, "load", listed), contextlib.redirect_stdout(io.StringIO()) as said:
+                op.main(["say", folder, NEW, str(Path(folder) / "list")])
+            self.assertIn("| one | passed | same |", said.getvalue())
+
+    def judged_by(self, row, because=None):
+        """known_to_fail of the project that ran, whose own list says `because`, when main's list has this row."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "list.json"
+            path.write_text(json.dumps({"projects": [{"another": "form"}, row]}))
+            return op.as_judged_by(listed(known_to_fail=because), path)["projects"][0]["known_to_fail"]
+
+    def test_mains_list_says_which_project_is_known_to_fail(self):
+        row = {"name": "one", "commit": THEIRS}
+        self.assertEqual(self.judged_by({**row, "known_to_fail": "its proof is wrong"}), "its proof is wrong")
+        self.assertIsNone(self.judged_by({**row, "known_to_fail": None}, because="its proof was wrong"))
+        # Main may have another commit of the project, whose fault is another one, or no such project.
+        for other in ({**row, "commit": "d" * 40, "known_to_fail": "x"}, {**row, "name": "two", "known_to_fail": "x"}):
+            self.assertIsNone(self.judged_by(other))
+            self.assertEqual(self.judged_by(other, because="its proof is wrong"), "its proof is wrong")
+
+    def test_only_a_reason_that_says_something_lets_a_project_fail(self):
+        for because in ("", " ", False, "one | two"):
+            self.assertIsNone(self.judged_by({"name": "one", "commit": THEIRS, "known_to_fail": because}))
 
 
 class TheWorkflow(unittest.TestCase):

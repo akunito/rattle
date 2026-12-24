@@ -673,7 +673,9 @@ def cmd_proof_status(args):
     rows = [(name, proved, proof)]
     if args.json:
         out = [{"package": n, "proved": p, "proof": pr} for n, p, pr in rows]
-        print(json.dumps(out, indent=2))
+        # TOML reads a bare date or time as one, and a receipt may hold one: the
+        # table prints it, so JSON shows the same text instead of failing.
+        print(json.dumps(out, indent=2, default=str))
         return
     marks = {True: "✓ proved", False: "✗ unproved"}
     try:  # a Windows pipe is often cp1252, which has no check mark
@@ -740,17 +742,23 @@ def _read_root_manifest(folder):
     die("no %s and no rattle.toml in %s" % (MANIFEST, folder))
 
 
+def _manifest_requires(manifest, where):
+    """`requires` of a manifest, as an object of version texts, or die."""
+    requires = manifest.get("requires")
+    if requires is not None and (
+            type(requires) is not dict
+            or any(type(v) is not str for v in requires.values())):
+        die("`requires` of %s has to be an object of version texts" % where)
+    return requires
+
+
 def _package_info(manifest, where):
     """name, version, crates and requires of a package manifest, or die."""
     name, version = manifest.get("name"), manifest.get("version")
     if type(name) is not str or type(version) is not str:
         die("%s needs a name and a version, both text" % where)
     crates = manifest.get("crates", {})
-    requires = manifest.get("requires")
-    if requires is not None and (
-            type(requires) is not dict
-            or any(type(v) is not str for v in requires.values())):
-        die("`requires` of %s has to be an object of version texts" % where)
+    requires = _manifest_requires(manifest, where)
     return {"name": name, "version": version,
             "crates": sorted(crates) if type(crates) is dict else [],
             "rattle": manifest.get("rattle"), "requires": requires}
@@ -1835,6 +1843,10 @@ def add_from_git(args):
         die("the manifest in %s names %s %s, and %s" % (args.git, q(name), q(version), problem))
     if len(data) > MOST_BYTES:
         die("the package is %d bytes; a package can have %d" % (len(data), MOST_BYTES))
+    # The archive's manifest is a stranger's file, and the entry below is written before
+    # the note is printed: refuse a `requires` that the note cannot read, as `_package_info`
+    # does, so that nothing is written for a package that this command cannot describe.
+    requires = _manifest_requires(manifest, args.git)
     entry = {"version": version, "git": args.git, "commit": commit}
     if folder:
         entry["folder"] = folder
@@ -1842,8 +1854,8 @@ def add_from_git(args):
     write_program_entry(name, entry)
     print("cargo rattle: added %s %s (%s)" % (name, version, _git_label(entry)))
     print("  sha256: %s" % entry["sha256"])
-    if manifest.get("requires"):
-        print("  note: it requires %s" % ", ".join("%s %s" % kv for kv in sorted(manifest["requires"].items())))
+    if requires:
+        print("  note: it requires %s" % ", ".join("%s %s" % kv for kv in sorted(requires.items())))
     print("  wrote the entry into %s; `cargo rattle build` fetches it. Bazel fetches nothing from "
           "git: for a build with Bazel, `cargo rattle vendor` copies it into the project" % PROGRAM_MANIFEST)
 
