@@ -31,6 +31,7 @@ Q = "scripts/ci_queue.py"
 G = "scripts/automerge_gate.py"
 ANTT = "workflows/antt.yml"
 CLOSED = "workflows/pr-closed.yml"
+CHECK = "../tools/check.py"
 SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
 N = "scripts/nightly.py"
@@ -38,6 +39,28 @@ N = "scripts/nightly.py"
 CHECKER = "../docs/templates/project-yaml/check_project_yaml.py"
 
 CONTROLS = [
+    # Our own reminder mentions the holder, and GitHub lists that under their name: no claim ever lapses.
+    ("scripts/stale_claims.py", 'elif kind in ("referenced", "cross-referenced"):', 'elif kind != "commented":',
+     "test_stale_claims", "test_being_mentioned_is_no_sign_of_work"),
+    # A claim is taken from somebody whose pull request waits for our review.
+    ("scripts/stale_claims.py", '                    return None\n', '                    continue\n',
+     "test_stale_claims", "test_an_open_pull_request_keeps_the_claim"),
+    # An old claim is released in the same hour as its reminder.
+    ("scripts/stale_claims.py", " and now - notice >= NOTICE", "",
+     "test_stale_claims", "test_an_old_claim_is_reminded_first_and_has_a_day_to_answer"),
+    # The first crate that fails ends the run, and nobody hears of the others.
+    ("../stack/test.sh", '  failures+=("$1")\n', "  exit 1\n",
+     "test_stack_driver", ("test_a_failing_crate_does_not_hide_the_next",
+                           "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why",
+                           "test_a_clean_build_that_fails_is_told_too")),
+    # What uses a library that is not there is tried, and fails with an error of its own.
+    ("../stack/test.sh", '      missing+="$name "\n      continue 2\n', "      continue 2\n",
+     "test_stack_driver", "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why"),
+    # The failures are listed, and the run is green all the same.
+    ("../stack/test.sh", "\"${failures[@]}\" >&2\n  exit 1\n", "\"${failures[@]}\" >&2\n",
+     "test_stack_driver", ("test_a_failing_crate_does_not_hide_the_next",
+                           "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why",
+                           "test_a_clean_build_that_fails_is_told_too")),
     # A test program that was killed looks like one whose bug broke the module. (The text is in two parts,
     # because it stands in this file.)
     ("scripts/ci_controls.py", "out.returncode" " < 0", "out.returncode > 128",
@@ -164,7 +187,8 @@ CONTROLS = [
      "test_stack_scope", "test_a_new_control_opens_no_browser"),
     # A test with its own way to find Chrome is never picked, and nothing says so.
     ("scripts/stack_scope.py", '|\\bbrowser\\(\\)", re.M)', '", re.M)',
-     "test_stack_scope", "test_the_browser_tests_are_found_by_what_they_say"),
+     "test_stack_scope", ("test_the_browser_tests_are_found_by_what_they_say",
+                          "test_no_script_that_speaks_of_chrome_is_overlooked")),
     # A changed runner of the browser tests is not tried out by its own pull request.
     ("scripts/stack_scope.py", ', ".github/scripts/stack_browser.py"}', "}",
      "test_stack_scope", "test_shared_files_and_the_runner_run_everything"),
@@ -186,6 +210,50 @@ CONTROLS = [
     ("scripts/stack_browser.py", "return 1 if bad else 0", "return 1 if set(bad) & set(tests) else 0",
      "test_stack_browser", ("test_a_test_that_misses_the_planted_bug_is_red", "test_a_failure_for_another_reason_does_not_count_as_caught",
                             "test_a_planted_bug_that_no_longer_fits_is_red")),
+    # A step that --before-ci leaves to CI is gone from CI, so nothing runs it (MISTAKES.yaml tests-that-no-job-runs).
+    (ANTT, "        run: python3 -B -m unittest discover -s stack/cargo-rattle/tests\n", "        run: 'true'\n",
+     "test_check.SameAsCi", ("test_ci_runs_what_check_runs", "test_every_folder_of_python_tests_in_stack_has_a_step")),
+    (ANTT, "          python3 -B .github/scripts/stack_browser.py $TESTS\n", "          echo $TESTS\n",
+     "test_check.SameAsCi", ("test_ci_runs_what_check_runs", "test_the_browser_tests_of_ci_run_here")),
+    # A failure of a step that is left to CI no longer counts there.
+    (ANTT, "        run: python3 -B ../.github/scripts/first_proof.py target/release/antt\n",
+     "        run: python3 -B ../.github/scripts/first_proof.py target/release/antt || true\n",
+     "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
+    # The job that runs them can be red and ci-ok still green.
+    (ANTT, "needs: [changes, antt, stack, stack-rattle, repo]", "needs: [changes, antt, stack-rattle, repo]",
+     "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
+    # --before-ci leaves out a step that no job of CI runs.
+    (CHECK, '"--all", "--check"], "antt", cargo)', '"--all", "--check"], "antt", cargo, job="antt")',
+     "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
+    # --before-ci also skips the merge with main, which CI needs before it can start.
+    (CHECK, "if not base or tree.returncode:", "if not base or (tree.returncode and not args.before_ci):",
+     "test_check.Report", "test_a_branch_that_conflicts_with_main_gets_no_line"),
+    # The line of the lighter run says that the whole check ran.
+    (CHECK, "pr_box.receipt(head, args.before_ci, merged)", "pr_box.receipt(head, main=merged)",
+     "test_check.Report", "test_before_ci_runs_no_stack_step"),
+    # A branch checked merged with main: the line takes over whatever commit it is told,
+    # a merge that is not what git makes of the two, or one with a commit that never was main.
+    (CHECK, "if len(parents) != 2 or len(others) != 1:", "if len(parents) != 2:",
+     "test_check.MergeOf", "test_a_commit_that_is_no_parent_is_refused"),
+    (CHECK, "return others[0] if same else None", "return others[0]",
+     "test_check.MergeOf", "test_a_merge_that_changes_something_by_itself_is_refused"),
+    (CHECK, '"rev-list", "--first-parent", main_ref', '"rev-list", main_ref',
+     "test_check.MergeOf", "test_a_merge_with_something_else_than_main_is_refused"),
+    # The line names the merge, which exists nowhere but on the runner.
+    (CHECK, '(args.merge_of or git("rev-parse", "HEAD").stdout.strip())[:12]', 'git("rev-parse", "HEAD").stdout.strip()[:12]',
+     "test_check.Report", "test_a_merge_with_main_names_the_branch_and_not_the_merge"),
+    # All branches checked from main share one run, and each new one cancels the last.
+    ("workflows/check-branch.yml", "  group: check-branch-${{ inputs.branch && format('refs/heads/{0}', inputs.branch) || github.ref }}",
+     "  group: check-branch-${{ github.ref }}", "test_check_branch", "test_one_checked_branch_does_not_cancel_another"),
+    # The run checks whatever the branch's head is by then, under the name of another commit.
+    ("workflows/check-branch.yml", 'if [ "$head" != "$COMMIT" ]; then', 'if [ -z "$head" ]; then',
+     "test_check_branch.Merge", "test_only_the_named_head_of_a_branch_is_checked"),
+    # A run of the quick checks alone counts as the whole check.
+    ("scripts/pr_box.py", '(?!{BEFORE_CI[2:]}\\b)[a-z]', '(?!{BEFORE_CI[2:]}\\b)[A-Z]',
+     "test_pr_box", "test_a_run_of_only_a_part_does_not_count"),
+    # A true line is sent back for an option of another command in the author's own words after it.
+    ("scripts/pr_box.py", '(?![^\\n`]*\\s--', '(?![^\\n]*\\s--',
+     "test_pr_box", "test_the_author_may_add_what_else_ran"),
     # A cfg(windows) change no longer counts, so a pull request that can break Windows skips the lane.
     ("scripts/platform_lanes.py", "(windows|unix|target_os", "(unix|target_os",
      "test_platform_lanes", "test_a_changed_line_that_names_a_platform_builds"),
@@ -260,8 +328,28 @@ CONTROLS = [
     ("scripts/mistakes.py", "return None if name in named else", "return None if named else",
      "test_mistakes", "test_a_workflow_ref_names_a_step_or_a_job_that_is_there"),
     # The merge bot looks at a pull request's own tree, not at what the merge would make.
-    ("scripts/automerge_bot.py", 'tree = G.merge_result("origin/main", head, ROOT)', 'tree = head',
+    ("scripts/automerge_bot.py", '    return not passed\n', '    return False\n',
      "test_automerge_bot", "test_two_changes_that_only_break_together_are_held"),
+    # The quick checks run on the pull request alone and not on what the merge makes (MISTAKES.yaml green-apart-red-together).
+    ("scripts/tree_checks.py", 'tree = git("merge-tree", "--write-tree", "--name-only", "--no-messages", base, head, cwd=root).split()[0]',
+     'tree = git("rev-parse", head + "^{tree}", cwd=root)', "test_tree_checks.Merged",
+     ("test_two_changes_that_are_green_apart_fail_together", "test_a_conflict_is_no_pass")),
+    # A head that nobody reviewed runs its own scripts in the merge bot.
+    ("scripts/tree_checks.py", '        if not reviewed:\n', '        if False:\n',
+     "test_tree_checks.Merged", ("test_only_a_reviewed_head_runs_its_own_scripts", "test_only_a_reviewed_head_brings_the_code_its_scripts_load")),
+    # It loads the YAML reader that the head brings.
+    ("scripts/tree_checks.py", 'CODE = (SCRIPTS, "docs/templates/project-yaml/check_project_yaml.py")', 'CODE = (SCRIPTS, "docs/templates/project-yaml/no.py")',
+     "test_tree_checks.Code", "test_the_scripts_load_no_code_from_elsewhere"),
+    ("scripts/tree_checks.py", 'base, "--", *CODE, cwd=root)', 'base, "--", SCRIPTS, cwd=root)',
+     "test_tree_checks.Merged", "test_only_a_reviewed_head_brings_the_code_its_scripts_load"),
+    # A check leaves the list, and its step in the workflow is still there.
+    ("scripts/tree_checks.py", '    Check("names follow Rust", script("naming.py", "--check")),\n', "",
+     "test_tree_checks.OneList.test_a_lesson_that_names_the_step_has_its_program_in_the_list",
+     "test_a_lesson_that_names_the_step_has_its_program_in_the_list"),
+    # The landing asks nothing when main moved while it waited for the checks.
+    ("../tools/maintainer/land-pr.sh", 'if [ "$(git rev-parse origin/main)" != "$main_before" ] &&', "if false &&",
+     "test_land_pr.Landing.test_main_that_moved_while_the_checks_ran_is_checked_with_the_pull_request",
+     "test_main_that_moved_while_the_checks_ran_is_checked_with_the_pull_request"),
     # A refused checklist pull request leaves the bot's run green, so nobody hears of it.
     ("scripts/automerge_bot.py", "    return 1 if refused else 0\n", "    return 0\n",
      "test_automerge_bot", ("test_a_refused_checklist_fails_the_run_after_the_merging",
@@ -419,12 +507,18 @@ CONTROLS = [
     # A pull request's red runs count as a broken workflow.
     (S, 'if run.get("event") in ("pull_request", "pull_request_target", "dynamic"):', 'if run.get("event") in ("dynamic",):',
      "test_ci_slots", "test_a_workflow_that_failed_every_time_is_named"),
+    # A trial that fails on its branch counts as a broken workflow, so the alarm cries wolf.
+    (S, 'if run.get("head_branch") != "main":', 'if run.get("head_branch") is None:',
+     "test_ci_slots", "test_a_trial_on_a_branch_says_nothing_about_the_workflow"),
+    # The first pages of failed runs fill up with the trials of branches.
+    (S, "runs?status=failure&branch=main&created=", "runs?status=failure&created=",
+     "test_ci_slots", "test_the_report_opens_and_closes_the_issue"),
     # All new issues share one line again, so the second cancels the first one's greeting.
     ("workflows/welcome.yml", "  group: welcome-${{ github.event_name }}-${{ github.event.issue.number }}\n",
      "  group: welcome-${{ github.event_name }}\n",
      "test_ci_slots", "test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours"),
     # A matrix takes a machine for every part at once again.
-    (ANTT, "      max-parallel: 9\n", "",
+    (ANTT, "      max-parallel: 6\n", "",
      "test_ci_slots", "test_the_tree_keeps_to_its_budget"),
     # The repo checks start beside the slot step, on a run that is sent back.
     (ANTT, "    needs: changes\n    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}\n", "",
@@ -443,10 +537,11 @@ CONTROLS = [
      "test_ci_slots", "test_the_sweep_pumps_and_watches_from_main"),
     # Any commit will do, so one line can be copied from pull request to pull request.
     ("scripts/pr_box.py", "if len(commits) < LISTED and not any(", "if not commits and not any(",
-     "test_pr_box", "test_a_commit_of_another_pull_request_is_sent_back"),
+     "test_pr_box", ("test_a_commit_of_another_pull_request_is_sent_back", "test_the_line_of_a_run_before_ci_counts")),
     # The box alone counts, so a tick with no run behind it starts CI.
     ("scripts/pr_box.py", 'return ("The description does not say', 'return None and ("The description does not say',
-     "test_pr_box", ("test_a_tick_without_a_commit_is_sent_back",
+     "test_pr_box", ("test_a_tick_without_a_commit_is_sent_back", "test_the_line_of_a_run_before_ci_counts",
+                     "test_a_run_of_only_a_part_does_not_count",
                      "test_the_template_asks_for_the_line_and_does_not_pass_as_it_stands",
                      "test_who_says_the_checks_are_red_is_told_to_make_them_green_first")),
     # Anyone's /ci starts a change to protected files.
@@ -504,7 +599,8 @@ CONTROLS = [
     # A merge of main with something added by hand keeps the substitute's approval.
     ("scripts/review_hold.py", "if now != (their if our in (was, their) else our):", "if False:",
      "test_review_hold", ("test_a_merge_with_a_hand_in_it_is_not_clean", "test_the_head_before_a_clean_merge_of_the_base_counts_too",
-                          "test_a_substitutes_approval_outlives_a_clean_merge_of_the_base")),
+                          "test_a_substitutes_approval_outlives_a_clean_merge_of_the_base",
+                          "test_a_hand_in_a_folder_that_the_caller_leaves_out_does_not_count")),
     # Another reviewer may stand in at once.
     ("scripts/review_hold.py", "WAIT_DAYS = 7 ", "WAIT_DAYS = 0 ",
      "test_review_hold", "test_substitute_before_seven_days_does_not_count"),
@@ -517,8 +613,79 @@ CONTROLS = [
      "test_land_pr.Landing.test_roles_are_read_from_main_and_not_from_the_pull_request",
      "test_roles_are_read_from_main_and_not_from_the_pull_request"),
     # The required check leaves the reviews out.
-    ("scripts/trusted_base.py", "return holds(commit(argv[1])) or code", "return code",
+    ("scripts/trusted_base.py", "max(code, holds(head), proofs(argv[0], head))", "max(code, proofs(argv[0], head))",
      "test_trusted_base", "test_standing_request_fails_the_required_check"),
+    # The required check leaves the proof runs out.
+    ("scripts/trusted_base.py", "max(code, holds(head), proofs(argv[0], head))", "max(code, holds(head))",
+     "test_trusted_base", "test_a_missing_proof_run_fails_the_required_check"),
+    # A change to antt asks for no proof.
+    ("scripts/landing_proofs.py", "        if ANTT.match(path):\n            return {STD}\n", "",
+     "test_landing_proofs.Needed", "test_antt_needs_the_proof_of_the_standard_library"),
+    # The libraries of rattle/logic ask for none.
+    ("scripts/landing_proofs.py", "found[0] in self.lemmas:", "False:",
+     "test_landing_proofs.Needed", "test_a_shared_library_needs_a_crate_that_is_proved_with_it"),
+    # A file for Windows asks for a proof that never reads it.
+    ("scripts/landing_proofs.py", " and not OTHER_PLATFORM.search(path)", "",
+     "test_landing_proofs.Needed", "test_a_file_for_another_platform_is_read_by_no_proof"),
+    # Nobody asks for the crates that use a changed contract.
+    ("scripts/landing_proofs.py", "(own | users, 0)", "(own, 0)",
+     "test_landing_proofs.Users", ("test_a_changed_contract_needs_the_crates_that_use_it",
+                                   "test_too_many_users_are_counted_and_left_for_the_night")),
+    # The night forgets them too.
+    ("scripts/landing_proofs.py", "if crate in self.users(files) or any(", "if any(",
+     "test_landing_proofs.Night", ("test_a_crate_is_due_when_its_own_or_a_used_contract_changed",
+                                   "test_a_crate_that_passed_since_is_not_due")),
+    # A machine that failed counts.
+    ("scripts/landing_proofs.py", 'job["conclusion"] == "success")', "True)",
+     "test_landing_proofs.Runs", ("test_a_crate_of_the_compiler_counts_only_with_the_library_that_it_rests_on",
+                                  "test_a_machine_that_passed_counts_before_its_run_has_ended_and_when_another_failed",
+                                  "test_a_run_without_a_machine_for_the_library_checks_it_beside_every_crate",
+                                  "test_the_library_may_be_split_between_two_machines",
+                                  "test_the_library_may_have_passed_in_another_run_that_counts")),
+    # A commit that changes proved code keeps the proof run of before it.
+    ("scripts/landing_proofs.py", "return changed is not None and not tree.needs(changed)[0]", "return True",
+     "test_landing_proofs.Verdict", ("test_a_proof_from_before_a_commit_that_a_proof_reads_does_not_count",
+                                     "test_a_proof_from_before_a_commit_that_no_proof_reads_counts")),
+    ("scripts/review_hold.py", "if len(parents) == 1 and untouched and untouched(parents[0], heads[-1]):",
+     "if len(parents) == 1 and untouched:",
+     "test_review_hold.Merged", "test_a_commit_of_its_own_counts_only_when_the_caller_says_it_matters_not"),
+    # The command for a fork's commit is one that the workflow refuses.
+    ("scripts/landing_proofs.py", "    if not is_fork:\n", "    if True:\n",
+     "test_landing_proofs.Verdict", "test_a_forks_commit_gets_commands_that_do_not_run_on_main"),
+    # A command asks for more crates than a run may name.
+    ("scripts/landing_proofs.py", "    if len(asked) <= LONGEST or len(needed) == 1:\n", "    if True:\n",
+     "test_landing_proofs.Verdict", "test_crates_too_long_for_one_run_are_split_between_runs"),
+    # A run that proved another commit counts.
+    ("scripts/landing_proofs.py", "        if commit in heads:\n", "        if True:\n",
+     "test_landing_proofs.Runs", ("test_a_run_of_another_commit_does_not_count",
+                                  "test_the_library_may_have_passed_in_another_run_that_counts")),
+    # A run that failed counts.
+    ("scripts/landing_proofs.py", '(crates if run["conclusion"] == "success" else set())', "crates",
+     "test_landing_proofs.Runs", ("test_a_run_that_did_not_pass_does_not_count",
+                                  "test_a_crate_of_the_compiler_counts_only_with_the_library_that_it_rests_on",
+                                  "test_a_machine_that_passed_counts_before_its_run_has_ended_and_when_another_failed",
+                                  "test_a_run_without_a_machine_for_the_library_checks_it_beside_every_crate",
+                                  "test_the_library_may_have_passed_in_another_run_that_counts")),
+    # A crate of the compiler counts though the library that it rests on failed beside it.
+    ("scripts/landing_proofs.py", "set() if below <= green else", "set() if True else",
+     "test_landing_proofs.Runs", ("test_a_crate_of_the_compiler_counts_only_with_the_library_that_it_rests_on",
+                                  "test_the_library_may_be_split_between_two_machines",
+                                  "test_the_library_may_have_passed_in_another_run_that_counts")),
+    # A crate that doesn't tell whether it has a theorem lands without a word.
+    ("scripts/landing_proofs.py", "return 1 if unstated or unnamed else 0", "return 1 if unnamed else 0",
+     "test_landing_proofs.Verdict", "test_a_crate_without_a_theorem_lands_only_if_it_says_so"),
+    # A proof is dropped, and nobody has to say so.
+    ("scripts/landing_proofs.py", "if not is_named(crate, soundness)]", "if False]",
+     "test_landing_proofs.Verdict", "test_a_dropped_proof_lands_only_if_the_soundness_section_names_its_crate"),
+    # A run whose scripts the pull request changed counts.
+    ("scripts/landing_proofs.py", ' and ours(run["head_sha"])', "",
+     "test_landing_proofs.Runs", "test_a_run_with_scripts_that_are_not_mains_does_not_count"),
+    # GitHub does not answer, and the change lands.
+    ("scripts/landing_proofs.py", "so it is not free to land: {error!r}\")\n        return 2", "so it is not free to land: {error!r}\")\n        return 0",
+     "test_landing_proofs.Verdict", "test_runs_that_cannot_be_read_hold_the_landing"),
+    # A hand in proved code during a merge keeps the proof run of before it.
+    ("scripts/review_hold.py", "if not all(only_merged(*side, read, merge) for side in sides):", "if not folders and not all(only_merged(*side, read, merge) for side in sides):",
+     "test_review_hold.Merged", "test_a_hand_in_a_folder_that_the_caller_leaves_out_does_not_count"),
     # Pushes to main cancel the run in progress.
     (ANTT, "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
         "  cancel-in-progress: true\n",
@@ -594,6 +761,15 @@ CONTROLS = [
     # A proof that Bazel never ran counts as passed.
     ("scripts/prove_crates.py", "    if status == 0:\n", "    if status not in (1, 3):\n",
      "test_prove_crates.Prove", "test_only_a_proof_that_ran_and_held_has_passed"),
+    # A crate with `proved = False` is given to Bazel as if it had a theorem, and is called failed.
+    ("scripts/prove_crates.py", 'if ask(bazel, workspace, crate, f"attr(proved, 0, {label})").strip():', "if False:",
+     "test_prove_crates.Prove", "test_a_crate_without_proofs_is_not_called_failed"),
+    # A program is given to a theorem_test, which takes only a library, so its proof is never tried.
+    ("scripts/prove_crates.py", 'if kind == "_binary":', "if False:",
+     "test_prove_crates.Prove", "test_a_program_is_proved_by_its_verdict"),
+    # Whatever stops Bazel before the crate's own proof is called a failed proof.
+    ("scripts/prove_crates.py", "if status == 3 or re.search(", "if status in (1, 3) or re.search(",
+     "test_prove_crates.Prove", "test_a_proof_that_was_not_tried_is_not_called_failed"),
     # A fork's commit writes the cache that every branch reads.
     ("scripts/prove_crates.py", "if ref == MAIN and not git(", "if False and not git(",
      "test_prove_crates.Plan", "test_a_forks_commit_never_runs_on_main"),
@@ -630,10 +806,17 @@ def run(control):
                         ignore=shutil.ignore_patterns("__pycache__"))  # root_yaml.py reads with its reader
         shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
         (base / "stack").mkdir()
-        for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
-            shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
+        shutil.copy2(ROOT / "stack/test.sh", base / "stack/test.sh")  # stack_scope.py reads it, and the scripts below
+        for source in (ROOT / "stack").rglob("*.py"):
+            copy = base / source.relative_to(ROOT)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, copy)
+        example = "stack/ui-web/examples/settings.rs"  # test_stack_browser.py plants its bug there
+        (base / example).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / example, base / example)
         shutil.copytree(ROOT / "tools/maintainer", base / "tools/maintainer",
                         ignore=shutil.ignore_patterns("__pycache__"))  # test_land_pr.py runs the landing script
+        shutil.copy2(ROOT / "tools/check.py", base / "tools/check.py")
         apply(base, rel, old, new)
         out = subprocess.run(
             [sys.executable, "-B", "-m", "unittest", module],
