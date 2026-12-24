@@ -91,6 +91,7 @@ words:
   - {"word": "site", "meaning": "A website, as a folder of files"}
   - {"word": "src", "meaning": "Source"}
   - {"word": "state", "meaning": "App state"}
+  - {"word": "telemetry", "meaning": "Logs, spans and metrics sent to a monitoring service"}
   - {"word": "terminal", "meaning": "A text terminal"}
   - {"word": "tls", "meaning": "TLS"}
   - {"word": "toml", "meaning": "TOML, a configuration file format"}
