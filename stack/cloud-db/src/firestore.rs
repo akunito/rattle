@@ -4,7 +4,6 @@
 //! Firestore of Google Cloud: get, put, delete and query documents.
 
 use crate::{word, Error, When};
-use aws::base64;
 use client::request::Request;
 use client::{Options, Roots};
 use google_storage::Tokens;
@@ -390,7 +389,7 @@ fn read(value: &Json) -> Option<Value> {
         }),
         ("timestampValue", value) => Value::Time(string(value)?),
         ("stringValue", value) => Value::Text(string(value)?),
-        ("bytesValue", value) => Value::Bytes(base64::decode(value.as_str()?)?),
+        ("bytesValue", value) => Value::Bytes(base64::decode(value.as_str()?).ok()?),
         ("referenceValue", value) => Value::Reference(string(value)?),
         ("geoPointValue", place @ Json::Object(_)) => {
             let degrees = |name| place.get(name).map_or(Some(0.0), Json::as_f64);

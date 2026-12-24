@@ -64,8 +64,7 @@ fn certificate(cn: &str, subject: &SigningKey, issuer: &SigningKey, extensions: 
 pub fn p8(n: u8) -> String {
     let inner = seq(&[&tlv(0x02, &[1]), &tlv(0x04, &[n; 32])]);
     let der = seq(&[&tlv(0x02, &[0]), &seq(&[&id(oid::EC_PUBLIC_KEY), &id(oid::SECP256R1)]), &tlv(0x04, &inner)]);
-    let mut text = session::base64url::encode(&der).replace('-', "+").replace('_', "/");
-    text.extend(std::iter::repeat_n('=', (4 - text.len() % 4) % 4));
+    let text = base64::encode(&der);
     let lines: Vec<&str> = text.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect();
     format!("-----BEGIN {0}-----\n{1}\n-----END {0}-----\n", "PRIVATE KEY", lines.join("\n"))
 }
