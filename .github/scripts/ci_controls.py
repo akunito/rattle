@@ -82,6 +82,9 @@ CONTROLS = [
     # A red commit between green ones is passed over, so ten are soon counted.
     (RC, 'elif conclusion in ("failure", "timed_out"):\n            break', 'elif conclusion in ("failure", "timed_out"):\n            continue',
      "test_rattle_compiler", "test_a_failure_ends_the_row_and_a_run_without_the_job_does_not"),
+    # The path of a later step counts for a cache step.
+    (RC, "(?:(?! *- ) [^", "(?: [^",
+     "test_rattle_compiler", "test_the_path_of_the_next_step_is_not_this_step_s"),
     # Any job of the run counts for the Rattle job.
     (RC, "if job.get(\"name\") == JOB.format(name=target)]", "]",
      "test_rattle_compiler", "test_the_record_is_the_job_s_own_on_the_pushes_to_main"),

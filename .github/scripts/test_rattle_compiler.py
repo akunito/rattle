@@ -321,16 +321,17 @@ class OneWay(unittest.TestCase):
                          [".github/workflows/new.yml takes a compiler from the cache by itself: get it with `rattle_compiler.py fetch`, or with .github/actions/restore-compiler if it tests the compiler"])
         self.assertEqual(R.problems(a_file(), {".github/workflows/new.yml": RESTORE.replace("rattle/build/rattle", "~/.cargo")}), [])
 
-    def test_a_workflow_that_builds_a_compiler_may_keep_it(self):
-        self.assertEqual(R.problems(a_file(), {".github/workflows/bootstrap.yml": RESTORE.replace("/restore", "/save")}), [])
-
-    def test_the_path_of_a_later_step_is_not_the_cache_s(self):
-        other = RESTORE.replace("rattle/build/rattle", "~/.cargo") + RESTORE.replace("cache/restore", "upload-artifact")
+    def test_the_path_of_the_next_step_is_not_this_step_s(self):
+        other = RESTORE.replace("rattle/build/rattle", "~/.cargo") + "      - run: ./pack\n        with:\n          path: rattle/build/rattle\n"
         self.assertEqual(R.problems(a_file(), {".github/workflows/new.yml": other}), [])
 
-    def test_a_long_step_is_read_in_no_time(self):
-        """A pattern that tries every split of every line's spaces would need years for this one."""
-        self.assertEqual(R.own_ways({"a.yml": RESTORE.replace("rattle/build/rattle", "~/.cargo") + "          key: k\n" * 40}), [])
+    def test_a_long_step_is_read_in_one_pass(self):
+        # A pattern that could split the leading spaces of a line in several ways would never end here.
+        long = RESTORE.replace("rattle/build/rattle", "~/.cargo") + "          restore-keys: k\n" * 200
+        self.assertEqual(R.problems(a_file(), {".github/workflows/new.yml": long}), [])
+
+    def test_a_workflow_that_builds_a_compiler_may_keep_it(self):
+        self.assertEqual(R.problems(a_file(), {".github/workflows/bootstrap.yml": RESTORE.replace("/restore", "/save")}), [])
 
     def test_an_action_of_our_own_is_read_too(self):
         self.assertIn(".github/actions/restore-compiler/action.yml", R.own_ways(R.tree_workflows()))
