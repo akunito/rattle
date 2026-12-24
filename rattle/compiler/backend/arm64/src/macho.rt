@@ -51,7 +51,8 @@ fn build_imports_page(import_count: usize) -> Vec<u8> {
 
 /// Build the `LC_DYLD_CHAINED_FIXUPS` blob binding all imports across `libSystem` (ord 1) and optional foreign dylib (ord 2).
 #[partial]
-fn build_fixups(imports: &[Import], data_seg_off: u64) -> Vec<u8> {
+pub(crate) fn build_fixups(imports: &[Import], data_seg_off: u64) -> Result<Vec<u8>, String> {
+    let import_count = in_32_bits("the number of its imports", imports.len() as u64)?;
     // Build symbol string table (starts with NUL byte so symbol 0 starts at offset 1)
     let mut symtab = Vec::new();
     let mut offsets: Vec<u32> = Vec::with_capacity(imports.len());
@@ -59,7 +60,11 @@ fn build_fixups(imports: &[Import], data_seg_off: u64) -> Vec<u8> {
     let mut i: usize = 0;
     while i < imports.len() {
         if let Some(imp) = imports.get(i) {
-            offsets.push(symtab.len() as u32);
+            // An entry has only 23 bits for the place of a name.
+            if symtab.len() >= 1 << 23 {
+                return Err(String::from("arm64: the names of the program's imports are too long"));
+            }
+            offsets.push(in_32_bits("the size of its names", symtab.len() as u64)?);
             symtab.extend_from_slice(imp.symbol.as_bytes());
             symtab.push(0);
         }
@@ -87,8 +92,8 @@ fn build_fixups(imports: &[Import], data_seg_off: u64) -> Vec<u8> {
 
     let hdr_size: u32 = 32; // 28-byte header + 4-byte pad for 8-byte alignment
     let starts_off: u32 = hdr_size;
-    let imports_off: u32 = starts_off.wrapping_add(starts.len() as u32);
-    let symbols_off: u32 = imports_off.wrapping_add((imports.len() as u32).wrapping_mul(4));
+    let imports_off: u32 = starts_off.wrapping_add(in_32_bits("a table", starts.len() as u64)?);
+    let symbols_off: u32 = imports_off.wrapping_add(import_count.wrapping_mul(4));
 
     let mut out = Vec::new();
     // dyld_chained_fixups_header (28 bytes) + 4 pad bytes = 32 bytes
@@ -96,7 +101,7 @@ fn build_fixups(imports: &[Import], data_seg_off: u64) -> Vec<u8> {
     push_u32(&mut out, starts_off);
     push_u32(&mut out, imports_off);
     push_u32(&mut out, symbols_off);
-    push_u32(&mut out, imports.len() as u32);
+    push_u32(&mut out, import_count);
     push_u32(&mut out, 1); // DYLD_CHAINED_IMPORT
     push_u32(&mut out, 0); // symbols_format = 0 (uncompressed)
     push_u32(&mut out, 0); // alignment pad
@@ -115,7 +120,11 @@ fn build_fixups(imports: &[Import], data_seg_off: u64) -> Vec<u8> {
     out.extend_from_slice(&symtab);
     let pad = (8usize.wrapping_sub(out.len() & 7)) & 7;
     push_zeros(&mut out, pad);
-    out
+    Ok(out)
+}
+
+fn command_size(bytes: usize) -> Result<u32, String> {
+    in_32_bits("the size of its load commands", bytes as u64)
 }
 
 fn lc_segment64(
@@ -128,10 +137,10 @@ fn lc_segment64(
     initprot: u32,
     nsects: u32,
     sections: &[u8],
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     push_u32(&mut out, 0x19); // LC_SEGMENT_64
-    push_u32(&mut out, 72u32.wrapping_add(sections.len() as u32));
+    push_u32(&mut out, 72u32.wrapping_add(command_size(sections.len())?));
     push_fixed16(&mut out, name);
     push_u64(&mut out, vmaddr);
     push_u64(&mut out, vmsize);
@@ -142,7 +151,7 @@ fn lc_segment64(
     push_u32(&mut out, nsects);
     push_u32(&mut out, 0); // flags
     out.extend_from_slice(sections);
-    out
+    Ok(out)
 }
 
 fn section64(
@@ -199,19 +208,19 @@ fn lc_dysymtab() -> Vec<u8> {
 }
 
 #[partial]
-fn lc_dylinker(path: &str) -> Vec<u8> {
+fn lc_dylinker(path: &str) -> Result<Vec<u8>, String> {
     let bytes = path.as_bytes();
     let raw_len = 12usize.wrapping_add(bytes.len()).wrapping_add(1);
     let total = raw_len.wrapping_add(7) & !7usize;
     let mut out = Vec::with_capacity(total);
     push_u32(&mut out, 0x0E); // LC_LOAD_DYLINKER
-    push_u32(&mut out, total as u32);
+    push_u32(&mut out, command_size(total)?);
     push_u32(&mut out, 12);
     out.extend_from_slice(bytes);
     while out.len() < total {
         out.push(0);
     }
-    out
+    Ok(out)
 }
 
 fn lc_uuid(uuid: &[u8; 16]) -> Vec<u8> {
@@ -278,13 +287,13 @@ fn lc_main(entryoff: u64) -> Vec<u8> {
 }
 
 #[partial]
-fn lc_load_dylib(path: &str) -> Vec<u8> {
+fn lc_load_dylib(path: &str) -> Result<Vec<u8>, String> {
     let bytes = path.as_bytes();
     let raw_len = 24usize.wrapping_add(bytes.len()).wrapping_add(1);
     let total = raw_len.wrapping_add(7) & !7usize;
     let mut out = Vec::with_capacity(total);
     push_u32(&mut out, 0x0C); // LC_LOAD_DYLIB
-    push_u32(&mut out, total as u32);
+    push_u32(&mut out, command_size(total)?);
     push_u32(&mut out, 24); // name offset
     push_u32(&mut out, 2); // timestamp
     push_u32(&mut out, 0x0001_0000); // current_version 1.0.0
@@ -293,7 +302,7 @@ fn lc_load_dylib(path: &str) -> Vec<u8> {
     while out.len() < total {
         out.push(0);
     }
-    out
+    Ok(out)
 }
 
 /// Lays out a file. Every part starts on a page of 16 KiB.
@@ -320,6 +329,11 @@ pub(crate) fn layout(sizes: Sizes) -> Layout {
     }
 }
 
+/// A place or a size in the file, for a load command that has 32 bits for it.
+fn file_place(at: u64) -> Result<u32, String> {
+    in_32_bits("the size of its file", at)
+}
+
 /// Assemble and self-sign a complete, immediately-executable Apple Silicon 64-bit ARM64 Mach-O binary.
 #[partial]
 pub fn emit_executable(
@@ -327,16 +341,17 @@ pub fn emit_executable(
     contents: &Contents<'_>,
     imports: &[Import],
     foreign_dylib: Option<&str>,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
     let Contents { entry: entry_offset, pointers, constants: rodata, code: text, data } = *contents;
     let imports_page = build_imports_page(imports.len());
-    let fixups = build_fixups(imports, layout.imports_start);
+    let fixups = build_fixups(imports, layout.imports_start)?;
     let exports_bytes: [u8; 8] = [0; 8];
     let strtab_bytes: [u8; 8] = [0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 
     let linkedit_fileoff = layout.bss_start;
-    let fixups_off = linkedit_fileoff as u32;
-    let exports_off = fixups_off.wrapping_add(fixups.len() as u32);
+    let fixups_off = file_place(linkedit_fileoff)?;
+    let fixups_size = file_place(fixups.len() as u64)?;
+    let exports_off = fixups_off.wrapping_add(fixups_size);
     let str_off = exports_off.wrapping_add(exports_bytes.len() as u32);
     let linkedit_raw_end = (str_off as u64).wrapping_add(strtab_bytes.len() as u64);
     let code_sig_off = align16(linkedit_raw_end);
@@ -351,7 +366,7 @@ pub fn emit_executable(
         "__TEXT",
         IMAGE_BASE.wrapping_add(layout.text_start),
         layout.imports_start.wrapping_sub(layout.text_start),
-        layout.text_start as u32,
+        file_place(layout.text_start)?,
         2,
         0x8000_0400, // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
     );
@@ -360,13 +375,13 @@ pub fn emit_executable(
         "__DATA",
         IMAGE_BASE.wrapping_add(layout.imports_start),
         (imports.len() as u64).wrapping_mul(8),
-        layout.imports_start as u32,
+        file_place(layout.imports_start)?,
         3,
         0x0000_0006, // S_NON_LAZY_SYMBOL_POINTERS
     );
 
     let mut lcs: Vec<Vec<u8>> = Vec::new();
-    lcs.push(lc_segment64("__PAGEZERO", 0, IMAGE_BASE, 0, 0, 0, 0, 0, &[]));
+    lcs.push(lc_segment64("__PAGEZERO", 0, IMAGE_BASE, 0, 0, 0, 0, 0, &[])?);
     lcs.push(lc_segment64(
         "__TEXT",
         IMAGE_BASE,
@@ -377,7 +392,7 @@ pub fn emit_executable(
         5,
         1,
         &text_sect,
-    ));
+    )?);
     lcs.push(lc_segment64(
         "__DATA",
         IMAGE_BASE.wrapping_add(layout.imports_start),
@@ -388,7 +403,7 @@ pub fn emit_executable(
         3,
         1,
         &got_sect,
-    ));
+    )?);
     lcs.push(lc_segment64(
         "__LINKEDIT",
         IMAGE_BASE.wrapping_add(layout.end_of_image),
@@ -399,21 +414,22 @@ pub fn emit_executable(
         1,
         0,
         &[],
-    ));
-    lcs.push(lc_linkedit_data(0x8000_0034, fixups_off, fixups.len() as u32)); // LC_DYLD_CHAINED_FIXUPS
+    )?);
+    lcs.push(lc_linkedit_data(0x8000_0034, fixups_off, fixups_size)); // LC_DYLD_CHAINED_FIXUPS
     lcs.push(lc_linkedit_data(0x8000_0033, exports_off, exports_bytes.len() as u32)); // LC_DYLD_EXPORTS_TRIE
     lcs.push(lc_symtab(str_off, str_off, strtab_bytes.len() as u32));
     lcs.push(lc_dysymtab());
     let uuid = compute_uuid(entry_offset, pointers, rodata, text, data, &fixups);
-    lcs.push(lc_dylinker("/usr/lib/dyld"));
+    lcs.push(lc_dylinker("/usr/lib/dyld")?);
     lcs.push(lc_uuid(&uuid));
     lcs.push(lc_build_version());
     lcs.push(lc_main(entry_offset));
-    lcs.push(lc_load_dylib("/usr/lib/libSystem.B.dylib"));
+    lcs.push(lc_load_dylib("/usr/lib/libSystem.B.dylib")?);
     if let Some(dylib_path) = foreign_dylib {
-        lcs.push(lc_load_dylib(dylib_path));
+        lcs.push(lc_load_dylib(dylib_path)?);
     }
-    lcs.push(lc_linkedit_data(0x1D, code_sig_off as u32, code_sig_size as u32)); // LC_CODE_SIGNATURE
+    // LC_CODE_SIGNATURE
+    lcs.push(lc_linkedit_data(0x1D, file_place(code_sig_off)?, file_place(code_sig_size)?));
 
     let mut lc_all = Vec::new();
     let mut i: usize = 0;
@@ -430,8 +446,8 @@ pub fn emit_executable(
     push_u32(&mut out, 0x0100_000C); // CPU_TYPE_ARM64
     push_u32(&mut out, 0); // CPU_SUBTYPE_ARM64_ALL
     push_u32(&mut out, 2); // MH_EXECUTE
-    push_u32(&mut out, lcs.len() as u32);
-    push_u32(&mut out, lc_all.len() as u32);
+    push_u32(&mut out, command_size(lcs.len())?);
+    push_u32(&mut out, command_size(lc_all.len())?);
     push_u32(&mut out, 0x0020_0085); // MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
     push_u32(&mut out, 0); // reserved
     out.extend_from_slice(&lc_all);
@@ -463,7 +479,7 @@ pub fn emit_executable(
     pad_to(&mut out, code_sig_off);
 
     // Embedded ad-hoc Apple Silicon LC_CODE_SIGNATURE (zero external codesign needed!)
-    let sig = sha256::build_code_signature(&out, code_sig_off, layout.imports_start);
+    let sig = sha256::build_code_signature(&out, code_sig_off, layout.imports_start)?;
     out.extend_from_slice(&sig);
-    out
+    Ok(out)
 }

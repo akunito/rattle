@@ -5,7 +5,7 @@
 
 use crate::arm64::{b_rel, bl_rel, movk, movz};
 use crate::buf::FixupKind;
-use crate::bytes::{align_up, push_u64};
+use crate::bytes::{align_up, distance, push_u64};
 use crate::canon::CanonTarget;
 use crate::piece::{Code, Data};
 use std::collections::HashMap;
@@ -157,13 +157,15 @@ impl SectionBytes {
             match fixup.kind {
                 FixupKind::Branch { link } => {
                     let from = self.start.wrapping_add(at as u64);
-                    let distance = target.wrapping_sub(from) as i64;
-                    let reach = BRANCH_REACH as i64;
-                    if distance < reach.wrapping_neg() || distance >= reach || (distance & 3) != 0 {
+                    let branch = match distance(from, target) {
+                        Some(bytes) if (bytes & 3) == 0 && link => bl_rel(bytes >> 2),
+                        Some(bytes) if (bytes & 3) == 0 => b_rel(bytes >> 2),
+                        _ => None,
+                    };
+                    let Some(branch) = branch else {
                         return Err(String::from("arm64: text branch out of range"));
-                    }
-                    let words = distance >> 2;
-                    self.set_word(at, if link { bl_rel(words) } else { b_rel(words) });
+                    };
+                    self.set_word(at, branch);
                 }
                 FixupKind::U32Offset { rd, addend } => {
                     let offset = target.wrapping_add(addend);

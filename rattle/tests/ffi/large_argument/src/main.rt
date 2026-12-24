@@ -1,0 +1,24 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A call to C whose arguments don't fit the stack stops like any other full stack.
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Large {
+    words: [u64; 393_216],
+}
+
+unsafe extern "C" {
+    // C's function takes nothing, and so ignores this.
+    safe fn getpid(large: Large) -> i32;
+}
+
+/// The value takes 3 MiB, and the call needs room for more than one copy of it.
+fn main() -> u8 {
+    let fits = std::env::args().nth(1).as_deref() == Some("fits");
+    let stack = if fits { 16 << 20 } else { 4 << 20 };
+    let large = Box::new(Large { words: [7; 393_216] });
+    let is_called = std::thread::spawn_with_stack(stack, move || getpid(*large) > 0).join();
+    if is_called { 42 } else { 1 }
+}

@@ -14,6 +14,16 @@ carry-less product in lanes: error: the program needs carry-less multiplication,
 rounds: error: the program needs the SHA-256 instructions, which the compiler can't make for ARM64 yet
 schedule: error: the program needs the SHA-256 instructions, which the compiler can't make for ARM64 yet
 
+vectors:
+a constant's lanes: it is built
+one lane of a constant: error: the program needs a vector operation that takes its lanes from a constant, which the compiler can't make for ARM64 yet
+a shuffled constant: error: the program needs a vector operation that takes its lanes from a constant, which the compiler can't make for ARM64 yet
+a constant to shuffle in: error: the program needs a vector operation that takes its lanes from a constant, which the compiler can't make for ARM64 yet
+a constant as a table: error: the program needs a vector operation that takes its lanes from a constant, which the compiler can't make for ARM64 yet
+a mask of 64 lanes: it is built
+a mask of 65 lanes: internal error: the ARM64 generator was given a type that means nothing, which no checked program has
+lanes of a number: internal error: the ARM64 generator was given a vector operation on something that is no vector, which no checked program has
+
 operations:
 negated bool: internal error: the ARM64 generator was given this operation on a single value, which no checked program has
 negated unit: internal error: the ARM64 generator was given this operation on a single value, which no checked program has
@@ -27,6 +37,27 @@ shifted float: internal error: the ARM64 generator was given this operation on t
 sizes: internal error: the ARM64 generator was given this operation on each lane of a vector, which no checked program has
 fences: internal error: the ARM64 generator was given this operation on each lane of a vector, which no checked program has
 atomic product: internal error: the ARM64 generator was given this operation in one atomic step, which no checked program has
+
+operands:
+wide sum of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+choice of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+repeated value of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+offset of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+atomic load of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+atomic store of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+wait of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+wake of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+funnel shift of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+offset of nothing in lanes: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+copy of nothing: internal error: the ARM64 generator was given an operation without one of its operands, which no checked program has
+number of equal lanes: internal error: the ARM64 generator was given a repeated value whose type has no elements, which no checked program has
+system call with a string's size: it is built
+atomic sum of floats: internal error: the ARM64 generator was given an operation for integers on something else, which no checked program has
+cast of nothing: internal error: the ARM64 generator was given a cast of something that is no number, which no checked program has
+wide cast of nothing: internal error: the ARM64 generator was given a cast of something that is no number, which no checked program has
+part of a constant: internal error: the ARM64 generator was given a part of a constant, which no checked program has
+variant of a constant: internal error: the ARM64 generator was given a part of a constant, which no checked program has
+pointer for C: error: the program needs a pointer for C to a function, which the compiler can't make for ARM64 yet
 
 places:
 no such local: internal error: the ARM64 generator was given a local that its function doesn't have, which no checked program has
@@ -43,7 +74,8 @@ no such term: internal error: the ARM64 generator was given a type that means no
 no such type: internal error: the ARM64 generator was given a type or impl that is declared nowhere, which no checked program has
 alignment of three: internal error: the ARM64 generator was given a type whose `repr` can't be followed, which no checked program has
 two of each at every level: error: a type of the program holds more types than the compiler can lay out
-argument from a table: internal error: the ARM64 generator was given a direct call with a type that only the running program knows, which no checked program has
+argument from a table: internal error: the ARM64 generator was given code for a type that only the running program knows, which no checked program has
+argument of a pointer from a table: internal error: the ARM64 generator was given code for a type that only the running program knows, which no checked program has
 
 constants:
 type as a number: internal error: the ARM64 generator was given a constant whose value is a type, which no checked program has
@@ -51,6 +83,7 @@ of a type: internal error: the ARM64 generator was given a constant of something
 of no such impl: internal error: the ARM64 generator was given a constant of an impl that is declared nowhere, which no checked program has
 of an impl without any: internal error: the ARM64 generator was given a constant that its impl doesn't have, which no checked program has
 that is itself: internal error: the ARM64 generator was given a constant that is defined as itself, which no checked program has
+of an impl from a table: internal error: the ARM64 generator was given code for a type that only the running program knows, which no checked program has
 
 tables:
 no such type: error: the table of a `dyn` value needs a type or method that can't be made
@@ -62,3 +95,11 @@ one type: it is built
 the most types: it is built
 too many types: error: the program has more than 4096 types behind one `dyn` trait, and on ARM64 the code that opens it has a copy for each
 await with two types: error: the program needs an `await` where the type that a `dyn` value hides is open, which the compiler can't make for ARM64 yet
+
+distances:
+a short branch: it is built
+a branch over 1 MiB: error: the machine code of `main` is too large for ARM64, where some branches inside a function reach no further than 1 MiB; split the function into smaller ones
+
+coroutines:
+every label: it is built
+without the last label: it is built

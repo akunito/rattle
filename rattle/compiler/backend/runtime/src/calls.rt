@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The system calls that a program may make. The proof checks these against the logic's `allowed`.
+//!
+//! A system takes at most six words, in registers, so no target passes on more than the first six that a program
+//! gives. `std` declares some calls, as `renameat2`, with more: after the system's own words come the sizes of the
+//! strings, which are there for the contracts. The system finds a string's end by its zero byte.
 
 /// Each has a name, a number, and a bit for each argument, which is set if that is a `u32`.
 pub const CALLS: &[(&str, u16, u8)] = &[

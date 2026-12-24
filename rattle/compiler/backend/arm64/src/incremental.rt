@@ -21,7 +21,7 @@ use std::sync::Arc;
 pub struct Arm64Incremental {
     units: Vec<Arc<Unit>>,
     index: Index,
-    linker: Linker,
+    pub(crate) linker: Linker,
 }
 
 /// What changed units make stale.

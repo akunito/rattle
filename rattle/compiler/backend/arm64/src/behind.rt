@@ -7,6 +7,7 @@
 //! code for each type instead, so code that opens a `dyn` value needs to know every type that can be there.
 //! Each has a table, and a `dyn` value can only have a table that the image has.
 
+use crate::handles;
 use base::ItemId;
 use layout::{Concrete, Types, View};
 use mir::Declaration;
@@ -38,13 +39,13 @@ impl Behind {
     /// `dyn` value.
     #[partial]
     pub(crate) fn add(&mut self, types: &Types<'_>, name: u32, table: Concrete) {
-        let View::Witness(id) = types.view(table) else {
+        let Ok(View::Witness(id)) = handles::view(types, table) else {
             return;
         };
         let Some(Declaration::Impl(found)) = types.declaration(id) else {
             return;
         };
-        if !matches!(types.argument_count(table), Ok(count) if count == found.generics.parameter_count as usize) {
+        if !matches!(handles::arguments_of(types, table), Ok(given) if given.len() == found.generics.parameter_count as usize) {
             return;
         }
         let tables = self

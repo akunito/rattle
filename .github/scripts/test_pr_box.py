@@ -159,6 +159,7 @@ class Workflows(unittest.TestCase):
                                   ("platforms.yml", "gate", ("build",)),
                                   ("x86-run.yml", "ready", ("host-tests",)),
                                   ("models.yml", "ready", ("lean",)),
+                                  ("model-hardware.yml", "ready", ("compare",)),
                                   ("windows-tests.yml", "ready", ("test",)),
                                   ("windows-packages.yml", "ready", ("install",)),
                                   ("stack-cloud.yml", "ready", ("container",)),

@@ -102,16 +102,17 @@ jobs:
         with:
           persist-credentials: false
       # With the library of the same commit, which cross.sh needs: a compiler doesn't know a newer one's lang items.
-      # bootstrap.yml runs only on this repository's own branches, and only its runs on main count.
+      # bootstrap.yml runs only on this repository's own branches, and only its runs after a push to main count: those
+      # leave the compiler under the name that last-compiler.yml gives it.
       - name: Get the compiler that bootstrap.yml built on main
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          read -r run commit < <(gh run list --workflow bootstrap.yml --branch main --status success --limit 1 \
+          read -r run commit < <(gh run list --workflow bootstrap.yml --branch main --event push --status success --limit 1 \
             --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"')
           echo "the compiler of $commit, from run $run"
-          gh run download "$run" --name "rattle-$commit" --dir "$RUNNER_TEMP/given"
+          gh run download "$run" --name compiler --dir "$RUNNER_TEMP/given"
           chmod +x "$RUNNER_TEMP/given/rattle"
           git fetch -q --depth 1 origin "$commit"
           mkdir "$RUNNER_TEMP/sources"

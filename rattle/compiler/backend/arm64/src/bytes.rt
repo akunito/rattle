@@ -3,13 +3,35 @@
 
 //! Numbers and padding in the bytes of an image.
 
+/// How far it is from `from` to `to`, or `None` if a signed number can't say it.
+pub(crate) fn distance(from: u64, to: u64) -> Option<i64> {
+    if to >= from {
+        i64::try_from(to.wrapping_sub(from)).ok()
+    } else {
+        i64::try_from(from.wrapping_sub(to)).ok().map(i64::wrapping_neg)
+    }
+}
+
+/// `n` for a field of 32 bits. `what` says in the error what is too large for one.
+pub(crate) fn in_32_bits(what: &str, n: u64) -> Result<u32, String> {
+    u32::try_from(n).map_err(
+        |_| format!("arm64: the program is too large: {what} is {n}, which 32 bits can't hold"),
+    )
+}
+
+/// The low and the high 64 bits.
+pub(crate) fn halves(bits: u128) -> (u64, u64) {
+    ((bits & 0xFFFF_FFFF_FFFF_FFFF) as u64, (bits >> 64) as u64)
+}
+
+/// The next multiple of `align`, or the largest number if there is none.
 pub(crate) fn align_up(v: u64, align: u64) -> u64 {
     let a = align.max(1);
     let rem = v.checked_rem(a).unwrap_or(0);
     if rem == 0 {
         v
     } else {
-        v.wrapping_add(a.wrapping_sub(rem))
+        v.saturating_add(a.wrapping_sub(rem))
     }
 }
 

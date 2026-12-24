@@ -28,7 +28,7 @@ fn map_errno(b: &mut CodeBuf) {
     let done = b.new_label();
     b.emit(cmp_imm(X0, 107));
     b.b_cond(Cond::Hi, done);
-    b.emit(adr(X9, 8)); // the table, after the next instruction
+    b.emit_fit(adr(X9, 8)); // the table, after the next instruction
     b.b(start);
     for word in LINUX_ERRORS {
         b.emit(word);
@@ -64,7 +64,7 @@ pub fn emit_map_pages() -> CodeBuf {
     let mut b = CodeBuf::new();
     let nz = b.new_label();
     let ok = b.new_label();
-    b.emit(stp_pre(FP, LR, SP, -2));
+    b.emit_fit(stp_pre(FP, LR, SP, -2));
     b.emit(mov_sp(FP, SP));
     b.cbnz(X0, nz);
     b.emit(movz(X0, 1, 0));
@@ -80,7 +80,7 @@ pub fn emit_map_pages() -> CodeBuf {
     b.b_cond(Cond::Ne, ok);
     b.emit(movz(X0, 0, 0));
     b.bind(ok);
-    b.emit(ldp_post(FP, LR, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 2));
     b.emit(RET);
     b.resolve_labels();
     b
@@ -91,10 +91,10 @@ pub fn emit_unmap_pages() -> CodeBuf {
     let done = b.new_label();
     b.emit(cmp_imm(X1, 0));
     b.b_cond(Cond::Eq, done);
-    b.emit(stp_pre(FP, LR, SP, -2));
+    b.emit_fit(stp_pre(FP, LR, SP, -2));
     b.emit(mov_sp(FP, SP));
     b.call_import(IMP_MUNMAP);
-    b.emit(ldp_post(FP, LR, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 2));
     b.bind(done);
     b.emit(RET);
     b.resolve_labels();
@@ -105,9 +105,9 @@ pub fn emit_remap_pages() -> CodeBuf {
     let mut b = CodeBuf::new();
     let fail = b.new_label();
     let done = b.new_label();
-    b.emit(stp_pre(FP, LR, SP, -6));
-    b.emit(stp_off(X19, X20, SP, 2));
-    b.emit(stp_off(X21, X22, SP, 4));
+    b.emit_fit(stp_pre(FP, LR, SP, -6));
+    b.emit_fit(stp_off(X19, X20, SP, 2));
+    b.emit_fit(stp_off(X21, X22, SP, 4));
     b.emit(mov_sp(FP, SP));
     b.emit(mov_reg(X19, X0)); // old_addr
     b.emit(mov_reg(X20, X1)); // old_size
@@ -142,9 +142,9 @@ pub fn emit_remap_pages() -> CodeBuf {
     b.bind(fail);
     b.emit(movz(X0, 0, 0));
     b.bind(done);
-    b.emit(ldp_off(X21, X22, SP, 4));
-    b.emit(ldp_off(X19, X20, SP, 2));
-    b.emit(ldp_post(FP, LR, SP, 6));
+    b.emit_fit(ldp_off(X21, X22, SP, 4));
+    b.emit_fit(ldp_off(X19, X20, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 6));
     b.emit(RET);
     b.resolve_labels();
     b
@@ -157,7 +157,7 @@ pub fn emit_wait() -> CodeBuf {
     let forever = b.new_label();
     let do_yield = b.new_label();
     let done = b.new_label();
-    b.emit(stp_pre(FP, LR, SP, -2));
+    b.emit_fit(stp_pre(FP, LR, SP, -2));
     b.emit(mov_sp(FP, SP));
     b.emit(uxt(Width::B8, X2, X2));
     b.emit(cmp_imm(X2, 0));
@@ -184,7 +184,7 @@ pub fn emit_wait() -> CodeBuf {
     b.call_import(IMP_WAIT_ADDR);
 
     b.bind(done);
-    b.emit(ldp_post(FP, LR, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 2));
     b.emit(RET);
     b.resolve_labels();
     b
@@ -194,7 +194,7 @@ pub fn emit_wake() -> CodeBuf {
     let mut b = CodeBuf::new();
     let wake_one = b.new_label();
     let done = b.new_label();
-    b.emit(stp_pre(FP, LR, SP, -2));
+    b.emit_fit(stp_pre(FP, LR, SP, -2));
     b.emit(mov_sp(FP, SP));
     b.emit(uxt(Width::B32, X1, X1));
     b.emit(cmp_imm(X1, 1));
@@ -211,7 +211,7 @@ pub fn emit_wake() -> CodeBuf {
     b.call_import(IMP_WAKE_ANY);
 
     b.bind(done);
-    b.emit(ldp_post(FP, LR, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 2));
     b.emit(RET);
     b.resolve_labels();
     b
@@ -229,10 +229,10 @@ pub fn emit_spawn() -> CodeBuf {
     let trampoline = b.new_label();
     let no_tls_free = b.new_label();
 
-    b.emit(stp_pre(FP, LR, SP, -18));
-    b.emit(stp_off(X19, X20, SP, 2));
-    b.emit(stp_off(X21, X22, SP, 4));
-    b.emit(stp_off(X23, X24, SP, 6));
+    b.emit_fit(stp_pre(FP, LR, SP, -18));
+    b.emit_fit(stp_off(X19, X20, SP, 2));
+    b.emit_fit(stp_off(X21, X22, SP, 4));
+    b.emit_fit(stp_off(X23, X24, SP, 6));
     b.emit(mov_sp(FP, SP));
     b.emit(mov_reg(X19, X0)); // entry_desc
     b.emit(mov_reg(X20, X1)); // arg
@@ -324,19 +324,19 @@ pub fn emit_spawn() -> CodeBuf {
     b.emit(movz(X0, 0, 0));
 
     b.bind(ret_spawn);
-    b.emit(ldp_off(X23, X24, SP, 6));
-    b.emit(ldp_off(X21, X22, SP, 4));
-    b.emit(ldp_off(X19, X20, SP, 2));
-    b.emit(ldp_post(FP, LR, SP, 18));
+    b.emit_fit(ldp_off(X23, X24, SP, 6));
+    b.emit_fit(ldp_off(X21, X22, SP, 4));
+    b.emit_fit(ldp_off(X19, X20, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 18));
     b.emit(RET);
 
     // ---- Thread trampoline (X0 = launch_block)
     b.bind(trampoline);
-    b.emit(stp_pre(FP, LR, SP, -10));
-    b.emit(stp_off(X19, X20, SP, 2));
-    b.emit(stp_off(X21, X22, SP, 4));
-    b.emit(stp_off(TLS_REG, BASE_REG, SP, 6));
-    b.emit(stp_off(LIMIT_REG, X23, SP, 8));
+    b.emit_fit(stp_pre(FP, LR, SP, -10));
+    b.emit_fit(stp_off(X19, X20, SP, 2));
+    b.emit_fit(stp_off(X21, X22, SP, 4));
+    b.emit_fit(stp_off(TLS_REG, BASE_REG, SP, 6));
+    b.emit_fit(stp_off(LIMIT_REG, X23, SP, 8));
     b.emit(mov_sp(FP, SP));
     b.emit(mov_reg(X19, X0));
     b.emit(ldr_uoff(Width::B64, BASE_REG, X19, 2));
@@ -351,7 +351,7 @@ pub fn emit_spawn() -> CodeBuf {
 
     b.emit(ldr_uoff(Width::B64, X10, X19, 0)); // entry_desc
     b.emit(ldr_uoff(Width::B64, X0, X19, 1));  // arg
-    b.emit(ldur(Width::B64, X16, X10, -8));    // *(entry_desc - 8)
+    b.emit_fit(ldur(Width::B64, X16, X10, -8));    // *(entry_desc - 8)
     b.emit(blr(X16));
 
     b.emit(cmp_imm(X20, 0));
@@ -366,11 +366,11 @@ pub fn emit_spawn() -> CodeBuf {
     b.call_import(IMP_MUNMAP);
 
     b.emit(movz(X0, 0, 0));
-    b.emit(ldp_off(LIMIT_REG, X23, SP, 8));
-    b.emit(ldp_off(TLS_REG, BASE_REG, SP, 6));
-    b.emit(ldp_off(X21, X22, SP, 4));
-    b.emit(ldp_off(X19, X20, SP, 2));
-    b.emit(ldp_post(FP, LR, SP, 10));
+    b.emit_fit(ldp_off(LIMIT_REG, X23, SP, 8));
+    b.emit_fit(ldp_off(TLS_REG, BASE_REG, SP, 6));
+    b.emit_fit(ldp_off(X21, X22, SP, 4));
+    b.emit_fit(ldp_off(X19, X20, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 10));
     b.emit(RET);
 
     b.resolve_labels();
@@ -402,7 +402,7 @@ fn map_flag(b: &mut CodeBuf, lbit: u64, dbit: u64) {
 
 fn emit_openat_body(b: &mut CodeBuf) {
     b.emit(sub_imm(SP, SP, 32));
-    b.emit(stp_off(FP, LR, SP, 2));
+    b.emit_fit(stp_off(FP, LR, SP, 2));
     b.emit(add_imm(FP, SP, 16));
     b.emit(str_uoff(Width::B64, X3, SP, 0)); // variadic `mode` at [SP+0] on Apple Silicon!
     fix_dirfd(b, X0);
@@ -423,7 +423,7 @@ fn emit_openat_body(b: &mut CodeBuf) {
     b.emit(mov_reg(X2, X10));
     b.call_import(IMP_OPENAT);
     check_posix_error(b);
-    b.emit(ldp_off(FP, LR, SP, 2));
+    b.emit_fit(ldp_off(FP, LR, SP, 2));
     b.emit(add_imm(SP, SP, 32));
     b.emit(RET);
 }
@@ -530,16 +530,16 @@ fn apply_pair_flags(b: &mut CodeBuf) {
 
 /// Saves X19 to X22 too.
 fn enter(b: &mut CodeBuf) {
-    b.emit(stp_pre(FP, LR, SP, -6));
-    b.emit(stp_off(X19, X20, SP, 2));
-    b.emit(stp_off(X21, X22, SP, 4));
+    b.emit_fit(stp_pre(FP, LR, SP, -6));
+    b.emit_fit(stp_off(X19, X20, SP, 2));
+    b.emit_fit(stp_off(X21, X22, SP, 4));
     b.emit(mov_sp(FP, SP));
 }
 
 fn leave(b: &mut CodeBuf) {
-    b.emit(ldp_off(X21, X22, SP, 4));
-    b.emit(ldp_off(X19, X20, SP, 2));
-    b.emit(ldp_post(FP, LR, SP, 6));
+    b.emit_fit(ldp_off(X21, X22, SP, 4));
+    b.emit_fit(ldp_off(X19, X20, SP, 2));
+    b.emit_fit(ldp_post(FP, LR, SP, 6));
     b.emit(RET);
 }
 
@@ -688,8 +688,8 @@ fn emit_sockaddr_result(b: &mut CodeBuf, imp: u32, addr: u32, len: u32) {
     let done = b.new_label();
 
     b.emit(sub_imm(SP, SP, 48));
-    b.emit(stp_off(FP, LR, SP, 4));
-    b.emit(stp_off(addr, len, SP, 0));
+    b.emit_fit(stp_off(FP, LR, SP, 4));
+    b.emit_fit(stp_off(addr, len, SP, 0));
     // The buffer's size, which the call replaces with the address's whole length.
     b.emit(movz(X9, 0, 0));
     b.cbz(len, sized);
@@ -702,7 +702,7 @@ fn emit_sockaddr_result(b: &mut CodeBuf, imp: u32, addr: u32, len: u32) {
 
     b.emit(cmp_imm(X0, 0));
     b.b_cond(Cond::Lt, done);
-    b.emit(ldp_off(X10, X11, SP, 0));
+    b.emit_fit(ldp_off(X10, X11, SP, 0));
     b.cbz(X10, done);
     b.cbz(X11, done);
     b.emit(ldr_uoff(Width::B64, X12, SP, 2));
@@ -712,7 +712,7 @@ fn emit_sockaddr_result(b: &mut CodeBuf, imp: u32, addr: u32, len: u32) {
     b.emit(str_uoff(Width::B32, X11, X9, 0));
 
     b.bind(done);
-    b.emit(ldp_off(FP, LR, SP, 4));
+    b.emit_fit(ldp_off(FP, LR, SP, 4));
     b.emit(add_imm(SP, SP, 48));
 }
 
@@ -751,7 +751,7 @@ fn map_address(b: &mut CodeBuf, addr: u32, room: u32, len: u32) {
 fn give_a_buffer(b: &mut CodeBuf) {
     let listed = b.new_label();
     b.cbnz(X2, listed);
-    b.emit(stp_pre(XZR, XZR, SP, -2));
+    b.emit_fit(stp_pre(XZR, XZR, SP, -2));
     b.emit(mov_sp(X1, SP));
     b.emit(movz(X2, 1, 0));
     b.bind(listed);
@@ -763,65 +763,65 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
     let mut b = CodeBuf::new();
     match lookup_syscall(name) {
         CallKind::Direct(slot) => {
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.call_import(slot);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::BufferList(slot) => {
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             give_a_buffer(&mut b);
             b.call_import(slot);
             check_posix_error(&mut b);
             b.emit(mov_sp(SP, FP));
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Dirfd(slot) => {
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             fix_dirfd(&mut b, X0);
             b.call_import(slot);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Dirfd2(slot) => {
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             fix_dirfd(&mut b, X0);
             fix_dirfd(&mut b, X2);
             b.call_import(slot);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Symlinkat => {
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             fix_dirfd(&mut b, X1);
             b.call_import(IMP_SYMLINKAT);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Unlink => {
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.emit(mov_reg(X1, X0));
             b.emit(movn(X0, 1, 0)); // -2 = Darwin AT_FDCWD
             b.emit(movz(X2, 0, 0));
             b.call_import(IMP_UNLINKAT);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Unlinkat => {
             let skip = b.new_label();
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             fix_dirfd(&mut b, X0);
             b.emit(movz(X9, 0x200, 0));
@@ -833,11 +833,11 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.bind(skip);
             b.call_import(IMP_UNLINKAT);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Rename => {
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.emit(mov_reg(X3, X1));
             b.emit(mov_reg(X1, X0));
@@ -845,19 +845,19 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.emit(movn(X2, 1, 0)); // -2 = Darwin AT_FDCWD
             b.call_import(IMP_RENAMEAT);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Flock => {
             // Darwin `int flock(int fd, int operation)` shares LOCK_SH=1, LOCK_EX=2, LOCK_NB=4, LOCK_UN=8 with Linux.
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.emit(uxt(Width::B32, X0, X0));
             b.emit(uxt(Width::B32, X1, X1));
             b.call_import(IMP_FLOCK);
             b.emit(sxt(Width::B32, X0, X0));
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Exit => {
@@ -878,8 +878,8 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             let on_err = b.new_label();
             let done = b.new_label();
             b.emit(sub_imm(SP, SP, 192));
-            b.emit(stp_off(FP, LR, SP, 0));
-            b.emit(stp_off(X19, X20, SP, 2));
+            b.emit_fit(stp_off(FP, LR, SP, 0));
+            b.emit_fit(stp_off(X19, X20, SP, 2));
             b.emit(mov_sp(FP, SP));
             b.emit(mov_reg(X20, X1));
             b.emit(add_imm(X19, SP, 32));
@@ -893,8 +893,8 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.bind(on_err);
             check_posix_error(&mut b);
             b.bind(done);
-            b.emit(ldp_off(X19, X20, SP, 2));
-            b.emit(ldp_off(FP, LR, SP, 0));
+            b.emit_fit(ldp_off(X19, X20, SP, 2));
+            b.emit_fit(ldp_off(FP, LR, SP, 0));
             b.emit(add_imm(SP, SP, 192));
             b.emit(RET);
         }
@@ -906,8 +906,8 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             let on_err = b.new_label();
             let done = b.new_label();
             b.emit(sub_imm(SP, SP, 192));
-            b.emit(stp_off(FP, LR, SP, 0));
-            b.emit(stp_off(X19, X20, SP, 2));
+            b.emit_fit(stp_off(FP, LR, SP, 0));
+            b.emit_fit(stp_off(X19, X20, SP, 2));
             b.emit(mov_sp(FP, SP));
             if is_extended {
                 b.emit(mov_reg(X20, X4));
@@ -949,8 +949,8 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.bind(on_err);
             check_posix_error(&mut b);
             b.bind(done);
-            b.emit(ldp_off(X19, X20, SP, 2));
-            b.emit(ldp_off(FP, LR, SP, 0));
+            b.emit_fit(ldp_off(X19, X20, SP, 2));
+            b.emit_fit(ldp_off(FP, LR, SP, 0));
             b.emit(add_imm(SP, SP, 192));
             b.emit(RET);
         }
@@ -961,8 +961,8 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             let copy_done = b.new_label();
             let done = b.new_label();
             b.emit(sub_imm(SP, SP, 64));
-            b.emit(stp_off(FP, LR, SP, 0));
-            b.emit(stp_off(X19, X20, SP, 2));
+            b.emit_fit(stp_off(FP, LR, SP, 0));
+            b.emit_fit(stp_off(X19, X20, SP, 2));
             b.emit(mov_sp(FP, SP));
             b.emit(mov_reg(X19, X1));
             b.emit(str_uoff(Width::B64, XZR, SP, 4));
@@ -1004,8 +1004,8 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.bind(on_le);
             check_posix_error(&mut b);
             b.bind(done);
-            b.emit(ldp_off(X19, X20, SP, 2));
-            b.emit(ldp_off(FP, LR, SP, 0));
+            b.emit_fit(ldp_off(X19, X20, SP, 2));
+            b.emit_fit(ldp_off(FP, LR, SP, 0));
             b.emit(add_imm(SP, SP, 64));
             b.emit(RET);
         }
@@ -1014,8 +1014,8 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             let full_loop = b.new_label();
             let after_full = b.new_label();
             let done = b.new_label();
-            b.emit(stp_pre(FP, LR, SP, -4));
-            b.emit(stp_off(X19, X20, SP, 2));
+            b.emit_fit(stp_pre(FP, LR, SP, -4));
+            b.emit_fit(stp_off(X19, X20, SP, 2));
             b.emit(mov_sp(FP, SP));
             b.emit(mov_reg(X19, X2));
             b.emit(uxt(Width::B32, X20, X1));
@@ -1054,24 +1054,24 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
 
             b.bind(done);
             b.emit(sub_reg(X0, X10, X19));
-            b.emit(ldp_off(X19, X20, SP, 2));
-            b.emit(ldp_post(FP, LR, SP, 4));
+            b.emit_fit(ldp_off(X19, X20, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 4));
             b.emit(RET);
         }
         CallKind::Report => {
             b.emit(mov_reg(X2, X1));
             b.emit(mov_reg(X1, X0));
             b.emit(movz(X0, 2, 0));
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.call_import(IMP_WRITE);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Clock => {
             let skip = b.new_label();
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.emit(cmp_imm(X0, 1));
             b.b_cond(Cond::Ne, skip);
@@ -1079,15 +1079,15 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.bind(skip);
             b.call_import(IMP_CLOCK_GETTIME);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Getrandom => {
             let no_clamp = b.new_label();
             let on_err = b.new_label();
             let done = b.new_label();
-            b.emit(stp_pre(FP, LR, SP, -4));
-            b.emit(stp_off(X19, X20, SP, 2));
+            b.emit_fit(stp_pre(FP, LR, SP, -4));
+            b.emit_fit(stp_off(X19, X20, SP, 2));
             b.emit(mov_sp(FP, SP));
             b.emit(cmp_imm(X1, 256));
             b.b_cond(Cond::Ls, no_clamp);
@@ -1102,8 +1102,8 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.bind(on_err);
             check_posix_error(&mut b);
             b.bind(done);
-            b.emit(ldp_off(X19, X20, SP, 2));
-            b.emit(ldp_post(FP, LR, SP, 4));
+            b.emit_fit(ldp_off(X19, X20, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 4));
             b.emit(RET);
         }
         CallKind::Pipe2 => {
@@ -1166,7 +1166,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
         CallKind::Fcntl(command) => {
             // Darwin takes a variadic argument on the stack.
             b.emit(sub_imm(SP, SP, 32));
-            b.emit(stp_off(FP, LR, SP, 2));
+            b.emit_fit(stp_off(FP, LR, SP, 2));
             b.emit(str_uoff(Width::B64, X2, SP, 0));
             b.emit(movz(X1, command, 0));
             b.call_import(IMP_FCNTL);
@@ -1185,18 +1185,18 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
                 b.emit(mov_reg(X0, X10));
                 b.bind(failed);
             }
-            b.emit(ldp_off(FP, LR, SP, 2));
+            b.emit_fit(ldp_off(FP, LR, SP, 2));
             b.emit(add_imm(SP, SP, 32));
             b.emit(RET);
         }
         CallKind::Ioctl(request) => {
             b.emit(sub_imm(SP, SP, 32));
-            b.emit(stp_off(FP, LR, SP, 2));
+            b.emit_fit(stp_off(FP, LR, SP, 2));
             b.emit(str_uoff(Width::B64, X2, SP, 0));
             b.load_imm(X1, request);
             b.call_import(IMP_IOCTL);
             check_int_error(&mut b);
-            b.emit(ldp_off(FP, LR, SP, 2));
+            b.emit_fit(ldp_off(FP, LR, SP, 2));
             b.emit(add_imm(SP, SP, 32));
             b.emit(RET);
         }
@@ -1204,30 +1204,30 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             // Darwin's settings have another form and need more room than Linux's. They go to the stack, and
             // the caller's buffer stays as it is: only the answer says whether this is a terminal.
             b.emit(sub_imm(SP, SP, 112));
-            b.emit(stp_off(FP, LR, SP, 2));
+            b.emit_fit(stp_off(FP, LR, SP, 2));
             b.emit(add_imm(X9, SP, 32));
             b.emit(str_uoff(Width::B64, X9, SP, 0));
             b.load_imm(X1, 0x4048_7413); // TIOCGETA
             b.call_import(IMP_IOCTL);
             check_int_error(&mut b);
-            b.emit(ldp_off(FP, LR, SP, 2));
+            b.emit_fit(ldp_off(FP, LR, SP, 2));
             b.emit(add_imm(SP, SP, 112));
             b.emit(RET);
         }
         CallKind::NoFlags(slot) => {
             // Linux's call has no flags, and Darwin's function takes them last.
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             fix_dirfd(&mut b, X0);
             b.emit(movz(X3, 0, 0));
             b.call_import(slot);
             check_int_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Linkat => {
             // AT_SYMLINK_FOLLOW is 0x400 on Linux and 0x40 on Darwin.
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             fix_dirfd(&mut b, X0);
             fix_dirfd(&mut b, X2);
@@ -1237,14 +1237,14 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.emit(lsl_imm(X4, X4, 6));
             b.call_import(IMP_LINKAT);
             check_int_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Renameat2 => {
             let has_flags = b.new_label();
             let refused = b.new_label();
             let done = b.new_label();
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             fix_dirfd(&mut b, X0);
             fix_dirfd(&mut b, X2);
@@ -1265,7 +1265,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.bind(refused);
             b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
             b.bind(done);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Utimensat => {
@@ -1273,7 +1273,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             let by_path = b.new_label();
             let done = b.new_label();
             b.emit(sub_imm(SP, SP, 48));
-            b.emit(stp_off(FP, LR, SP, 4));
+            b.emit_fit(stp_off(FP, LR, SP, 4));
             b.cbz(X2, no_times);
             copy_file_time(&mut b, 0);
             copy_file_time(&mut b, 2);
@@ -1296,7 +1296,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.call_import(IMP_UTIMENSAT);
             b.bind(done);
             check_int_error(&mut b);
-            b.emit(ldp_off(FP, LR, SP, 4));
+            b.emit_fit(ldp_off(FP, LR, SP, 4));
             b.emit(add_imm(SP, SP, 48));
             b.emit(RET);
         }
@@ -1306,7 +1306,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             let at_position = b.new_label();
             let called = b.new_label();
             let done = b.new_label();
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.emit(uxt(Width::B32, X5, X5));
             b.cbnz(X5, refused);
@@ -1324,7 +1324,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.emit(movn(X0, 94, 0)); // -95 (-EOPNOTSUPP)
             b.bind(done);
             b.emit(mov_sp(SP, FP));
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Sendmsg => {
@@ -1333,7 +1333,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             let refused = b.new_label();
             let done = b.new_label();
             b.emit(sub_imm(SP, SP, 208));
-            b.emit(stp_off(FP, LR, SP, 24));
+            b.emit_fit(stp_off(FP, LR, SP, 24));
             b.emit(ldr_uoff(Width::B64, X9, X1, 5));
             b.cbnz(X9, refused);
             map_message_flags(&mut b, X2);
@@ -1347,7 +1347,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.emit(ldr_uoff(Width::B32, X4, X1, 2)); // the address's length
             b.emit(ldr_uoff(Width::B64, X3, X1, 0)); // the address
             map_sockaddr(&mut b, X3, X4);
-            b.emit(stp_off(X3, X4, SP, 16));
+            b.emit_fit(stp_off(X3, X4, SP, 16));
             b.emit(add_imm(X1, SP, 128));
             b.call_import(IMP_SENDMSG);
             check_posix_error(&mut b);
@@ -1355,7 +1355,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.bind(refused);
             b.emit(movn(X0, 94, 0)); // -95 (-EOPNOTSUPP)
             b.bind(done);
-            b.emit(ldp_off(FP, LR, SP, 24));
+            b.emit_fit(ldp_off(FP, LR, SP, 24));
             b.emit(add_imm(SP, SP, 208));
             b.emit(RET);
         }
@@ -1426,7 +1426,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             let scan = b.new_label();
             let scan_done = b.new_label();
             let done = b.new_label();
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.call_import(IMP_GETCWD);
             b.emit(cmp_imm(X0, 0));
@@ -1446,7 +1446,7 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             b.emit(movn(X0, 0, 0));
             check_posix_error(&mut b);
             b.bind(done);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Socket => {
@@ -1462,9 +1462,9 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             let done = b.new_label();
 
             b.emit(sub_imm(SP, SP, 64));
-            b.emit(stp_off(FP, LR, SP, 2));
-            b.emit(stp_off(X19, X20, SP, 4));
-            b.emit(stp_off(X21, X22, SP, 6));
+            b.emit_fit(stp_off(FP, LR, SP, 2));
+            b.emit_fit(stp_off(X19, X20, SP, 4));
+            b.emit_fit(stp_off(X21, X22, SP, 6));
 
             // AF_INET6: Linux 10 -> Darwin 30
             b.emit(cmp_imm(X0, 10));
@@ -1530,22 +1530,22 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
             check_posix_error(&mut b);
 
             b.bind(done);
-            b.emit(ldp_off(X21, X22, SP, 6));
-            b.emit(ldp_off(X19, X20, SP, 4));
-            b.emit(ldp_off(FP, LR, SP, 2));
+            b.emit_fit(ldp_off(X21, X22, SP, 6));
+            b.emit_fit(ldp_off(X19, X20, SP, 4));
+            b.emit_fit(ldp_off(FP, LR, SP, 2));
             b.emit(add_imm(SP, SP, 64));
             b.emit(RET);
         }
         CallKind::SockaddrCall(imp, addr, len) => {
             b.emit(sub_imm(SP, SP, 160));
-            b.emit(stp_off(FP, LR, SP, 16));
+            b.emit_fit(stp_off(FP, LR, SP, 16));
             if imp == IMP_SENDTO {
                 map_message_flags(&mut b, X3);
             }
             map_sockaddr(&mut b, addr, len);
             b.call_import(imp);
             check_posix_error(&mut b);
-            b.emit(ldp_off(FP, LR, SP, 16));
+            b.emit_fit(ldp_off(FP, LR, SP, 16));
             b.emit(add_imm(SP, SP, 160));
             b.emit(RET);
         }
@@ -1558,24 +1558,24 @@ pub fn emit_syscall(name: &str) -> Result<CodeBuf, &'static str> {
         }
         CallKind::RecvfromNoAddress => {
             // Darwin reads a length even where there is no address.
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             map_message_flags(&mut b, X3);
             b.emit(movz(X4, 0, 0));
             b.emit(movz(X5, 0, 0));
             b.call_import(IMP_RECVFROM);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Setsockopt(level, optname) => {
-            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit_fit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             b.emit(movz(X1, level, 0));
             b.emit(movz(X2, optname, 0));
             b.call_import(IMP_SETSOCKOPT);
             check_posix_error(&mut b);
-            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit_fit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
         CallKind::Absent => {

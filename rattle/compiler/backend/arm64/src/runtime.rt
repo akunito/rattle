@@ -65,7 +65,7 @@ pub(crate) fn emit_stack_size(b: &mut CodeBuf, size: u32, refused: usize) {
 
 /// Finds where the image is. It has to be the first code of the routine that starts the program.
 pub(crate) fn emit_image_base(b: &mut CodeBuf) {
-    b.emit(adr(BASE_REG, 0));
+    b.emit_fit(adr(BASE_REG, 0));
     b.load_item_offset(X9, rt_key(MARKER_START_OFF), 0);
     b.emit(sub_reg(BASE_REG, BASE_REG, X9));
 }

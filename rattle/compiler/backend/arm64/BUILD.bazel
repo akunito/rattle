@@ -1,7 +1,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-load("//bazel:rules.bzl", "rattle_library")
+load("//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "arm64_macos",
@@ -14,8 +14,17 @@ rattle_library(
         "//compiler/backend/codegen",
         "//compiler/backend/object",
         "//compiler/base",
+        "//compiler/lemmas/goals:goal_lemmas",
         "//compiler/limits",
         "//compiler/mir",
         "//library/std",
     ],
+)
+
+# Not proved, so run it only in a sandbox.
+rattle_test(
+    name = "arm64_run",
+    const_eval = True,
+    crate = ":arm64_macos",
+    proved = False,
 )

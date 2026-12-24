@@ -1,0 +1,51 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A type's handle that another table made is an error, whatever is asked about it.
+
+use crate::foreign_adapter::{detect_hfa, scalar_float_format};
+use crate::handles;
+use base::ItemId;
+use layout::{Concrete, Error, ItemMap, Types};
+use limits::CompilationConfig;
+use mir::{Format, Generics, IntTy, List, Ty};
+
+fn refused<T: Drop>(answer: Result<T, Error>) -> bool {
+    matches!(answer, Err(Error::Malformed))
+}
+
+#[test]
+fn handles_of_another_table() {
+    let items = ItemMap::new(CompilationConfig::new(8));
+    let mut first = Types::new(&items);
+    let own = first.array(Concrete::scalar(Ty::Int(IntTy::U8)), 2);
+    assert!(handles::view(&first, own).is_ok());
+    assert!(handles::layout_of(&mut first, own).is_ok_and(|it| it.size() == 2));
+
+    let mut second = Types::new(&items);
+    let generics = Generics { parameter_count: 0, terms: List::empty() };
+    assert!(refused(handles::view(&second, own)));
+    assert!(refused(handles::layout_of(&mut second, own)));
+    assert!(refused(handles::arguments_of(&second, own)));
+    assert!(refused(handles::instantiate(&mut second, &generics, &[own])));
+    assert!(refused(handles::instantiate_impl(&mut second, &generics, own)));
+    assert!(refused(handles::method(&mut second, own, ItemId::root("app"), 0)));
+    assert!(refused(handles::part(&mut second, own, 0)));
+}
+
+/// The registers of an argument for C depend on its floats, so an unknown type must not count as one without.
+#[test]
+fn floats_of_another_table() {
+    let items = ItemMap::new(CompilationConfig::new(8));
+    let mut first = Types::new(&items);
+    let float = Concrete::scalar(Ty::Float(Format::Binary64));
+    let own = first.array(float, 2);
+    assert!(matches!(scalar_float_format(&first, float), Ok(Some(true))));
+    assert!(matches!(scalar_float_format(&first, own), Ok(None)));
+    assert!(matches!(detect_hfa(&mut first, own, 16), Ok(Some((true, 2)))));
+    assert!(matches!(detect_hfa(&mut first, own, 24), Ok(None)));
+
+    let mut second = Types::new(&items);
+    assert!(scalar_float_format(&second, own).is_err());
+    assert!(detect_hfa(&mut second, own, 16).is_err());
+}

@@ -37,6 +37,11 @@ pub fn write_executable(
     pool: &Pool,
 ) -> Result<(), String> {
     if let Some(machine) = arguments.arm64() {
+        if !verdict.assembly().is_empty() {
+            return Err(String::from(
+                "error: an `asm fn`'s machine code is for x86-64, so an ARM64 program can't have one",
+            ));
+        }
         let hints = bodies::read_all(&arguments.bodies, verdict.limits())?;
         let program = Program {
             crates: verdict.crates(),
@@ -83,7 +88,7 @@ pub fn arm64_image(
     pool: &Pool,
 ) -> Result<Rope, String> {
     let optimized = if let Level::O3 = arguments.level() {
-        let settings = config::of(arguments).keeping_atomics();
+        let settings = config::of(arguments).keeping_atomics().keeping_generic_pointers();
         match worded(arguments, backend::optimized_mir(program, settings, pool)) {
             Ok(changed) => changed,
             Err(message) if arguments.refuses_fallback => return Err(message),
@@ -96,7 +101,7 @@ pub fn arm64_image(
         None
     };
     let (units, original) = match &optimized {
-        Some(changed) => (changed.as_slice(), Some(program.crates)),
+        Some(changed) => (changed.units.as_slice(), Some(program.crates)),
         None => (program.crates, None),
     };
     let program = arm64_macos::Program {

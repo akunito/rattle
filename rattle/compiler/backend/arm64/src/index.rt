@@ -8,7 +8,7 @@
 
 use crate::Crossing;
 use base::ItemId;
-use codegen::Unit;
+use codegen::{Named, Unit};
 use foreign::Role;
 use layout::ItemMap;
 use limits::CompilationConfig;
@@ -32,6 +32,11 @@ pub(crate) struct Index {
     /// The foreign functions that the program imports, by the ids of their adapters.
     crossings: HashMap<u64, Crossing>,
     adapters: HashSet<u64>,
+    /// What the generator can't make yet at the border to foreign code, by the function that a program would need
+    /// for it.
+    unmade: HashMap<u64, String>,
+    /// The symbols of the functions that the program gives to C by name.
+    exports: HashSet<String>,
 }
 
 impl Index {
@@ -43,6 +48,8 @@ impl Index {
             types: ItemMap::new(limits),
             crossings: HashMap::new(),
             adapters: HashSet::new(),
+            unmade: HashMap::new(),
+            exports: HashSet::new(),
         }
     }
 
@@ -90,11 +97,12 @@ impl Index {
         self.types = ItemMap::new(self.limits);
     }
 
-    /// Adds the foreign functions that a unit imports. The first import of a function stays.
+    /// Adds what a unit has at the border to foreign code. The first import of a function stays.
     #[partial]
     pub(crate) fn add_crossings(&mut self, it: &Unit) {
         for declaration in it.declarations() {
             if let Some(crossing) = crossing_in(declaration.id(), declaration.item()) {
+                self.add_border(&crossing);
                 if let Some(adapter) = adapter_of(&crossing) {
                     if self.adapters.insert(adapter) {
                         self.crossings.insert(adapter, crossing);
@@ -104,19 +112,56 @@ impl Index {
         }
     }
 
-    /// Lets the program call a foreign function whose crossing its units don't have.
-    pub(crate) fn add_adapter(&mut self, adapter: u64) {
-        self.adapters.insert(adapter);
+    /// Adds a crossing that the units don't have.
+    #[partial]
+    pub(crate) fn add_verdict(&mut self, crossing: &Crossing) {
+        self.add_border(crossing);
+        if let Some(adapter) = adapter_of(crossing) {
+            self.adapters.insert(adapter);
+        }
+    }
+
+    /// Notes what a crossing would need and the generator can't make yet.
+    #[partial]
+    fn add_border(&mut self, crossing: &Crossing) {
+        let (function, name) = (crossing.function().to_bits(), crossing.name().as_str());
+        match crossing.role() {
+            // The program itself calls these two directly. C would need a function in its own convention.
+            Role::Import | Role::Entry => {
+                self.unmade.insert(function, format!("a pointer for C to `{name}`"));
+            }
+            Role::CallOfPointer => {
+                let what = String::from("a call through a pointer to an `extern \"C\"` function");
+                self.unmade.insert(adapter_id(crossing), what);
+            }
+            Role::ThreadEnd => {
+                let what = String::from("a call from C that drops the locals of a thread");
+                self.unmade.insert(adapter_id(crossing), what);
+            }
+            Role::Address => {
+                let what = format!("the address of the foreign static `{name}`");
+                self.unmade.insert(adapter_id(crossing), what);
+            }
+            // A pointer to one is an ordinary `fn`.
+            Role::ShimImport => {}
+        }
+        if matches!(crossing.role(), Role::Entry)
+            && let Some(symbol) = crossing.symbol()
+        {
+            self.exports.insert(String::from(symbol.as_str()));
+        }
     }
 
     pub(crate) fn forget_crossings(&mut self) {
         self.crossings.clear();
         self.adapters.clear();
+        self.unmade.clear();
+        self.exports.clear();
     }
 
-    pub(crate) fn function<'a>(&self, units: &[&'a Unit], id: ItemId) -> Option<&'a PackedFunction> {
+    pub(crate) fn function<'a>(&self, units: &[&'a Unit], id: ItemId) -> Option<&'a Named<PackedFunction>> {
         let place = self.functions.get(&id.to_bits())?;
-        Some(units.get(place.unit)?.functions().get(place.position)?.item())
+        units.get(place.unit)?.functions().get(place.position)
     }
 
     /// A static or a thread-local.
@@ -139,6 +184,19 @@ impl Index {
         self.crossings.get(&adapter)
     }
 
+    /// Whether C could mean a function of this program by a symbol.
+    pub(crate) fn exports(&self, symbol: &str) -> bool {
+        self.exports.contains(symbol)
+    }
+
+    /// The error for a pointer to this function, or for a call of it, if that is something at the border which the
+    /// generator can't make yet.
+    #[partial]
+    pub(crate) fn refusal_at_border(&self, function: ItemId) -> Option<String> {
+        let what = self.unmade.get(&function.to_bits())?;
+        Some(format!("error: the program needs {what}, which the compiler can't make for ARM64 yet"))
+    }
+
     pub(crate) fn adapters(&self) -> &HashSet<u64> {
         &self.adapters
     }
@@ -159,8 +217,12 @@ pub(crate) fn adapter_of(crossing: &Crossing) -> Option<u64> {
     if !matches!(crossing.role(), Role::Import | Role::ShimImport) {
         return None;
     }
+    Some(adapter_id(crossing))
+}
+
+fn adapter_id(crossing: &Crossing) -> u64 {
     let name = foreign::adapter_name(crossing.name().as_str());
-    Some(object::foreign_id(name.as_str()).to_bits())
+    object::foreign_id(name.as_str()).to_bits()
 }
 
 /// The crossing that a static holds, if it is one that the compiler made for a foreign function.

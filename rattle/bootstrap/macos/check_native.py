@@ -13,6 +13,8 @@ TESTS = Path(__file__).resolve().parent / 'tests'
 SHARED = TESTS.parents[2] / 'tests'
 DEPTH = SHARED / 'config/type_depth.rt'
 OPENINGS = TESTS.parents[2] / 'compiler/backend/abi/tables/tests/nested_openings/src/main.rt'
+FRAMES = SHARED / 'config/large_frame.rt'
+LARGE_ARGUMENT = SHARED / 'ffi/large_argument/src/main.rt'
 # How a program ends when it panics, and when a type in it is too deep or its stack is full.
 PANIC = -signal.SIGILL
 OVERFLOW = -signal.SIGTRAP
@@ -185,6 +187,13 @@ def check_generator(compiler, folder, args):
     for what in ('type', 'argument', 'witness'):
         check_program(compiler, folder, args, DEPTH, 0, what)
         check_program(compiler, folder, args, DEPTH, OVERFLOW, what, 'past')
+    # The same goes for a function whose locals no stack has room for.
+    for case in ('8_gib', '256_tib', '4_eib', '12_eib'):
+        check_program(compiler, folder, args, FRAMES, OVERFLOW, case)
+    check_program(compiler, folder, args, FRAMES, 14, 'fits')
+    # And for a call to C whose arguments don't fit the stack.
+    check_program(compiler, folder, args, LARGE_ARGUMENT, OVERFLOW, 'past')
+    check_program(compiler, folder, args, LARGE_ARGUMENT, 42, 'fits')
     refused = {
         'generator/src/many_copies.rt':
             'error: the program uses one generic function with more than 65536 sets of types, and the compiler makes '
@@ -193,6 +202,13 @@ def check_generator(compiler, folder, args):
         OPENINGS:
             'error: a function opens `dyn` values inside one another, and on ARM64 it would need more than 65536 '
             'copies of its code for the types that can be behind them'}
+    # C and the program call a function in different ways, so a pointer that both could use needs code of its own.
+    needs = "error: the program needs {}, which the compiler can't make for ARM64 yet"
+    refused |= {'generator/src/pointer_for_c.rt': needs.format('a pointer for C to `app::at_the_end`'),
+                'generator/src/call_of_pointer.rt': needs.format('a call through a pointer to an `extern "C"` function'),
+                'generator/src/foreign_static.rt': needs.format('the address of the foreign static `app::environ`'),
+                'generator/src/own_import.rt': 'error: the program imports `add_one` from C and has it itself, and the compiler '
+                                                "can't join the two for ARM64 yet"}
     for source, error in refused.items():
         for target in ('arm64-macos', 'aarch64-linux'):
             built, binary = build(compiler, folder, source, '--target', target, *args)

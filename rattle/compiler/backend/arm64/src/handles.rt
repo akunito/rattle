@@ -1,0 +1,86 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Questions about a type by its handle.
+//!
+//! A handle means something only to the table that made it. Each function here asks the table first, so a
+//! handle of another table is an error, and never gives what some other type has.
+
+use base::ItemId;
+use layout::{Concrete, Environment, Error, Layout, Types, View};
+use mir::Generics;
+
+/// What a message says about a handle that its table has no type for.
+pub(crate) fn unknown_type(_: Error) -> String {
+    String::from("arm64: a type that means nothing")
+}
+
+/// The same for a type whose fields nobody knows.
+pub(crate) fn no_shape() -> String {
+    String::from("arm64: a type without the fields that it should have")
+}
+
+pub(crate) fn view(types: &Types<'_>, c: Concrete) -> Result<View, Error> {
+    types.try_view(c).ok_or(Error::Malformed)
+}
+
+pub(crate) fn layout_of(types: &mut Types<'_>, c: Concrete) -> Result<Layout, Error> {
+    if !types.owns(c) {
+        return Err(Error::Malformed);
+    }
+    types.layout(c)
+}
+
+pub(crate) fn arguments_of(types: &Types<'_>, c: Concrete) -> Result<Vec<Concrete>, Error> {
+    if !types.owns(c) {
+        return Err(Error::Malformed);
+    }
+    Ok(types.arguments_of(c))
+}
+
+/// What the terms of a generic item are for these arguments.
+#[partial]
+pub(crate) fn instantiate(
+    types: &mut Types<'_>,
+    generics: &Generics<'_>,
+    arguments: &[Concrete],
+) -> Result<Environment, Error> {
+    if !types.owns_all(arguments) {
+        return Err(Error::Malformed);
+    }
+    types.instantiate(generics, arguments)
+}
+
+/// What the terms of an impl are for the arguments of its witness.
+#[partial]
+pub(crate) fn instantiate_impl(
+    types: &mut Types<'_>,
+    generics: &Generics<'_>,
+    witness: Concrete,
+) -> Result<Environment, Error> {
+    let arguments = arguments_of(types, witness)?;
+    instantiate(types, generics, &arguments)
+}
+
+/// The function that is a method of an impl, and its arguments.
+#[partial]
+pub(crate) fn method(
+    types: &mut Types<'_>,
+    witness: Concrete,
+    trait_id: ItemId,
+    index: u32,
+) -> Result<(ItemId, Vec<Concrete>), Error> {
+    if !types.owns(witness) {
+        return Err(Error::Malformed);
+    }
+    types.method(witness, trait_id, index)
+}
+
+/// The type or witness that a table of methods has in this row.
+#[partial]
+pub(crate) fn part(types: &mut Types<'_>, witness: Concrete, index: u32) -> Result<Concrete, Error> {
+    if !types.owns(witness) {
+        return Err(Error::Malformed);
+    }
+    types.part(witness, index)
+}

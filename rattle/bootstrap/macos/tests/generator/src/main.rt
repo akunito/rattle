@@ -15,6 +15,17 @@ pub fn unused() -> u8 {
     count::<u8>(3)
 }
 
+unsafe extern "C" {
+    safe fn atexit(run: extern "C" fn()) -> i32;
+}
+
+extern "C" fn at_the_end() {}
+
+/// This gives C a pointer to a function of the program.
+pub fn register() -> i32 {
+    atexit(at_the_end)
+}
+
 fn main() -> u8 {
     55
 }

@@ -1,0 +1,20 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+//! Reaches code that the ARM64 generator can't make yet, so it isn't built. It imports a function from C, and has that
+//! function itself.
+
+mod library {
+    #[unsafe(no_mangle)]
+    pub extern "C" fn add_one(number: i32) -> i32 {
+        number + 1
+    }
+}
+
+unsafe extern "C" {
+    safe fn add_one(number: i32) -> i32;
+}
+
+fn main() {
+    println!("{}", add_one(4));
+}

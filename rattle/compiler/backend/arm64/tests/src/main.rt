@@ -15,9 +15,9 @@ use declared::{declarations, for_any, forwarding, holder, no_constants, no_metho
 use limits::CompilationConfig;
 use mir::Operand::{Constant, Copy};
 use mir::{
-    BinaryOp, BodyBuf, Entry, Format, Function, FunctionRef, Generics, GenericArg, IntTy, Intrinsic,
-    List, Mode, Operand, Ordering, PackedFunction, Place, Projection, Rvalue, Statement, Term,
-    TermBuf, Ty, UnaryOp, VectorOp,
+    BinaryOp, BodyBuf, BulkOp, Entry, Format, Function, FunctionRef, Generics, GenericArg, IntTy, Intrinsic,
+    List, Mode, Operand, Ordering, PackedFunction, Place, Projection, Rvalue, Statement, SystemCall,
+    Term, TermBuf, Ty, UnaryOp, VectorOp, WideOp,
 };
 
 const STATUS: Ty = Ty::Int(IntTy::U8);
@@ -41,12 +41,16 @@ fn main() {
     show("a type that is too large", &huge, &[Ty::Usize], &Statement::Assign(0, Rvalue::SizeOf(TERM)));
 
     not_yet();
+    vectors();
     operations();
+    operands();
     places();
     types();
     constants();
     tables();
     openings();
+    distances();
+    coroutines();
 }
 
 fn not_yet() {
@@ -66,6 +70,28 @@ fn not_yet() {
     lanes("schedule", VectorOp::Sha256Schedule(Copy(0)));
 }
 
+fn vectors() {
+    println!("\nvectors:");
+    let four = [Term::FixedSimd(U32, 4)];
+    let constant = Operand::WideConstant(TERM, 0x4_0000_0003_0000_0002_0000_0001);
+    let ours = Copy(0);
+    let shown = [
+        ("a constant's lanes", VectorOp::EachLane(Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), U32, ours, constant))),
+        ("one lane of a constant", VectorOp::GetLane(constant, Copy(1))),
+        ("a shuffled constant", VectorOp::ShuffleBy(constant, ours, ours)),
+        ("a constant to shuffle in", VectorOp::ShuffleBy(ours, constant, ours)),
+        ("a constant as a table", VectorOp::Swizzle(None, constant, ours)),
+    ];
+    for (name, op) in shown {
+        show(name, &four, &[TERM, Ty::Usize], &Statement::Vector(0, op));
+    }
+    for (name, count) in [("a mask of 64 lanes", 64), ("a mask of 65 lanes", 65)] {
+        let mask = Statement::Vector(0, VectorOp::ToBitmask(Copy(1)));
+        show(name, &[Term::FixedSimd(Ty::Bool, count)], &[U64, TERM], &mask);
+    }
+    show("lanes of a number", &[], &[U32], &Statement::Vector(0, VectorOp::LaneIndices));
+}
+
 fn operations() {
     println!("\noperations:");
     unary("negated bool", UnaryOp::Neg, Ty::Bool);
@@ -83,6 +109,43 @@ fn operations() {
     let fetch = Intrinsic::Fetch(BinaryOp::Mul(Mode::Wrapping), Ordering::SeqCst, U32);
     let product = Rvalue::Intrinsic(fetch, List::new(&operands));
     show("atomic product", &[], &[U32], &Statement::Assign(0, product));
+}
+
+/// An operation that lacks an operand, or has one that it can't take, must not be left out.
+fn operands() {
+    println!("\noperands:");
+    let shown = [
+        ("wide sum", Intrinsic::Wide(WideOp::OverflowingAdd, TERM)),
+        ("choice", Intrinsic::Select(U32)),
+        ("repeated value", Intrinsic::Repeat(U32)),
+        ("offset", Intrinsic::Offset),
+        ("atomic load", Intrinsic::AtomicLoad(Ordering::SeqCst, U32)),
+        ("atomic store", Intrinsic::AtomicStore(Ordering::SeqCst, U32)),
+        ("wait", Intrinsic::Wait),
+        ("wake", Intrinsic::Wake),
+        ("funnel shift", Intrinsic::FunnelShl),
+    ];
+    for (name, intrinsic) in shown {
+        assign(&format!("{} of nothing", name), &[], Rvalue::Intrinsic(intrinsic, List::empty()));
+    }
+    lanes("offset of nothing in lanes", VectorOp::EachLane(Rvalue::Intrinsic(Intrinsic::Offset, List::empty())));
+    show("copy of nothing", &[], &[U32], &Statement::Bulk(0, BulkOp::CopyBytes, List::empty()));
+
+    let one = [Copy(0)];
+    assign("number of equal lanes", &[], Rvalue::Intrinsic(Intrinsic::Repeat(U32), List::new(&one)));
+    let seven = [Copy(0); 7];
+    let call = Intrinsic::SystemCall(SystemCall::new(b"getpid"));
+    show("system call with a string's size", &[], &[Ty::Usize], &Statement::Assign(0, Rvalue::Intrinsic(call, List::new(&seven))));
+    let fetch = Intrinsic::Fetch(BinaryOp::Add(Mode::Wrapping), Ordering::SeqCst, F32);
+    let two = [NULL, Copy(0)];
+    show("atomic sum of floats", &[], &[F32], &Statement::Assign(0, Rvalue::Intrinsic(fetch, List::new(&two))));
+    assign("cast of nothing", &[], Rvalue::Cast(Ty::Unit, U32, Constant(Ty::Unit, 0)));
+    assign("wide cast of nothing", &[], Rvalue::Cast(Ty::Unit, U128, Constant(Ty::Unit, 0)));
+
+    let pair = [Term::FixedArray(U32, 2)];
+    assign("part of a constant", &pair, Rvalue::Extract(Constant(TERM, 0), 0, 0));
+    assign("variant of a constant", &[Term::MaybeUninit(U32)], Rvalue::VariantOf(Constant(TERM, 0)));
+    assign("pointer for C", &[], Rvalue::CFunctionPointer(main_id()));
 }
 
 fn places() {
@@ -114,6 +177,9 @@ fn types() {
     let callee = FunctionRef::Function(main_id(), List::new(&from_table));
     let call = Statement::Call(0, callee, List::empty());
     show("argument from a table", &[], &[STATUS], &call);
+    let callee = FunctionRef::Function(main_id(), List::new(&from_table));
+    let pointer = Statement::Assign(0, Rvalue::FunctionPointer(callee));
+    show("argument of a pointer from a table", &[], &[Ty::NonNull], &pointer);
 }
 
 fn constants() {
@@ -123,6 +189,8 @@ fn constants() {
     read("of no such impl", Term::Impl(ItemId::root("nowhere"), List::empty()));
     read("of an impl without any", Term::Impl(no_constants(), List::empty()));
     read("that is itself", Term::Impl(forwarding(), List::empty()));
+    let from_table = Statement::ReadConstant(0, GenericArg::FromTable(NULL), declared::trait_id(), 0);
+    show("of an impl from a table", &[], &[U32], &from_table);
 }
 
 fn tables() {
@@ -160,6 +228,37 @@ fn opening(name: &str, types: u32, entry: Entry<'_>, statement: &Statement<'_>) 
     let (none, open) = (List::empty(), opened.as_body());
     body.push(&Statement::WithWitness(table, declared::trait_id(), none, List::empty(), open));
     show_body(name, &terms, &[Ty::Usize, Ty::RawPointer], entry, body);
+}
+
+/// The code of both arms is between the condition and what is after it.
+fn distances() {
+    println!("\ndistances:");
+    branch("a short branch", 1_000);
+    branch("a branch over 1 MiB", 300_000);
+}
+
+/// Shows a condition whose two arms have at least `count` instructions each.
+fn branch(name: &str, count: u32) {
+    let mut arm = BodyBuf::new();
+    for _ in 0..count {
+        let sum = Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), U64, Copy(1), Copy(1));
+        arm.push(&Statement::Assign(1, sum));
+    }
+    let cond = Statement::Cond(Copy(0), arm.as_body(), arm.as_body());
+    show(name, &[], &[Ty::Bool, U64], &cond);
+}
+
+/// The body can lack a label that the entry counts. Its tag aborts.
+fn coroutines() {
+    println!("\ncoroutines:");
+    for (name, labels) in [("every label", 1), ("without the last label", 2)] {
+        let tag = Place {
+            pointer: NULL,
+            ty: U32,
+            projections: List::empty(),
+        };
+        show_from(name, Entry::Resume(tag, 0, labels), &[], &[U32], &Statement::Label(0));
+    }
 }
 
 fn unary(name: &str, op: UnaryOp, ty: Ty) {
@@ -201,9 +300,20 @@ fn assign(name: &str, terms: &[Term<'_>], value: Rvalue<'_>) {
 
 /// Prints what comes of a program whose `main` has this statement.
 fn show(name: &str, terms: &[Term<'_>], variables: &[Ty], statement: &Statement<'_>) {
+    show_from(name, Entry::Start, terms, variables, statement);
+}
+
+/// The same for a `main` that starts at `entry`.
+fn show_from(
+    name: &str,
+    entry: Entry<'_>,
+    terms: &[Term<'_>],
+    variables: &[Ty],
+    statement: &Statement<'_>,
+) {
     let mut body = BodyBuf::new();
     body.push(statement);
-    show_body(name, terms, variables, Entry::Start, body);
+    show_body(name, terms, variables, entry, body);
 }
 
 /// Prints what comes of a program whose `main` has this body, and then returns.

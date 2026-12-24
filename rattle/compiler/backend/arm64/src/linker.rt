@@ -59,16 +59,28 @@ pub(crate) struct Request<'a> {
 pub(crate) struct Linker {
     os: Arm64Os,
     cpu: Arm64Cpu,
-    /// Calls are single branch instructions, until a program is too large for them.
-    short_branches: bool,
+    /// How much code a program can have if its calls are single branches. Only a test changes it.
+    pub(crate) reach: u64,
     cache: Cache,
+}
+
+/// How functions call each other.
+#[derive(Clone, Copy)]
+enum Calls {
+    /// With single branch instructions, which don't reach across every program.
+    Short,
+    /// With an address in a register.
+    Long,
 }
 
 /// The compiled pieces. All of them are good: whoever changes the program takes out the stale ones.
 #[derive(Drop)]
 struct Cache {
     canon: Canon,
-    functions: Vec<Option<Code>>,
+    /// The functions with [`Calls::Short`], and the same ones with [`Calls::Long`]. The generator may choose
+    /// other registers for the longer code, so neither can be made from the other.
+    short_functions: Vec<Option<Code>>,
+    long_functions: Vec<Option<Code>>,
     descriptors: Vec<Option<Data>>,
     tables: Vec<Option<Data>>,
     statics: HashMap<u64, Data>,
@@ -83,13 +95,29 @@ impl Cache {
     fn new() -> Self {
         Cache {
             canon: Canon::new(),
-            functions: Vec::new(),
+            short_functions: Vec::new(),
+            long_functions: Vec::new(),
             descriptors: Vec::new(),
             tables: Vec::new(),
             statics: HashMap::new(),
             locals: HashMap::new(),
             syscalls: Vec::new(),
             adapters: HashMap::new(),
+        }
+    }
+
+    fn function(&self, calls: Calls, callee: u32) -> Option<&Code> {
+        match calls {
+            Calls::Short => slot(&self.short_functions, callee),
+            Calls::Long => slot(&self.long_functions, callee),
+        }
+    }
+
+    #[partial]
+    fn add_function(&mut self, calls: Calls, callee: u32, code: Code) {
+        match calls {
+            Calls::Short => fill(&mut self.short_functions, callee, code),
+            Calls::Long => fill(&mut self.long_functions, callee, code),
         }
     }
 }
@@ -110,7 +138,7 @@ fn fill<T: Drop>(pieces: &mut Vec<Option<T>>, id: u32, piece: T) {
 
 impl Linker {
     pub(crate) fn new(os: Arm64Os, cpu: Arm64Cpu) -> Self {
-        Linker { os, cpu, short_branches: true, cache: Cache::new() }
+        Linker { os, cpu, reach: BRANCH_REACH, cache: Cache::new() }
     }
 
     /// Forgets every piece, as after a change to a type.
@@ -121,10 +149,14 @@ impl Linker {
     /// Forgets the pieces of these functions, statics and thread-locals.
     #[partial]
     pub(crate) fn forget_items(&mut self, ids: &HashSet<u64>) {
-        for (callee, piece) in self.cache.functions.iter_mut().enumerate() {
-            if let Some(id) = self.cache.canon.function(callee as u32) {
-                if ids.contains(&id.to_bits()) {
-                    *piece = None;
+        for pieces in [&mut self.cache.short_functions, &mut self.cache.long_functions] {
+            for (callee, piece) in pieces.iter_mut().enumerate() {
+                // A piece is found by a number of 32 bits, so there is none after the last of them.
+                let Ok(callee) = u32::try_from(callee) else { break };
+                if let Some(id) = self.cache.canon.function(callee) {
+                    if ids.contains(&id.to_bits()) {
+                        *piece = None;
+                    }
                 }
             }
         }
@@ -136,11 +168,13 @@ impl Linker {
 
     /// Forgets the pieces that depend on which functions are foreign.
     pub(crate) fn forget_calls(&mut self) {
-        self.cache.functions.clear();
+        self.cache.short_functions.clear();
+        self.cache.long_functions.clear();
         self.cache.adapters.clear();
     }
 
-    /// Makes the executable of a program whose items `index` finds in `units`.
+    /// Makes the executable of a program whose items `index` finds in `units`. Every link tries single
+    /// branches first, so an earlier and larger program changes nothing in the bytes of this one.
     #[partial]
     pub(crate) fn link(
         &mut self,
@@ -148,14 +182,10 @@ impl Linker {
         units: &[&Unit],
         request: &Request<'_>,
     ) -> Result<Vec<u8>, String> {
-        if let Some(image) = self.link_once(index, units, request)? {
+        if let Some(image) = self.link_once(index, units, request, Calls::Short)? {
             return Ok(image);
         }
-        // The code is too large for single branches, so everything that has calls is compiled again.
-        self.short_branches = false;
-        self.cache.syscalls.clear();
-        self.forget_calls();
-        self.link_once(index, units, request)?.ok_or_else(
+        self.link_once(index, units, request, Calls::Long)?.ok_or_else(
             || String::from("arm64: text image exceeds branch range"),
         )
     }
@@ -167,12 +197,13 @@ impl Linker {
         index: &Index,
         units: &[&Unit],
         request: &Request<'_>,
+        calls: Calls,
     ) -> Result<Option<Vec<u8>>, String> {
         let main = ItemId::root(request.main_crate).child("main");
         if index.function(units, main).is_none() {
             return Err(format!("error: missing `{}::main`", request.main_crate));
         }
-        let main = CanonTarget::Function(self.cache.canon.plain_function(main));
+        let main = CanonTarget::Function(self.cache.canon.plain_function(main)?);
         let mut verdicts = HashMap::new();
         for &crossing in request.verdicts {
             if let Some(adapter) = adapter_of(crossing) {
@@ -182,7 +213,8 @@ impl Linker {
         let mut round = Round {
             os: self.os,
             cpu: self.cpu,
-            short_branches: self.short_branches,
+            reach: self.reach,
+            calls,
             index,
             units,
             request,
@@ -193,7 +225,7 @@ impl Linker {
             known: KnownTypes::new(),
             work: Worklist::new(),
             reached: Reached::new(),
-            imports: Imports::new(self.os, request),
+            imports: Imports::new(self.os, request)?,
             refused: Vec::new(),
             routines: HashMap::new(),
             copies: HashMap::new(),
@@ -268,7 +300,8 @@ impl Reached {
 struct Round<'a, 'c> {
     os: Arm64Os,
     cpu: Arm64Cpu,
-    short_branches: bool,
+    reach: u64,
+    calls: Calls,
     index: &'a Index,
     units: &'a [&'a Unit],
     request: &'a Request<'a>,
@@ -320,8 +353,7 @@ impl<'a, 'c> Round<'a, 'c> {
                 self.refused.concat(),
             ));
         }
-        self.add_routines();
-        Ok(())
+        self.add_routines()
     }
 
     #[partial]
@@ -329,13 +361,18 @@ impl<'a, 'c> Round<'a, 'c> {
         match target {
             CanonTarget::Function(callee) => {
                 self.count_copy(callee)?;
-                if slot(&self.cache.functions, callee).is_none() {
+                if self.cache.function(self.calls, callee).is_none() {
                     let code = self.compile_function(callee)?;
-                    fill(&mut self.cache.functions, callee, code);
+                    self.cache.add_function(self.calls, callee, code);
                 }
                 self.reached.code.push(target);
             }
             CanonTarget::Descriptor(callee) => {
+                if let Some(id) = self.cache.canon.function(callee)
+                    && let Some(error) = self.index.refusal_at_border(id)
+                {
+                    return Err(error);
+                }
                 if slot(&self.cache.descriptors, callee).is_none() {
                     fill(&mut self.cache.descriptors, callee, Data::descriptor(callee));
                 }
@@ -384,7 +421,7 @@ impl<'a, 'c> Round<'a, 'c> {
         }
         match target {
             CanonTarget::Function(callee) => {
-                if let Some(code) = slot(&self.cache.functions, callee) {
+                if let Some(code) = self.cache.function(self.calls, callee) {
                     if code.opened.is_empty() {
                         self.work.add_all(&code.needs);
                     } else {
@@ -408,15 +445,15 @@ impl<'a, 'c> Round<'a, 'c> {
     fn add_openers(&mut self) -> Result<(), String> {
         let mut next: usize = 0;
         while let Some(&callee) = self.openers.get(next) {
-            let current = match slot(&self.cache.functions, callee) {
+            let current = match self.cache.function(self.calls, callee) {
                 Some(code) => self.behind.is_current(&code.opened),
                 None => false,
             };
             if !current {
                 let code = self.compile_function(callee)?;
-                fill(&mut self.cache.functions, callee, code);
+                self.cache.add_function(self.calls, callee, code);
             }
-            if let Some(code) = slot(&self.cache.functions, callee) {
+            if let Some(code) = self.cache.function(self.calls, callee) {
                 self.work.add_all(&code.needs);
             }
             next = next.wrapping_add(1);
@@ -447,16 +484,19 @@ impl<'a, 'c> Round<'a, 'c> {
             return Err(String::from("arm64: missing canonical callee"));
         };
         let Some(function) = self.index.function(self.units, id) else {
-            return Err(format!("arm64: missing MIR function id={}", id.to_bits()));
+            let refusal = self.index.refusal_at_border(id);
+            return Err(refusal.unwrap_or_else(|| {
+                format!("internal error: the ARM64 generator has no MIR function {}", id.to_bits())
+            }));
         };
         if self.cache.canon.depth(callee) > self.index.max_argument_depth() {
-            return Ok(Code::of_routine(&emit::type_overflow(), self.main));
+            return Code::of_routine(&emit::type_overflow(), self.main);
         }
         let arguments = self.cache.canon.arguments(callee, &mut self.types, &mut self.known)?;
         let mut interner = Interner::new();
         let buf = emit::compile_function(
             &mut self.types,
-            &function.get(),
+            &function.item().get(),
             &arguments,
             &mut interner,
             emit::Setting {
@@ -464,9 +504,9 @@ impl<'a, 'c> Round<'a, 'c> {
                 behind: &self.behind,
                 after_opening: self.after_opening,
                 armv80_atomics: matches!(self.cpu, Arm64Cpu::Armv80A),
-                short_branches: self.short_branches,
+                short_branches: matches!(self.calls, Calls::Short),
             },
-        )?;
+        ).map_err(|refusal| refusal.message(function.name().as_str()))?;
         let mentions = self.cache.canon.mentions(&interner, &self.types, &mut self.known)?;
         Code::of_function(&buf, mentions, self.behind.opened(&interner.opened))
     }
@@ -521,7 +561,7 @@ impl<'a, 'c> Round<'a, 'c> {
             return Err(String::from("arm64: internal missing syscall"));
         };
         match self.os.syscall(name) {
-            Ok(buf) => Ok(Some(Code::of_routine(&buf, self.main))),
+            Ok(buf) => Ok(Some(Code::of_routine(&buf, self.main)?)),
             Err(reason) => {
                 self.refused.push(format!("\n  `{name}`: {reason}"));
                 Ok(None)
@@ -537,27 +577,38 @@ impl<'a, 'c> Round<'a, 'c> {
                 || String::from("arm64: internal missing foreign crossing"),
             )?,
         };
+        if self.request.dylib.is_none()
+            && let Some(symbol) = crossing.symbol()
+            && self.index.exports(symbol.as_str())
+        {
+            return Err(format!(
+                "error: the program imports `{}` from C and has it itself, and the compiler can't join \
+                 the two for ARM64 yet",
+                symbol.as_str(),
+            ));
+        }
         let import = self.imports.add(adapter, crossing, self.request)?;
         if !self.cache.adapters.contains_key(&(adapter, import)) {
             let buf = self.os.foreign_adapter(crossing, &mut self.types, import)?;
-            self.cache.adapters.insert((adapter, import), Code::of_routine(&buf, self.main));
+            self.cache.adapters.insert((adapter, import), Code::of_routine(&buf, self.main)?);
         }
         Ok(())
     }
 
     /// Makes the runtime's code, once it is known whether the program starts in a C library.
     #[partial]
-    fn add_routines(&mut self) {
+    fn add_routines(&mut self) -> Result<(), String> {
         for id in ALWAYS {
             if let Some(buf) = self.os.routine(id, self.imports.library) {
-                self.routines.insert(id, Code::of_routine(&buf, self.main));
+                self.routines.insert(id, Code::of_routine(&buf, self.main)?);
             }
         }
+        Ok(())
     }
 
     fn code_of(&self, target: CanonTarget) -> Result<&Code, String> {
         let code = match target {
-            CanonTarget::Function(callee) => slot(&self.cache.functions, callee),
+            CanonTarget::Function(callee) => self.cache.function(self.calls, callee),
             CanonTarget::Syscall(call) => slot(&self.cache.syscalls, call),
             CanonTarget::Runtime(id) => self.routines.get(&id),
             CanonTarget::ForeignAdapter(adapter) => self.imports.of_adapter(adapter).and_then(
@@ -596,7 +647,7 @@ impl<'a, 'c> Round<'a, 'c> {
     #[partial]
     fn image(&self) -> Result<Option<Vec<u8>>, String> {
         let code = self.section(&self.reached.code)?;
-        if self.short_branches && code.size > BRANCH_REACH {
+        if matches!(self.calls, Calls::Short) && code.size > self.reach {
             return Ok(None);
         }
         let constants = self.section(&self.reached.constants)?;
@@ -615,7 +666,7 @@ impl<'a, 'c> Round<'a, 'c> {
             zeroed: zeroed.size,
             locals: locals.size,
         };
-        let plan = self.os.plan(sizes, &self.imports, self.request);
+        let plan = self.os.plan(sizes, &self.imports, self.request)?;
         let layout = plan.layout;
 
         let mut places = TargetMap::new();
@@ -660,7 +711,7 @@ impl<'a, 'c> Round<'a, 'c> {
             code: &text.bytes,
             data: &data_bytes.bytes,
         };
-        Ok(Some(self.os.write(&plan, &contents, &self.imports, self.request)))
+        Ok(Some(self.os.write(&plan, &contents, &self.imports, self.request)?))
     }
 }
 

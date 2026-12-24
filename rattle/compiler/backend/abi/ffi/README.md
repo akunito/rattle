@@ -92,7 +92,7 @@ The build's target decides, one build at a time. A crate that lists both targets
 
 What this does not do:
 
-- Rattle's own code, which an export calls, and the runtime that it enters through, still use the red zone, and no adapter has unwind data. A program for Windows needs both before it runs there.
+- No adapter has unwind data, and neither has Rattle's own code, so a Windows exception handler cannot walk the frames of a program. Nothing is kept below `rsp`, where Windows has no red zone.
 - No verdict covers a program that has a `"win64"` import or export: the prover refuses it. A `"system"` one is the same in a build for Windows, which no step that proves takes, and is C's in a build for Linux.
 - The `xmm6` to `xmm15` of an export are kept by instructions that the adapters write as bytes, since the assembler can name no `xmm8` to `xmm14`. No proof covers those bytes.
 
@@ -182,6 +182,18 @@ rattle_exports(name = "exports", crate = ":parser")
 cc_binary(name = "image", srcs = ["main.c"], deps = [":exports"])
 rattle_join(name = "app", crate = ":parser", image = ":image")
 ```
+
+`rattle_shared_library(name = "libparser.so", crate = ":parser")` is all three for a shared object with no C of its own.
+
+`rattle_static_library(name = "parser_c", crate = ":parser")` makes `libparser_c.a`, which any linker for x86-64 Linux takes like C's own, with no image and no join. By hand, that is `rattle archive --unproved --output libparser_c.a OBJECT...`. It has all the Rattle code, as one object. These points are the archive's own:
+
+- It lacks the crate's foreign code, so link the crate's `cc_deps` and libc beside it.
+- An executable or a shared object can hold only one, and only one that calls an export, unless it is linked with `--whole-archive` or `--undefined`.
+- As the library starts, it makes its own data writable with `mprotect`, which has to be allowed. Pages have 4 KiB.
+- The file holds the program's zeros, so a large `static` makes it large.
+- A debugger or a profiler finds none of the names in the Rattle code.
+
+For both kinds, and for an image that is joined by hand:
 
 - Run or load the joined file, and not the image. An executable that isn't joined dies before its `main`.
 - An image holds one library, which exports the functions of all its crates.

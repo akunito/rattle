@@ -13,6 +13,7 @@ use crate::arm64::*;
 use crate::behind::Behind;
 use crate::buf::*;
 use crate::bytes::align_up;
+use crate::handles;
 use base::ItemId;
 use layout::{Concrete, Environment, Types};
 use mir::{Body, GenericArg, Generics, List, Operand, Statement, Term, Ty};
@@ -35,11 +36,12 @@ pub(super) fn add_homes(
 ) -> Result<u64, Stop> {
     for local in locals.clone() {
         let ty = env.resolve(local).map_err(no_value)?;
-        let layout = types.layout(ty).map_err(no_value)?;
+        let layout = handles::layout_of(types, ty).map_err(no_value)?;
         let size = layout.size();
         let align = layout.align().max(8).min(16);
-        cursor = align_up(cursor.wrapping_add(size.max(8)), align);
-        homes.push(Home { depth: cursor, size, align, ty, is_word: is_word_type(types, ty) });
+        cursor = align_up(cursor.saturating_add(size.max(8)), align);
+        let is_word = is_word_type(types, ty).map_err(no_value)?;
+        homes.push(Home { depth: cursor, size, align, ty, is_word });
     }
     Ok(cursor)
 }
@@ -58,8 +60,11 @@ pub(super) fn open_environment(
         values.push(env.lookup(index).map_err(no_value)?);
     }
     values.push(witness);
-    let generics = Generics { parameter_count: values.len() as u32, terms: terms.clone() };
-    types.instantiate(&generics, &values).map_err(no_value)
+    let Ok(parameter_count) = u32::try_from(values.len()) else {
+        return Err(Stop::Failed(Refusal::TooComplex));
+    };
+    let generics = Generics { parameter_count, terms: terms.clone() };
+    handles::instantiate(types, &generics, &values).map_err(no_value)
 }
 
 /// How many copies the openings in a body have.
@@ -96,10 +101,7 @@ fn arms_in(behind: &Behind, body: &Body<'_>) -> u64 {
 #[partial]
 pub(super) fn check_arms(behind: &Behind, body: &Body<'_>) -> Result<(), Stop> {
     if arms_in(behind, body) > MAX_ARMS {
-        return Err(Stop::Failed(format!(
-            "error: a function opens `dyn` values inside one another, and on ARM64 it would need more than \
-             {MAX_ARMS} copies of its code for the types that can be behind them",
-        )));
+        return Err(Stop::Failed(Refusal::ManyCopies { most: MAX_ARMS }));
     }
     Ok(())
 }
@@ -112,10 +114,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         let behind: &'a Behind = self.behind;
         let witnesses = behind.witnesses(trait_id);
         if witnesses.len() > MAX_WITNESSES {
-            return Err(Stop::Failed(format!(
-                "error: the program has more than {MAX_WITNESSES} types behind one `dyn` trait, and on ARM64 \
-                 the code that opens it has a copy for each",
-            )));
+            return Err(Stop::Failed(Refusal::ManyTypes { most: MAX_WITNESSES }));
         }
         Ok(witnesses)
     }
@@ -141,7 +140,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         let fits = before.is_some() || !matches!(self.b.refused(), Some(Refusal::Malformed(_)));
         match made {
             Ok(()) if fits => self.b.b(done),
-            Ok(()) | Err(Stop::Malformed(_)) => {
+            Ok(()) | Err(Stop::Failed(Refusal::Malformed(_))) => {
                 self.b.take_back(start);
                 self.b.set_refused(before);
                 self.b.emit(brk(3));
@@ -203,7 +202,9 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         let made = match add_homes(self.types, &env, variables, &mut self.homes, depth) {
             Ok(depth) => {
                 let outer = replace(&mut self.env, env);
+                let around = replace(&mut self.in_opening, true);
                 let made = self.emit_body(body, depth);
+                self.in_opening = around;
                 self.env = outer;
                 made
             }

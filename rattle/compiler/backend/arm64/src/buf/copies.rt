@@ -89,13 +89,12 @@ fn original(regs: &[Value], reg: u32, start: usize) -> u32 {
     reg
 }
 
-fn operand(w: u32, shift: u32, regs: &mut [Value], start: usize) -> u32 {
-    let from = (w >> shift) & 31;
-    let r = original(regs, from, start);
+fn operand(w: u32, field: RegisterField, regs: &mut [Value], start: usize) -> u32 {
+    let r = original(regs, field.get(w), start);
     if let Some(value) = regs.get_mut(r as usize) {
         value.discardable = false;
     }
-    (w & !(31u32 << shift)) | (r << shift)
+    field.set(w, r)
 }
 
 impl CodeBuf {
@@ -136,9 +135,9 @@ impl CodeBuf {
                 if let Some(flag) = remove.get_mut(pc) { *flag = true; }
                 continue;
             }
-            if use_of & LEFT != 0 { *word = operand(*word, 5, &mut regs, start); }
-            if use_of & RIGHT != 0 { *word = operand(*word, 16, &mut regs, start); }
-            if use_of & DATA != 0 { *word = operand(*word, 0, &mut regs, start); }
+            if use_of & LEFT != 0 { *word = operand(*word, RegisterField::N, &mut regs, start); }
+            if use_of & RIGHT != 0 { *word = operand(*word, RegisterField::M, &mut regs, start); }
+            if use_of & DATA != 0 { *word = operand(*word, RegisterField::D, &mut regs, start); }
             if rd != XZR && use_of & DEST != 0 {
                 let bits = result_bits(*word, &regs, start);
                 if let Some(value) = regs.get_mut(rd as usize) {

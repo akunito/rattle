@@ -1,0 +1,14 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+//! Reaches code that the ARM64 generator can't make yet, so it isn't built. It gives C a pointer to one of its functions.
+
+unsafe extern "C" {
+    safe fn atexit(run: extern "C" fn()) -> i32;
+}
+
+extern "C" fn at_the_end() {}
+
+fn main() {
+    println!("{}", atexit(at_the_end));
+}

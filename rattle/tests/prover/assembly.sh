@@ -111,6 +111,14 @@ if "$RATTLE" verdict --crate-name app --mir --output "$work/mir" "${logic[@]}" "
   cat "$work/errors"
   exit 1
 fi
+for target in aarch64-linux arm64-macos; do
+  if "$RATTLE" verdict --crate-name app --target "$target" --output "$work/program" "${logic[@]}" "$work/theorem" 2> "$work/errors" ||
+    ! grep -q "machine code is for x86-64" "$work/errors"; then
+    echo "a verdict has to refuse an 'asm fn' in a program for $target"
+    cat "$work/errors"
+    exit 1
+  fi
+done
 cp "$work/one.rt" "$work/main.rt"
 
 # A macro's arguments can be in its clauses and its code.

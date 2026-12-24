@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The ARM64 backend: makes executables for macOS (Mach-O, signed ad hoc) and Linux (ELF) from MIR
-//! [`Unit`]s, without an assembler, a linker or a signing tool. No theorem covers it.
+//! [`Unit`]s, without an assembler, a linker or a signing tool. Its theorem says that it never panics;
+//! none says that its code does what the MIR says.
 //!
 //! - `index` finds the items of a program in its units.
 //! - `linker` finds what `main` reaches, has it compiled, and makes the image. `incremental` tells it what
@@ -10,6 +11,7 @@
 //! - `canon` gives items names that stay the same between functions and rounds; `piece` is the code or
 //!   data of one item under such names; `image` places pieces and writes addresses into them.
 //! - `behind` knows which types are behind the program's `dyn` values, for the code that opens them.
+//! - `handles` answers questions about types.
 //! - `emit` and `ops` compile functions, `data` encodes statics and tables, `arm64` and `buf` encode
 //!   instructions.
 //! - `target` is the only place that tells systems apart. `darwin` and `darwin_runtime` are for macOS and
@@ -31,6 +33,7 @@ mod darwin_runtime;
 mod data;
 mod emit;
 mod foreign_adapter;
+mod handles;
 mod image;
 mod incremental;
 mod index;
@@ -43,11 +46,13 @@ mod piece;
 mod runtime;
 mod sha256;
 mod target;
+#[cfg(test)]
+mod tests;
 
 pub use incremental::Arm64Incremental;
 pub use target::{Arm64Cpu, Arm64Os};
 
-use crate::index::{Index, adapter_of};
+use crate::index::Index;
 use crate::linker::{Linker, Request};
 use codegen::Unit;
 pub use foreign::Crossing;
@@ -90,9 +95,7 @@ pub fn compile_program(
         units.push(unit);
     }
     for &crossing in program.crossings {
-        if let Some(adapter) = adapter_of(crossing) {
-            index.add_adapter(adapter);
-        }
+        index.add_verdict(crossing);
     }
     let request = Request {
         main_crate: program.main_crate,

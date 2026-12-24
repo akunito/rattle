@@ -1,0 +1,10 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Tests of what no test program can reach cheaply: the last distance that each instruction holds, the
+//! last number that each field of a file holds, and a program that is too large for single branches.
+
+mod distances;
+mod foreign_handles;
+mod numbers;
+mod rounds;
