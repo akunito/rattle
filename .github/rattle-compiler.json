@@ -4,8 +4,8 @@
   "workflow": ".github/workflows/bootstrap.yml",
   "built_twice": "both compilers are the same bytes",
   "pin": {
-    "commit": "a43b4aa87c1c0a1c4d4ce4b2f973978d974b2659",
-    "expires": "2027-01-22"
+    "commit": "01736db1beb1a38876fbae7bb98eecb1c5528c08",
+    "expires": "2027-03-24"
   },
   "compilers": [
     {
@@ -13,7 +13,7 @@
       "system": "Linux",
       "machine": "x86_64",
       "artifact": "rattle-{commit}",
-      "sha256": "8054d3fa7b6b53818d659822abb32757b4ab36165e30b418e3785d059fa0b1ee"
+      "sha256": "35d46ee28d5b50cce5ce7da4093710fa90a73f38b44efecd3ecfe10b1718f6c4"
     }
   ],
   "merges_wait_for": [
