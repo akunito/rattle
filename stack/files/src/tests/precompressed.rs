@@ -127,9 +127,10 @@ fn a_compressed_file_older_than_its_original_is_not_used() {
     assert_eq!((field_of(&response, "Content-Encoding"), body(&response).as_slice()), (None, PLAIN));
     assert_eq!(field_of(&response, "Vary"), None);
     // One made later than the original, as a build does it. Its tag and date are of its own time.
-    set_time(&br, OLD + 1, 10);
+    // Windows keeps times in steps of 100 nanoseconds.
+    set_time(&br, OLD + 1, 100);
     let response = accepting(&files, "br, gzip");
-    assert_eq!((body(&response).as_slice(), etag(&response).as_str()), (BR, "\"b-5e0be101-a-br\""));
+    assert_eq!((body(&response).as_slice(), etag(&response).as_str()), (BR, "\"b-5e0be101-64-br\""));
     assert_eq!(field_of(&response, "Last-Modified"), Some("Wed, 01 Jan 2020 00:00:01 GMT"));
 }
 
