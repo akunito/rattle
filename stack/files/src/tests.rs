@@ -405,7 +405,7 @@ fn request(method: &str, path: &str, headers: &[(&str, &str)]) -> Request {
     }
 }
 
-const META: Meta = Meta { name: "page.html", len: 10_000, secs: NOV94, nanos: 0, coding: None, varies: false };
+const META: Meta = Meta { name: "page.html", len: 10_000, secs: NOV94, nanos: 0, coding: None, varies: false, may_have_forms: false };
 
 fn planned(method: &str, headers: &[(&str, &str)]) -> Plan {
     plan(&request(method, "/page.html", headers), &META, NOW)

@@ -127,9 +127,9 @@ fn a_compressed_file_older_than_its_original_is_not_used() {
     assert_eq!((field_of(&response, "Content-Encoding"), body(&response).as_slice()), (None, PLAIN));
     assert_eq!(field_of(&response, "Vary"), None);
     // One made later than the original, as a build does it. Its tag and date are of its own time.
-    set_time(&br, OLD + 1, 0);
+    set_time(&br, OLD + 1, 10);
     let response = accepting(&files, "br, gzip");
-    assert_eq!((body(&response).as_slice(), etag(&response).as_str()), (BR, "\"b-5e0be101-0-br\""));
+    assert_eq!((body(&response).as_slice(), etag(&response).as_str()), (BR, "\"b-5e0be101-a-br\""));
     assert_eq!(field_of(&response, "Last-Modified"), Some("Wed, 01 Jan 2020 00:00:01 GMT"));
 }
 
@@ -143,6 +143,29 @@ fn a_time_that_was_cut_to_whole_seconds_is_not_older() {
     // A whole second less is older, whatever its nanoseconds are.
     set_time(&dir.0.join("site/app.js.br"), OLD - 1, 999_999_999);
     assert_eq!(body(&accepting(&files, "br")), PLAIN);
+}
+
+#[test]
+fn a_time_before_1970_is_compared_as_it_is_and_sent_as_1970() {
+    let dir = app();
+    let files = dir.site().precompressed(true);
+    let before = |name: &str, millis: u64| {
+        let path = dir.0.join(name);
+        let time = UNIX_EPOCH - Duration::from_millis(millis);
+        fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        fs::metadata(&path).unwrap().modified().unwrap() == time
+    };
+    if !before("site/app.js", 10_000) {
+        return; // this file system has no such time
+    }
+    // Half a second earlier is in the second before, and half a second later in the same one.
+    for (millis, want) in [(20_000, PLAIN), (10_500, PLAIN), (10_000, BR), (9_500, BR)] {
+        assert!(before("site/app.js.br", millis));
+        let response = accepting(&files, "br");
+        assert_eq!(body(&response), want, "{millis}");
+        assert_eq!(field_of(&response, "Last-Modified"), Some("Thu, 01 Jan 1970 00:00:00 GMT"), "{millis}");
+    }
+    assert_eq!(etag(&accepting(&files, "identity")), "\"13-0-0\"");
 }
 
 #[test]
@@ -213,7 +236,18 @@ fn a_range_counts_in_the_form_that_is_sent() {
         assert_eq!((response.status, field_of(&response, "Last-Modified")), (200, Some(date)), "{accept}");
     }
     let one = ask(&dir.site(), "GET", "/app.js", &[("Range", "bytes=6-"), ("If-Range", date)]);
-    assert_eq!(one.status, 206, "with nothing to choose, the date is enough");
+    assert_eq!(one.status, 206, "without the option there are no forms, and the date is enough");
+    // Nor does it when the forms are out of date or gone: the client may have a part of one of them.
+    set_time(&dir.0.join("site/app.js.br"), OLD - 1, 0);
+    set_time(&dir.0.join("site/app.js.gz"), OLD - 1, 0);
+    for state in ["out of date", "gone"] {
+        let response = ranged("gzip", "bytes=6-", Some(date));
+        assert_eq!((response.status, body(&response).as_slice()), (200, PLAIN), "{state}");
+        assert_eq!((field_of(&response, "Last-Modified"), field_of(&response, "Vary")), (Some(date), None), "{state}");
+        let _ = fs::remove_file(dir.0.join("site/app.js.br"));
+        let _ = fs::remove_file(dir.0.join("site/app.js.gz"));
+    }
+    assert_eq!(ranged("gzip", "bytes=6-", Some(&etag(&plain))).status, 206, "the tag is enough");
 }
 
 #[test]

@@ -94,7 +94,8 @@ pub struct Files {
 }
 
 /// A file that is open, with the length and time of its handle. A time before
-/// 1970 counts as 1970.
+/// 1970 has negative seconds, rounded down, and no nanoseconds: `Validators`
+/// makes it 1970, and only the ages of two files are compared by it.
 struct Opened {
     file: File,
     len: u64,
@@ -244,7 +245,8 @@ impl Files {
         let coding = plan::choose_form(request, &codings);
         let Opened { file, len, secs, nanos } = forms.into_iter().find(|(c, _)| Some(*c) == coding).map_or(original, |(_, form)| form);
         let name = names.last().map_or("", String::as_str);
-        let plan = plan::plan(request, &Meta { name, len, secs, nanos, coding, varies: !codings.is_empty() }, now);
+        let meta = Meta { name, len, secs, nanos, coding, varies: !codings.is_empty(), may_have_forms: self.precompressed };
+        let plan = plan::plan(request, &meta, now);
         Ok((plan, Some(file)))
     }
 
@@ -415,7 +417,10 @@ fn open(real: &Path) -> Result<Opened, u16> {
         return Err(404);
     }
     let modified = meta.modified().map_err(|_| 500u16)?;
-    let (secs, nanos) = modified.duration_since(UNIX_EPOCH).map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_nanos()));
+    let (secs, nanos) = match modified.duration_since(UNIX_EPOCH) {
+        Ok(d) => (d.as_secs() as i64, d.subsec_nanos()),
+        Err(e) => ((e.duration().as_secs() as i64).wrapping_neg() - i64::from(e.duration().subsec_nanos() > 0), 0),
+    };
     Ok(Opened { file, len: meta.len(), secs, nanos })
 }
 

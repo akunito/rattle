@@ -20,9 +20,10 @@
 //! its coding, and then `ETag`, `Content-Range` and the length are those of
 //! the form, `Content-Type` that of the original, and `Content-Encoding` is on
 //! the 200 and the 206; where there was a form to choose, every answer of
-//! `plan` says `Vary: Accept-Encoding`, and `If-Range` with a date is false,
-//! since `gzip` gives its file the time of the original, so the date fits
-//! each form.
+//! `plan` says `Vary: Accept-Encoding`; `If-Range` with a date is false
+//! wherever a file may have forms, also when it has none now: `gzip` gives its
+//! file the time of the original, so the date may be that of a form which was
+//! sent before and is gone.
 
 use crate::condition::{self, Conditions, Validators, Verdict};
 use crate::mime;
@@ -43,6 +44,8 @@ pub struct Meta<'a> {
     pub coding: Option<&'a str>,
     /// Whether `Accept-Encoding` chose between the original and other forms.
     pub varies: bool,
+    /// Whether the file may have, or have had, compressed forms: then a date does not tell them apart.
+    pub may_have_forms: bool,
 }
 
 /// The answer, as data.
@@ -85,7 +88,7 @@ pub fn plan(request: &Request, meta: &Meta, now: i64) -> Plan {
         // Length and time can be the same in two forms.
         v.opaque = format!("{}-{coding}", v.opaque);
     }
-    v.date_strong = v.date_strong && !meta.varies;
+    v.date_strong = v.date_strong && !meta.may_have_forms;
     let conditions = Conditions {
         if_match: field(request, "if-match"),
         if_unmodified_since: field(request, "if-unmodified-since"),
