@@ -405,7 +405,7 @@ fn request(method: &str, path: &str, headers: &[(&str, &str)]) -> Request {
     }
 }
 
-const META: Meta = Meta { name: "page.html", len: 10_000, secs: NOV94, nanos: 0 };
+const META: Meta = Meta { name: "page.html", len: 10_000, secs: NOV94, nanos: 0, coding: None, varies: false };
 
 fn planned(method: &str, headers: &[(&str, &str)]) -> Plan {
     plan(&request(method, "/page.html", headers), &META, NOW)
@@ -1012,6 +1012,7 @@ fn field_of<'a>(response: &'a Response, name: &str) -> Option<&'a str> {
 
 mod listing;
 mod location;
+mod precompressed;
 mod redirect;
 
 #[test]

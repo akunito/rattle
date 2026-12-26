@@ -44,6 +44,13 @@
 //! 404. A path whose decoded form already ends in a slash (a raw `%2f`)
 //! already names the `index.html` file, so it is answered like the slash
 //! form and is never redirected.
+//!
+//! With `precompressed(true)`, `app.js.br` and `app.js.gz` are forms of the
+//! `app.js` beside them, and `plan` chooses the one to send by
+//! `Accept-Encoding`. A form passes `find` as the original does (links,
+//! dotfiles, only a regular file) and is not used when it does not, cannot be
+//! opened, or is older than the original by whole seconds; the original has
+//! to be there.
 
 use crate::listing;
 use crate::path::{self, Refusal};
@@ -67,6 +74,10 @@ pub const MAX_DEPTH: usize = 16;
 /// again on reload (RFC 8246).
 pub const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
+/// The content codings of `Files::precompressed(true)` and how their files
+/// end, the preferred first: `br` is mostly the smaller one.
+const FORMS: [(&str, &str); 2] = [("br", ".br"), ("gzip", ".gz")];
+
 /// A folder, served under a prefix.
 #[derive(Clone, Debug)]
 pub struct Files {
@@ -79,6 +90,16 @@ pub struct Files {
     /// Whether `/folder` redirects to `/folder/` when the folder has an
     /// `index.html`.
     redirect: bool,
+    precompressed: bool,
+}
+
+/// A file that is open, with the length and time of its handle. A time before
+/// 1970 counts as 1970.
+struct Opened {
+    file: File,
+    len: u64,
+    secs: i64,
+    nanos: u32,
 }
 
 impl Files {
@@ -97,7 +118,7 @@ impl Files {
         if !plain {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "the prefix must be empty or like /static"));
         }
-        Ok(Files { root, prefix: prefix.to_string(), dotfiles: false, list_directories: false, immutable: false, redirect: false })
+        Ok(Files { root, prefix: prefix.to_string(), dotfiles: false, list_directories: false, immutable: false, redirect: false, precompressed: false })
     }
 
     /// Whether names that start with a dot are served (not by default).
@@ -135,6 +156,17 @@ impl Files {
     /// some clients rely on that.
     pub fn redirect(mut self, yes: bool) -> Files {
         self.redirect = yes;
+        self
+    }
+
+    /// Whether `app.js.br` or `app.js.gz` beside `app.js` is sent for
+    /// `/app.js` to a client whose `Accept-Encoding` prefers it, with the
+    /// `Content-Type` of `app.js`, an `ETag` of its own and `Vary`. A
+    /// compressed file older than its original, in whole seconds, is not used.
+    /// Nothing is compressed here: the files have to be there. Not by default,
+    /// since a file with such a name may be something else.
+    pub fn precompressed(mut self, yes: bool) -> Files {
+        self.precompressed = yes;
         self
     }
 
@@ -206,16 +238,38 @@ impl Files {
             }
             Err(e) => return Err(e),
         };
-        let file = File::open(&real).map_err(open_status)?;
-        let meta = file.metadata().map_err(open_status)?;
-        if !meta.is_file() {
-            return Err(404);
-        }
-        let modified = meta.modified().map_err(|_| 500u16)?;
-        let (secs, nanos) = modified.duration_since(UNIX_EPOCH).map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_nanos()));
+        let original = open(&real)?;
+        let forms = self.forms(&names, &original);
+        let codings: Vec<&'static str> = forms.iter().map(|(coding, _)| *coding).collect();
+        let coding = plan::choose_form(request, &codings);
+        let Opened { file, len, secs, nanos } = forms.into_iter().find(|(c, _)| Some(*c) == coding).map_or(original, |(_, form)| form);
         let name = names.last().map_or("", String::as_str);
-        let plan = plan::plan(request, &Meta { name, len: meta.len(), secs, nanos }, now);
+        let plan = plan::plan(request, &Meta { name, len, secs, nanos, coding, varies: !codings.is_empty() }, now);
         Ok((plan, Some(file)))
+    }
+
+    /// The compressed files beside the file `names` that may be sent in its
+    /// place. Whole seconds are compared, and equal ones are fine: `gzip`
+    /// gives its file the time of the original, and some builds of `pigz` and
+    /// `brotli` cut it to the second. The cost: an original that changed in
+    /// the second its form was made is not noticed.
+    fn forms(&self, names: &[String], original: &Opened) -> Vec<(&'static str, Opened)> {
+        let mut forms = Vec::new();
+        if !self.precompressed {
+            return forms;
+        }
+        for (coding, ending) in FORMS {
+            let mut beside = names.to_vec();
+            if let Some(name) = beside.last_mut() {
+                name.push_str(ending);
+            }
+            if let Ok(form) = self.find(&beside).and_then(|real| open(&real))
+                && form.secs >= original.secs
+            {
+                forms.push((coding, form));
+            }
+        }
+        forms
     }
 
     fn directory_listing(&self, target: &str, now: i64) -> Result<Response, u16> {
@@ -352,6 +406,17 @@ fn listing_response(body: Vec<u8>, now: i64) -> Result<Response, u16> {
         .and_then(|response| response.header("X-Content-Type-Options", "nosniff"))
         .and_then(|response| response.header("Date", &crate::date::format(now)))
         .map_err(|_| 500)
+}
+
+fn open(real: &Path) -> Result<Opened, u16> {
+    let file = File::open(real).map_err(open_status)?;
+    let meta = file.metadata().map_err(open_status)?;
+    if !meta.is_file() {
+        return Err(404);
+    }
+    let modified = meta.modified().map_err(|_| 500u16)?;
+    let (secs, nanos) = modified.duration_since(UNIX_EPOCH).map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_nanos()));
+    Ok(Opened { file, len: meta.len(), secs, nanos })
 }
 
 fn open_status(e: io::Error) -> u16 {
